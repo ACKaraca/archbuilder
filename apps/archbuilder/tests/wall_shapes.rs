@@ -437,10 +437,11 @@ fn shape_names_and_numbers_are_taken_as_they_are_typed() {
     let made = walls(&ui);
     assert_eq!(made.len(), 2, "{:?}", texts(&mut ui));
     assert!((span(&made)[0] - 1.0).abs() < 1.0e-9, "{:?}", span(&made));
-    // `4,3` is a point, not a width.
+    // `4, 3` is a point, not a width.
     ui.line("Rectangle");
     click_model(&mut ui, -20.0, -20.0);
-    type_value(&mut ui, "4,3");
+    type_value(&mut ui, "4, 3");
+    assert!(!says(&mut ui, "Enter a number"), "{:?}", texts(&mut ui));
     ui.key(egui::Key::Enter);
     let made = walls(&ui);
     assert_eq!(made.len(), 6);
@@ -591,4 +592,94 @@ fn a_tangent_arc_leaves_the_last_wall_and_an_arc_by_ends_takes_a_radius() {
         "{bulges:?}"
     );
     assert!((bulges[1] - 0.5).abs() < 0.02, "{bulges:?}");
+}
+
+#[test]
+fn a_comma_in_the_value_box_marks_decimals_in_both_languages() {
+    for (language, location, interior) in [
+        ("en-US", "Location line", "Interior face"),
+        ("tr-TR", "Konum çizgisi", "İç yüz"),
+    ] {
+        let mut ui = wall_tool(&format!("a23-comma-{language}"));
+        ui.localizer = archbuilder::localizer(&[language.to_owned()]).unwrap();
+        ui.language = language.split('-').next().unwrap();
+        ui.frame(Vec::new(), Vec::new());
+        ui.line(if language == "tr-TR" {
+            "dikdörtgen"
+        } else {
+            "rectangle"
+        });
+        press(&mut ui, location);
+        press(&mut ui, interior);
+        click_model(&mut ui, 0.0, 0.0);
+        point_at(&mut ui, 30.0, 20.0);
+        type_value(&mut ui, "3,45");
+        assert!(says(&mut ui, "= 3"), "{language}: {:?}", texts(&mut ui));
+        ui.key(egui::Key::Tab);
+        type_value(&mut ui, "4,20");
+        ui.key(egui::Key::Enter);
+        assert_eq!(ui.walls(), 4, "{language}");
+        let got = area(&mut ui, [1.7, 2.1]);
+        assert!((got - 14.49).abs() < 1.0e-6, "{language}: {got}");
+    }
+}
+
+#[test]
+fn a_point_typed_with_a_semicolon_is_a_corner_in_turkish() {
+    let mut ui = wall_tool("point-semicolon");
+    ui.localizer = archbuilder::localizer(&["tr-TR".to_owned()]).unwrap();
+    ui.language = "tr";
+    ui.frame(Vec::new(), Vec::new());
+    ui.line("dikdörtgen");
+    click_model(&mut ui, 0.0, 0.0);
+    type_value(&mut ui, "3,5;4,2");
+    ui.key(egui::Key::Enter);
+    let made = walls(&ui);
+    assert_eq!(made.len(), 4, "{:?}", texts(&mut ui));
+    assert!((span(&made)[0] - 3.5).abs() < 1.0e-9 && (span(&made)[1] - 4.2).abs() < 1.0e-9);
+}
+
+#[test]
+fn an_impossible_typed_value_warns_and_a_placed_one_is_forgotten() {
+    let mut ui = wall_tool("typed-refused");
+    ui.line("center arc");
+    click_model(&mut ui, 0.0, 0.0);
+    click_model(&mut ui, 4.0, 0.0);
+    point_at(&mut ui, 0.0, 4.0);
+    type_value(&mut ui, "200");
+    assert!(
+        says(&mut ui, "angle of a curved wall"),
+        "{:?}",
+        texts(&mut ui)
+    );
+    ui.key(egui::Key::Escape);
+    // A shape placed by a typed radius leaves nothing typed: one Escape ends the tool.
+    ui.line("circle");
+    click_model(&mut ui, 0.0, 0.0);
+    point_at(&mut ui, 20.0, 0.0);
+    type_value(&mut ui, "3");
+    ui.key(egui::Key::Enter);
+    assert_eq!(ui.walls(), 2);
+    ui.key(egui::Key::Escape);
+    assert_eq!(ui.prompt(), "Command");
+}
+
+#[test]
+fn an_option_button_keeps_the_typed_value() {
+    let mut ui = wall_tool("typed-option");
+    press(&mut ui, "Rectangle");
+    click_model(&mut ui, 0.0, 0.0);
+    point_at(&mut ui, 30.0, 20.0);
+    type_value(&mut ui, "3");
+    press(&mut ui, "Location line");
+    press(&mut ui, "Interior face");
+    point_at(&mut ui, 30.0, 20.0);
+    ui.key(egui::Key::Tab);
+    type_value(&mut ui, "4");
+    ui.key(egui::Key::Enter);
+    let made = walls(&ui);
+    assert_eq!(made.len(), 4);
+    // The baselines on the interior face have the typed width.
+    assert!((span(&made)[0] - 3.0).abs() < 1.0e-9, "{:?}", span(&made));
+    assert!(made.iter().all(|w| w.location == LocationLine::Interior));
 }

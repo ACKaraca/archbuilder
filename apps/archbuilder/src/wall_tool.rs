@@ -429,6 +429,22 @@ impl Tool {
     /// answer or a refused wall is kept as the pending error, and the prompt starts again from
     /// the end of the last wall placed.
     fn follow(&mut self, env: &Env<'_>, run: Runner<'_>, result: Result<Submitted>) -> Result<()> {
+        let progress = |tool: &Self| (tool.chain.as_ref().map(|c| c.walls), tool.points());
+        let before = progress(self);
+        let followed = self.follow_result(env, run, result);
+        // The values were for the point just taken; an option leaves them.
+        if progress(self) != before {
+            self.typed = None;
+        }
+        followed
+    }
+
+    fn follow_result(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        result: Result<Submitted>,
+    ) -> Result<()> {
         match result {
             Err(error) if self.chain.is_some() => {
                 self.error = Some(error);
@@ -455,11 +471,8 @@ impl Tool {
                 self.chain = None;
                 Ok(())
             }
-            Ok(_) => {
-                // The next point is asked for.
-                self.typed = None;
-                Ok(())
-            }
+            // The next point is asked for.
+            Ok(_) => Ok(()),
         }
     }
 

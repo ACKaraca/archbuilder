@@ -262,8 +262,8 @@ profiled and banded walls.
 family in use goes to the next way of drawing (chained lines, single lines, path; polygon, outer
 polygon; center arc, arc by ends, tangent arc). The buttons keep their places and have tooltips.
 Draw each by clicking and watch the measures at the pointer. Type a width and depth, radius, angle
-or arc length into the box (`Tab` moves between the fields, `Enter` or a click places); `4,3` typed
-there is a point where the decimal separator is not a comma. **Expect:** a refused value stays in
+or arc length into the box (`Tab` moves between the fields, `Enter` or a click places); `4, 3` or `4;3`
+typed there is a point; a comma alone marks decimals in every language. **Expect:** a refused value stays in
 the box with its reason, and a shape that cannot be built is drawn in the warning color with its
 reason while the points remain. `Enter` finishes a path, a click near its start closes it, `Esc` or
 Undo drops one point, and a tangent arc takes one click after a wall. Set **Thickness**,

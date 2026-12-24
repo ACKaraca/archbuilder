@@ -596,11 +596,27 @@ impl Tool {
         &self,
         cursor: Option<[f64; 2]>,
     ) -> Option<(Vec<ProductOverlay>, Option<Error>)> {
+        // A typed value that gives nothing: the shape through the pointer, in the warning color.
+        let (to, refused) = match self.typed_point() {
+            Ok(point) => (point.or(cursor), None),
+            Err(error) => (cursor, Some(error)),
+        };
+        let (mut overlays, error) = self.shape_toward(to)?;
+        if refused.is_some() {
+            overlays = overlays
+                .into_iter()
+                .map(|o| o.colored(OverlayColor::Warning))
+                .collect();
+        }
+        Some((overlays, refused.or(error)))
+    }
+
+    /// The preview of the shape with its next point at `to`, and why the walls cannot take it.
+    fn shape_toward(&self, to: Option<[f64; 2]>) -> Option<(Vec<ProductOverlay>, Option<Error>)> {
         let chain = self.chain.as_ref()?;
         let shape = chain.shape.drawn?;
         let nothing = Some((Vec::new(), None));
         let mut points = self.points();
-        let to = self.typed_point().ok().flatten().or(cursor);
         let (Some(to), Some(&last), true) = (to, points.last(), self.asks_point()) else {
             return nothing;
         };
@@ -776,7 +792,8 @@ impl Tool {
         if measures.is_empty() {
             return None;
         }
-        let to = self.typed_point().ok().flatten().unwrap_or(cursor);
+        // A refused value shows its reason here instead.
+        let to = self.typed_point().ok()?.unwrap_or(cursor);
         let written = |m: Measure, value: f64| {
             let (number, unit) = self.shown(m, value)?;
             let space = if m == Measure::Angle { "" } else { " " };
@@ -858,7 +875,7 @@ impl Tool {
                     locked: !own.is_empty(),
                     focused: typed.is_some_and(|t| t.focus == k),
                     select_all: own.is_empty(),
-                    escape_cancels: typed.is_some(),
+                    escape_cancels: typed.is_some_and(|t| t.texts.iter().any(|s| !s.is_empty())),
                     ..DynamicField::default()
                 })
             })
@@ -876,15 +893,22 @@ impl Tool {
                 continue;
             };
             let refused = typed.refused.as_ref().filter(|_| k == typed.focus);
+            if k == 0 && self.typed_as_point().is_some() {
+                continue;
+            }
             if let Err(error) = field.read(text, None) {
                 slot.note = field.error_message(&error, "", localizer);
                 slot.warning = true;
             } else if let Some((message, arguments)) = refused {
                 slot.note = localizer.format(message, arguments).text;
                 slot.warning = true;
-            } else if self.typed_as_point().is_none()
-                && let Some(echo) = field.echo(text, None, localizer)
+            } else if let Some(error) = (k == typed.focus)
+                .then(|| self.typed_point().err())
+                .flatten()
             {
+                slot.note = localizer.format_error(&error).text;
+                slot.warning = true;
+            } else if let Some(echo) = field.echo(text, None, localizer) {
                 slot.note = echo.text;
                 slot.warning = echo.warning;
             }
@@ -924,12 +948,21 @@ impl Tool {
         false
     }
 
-    /// The first field's text when it is a point, `x,y`, where the comma does not mark decimals.
-    fn typed_as_point(&self) -> Option<String> {
-        let text = self.typed.as_ref()?.texts[0].trim();
-        let (x, y) = text.split_once(',')?;
-        let number = |t: &str| t.trim().parse::<f64>().is_ok();
-        (self.units?.1 != ',' && number(x) && number(y)).then(|| text.to_owned())
+    /// The first field read as a point, `x;y` or `x, y`, while the other fields are empty: a
+    /// comma alone is a decimal mark in every language.
+    fn typed_as_point(&self) -> Option<[f64; 2]> {
+        let typed = self.typed.as_ref()?;
+        if typed.texts[1..].iter().any(|t| !t.trim().is_empty()) {
+            return None;
+        }
+        let text = typed.texts[0].trim();
+        let (x, y) = text.split_once(';').or_else(|| text.split_once(", "))?;
+        let field = QuantityField {
+            range: None,
+            ..self.field(Measure::Width)?
+        };
+        let read = |t: &str| field.read(t.trim(), None).ok().map(|q| q.value());
+        Some([read(x)?, read(y)?])
     }
 
     /// The next point the typed values give, toward the pointer; an empty field takes the
@@ -939,6 +972,9 @@ impl Tool {
         let (Some(typed), Some(&from)) = (&self.typed, points.first()) else {
             return Ok(None);
         };
+        if let Some(point) = self.typed_as_point() {
+            return Ok(Some(point));
+        }
         let toward = self.pointer.unwrap_or([from[0] + 1.0, from[1] + 1.0]);
         let measures = self.measures();
         let value = |wanted: Measure| -> Result<Option<f64>> {
@@ -987,10 +1023,6 @@ impl Tool {
     /// # Errors
     /// The errors of the command line.
     pub fn place_value(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
-        if let Some(point) = self.typed_as_point() {
-            self.typed = None;
-            return self.text(env, run, &point);
-        }
         match self.typed_point() {
             Ok(Some(point)) => self.answer(env, run, point),
             Ok(None) => Ok(()),
