@@ -515,7 +515,7 @@ and `uncut` ask the same way; with exactly the two bodies selected each runs at 
 steps back from the second body to the first, then ends the tool.
 
 Type `corner` and click where two walls meet. **Expect:** the status line says `Corner
-arrangement 1 of N`, and the walls are ghosted with `1/N` at the corner. `N` and `P` step and the
+arrangement 1 of N`, and the walls are ghosted with `1/N` at the corner. `N` or `P` and Enter step, and the
 ghost changes; `A` or Enter applies in one undo step; Escape lets the corner go.
 
 Type `paintface` and click a wall slightly to one side of its middle. **Expect:** the line of
@@ -717,7 +717,8 @@ pan, a pinch zooms about the pointer; with a mouse the wheel zooms. Set **Settin
 views** to each value and try again.
 
 **T-5.29.3 Assistant key.** Architecture > Assistant > Settings: type a test value that is not a real
-key, **Save**, close and open the application, **Replace**, **Remove**. **Expect:** only the last four
+key, **Save**, close and open the application, **Replace** with a test value
+copied in another program and pasted, **Remove**. **Expect:** only the last four
 characters show; Windows Credential Manager holds one entry after Save and none after Remove; the
 value is not in `settings.toml`, the project or `logs/`.
 
@@ -744,6 +745,16 @@ can be reached, and no label is cut in half.
 **Modify** tab, then right-click one wall, and two selected bodies. **Expect:** each button has an
 icon that can be told apart and a tooltip; the menu of one wall offers Corner, Join, Cut and Paint
 face, and that of two bodies the five tools of joins and cuts.
+
+**T-5.29.10 Large window (A25).** On a 3840 x 2160 display, maximize the window (the application has
+no full-screen command). Then, with two monitors, size the window about 5000 px wide across both.
+**Expect:** the views keep drawing and `logs/` has no line that says a size was rejected. If the
+graphics device cannot draw a size, one notice appears and the last good size stays; the picture
+does not freeze.
+
+**T-5.29.11 Turkish keyboard (A28).** Set **Language** to `tr-TR`. Select a wall and type `ıs`; type
+`3,5` into a length field; hold `AltGr` while dragging an element. **Expect:** `ıs` isolates the
+selection, the length is 3.500, and `AltGr` neither copies the element nor switches snapping off.
 
 ## 6. The CLI
 
