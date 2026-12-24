@@ -97,13 +97,32 @@ pub const EDIT_PROMPT: Message = Message {
     message_id: "ab-dim-edit-prompt",
 };
 
-/// The label of the dimension input's field.
+// One name per measure for the dimension input's field.
 const EDIT_LABEL: Message = Message {
     message_id: "ab-dim-edit-label",
 };
-/// The field's label when the value is an angle.
+const EDIT_CLEAR_LABEL: Message = Message {
+    message_id: "ab-dim-edit-clear-label",
+};
+const EDIT_CENTER_LABEL: Message = Message {
+    message_id: "ab-dim-edit-center-label",
+};
+const EDIT_RADIUS_LABEL: Message = Message {
+    message_id: "ab-dim-edit-radius-label",
+};
+const EDIT_ARC_LABEL: Message = Message {
+    message_id: "ab-dim-edit-arc-label",
+};
 const EDIT_ANGLE_LABEL: Message = Message {
     message_id: "ab-dim-edit-angle-label",
+};
+/// A typed value or change that would leave less than nothing.
+const EDIT_NEGATIVE: Message = Message {
+    message_id: "ab-dim-edit-negative",
+};
+/// How many wall corners the typed value opens.
+const EDIT_OPENS: Message = Message {
+    message_id: "ab-dim-edit-opens",
 };
 
 /// How far below the pointer the chip of a wall gesture stands, in logical points.
@@ -472,19 +491,32 @@ struct Drag {
 /// The input of a temporary dimension being edited.
 #[derive(Debug)]
 struct Edit {
-    /// Why Enter refused the text.
+    /// Why Enter could not read the text.
     error: Option<arc_base::Error>,
+    /// The dimension as the document has it now.
     dim: Dim,
     text: String,
-    /// The text the input opened with: Enter on it changes nothing.
-    shown: String,
+    /// The user has typed: Enter then takes the text, even the one the input opened with.
+    typed: bool,
     field: QuantityField,
     at: V2,
+    /// What the typed value would leave, and how many corners it opens.
+    ghost: Vec<ProductOverlay>,
+    opens: usize,
+    /// The command last asked whether it would run, on which revision, and what it answered.
+    judged: Option<(serde_json::Value, u64)>,
+    refused: Option<String>,
 }
 
 impl Edit {
     fn current(&self) -> Quantity {
         Quantity::new(self.dim.value(), self.field.dimension)
+    }
+
+    /// The value the typed text reads as.
+    fn value(&self) -> Option<f64> {
+        let read = || self.field.read(&self.text, Some(self.current())).ok();
+        self.typed.then(read).flatten().map(|q| q.value())
     }
 }
 
@@ -2563,9 +2595,13 @@ impl Direct {
                             error: None,
                             at: i.at.unwrap_or(dim.moving),
                             dim,
-                            shown: text.clone(),
+                            typed: false,
                             text,
                             field,
+                            ghost: Vec::new(),
+                            opens: 0,
+                            judged: None,
+                            refused: None,
                         });
                     }
                     None
@@ -2732,17 +2768,18 @@ impl Direct {
     }
 
     /// An edit of the dimension input. A line committed with Enter gives the move that makes the
-    /// dimension the typed value.
+    /// dimension the typed value; a refused one stays in the box.
     pub fn edited(&mut self, event: &DynamicEvent) -> Option<Done> {
         let edit = self.edit.as_mut()?;
         match event {
             DynamicEvent::Edited { text, .. } => {
                 edit.text.clone_from(text);
+                edit.typed = true;
                 edit.error = None;
                 None
             }
             DynamicEvent::Enter { .. } => {
-                if edit.text == edit.shown {
+                if !edit.typed {
                     self.edit = None;
                     return None;
                 }
@@ -2754,6 +2791,9 @@ impl Direct {
                         return None;
                     }
                 };
+                if edit.refused.is_some() {
+                    return None;
+                }
                 let edit = self.edit.take()?;
                 edit.dim.command(value).map(|command| Done {
                     commands: vec![command],
@@ -2767,17 +2807,96 @@ impl Direct {
         }
     }
 
-    /// The line under the value box: what the text reads as, or why Enter refused it.
-    pub fn explain(&self, field: &mut DynamicField, localize: &dyn Localize) {
-        let Some(e) = self.edit.as_ref().filter(|e| e.text != e.shown) else {
+    /// Takes the dimension of the input from the document as it is now, so that a change while
+    /// the box is open does not change what a typed value means, and previews the typed value.
+    /// The box closes when its dimension is gone.
+    pub fn refresh_input(
+        &mut self,
+        snapshot: &Snapshot,
+        selection: &[ObjectId],
+        frame: &Frame,
+        unit: UnitSettings,
+        separator: char,
+    ) {
+        let Some((slot, target)) = self.edit.as_ref().map(|e| (e.dim.slot, e.dim.target)) else {
             return;
         };
-        if let Some(error) = &e.error {
+        let found = self
+            .measured(snapshot, selection, frame, unit, separator)
+            .into_iter()
+            .find(|d| d.slot == slot && d.target == target);
+        let Some(dim) = found else {
+            self.edit = None;
+            return;
+        };
+        let Some(edit) = self.edit.as_mut() else {
+            return;
+        };
+        edit.dim = dim;
+        if !edit.typed {
+            edit.text = edit.field.number(edit.current());
+        }
+        let (ghost, opens) = edit
+            .value()
+            .map_or_else(Default::default, |v| edit.dim.preview(snapshot, v, frame));
+        (edit.ghost, edit.opens) = (ghost, opens);
+    }
+
+    /// The command of the typed value, when it has not been asked yet on this revision whether
+    /// it would run; [`Self::judge_input`] takes the answer.
+    pub fn unjudged_input(&mut self, revision: u64) -> Option<Command> {
+        let edit = self.edit.as_mut()?;
+        let Some(command) = edit.value().and_then(|v| edit.dim.command(v)) else {
+            (edit.judged, edit.refused) = (None, None);
+            return None;
+        };
+        let asked = Some((command.params.clone(), revision));
+        if edit.judged == asked {
+            return None;
+        }
+        edit.judged = asked;
+        Some(command)
+    }
+
+    /// Why the command of the typed value would not run, if it would not.
+    pub fn judge_input(&mut self, refused: Option<String>) {
+        if let Some(edit) = self.edit.as_mut() {
+            edit.refused = refused;
+        }
+    }
+
+    /// The line under the value box: what the text reads as, or why it would be refused.
+    pub fn explain(&self, field: &mut DynamicField, localize: &dyn Localize) {
+        let Some(e) = self.edit.as_ref().filter(|e| e.typed) else {
+            return;
+        };
+        let unread = e.field.read(&e.text, Some(e.current())).err();
+        // Every text is read against zero and up; a longer bound would not help anyone.
+        let negative = unread
+            .as_ref()
+            .is_some_and(|u| u.code() == "ui.quantity.out_of_range");
+        if negative {
+            field.note = arc_ui::resolve(localize, EDIT_NEGATIVE.message_id, &[]);
+            field.warning = true;
+        } else if let Some(error) = &e.error {
             field.note = e.field.error_message(error, "", localize);
+            field.warning = true;
+        } else if let Some(reason) = &e.refused {
+            field.note.clone_from(reason);
             field.warning = true;
         } else if let Some(echo) = e.field.echo(&e.text, Some(e.current()), localize) {
             field.note = echo.text;
             field.warning = echo.warning;
+            if e.opens > 0 {
+                let count = i64::try_from(e.opens).unwrap_or(i64::MAX);
+                let opens = arc_ui::resolve(
+                    localize,
+                    EDIT_OPENS.message_id,
+                    &[("count", arc_base::error::Value::Int(count))],
+                );
+                field.note = format!("{} · {opens}", field.note);
+                field.warning = true;
+            }
         }
     }
 
@@ -2785,14 +2904,18 @@ impl Direct {
     #[must_use]
     pub fn input(&self) -> Option<(V2, DynamicField)> {
         self.edit.as_ref().map(|e| {
+            let label = match e.dim.measure {
+                Measure::Gap if e.dim.is_from_center() => EDIT_CENTER_LABEL,
+                Measure::Gap => EDIT_CLEAR_LABEL,
+                Measure::Radius => EDIT_RADIUS_LABEL,
+                Measure::Angle => EDIT_ANGLE_LABEL,
+                Measure::ArcLength => EDIT_ARC_LABEL,
+                Measure::Length { .. } | Measure::Width => EDIT_LABEL,
+            };
             (
                 e.at,
                 DynamicField {
-                    label: if e.dim.measure == Measure::Angle {
-                        EDIT_ANGLE_LABEL.message_id.to_owned()
-                    } else {
-                        EDIT_LABEL.message_id.to_owned()
-                    },
+                    label: label.message_id.to_owned(),
                     text: e.text.clone(),
                     unit: e.field.unit_symbol().to_owned(),
                     locked: true,
@@ -2942,6 +3065,14 @@ impl Direct {
         for dim in self.measured(snapshot, selection, frame, unit, separator) {
             let keep = self.kept(snapshot, &dim, frame).is_some();
             draw_dim(&mut out, &dim, frame, unit, separator, keep);
+        }
+        if let Some(edit) = &self.edit {
+            let refused = edit.refused.is_some();
+            out.extend(edit.ghost.iter().cloned().map(|o| match o {
+                ProductOverlay::Styled { .. } => o,
+                o if refused => o.colored(OverlayColor::Warning),
+                o => o,
+            }));
         }
         if let Some(d) = self.drag.as_ref().filter(|d| d.live)
             && let Some((kind, at)) = d.out.snap.and_then(|(k, at)| Some((k.marker()?, at)))

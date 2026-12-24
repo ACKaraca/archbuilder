@@ -2133,6 +2133,8 @@ impl Interaction for WallInteraction {
         if self.rename_event(cx, event) {
             return;
         }
+        // The value box answers about the document as it is when Enter is pressed.
+        self.refresh_direct(cx);
         if let Some(done) = self.direct.edited(event) {
             self.run_direct(cx, done);
         }
@@ -3080,6 +3082,17 @@ impl WallInteraction {
             .filter(|_| crate::plan_state::model_in(cx.tab(), &snapshot).is_none());
         let unseen = self.unseen(cx);
         self.direct.set_references(plan, &unseen);
+        self.direct.refresh_input(
+            &snapshot,
+            cx.selection(),
+            &frame,
+            unit,
+            cx.decimal_separator(),
+        );
+        if let Some(command) = self.direct.unjudged_input(snapshot.revision()) {
+            let refused = self.refusal(cx, command);
+            self.direct.judge_input(refused);
+        }
         self.direct_overlays = self.direct.overlays(
             &snapshot,
             cx.selection(),
@@ -3150,22 +3163,31 @@ impl WallInteraction {
         let Some(command) = self.direct.command() else {
             return;
         };
+        let started = std::time::Instant::now();
+        let reason = self.refusal(cx, command);
+        self.dry_run_cost = started.elapsed();
+        self.direct.judge(reason);
+    }
+
+    /// Why `command` would not run now, in the interface language.
+    fn refusal(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        command: crate::direct::Command,
+    ) -> Option<String> {
         let (Some(registry), Ok(document)) = (self.registry.as_ref(), cx.document()) else {
-            return;
+            return None;
         };
         let mut invocation = Invocation::new(command.name, command.params);
         invocation.selection = cx.selection().to_vec();
         invocation.seed = self.seed;
-        let started = std::time::Instant::now();
         let refused = Invoker::new(registry)
             .dry_run(document, &Self::session(cx), invocation)
             .err();
-        self.dry_run_cost = started.elapsed();
-        let reason = refused.map(|error| {
+        refused.map(|error| {
             self.localizer(cx.language())
                 .map_or_else(|| error.code().to_owned(), |l| l.format_error(&error).text)
-        });
-        self.direct.judge(reason);
+        })
     }
 
     /// Runs the commands of a finished gesture, each one undo step, and says what they report.

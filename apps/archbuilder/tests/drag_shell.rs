@@ -1199,8 +1199,8 @@ fn values_at(ui: &mut Ui, text: &str) -> Vec<egui::Rect> {
         .collect()
 }
 
-/// Clicks the middle of the one value reading `text`, types `typed` over it and enters it.
-fn type_over(ui: &mut Ui, text: &str, typed: &str) {
+/// Clicks the middle of the one value reading `text` and types `typed` over it.
+fn type_into(ui: &mut Ui, text: &str, typed: &str) {
     let at = values_at(ui, text);
     assert_eq!(at.len(), 1, "one {text:?} of {:?}", ui.painted);
     click(ui, at[0].center());
@@ -1213,8 +1213,16 @@ fn type_over(ui: &mut Ui, text: &str, typed: &str) {
     };
     ui.frame(vec![all, egui::Event::Text(typed.into())], Vec::new());
     ui.frame(Vec::new(), Vec::new());
+}
+
+fn enter(ui: &mut Ui) {
     ui.key(egui::Key::Enter);
     ui.frame(Vec::new(), Vec::new());
+}
+
+fn type_over(ui: &mut Ui, text: &str, typed: &str) {
+    type_into(ui, text, typed);
+    enter(ui);
 }
 
 /// The keep mark stands this far after a value's plate.
@@ -1511,4 +1519,100 @@ fn a10_the_arrow_of_a_curved_wall_swaps_the_end_that_stays_for_a_typed_angle() {
         close(second.end[0], 4.0) && close(second.end[1], 0.0),
         "{second:?}"
     );
+}
+
+#[test]
+fn a11_a_value_typed_after_the_document_changed_means_what_the_box_says() {
+    let mut ui = Ui::new("box-changed");
+    let walls = room(&mut ui);
+    plan(&mut ui);
+    ui.run(
+        "archbuilder.modify.move",
+        json!({"objects": [walls[2].to_string()], "displacement": [0.0, 1.2]}),
+    );
+    settle(&mut ui);
+    ui.select(&walls[0..1]);
+    type_into(&mut ui, "5 m", "4");
+    ui.menu(arc_app::commands::EDIT_UNDO);
+    settle(&mut ui);
+    assert!(steady(&mut ui).contains("3.8"), "the box is still open");
+    enter(&mut ui);
+    // 4 m clear between the two walls as they stand now.
+    let y = wall_of(&ui, walls[0]).start[1];
+    assert!(close(y, -0.2), "{y}");
+}
+
+#[test]
+fn a10_the_typed_value_is_previewed_and_a_refused_one_stays_in_the_box() {
+    let mut ui = Ui::new("box-preview");
+    let walls = room(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[0..1]);
+    type_into(&mut ui, "6 m", "5");
+    let shown = steady(&mut ui);
+    assert!(shown.contains("Length"), "{shown}");
+    assert!(shown.contains("1 corner opens"), "{shown}");
+    assert!(close(wall_of(&ui, walls[0]).length(), 6.0), "nothing yet");
+    ui.key(egui::Key::Escape);
+
+    ui.select(&[]);
+    ui.select(&walls[0..1]);
+    type_into(&mut ui, "6 m", "0");
+    enter(&mut ui);
+    // Refused: the box stays with its text and nothing changed.
+    assert!(close(wall_of(&ui, walls[0]).length(), 6.0));
+    let nodes = ui.frame(Vec::new(), Vec::new());
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n.role() == egui::accesskit::Role::TextInput && n.value() == Some("0")),
+        "the box is gone"
+    );
+    ui.key(egui::Key::Escape);
+
+    ui.select(&[]);
+    ui.select(&walls[0..1]);
+    type_into(&mut ui, "3.8 m", "-5");
+    let shown = steady(&mut ui);
+    assert!(shown.contains("Clear distance"), "{shown}");
+    assert!(shown.contains("The value must not be negative."), "{shown}");
+}
+
+#[test]
+fn a11_typing_the_shown_number_sets_it_and_an_untouched_box_does_not() {
+    let mut ui = Ui::new("box-rounded");
+    let w = wall(&mut ui, [0.0, 0.0], [4.0004, 0.0]);
+    plan(&mut ui);
+    ui.select(&[w]);
+    let at = values_at(&mut ui, "4 m");
+    assert_eq!(at.len(), 1, "{:?}", ui.painted);
+    click(&mut ui, at[0].center());
+    enter(&mut ui);
+    assert!(close(wall_of(&ui, w).length(), 4.0004));
+    ui.select(&[]);
+    ui.select(&[w]);
+    type_over(&mut ui, "4 m", "4");
+    assert!(close(wall_of(&ui, w).length(), 4.0));
+}
+
+#[test]
+fn a11_each_measure_has_its_own_name_in_the_box() {
+    let mut ui = Ui::new("box-names");
+    let id = curved(&mut ui, 1.0);
+    plan(&mut ui);
+    zoom(&mut ui, [2.0, -1.0], 48.0);
+    for (value, name) in [
+        ("2 m", "Radius"),
+        ("6.283 m", "Arc length"),
+        ("180°", "Angle"),
+    ] {
+        ui.select(&[]);
+        ui.select(&[id]);
+        let at = values_at(&mut ui, value);
+        assert_eq!(at.len(), 1, "{:?}", ui.painted);
+        click(&mut ui, at[0].center());
+        let shown = steady(&mut ui);
+        assert!(shown.contains(name), "{name}: {shown}");
+        ui.key(egui::Key::Escape);
+    }
 }

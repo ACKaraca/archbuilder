@@ -3,9 +3,10 @@
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
+use arc_ui::ProductOverlay;
 use archbuilder_commands::annotation::DIMENSION;
 use archbuilder_commands::insert::INSERT_REHOST;
-use archbuilder_commands::meet::{self, FixedHint};
+use archbuilder_commands::meet::{self, FixedHint, Gesture, Request};
 use archbuilder_commands::modify::MODIFY_MOVE;
 use archbuilder_commands::wall::WALL_SET_LENGTH;
 use archbuilder_commands::wall_shape::WALL_SET_ARC;
@@ -14,6 +15,7 @@ use archbuilder_model::datum;
 use archbuilder_model::insert::{self, Insert};
 use archbuilder_model::spatial;
 use archbuilder_model::structural::Column;
+use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{
     self, CEILING, DOOR, FAMILY_INSERT, FLOOR, GRID, ROOF, ROOM, WALL, WINDOW,
 };
@@ -23,7 +25,8 @@ use serde_json::{Value, json};
 
 use super::{
     Command, Frame, HIT_PIXELS, HandleKind, KEEP_PIXELS, MAX_WALLS, MIN_OVERLAP, PARALLEL, V2, V3,
-    W, at_wall, axes, dist2, handles, kind_of, middle, wall_of,
+    W, at_wall, axes, corner_marks, dist2, followers, ghost, handles, kind_of, middle, originals,
+    slide_of, wall_of,
 };
 
 /// How far a dimension line that runs along an element stands off it, in logical points.
@@ -263,6 +266,72 @@ impl Dim {
                 (a, b)
             }),
         }
+    }
+
+    /// Whether it is a distance from the center of an arc, not a clear distance.
+    pub(super) fn is_from_center(&self) -> bool {
+        (CENTER..CENTER + 4).contains(&self.slot)
+    }
+
+    /// What the typed `value` would leave: the ghost, and how many wall corners it opens.
+    pub(super) fn preview(
+        &self,
+        snapshot: &Snapshot,
+        value: f64,
+        frame: &Frame,
+    ) -> (Vec<ProductOverlay>, usize) {
+        let id = self.target;
+        let none = (Vec::new(), 0);
+        let shift = if self.measure == Measure::Gap {
+            let (dir, delta) = (self.direction(), value - self.value);
+            [dir[0] * delta, dir[1] * delta]
+        } else {
+            [0.0, 0.0]
+        };
+        if let Some(slide) = slide_of(snapshot, id) {
+            let along = self
+                .command(value)
+                .filter(|c| c.name == INSERT_REHOST)
+                .and_then(|c| c.params["distance"].as_f64())
+                .or_else(|| {
+                    let (u, _) = axes(&slide.wall)?;
+                    Some(slide.item.distance + dot(shift, u))
+                });
+            return along.map_or(none, |distance| (slide.outline(distance), 0));
+        }
+        let xf = Xform::Translate(shift);
+        if kind_of(snapshot, id).as_deref() != Some(WALL) {
+            return (ghost(snapshot, &[id], &xf, self.z, None), 0);
+        }
+        let length = |fixed: usize, length: f64| Gesture::Length { fixed, length };
+        let gesture = match self.measure {
+            Measure::Gap => Gesture::Move(xf),
+            Measure::Length { fixed } => length(fixed, value),
+            Measure::Radius => Gesture::Radius(value),
+            Measure::Angle => {
+                let Some(arc) = wall_of(snapshot, id).and_then(|w| w.wall.arc()) else {
+                    return none;
+                };
+                length(self.fixed_end, value * arc.radius)
+            }
+            Measure::ArcLength => length(self.fixed_end, value),
+            Measure::Width => return none,
+        };
+        let request = Request {
+            held: &[id],
+            gesture,
+            toggled: false,
+        };
+        let Ok(plan) = meet::plan(snapshot, &request) else {
+            return none;
+        };
+        let walls: Vec<Wall> = plan.changes.iter().map(|c| c.new).collect();
+        let mut tinted = followers(&plan);
+        tinted.push(id);
+        let mut out = originals(snapshot, &tinted, self.z);
+        out.extend(ghost(snapshot, &[id], &xf, self.z, Some(&walls)));
+        out.extend(corner_marks(&plan, self.z, frame));
+        (out, plan.opens())
     }
 
     /// The end that stays, for the values whose arrow swaps it.
