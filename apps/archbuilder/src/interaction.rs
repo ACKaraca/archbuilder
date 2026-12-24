@@ -2844,7 +2844,10 @@ impl WallInteraction {
                 return true;
             }
             self.flush_drag(cx);
+            // A box in progress holds nothing: picking at every move would read the whole
+            // document for nothing.
             if !self.tool.active()
+                && self.band.is_none()
                 && let Some(taken) = self.direct_pointer(cx, event)
             {
                 return taken;
