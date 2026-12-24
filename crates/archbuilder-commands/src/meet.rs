@@ -1092,7 +1092,7 @@ pub fn write(txn: &mut Txn, changes: &[Change]) -> arc_base::Result<()> {
 }
 
 /// Runs the rules a command runs on `changes`, in a transaction that is thrown away.
-fn rules(snapshot: &Snapshot, changes: &[Change]) -> arc_base::Result<Vec<[String; 2]>> {
+pub(crate) fn rules(snapshot: &Snapshot, changes: &[Change]) -> arc_base::Result<Vec<[String; 2]>> {
     if changes.is_empty() {
         return Ok(Vec::new());
     }

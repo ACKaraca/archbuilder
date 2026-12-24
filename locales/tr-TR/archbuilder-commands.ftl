@@ -1090,7 +1090,7 @@ ab-prompt-draw = { $storey } üzerinde duvarlar: { $step ->
         [arc_far] yayın diğer ucunu belirtin
         [arc_through] yay üzerinde bir nokta belirtin ya da yarıçapı yazın
         [tail] yayın çıktığı yönün gerisinde bir nokta belirtin
-        [fillet_first] ilk duvarın kalacak kısmına tıklayın; yarıçap verilmezse 1 m
+        [fillet_first] ilk duvarın kalacak kısmına tıklayın
         [fillet_other] diğer duvarın kalacak kısmına tıklayın
         [pick_line] bir çizginin yanına tıklayın: duvar çizgi boyunca, iç yüzü tıklanan tarafta olur
         [pick_face] bir yüzün yanına tıklayın: duvar tıklanan tarafta yüze dayanır
@@ -1098,7 +1098,9 @@ ab-prompt-draw = { $storey } üzerinde duvarlar: { $step ->
         [path_next] sonraki noktayı belirtin
         [path_more] sonraki noktayı belirtin ya da bitirmek için Enter'a basın
        *[arc_end] yayın bitişini belirtin
-    } (kalınlık { $thickness }, { $bound ->
+    } { $shape ->
+        [fillet] (köşe yarıçapı { $radius })
+       *[other] (kalınlık { $thickness }, { $bound ->
         [level] üst kot { $top }
        *[free] yükseklik { $height }
     }, öteleme { $offset }{ $location ->
@@ -1119,10 +1121,14 @@ ab-prompt-draw = { $storey } üzerinde duvarlar: { $step ->
         [polygon] , { $sides } kenar
         [polygon_outside] , { $sides } kenar
        *[other] { "" }
-    }{ $flip ->
-        [true] , çevrilmiş
-       *[other] { "" }
+    }{ $location ->
+        [face] { "" }
+       *[other] { $flip ->
+            [true] , çevrilmiş
+           *[other] { "" }
+        }
     })
+    }
 ab-keyword-outline-rectangle = Dikdörtgen
 ab-keyword-outline-polygon = Çokgen
 ab-keyword-outline-circle = Daire
