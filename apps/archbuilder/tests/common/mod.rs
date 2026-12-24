@@ -26,6 +26,8 @@ pub struct Ui {
     shell: Shell,
     ctx: egui::Context,
     pub localizer: arc_app::locale::Localizer,
+    /// What the last frame painted: the drawing's overlays are not in the accessibility tree.
+    pub painted: Vec<egui::epaint::ClippedShape>,
     /// The pointer shape the last frame asked for.
     pub cursor: egui::CursorIcon,
     /// Whether another window has the focus.
@@ -91,6 +93,7 @@ impl Ui {
             shell,
             ctx,
             localizer,
+            painted: Vec::new(),
             unfocused: false,
             cursor: egui::CursorIcon::Default,
             language: "en",
@@ -126,6 +129,7 @@ impl Ui {
             },
         );
         out.full.textures_delta.clear();
+        self.painted = std::mem::take(&mut out.full.shapes);
         self.requests.append(&mut out.requests);
         self.cursor = out.full.platform_output.cursor_icon;
         out.full

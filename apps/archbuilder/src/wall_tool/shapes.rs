@@ -1,23 +1,26 @@
-//! The shapes of the wall tool: their buttons in the options strip, the preview and the value box.
-//! The walls of a shape are one `archbuilder.wall.draw`.
+//! The shapes of the wall tool: their buttons in the options strip, the preview, the measures
+//! shown while drawing and the value box. The walls of a shape are one `archbuilder.wall.draw`.
 
+use arc_app::locale::Localizer;
 use arc_app::shell::KeyInput;
 use arc_base::math::Point3;
-use arc_base::{Dimension, Error, Result};
+use arc_base::{Dimension, Error, Quantity, Result};
 use arc_command::prompt::{Accept, PromptInput};
+use arc_ui::egui::Key;
 use arc_ui::{
-    DynamicEvent, DynamicField, OptionControl, ParameterControl, ProductOverlay, PromptControls,
-    QuantityField,
+    DynamicEvent, DynamicField, OptionControl, OverlayColor, ParameterControl, ProductOverlay,
+    PromptControls, QuantityField,
 };
+use archbuilder_commands::error::codes;
 use archbuilder_commands::wall::WALL_CREATE;
-use archbuilder_commands::wall_draw::{self, DEFAULT_SIDES, DrawShape, WALL_DRAW};
+use archbuilder_commands::wall_draw::{self, Build, DEFAULT_SIDES, DrawShape, WALL_DRAW};
 use archbuilder_model::floor::flatten_edge;
-use archbuilder_model::shape;
-use archbuilder_model::units::{UnitKind, UnitSettings};
-use archbuilder_model::wall::{JoinStyle, LocationLine, Wall};
+use archbuilder_model::shape::{self, Segment};
+use archbuilder_model::units::UnitKind;
+use archbuilder_model::wall::LocationLine;
 use serde_json::{Map, Value};
 
-use super::{Env, Runner, Tool};
+use super::{Env, Runner, Tool, exterior_cue};
 
 /// A message of the catalog, named by identifier.
 struct Msg {
@@ -36,23 +39,118 @@ pub const VALUE_PROMPT: &str = msg(Msg {
 /// The chord tolerance of a previewed arc, in meters.
 const CHORD: f64 = 0.02;
 
-/// The buttons of the strip, one for each family of shapes.
-const FAMILIES: [&str; 5] = [
-    msg(Msg {
-        message_id: "ab-wall-shape-line",
-    }),
-    msg(Msg {
-        message_id: "ab-wall-shape-rectangle",
-    }),
-    msg(Msg {
-        message_id: "ab-wall-shape-polygon",
-    }),
-    msg(Msg {
-        message_id: "ab-wall-shape-circle",
-    }),
-    msg(Msg {
-        message_id: "ab-wall-shape-arc",
-    }),
+/// The buttons of the strip, one for each family of shapes: its name and what it does.
+const FAMILIES: [(&str, &str); 5] = [
+    (
+        msg(Msg {
+            message_id: "ab-wall-shape-line",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-wall-shape-line",
+        }),
+    ),
+    (
+        msg(Msg {
+            message_id: "ab-wall-shape-rectangle",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-wall-shape-rectangle",
+        }),
+    ),
+    (
+        msg(Msg {
+            message_id: "ab-wall-shape-polygon",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-wall-shape-polygon",
+        }),
+    ),
+    (
+        msg(Msg {
+            message_id: "ab-wall-shape-circle",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-wall-shape-circle",
+        }),
+    ),
+    (
+        msg(Msg {
+            message_id: "ab-wall-shape-arc",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-wall-shape-arc",
+        }),
+    ),
+];
+
+/// The options of the prompts in the places they keep in the strip, with what each does.
+const OPTIONS: [(&str, &str); 11] = [
+    (
+        "thickness",
+        msg(Msg {
+            message_id: "ab-tip-wall-thickness",
+        }),
+    ),
+    (
+        "height",
+        msg(Msg {
+            message_id: "ab-tip-wall-height",
+        }),
+    ),
+    (
+        "location",
+        msg(Msg {
+            message_id: "ab-tip-wall-location",
+        }),
+    ),
+    (
+        "top",
+        msg(Msg {
+            message_id: "ab-tip-wall-top",
+        }),
+    ),
+    (
+        "join",
+        msg(Msg {
+            message_id: "ab-tip-wall-join",
+        }),
+    ),
+    (
+        "offset",
+        msg(Msg {
+            message_id: "ab-tip-wall-offset",
+        }),
+    ),
+    (
+        "radius",
+        msg(Msg {
+            message_id: "ab-tip-wall-radius",
+        }),
+    ),
+    (
+        "sides",
+        msg(Msg {
+            message_id: "ab-tip-wall-sides",
+        }),
+    ),
+    (
+        "flip",
+        msg(Msg {
+            message_id: "ab-tip-wall-flip",
+        }),
+    ),
+    (
+        "done",
+        msg(Msg {
+            message_id: "ab-tip-wall-done",
+        }),
+    ),
+    (
+        "close",
+        msg(Msg {
+            message_id: "ab-tip-wall-close",
+        }),
+    ),
 ];
 
 /// A way to draw walls: the word that chooses it, the command shape (`None` draws one wall at a
@@ -66,113 +164,97 @@ struct Variant {
     now: &'static str,
 }
 
-const fn variant(
-    word: &'static str,
-    drawn: Option<DrawShape>,
-    chained: bool,
-    family: usize,
-    now: &'static str,
-) -> Variant {
-    Variant {
-        word,
-        drawn,
-        chained,
-        family,
-        now,
-    }
-}
-
 const VARIANTS: [Variant; 10] = [
-    variant(
-        "line",
-        None,
-        true,
-        0,
-        msg(Msg {
+    Variant {
+        word: "line",
+        drawn: None,
+        chained: true,
+        family: 0,
+        now: msg(Msg {
             message_id: "ab-wall-shape-line-now",
         }),
-    ),
-    variant(
-        "single",
-        None,
-        false,
-        0,
-        msg(Msg {
+    },
+    Variant {
+        word: "single",
+        drawn: None,
+        chained: false,
+        family: 0,
+        now: msg(Msg {
             message_id: "ab-wall-shape-single-now",
         }),
-    ),
-    variant(
-        "run",
-        Some(DrawShape::Path),
-        true,
-        0,
-        msg(Msg {
+    },
+    Variant {
+        word: "run",
+        drawn: Some(DrawShape::Path),
+        chained: true,
+        family: 0,
+        now: msg(Msg {
             message_id: "ab-wall-shape-run-now",
         }),
-    ),
-    variant(
-        "rectangle",
-        Some(DrawShape::Rectangle),
-        true,
-        1,
-        msg(Msg {
+    },
+    Variant {
+        word: "rectangle",
+        drawn: Some(DrawShape::Rectangle),
+        chained: true,
+        family: 1,
+        now: msg(Msg {
             message_id: "ab-wall-shape-rectangle-now",
         }),
-    ),
-    variant(
-        "polygon",
-        Some(DrawShape::Polygon),
-        true,
-        2,
-        msg(Msg {
+    },
+    Variant {
+        word: "polygon",
+        drawn: Some(DrawShape::Polygon),
+        chained: true,
+        family: 2,
+        now: msg(Msg {
             message_id: "ab-wall-shape-polygon-now",
         }),
-    ),
-    variant(
-        "outer_polygon",
-        Some(DrawShape::PolygonOutside),
-        true,
-        2,
-        msg(Msg {
+    },
+    Variant {
+        word: "outer_polygon",
+        drawn: Some(DrawShape::PolygonOutside),
+        chained: true,
+        family: 2,
+        now: msg(Msg {
             message_id: "ab-wall-shape-polygon-outside-now",
         }),
-    ),
-    variant(
-        "circle",
-        Some(DrawShape::Circle),
-        true,
-        3,
-        msg(Msg {
+    },
+    Variant {
+        word: "circle",
+        drawn: Some(DrawShape::Circle),
+        chained: true,
+        family: 3,
+        now: msg(Msg {
             message_id: "ab-wall-shape-circle-now",
         }),
-    ),
-    variant(
-        "center_arc",
-        Some(DrawShape::ArcCenter),
-        true,
-        4,
-        msg(Msg {
+    },
+    Variant {
+        word: "center_arc",
+        drawn: Some(DrawShape::ArcCenter),
+        chained: true,
+        family: 4,
+        now: msg(Msg {
             message_id: "ab-wall-shape-arc-center-now",
         }),
-    ),
-    variant(
-        "end_arc",
-        Some(DrawShape::ArcEnds),
-        true,
-        4,
-        msg(Msg {
+    },
+    Variant {
+        word: "end_arc",
+        drawn: Some(DrawShape::ArcEnds),
+        chained: true,
+        family: 4,
+        now: msg(Msg {
             message_id: "ab-wall-shape-arc-ends-now",
         }),
-    ),
-    variant(
-        "tangent_arc",
-        Some(DrawShape::ArcTangent),
-        true,
-        4,
-        msg(Msg {
+    },
+    Variant {
+        word: "tangent_arc",
+        drawn: Some(DrawShape::ArcTangent),
+        chained: true,
+        family: 4,
+        now: msg(Msg {
             message_id: "ab-wall-shape-arc-tangent-now",
         }),
-    ),
+    },
 ];
 
 /// The shape a word of the strip or the command line names, and whether its walls chain.
@@ -181,6 +263,25 @@ pub(super) fn shape_named(text: &str) -> Option<(Option<DrawShape>, bool)> {
         .iter()
         .find(|v| v.word.eq_ignore_ascii_case(text))
         .map(|v| (v.drawn, v.chained))
+}
+
+/// The word of a shape whose name is typed as the strip shows it, in any letter case.
+#[must_use]
+pub fn shape_word(text: &str, localizer: &Localizer) -> Option<&'static str> {
+    // The dotted and dotless i of Turkish both count as i.
+    let fold = |t: &str| t.trim().replace(['İ', 'ı'], "i").to_lowercase();
+    let typed = fold(text);
+    let shown = |id: &str| localizer.format(id, &[]).text;
+    VARIANTS
+        .iter()
+        .find(|v| fold(&shown(v.now)) == typed)
+        .or_else(|| {
+            let family = FAMILIES
+                .iter()
+                .position(|(name, _)| fold(&shown(name)) == typed)?;
+            VARIANTS.iter().find(|v| v.family == family)
+        })
+        .map(|v| v.word)
 }
 
 /// The shape in use and the options only shapes have.
@@ -245,24 +346,105 @@ impl ShapeOptions {
     }
 }
 
-/// The value box: up to two lengths typed after the first point of a shape.
-#[derive(Debug)]
+/// A value of the shape being drawn: shown while drawing and typed in the value box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Measure {
+    Width,
+    Depth,
+    Radius,
+    Angle,
+    Length,
+}
+
+impl Measure {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Width => msg(Msg {
+                message_id: "ab-wall-value-width",
+            }),
+            Self::Depth => msg(Msg {
+                message_id: "ab-wall-value-depth",
+            }),
+            Self::Radius => msg(Msg {
+                message_id: "ab-wall-value-radius",
+            }),
+            Self::Angle => msg(Msg {
+                message_id: "ab-wall-value-angle",
+            }),
+            Self::Length => msg(Msg {
+                message_id: "ab-wall-value-length",
+            }),
+        }
+    }
+}
+
+/// What was typed in the value box, field by field.
+#[derive(Debug, Default)]
 pub(super) struct Typed {
-    texts: [String; 2],
-    count: usize,
+    texts: [String; 3],
     focus: usize,
-    field: QuantityField,
-    error: Option<Error>,
+    /// Why the command refused the value: the message and its arguments.
+    refused: Option<(&'static str, Vec<(&'static str, arc_base::error::Value)>)>,
+    /// Opened since the last frame: the box has no keyboard focus yet.
+    pub(super) fresh: bool,
+}
+
+impl Typed {
+    /// Says why the command refused the value; the box stays open.
+    pub(super) fn refuse(&mut self, error: &Error) {
+        let arguments = error.arguments().iter().map(|(k, v)| (*k, v.clone()));
+        self.refused = Some((error.message_id(), arguments.collect()));
+    }
+}
+
+fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn cross(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+fn length(a: [f64; 2]) -> f64 {
+    a[0].hypot(a[1])
+}
+
+/// `point` turned by `angle` radians about `center`, counterclockwise.
+fn turned(point: [f64; 2], center: [f64; 2], angle: f64) -> [f64; 2] {
+    let (v, (sin, cos)) = (sub(point, center), angle.sin_cos());
+    [
+        center[0] + v[0] * cos - v[1] * sin,
+        center[1] + v[0] * sin + v[1] * cos,
+    ]
+}
+
+/// The sweep of the arc of length `arc` over a chord of `chord`; `None` when the chord is as long.
+fn sweep_of(chord: f64, arc: f64) -> Option<f64> {
+    if arc <= chord || chord <= 0.0 {
+        return None;
+    }
+    // The arc length over the chord grows with the sweep.
+    let (mut low, mut high) = (0.0_f64, std::f64::consts::TAU);
+    for _ in 0..64 {
+        let middle = f64::midpoint(low, high);
+        if middle / (2.0 * (middle / 2.0).sin()) < arc / chord {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    Some(f64::midpoint(low, high))
 }
 
 impl Tool {
-    /// Draws `shape` from here on, keeping the wall options.
+    /// Draws `shape` from here on, keeping the wall options in effect.
     pub(super) fn choose(
         &mut self,
         env: &Env<'_>,
         run: Runner<'_>,
         (shape, chained): (Option<DrawShape>, bool),
     ) -> Result<()> {
+        self.keep_options();
         let Some(chain) = &mut self.chain else {
             return Ok(());
         };
@@ -270,6 +452,7 @@ impl Tool {
         chain.shape.chained = chained;
         chain.start = None;
         chain.end = None;
+        chain.run = 0;
         self.line.cancel();
         self.line.set_last_point(None)?;
         self.next(env, run)
@@ -281,6 +464,8 @@ impl Tool {
             return;
         };
         chain.walls += 1;
+        chain.run = 0;
+        chain.trail.push(None);
         Self::carry(chain, made);
         let number = |key: &str| made.get(key).and_then(Value::as_f64);
         chain.shape.offset = number("offset").unwrap_or(0.0);
@@ -292,55 +477,64 @@ impl Tool {
             .unwrap_or(DEFAULT_SIDES);
     }
 
-    /// Adds the shapes to the options strip while the tool runs.
+    /// Adds the shapes to the options strip while the tool runs. Each button keeps its place:
+    /// the shapes first, then the options of the prompt in one order.
     pub fn controls(&self, controls: &mut PromptControls) {
         let Some(chain) = &self.chain else {
             return;
         };
         let shape = &chain.shape;
+        let place = |id: &str| OPTIONS.iter().position(|(o, _)| *o == id);
+        // Arcs are a family of shapes; the keyword of the prompt is for the command line.
+        controls.options.retain(|o| o.id != "arc");
+        controls
+            .options
+            .sort_by_key(|o| place(&o.id).unwrap_or(OPTIONS.len()));
+        for option in &mut controls.options {
+            option.tooltip = place(&option.id).map(|at| OPTIONS[at].1.to_owned());
+        }
         let current = VARIANTS
             .iter()
             .find(|v| v.drawn == shape.drawn && (v.drawn.is_some() || v.chained == shape.chained));
-        for (family, label) in FAMILIES.into_iter().enumerate() {
-            let mut of_family = VARIANTS.iter().filter(|v| v.family == family);
-            // The button of the family in use goes through its ways of drawing.
-            let (word, label) = match current.filter(|c| c.family == family) {
-                None => match of_family.next() {
-                    Some(first) => (first.word, label),
-                    None => continue,
-                },
-                Some(c) => {
-                    let next = of_family
+        let families = FAMILIES
+            .into_iter()
+            .enumerate()
+            .filter_map(|(family, (label, tip))| {
+                let mut of_family = VARIANTS.iter().filter(|v| v.family == family);
+                // The button of the family in use goes through its ways of drawing.
+                let used = current.filter(|c| c.family == family);
+                let word = match used {
+                    Some(c) => of_family
                         .clone()
                         .skip_while(|v| v.word != c.word)
                         .nth(1)
-                        .or_else(|| of_family.next())
-                        .filter(|n| n.word != c.word);
-                    match next {
-                        Some(next) => (next.word, c.now),
-                        None => {
-                            controls.parameters.push(ParameterControl {
-                                name: c.word.to_owned(),
-                                label: c.now.to_owned(),
-                                value: String::new(),
-                                editable: false,
-                                choices: Vec::new(),
-                            });
-                            continue;
-                        }
-                    }
-                }
-            };
-            controls.options.push(OptionControl {
-                id: word.to_owned(),
-                label: label.to_owned(),
-                shortcut: None,
+                        .or_else(|| of_family.next()),
+                    None => of_family.next(),
+                }?
+                .word;
+                Some(OptionControl {
+                    id: word.to_owned(),
+                    label: label.to_owned(),
+                    shortcut: None,
+                    tooltip: Some(tip.to_owned()),
+                    selected: used.is_some(),
+                })
+            });
+        controls.options.splice(0..0, families.collect::<Vec<_>>());
+        if let Some(c) = current {
+            controls.parameters.push(ParameterControl {
+                name: c.word.to_owned(),
+                label: c.now.to_owned(),
+                value: String::new(),
+                editable: false,
+                choices: Vec::new(),
             });
         }
     }
 
     /// The points of the shape being drawn: those it starts from, then those clicked.
-    fn points(&self) -> Vec<[f64; 2]> {
+    #[must_use]
+    pub fn points(&self) -> Vec<[f64; 2]> {
         let lead = self.chain.iter().flat_map(|c| c.lead.iter().copied());
         let answers = self.line.active().into_iter().flat_map(|s| {
             s.answers().iter().filter_map(|a| match &a.input {
@@ -364,26 +558,9 @@ impl Tool {
             .is_some_and(|p| p.accepts.iter().any(|a| matches!(a, Accept::Point { .. })))
     }
 
-    /// The preview of the shape being drawn toward `cursor`, or toward the typed values; `None`
-    /// for the chain of lines.
-    #[must_use]
-    pub fn shape_preview(&self, cursor: Option<[f64; 2]>) -> Option<Vec<ProductOverlay>> {
+    /// What the walls are drawn with now: the values the prompt carries, else those of the chain.
+    fn build(&self) -> Option<(Build, Option<LocationLine>)> {
         let chain = self.chain.as_ref()?;
-        let shape = chain.shape.drawn?;
-        let mut points = self.points();
-        let to = self.typed_point().ok().flatten().or(cursor);
-        let (Some(to), true) = (to, !points.is_empty() && self.asks_point()) else {
-            return Some(Vec::new());
-        };
-        points.push(to);
-        let at = |p: [f64; 2]| Point3::new(p[0], p[1], chain.elevation);
-        // A path is drawn as far as it goes; the other shapes once their points are there.
-        if points.len() < shape.points() {
-            return Some(vec![ProductOverlay::Line {
-                from: at(points[0]),
-                to: at(to),
-            }]);
-        }
         let args = self
             .line
             .active()
@@ -391,163 +568,371 @@ impl Tool {
             .map(|p| &p.message.args);
         let arg = |name: &str| args.and_then(|a| a.get(name));
         let number = |name: &str, or: f64| arg(name).and_then(|v| v.parse().ok()).unwrap_or(or);
-        let sides = arg("sides")
-            .and_then(|v| v.parse::<f64>().ok())
-            .map_or(chain.shape.sides, |v| {
-                format!("{v:.0}").parse().unwrap_or(DEFAULT_SIDES)
-            });
-        let Some(mut segments) = wall_draw::path(
-            shape,
-            &points,
-            sides,
-            number("offset_m", chain.shape.offset),
-            number("radius_m", chain.shape.radius),
-        ) else {
-            return Some(vec![ProductOverlay::Line {
-                from: at(points[0]),
-                to: at(to),
-            }]);
+        let thickness = number("thickness_m", chain.thickness);
+        // A typed thickness gives a type of one layer.
+        let core = if thickness.to_bits() == chain.thickness.to_bits() {
+            chain.core
+        } else {
+            [0.0; 2]
         };
-        if arg("flip").is_some_and(|f| f == "true") {
+        let location = arg("location")
+            .and_then(|name| LocationLine::ALL.into_iter().find(|l| l.name() == name));
+        let build = Build {
+            sides: arg("sides")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(chain.shape.sides),
+            offset: number("offset_m", chain.shape.offset),
+            radius: number("radius_m", chain.shape.radius),
+            flip: arg("flip").is_some_and(|f| f == "true"),
+            like: wall_draw::template(thickness, core, location.unwrap_or(LocationLine::Center)),
+        };
+        Some((build, location))
+    }
+
+    /// The preview of the shape being drawn toward `cursor`, or toward the typed values, and why
+    /// it cannot be built when it cannot; `None` for the chain of lines.
+    #[must_use]
+    pub fn shape_preview(
+        &self,
+        cursor: Option<[f64; 2]>,
+    ) -> Option<(Vec<ProductOverlay>, Option<Error>)> {
+        let chain = self.chain.as_ref()?;
+        let shape = chain.shape.drawn?;
+        let nothing = Some((Vec::new(), None));
+        let mut points = self.points();
+        let to = self.typed_point().ok().flatten().or(cursor);
+        let (Some(to), Some(&last), true) = (to, points.last(), self.asks_point()) else {
+            return nothing;
+        };
+        // Right after a click the pointer is still on the last point: the shape so far stays.
+        if !wall_draw::near(last, to) {
+            points.push(to);
+        }
+        let &[first, .., end] = points.as_slice() else {
+            return nothing;
+        };
+        let at = |p: [f64; 2]| Point3::new(p[0], p[1], chain.elevation);
+        let straight = ProductOverlay::Line {
+            from: at(first),
+            to: at(end),
+        };
+        // A path is drawn as far as it goes; the other shapes once their points are there.
+        if points.len() < shape.points() {
+            return Some((vec![straight], None));
+        }
+        let (build, _) = self.build()?;
+        let flatten = |segments: &[Segment]| {
+            let mut points: Vec<Point3> = Vec::new();
+            for s in segments {
+                points.extend(
+                    flatten_edge(s.start, s.end, s.bulge, CHORD)
+                        .into_iter()
+                        .map(at),
+                );
+                points.push(at(s.end));
+            }
+            ProductOverlay::Path {
+                points,
+                dashed: true,
+            }
+        };
+        let mut segments = match wall_draw::path(shape, &points, &build) {
+            Ok(segments) => segments,
+            Err(error) => {
+                // The shape as drawn, without what the walls cannot take.
+                let bare = Build {
+                    offset: 0.0,
+                    radius: 0.0,
+                    like: wall_draw::template(0.0, [0.0; 2], LocationLine::Center),
+                    ..build
+                };
+                let outline = wall_draw::path(shape, &points, &bare)
+                    .map_or(straight, |s| flatten(&s))
+                    .colored(OverlayColor::Warning);
+                return Some((vec![outline], Some(error)));
+            }
+        };
+        let closed = shape.closed(&points);
+        if build.flip && !closed {
             for s in &mut segments {
                 std::mem::swap(&mut s.start, &mut s.end);
                 s.bulge = -s.bulge;
             }
             segments.reverse();
         }
-        let closed = shape.closed(&points);
-        let location = arg("location")
-            .and_then(|name| LocationLine::ALL.into_iter().find(|l| l.name() == name))
-            .unwrap_or(LocationLine::Center);
-        let (low, high) = Wall {
-            start: [0.0, 0.0],
-            end: [1.0, 0.0],
-            thickness: number("thickness_m", chain.thickness),
-            core: chain.core,
-            height: 1.0,
-            base_offset: 0.0,
-            location,
-            start_join: JoinStyle::Auto,
-            end_join: JoinStyle::Auto,
-            bulge: 0.0,
-            lean: [0.0; 2],
+        let (low, high) = build.like.extent();
+        let mut overlays: Vec<ProductOverlay> = [low, high]
+            .into_iter()
+            .filter_map(|side| shape::offset(&segments, side, closed))
+            .map(|face| flatten(&face))
+            .collect();
+        // The walls of a closed shape face out; an open one says which side is out.
+        if !closed && let Some(s) = segments.get(segments.len() / 2) {
+            // The middle of an arc lies off its chord, to the right for a positive bulge.
+            let d = sub(s.end, s.start);
+            let off = [d[1] * s.bulge / 2.0, -d[0] * s.bulge / 2.0];
+            let shifted = |p: [f64; 2]| [p[0] + off[0], p[1] + off[1]];
+            if let Some(cue) = exterior_cue(shifted(s.start), shifted(s.end), high) {
+                overlays.push(ProductOverlay::Path {
+                    points: cue.into_iter().map(at).collect(),
+                    dashed: false,
+                });
+            }
         }
-        .extent();
-        Some(
-            [low, high]
-                .into_iter()
-                .filter_map(|side| shape::offset(&segments, side, closed))
-                .map(|face| {
-                    let mut points: Vec<Point3> = Vec::new();
-                    for s in face {
-                        points.extend(
-                            flatten_edge(s.start, s.end, s.bulge, CHORD)
-                                .into_iter()
-                                .map(at),
-                        );
-                        points.push(at(s.end));
-                    }
-                    ProductOverlay::Path {
-                        points,
-                        dashed: true,
-                    }
-                })
-                .collect(),
-        )
+        Some((overlays, None))
     }
 
-    /// Opens the value box when a number is typed after the first point of a shape that takes
-    /// lengths; true when the text went into the box.
-    pub fn type_value(&mut self, input: &KeyInput, units: UnitSettings, separator: char) -> bool {
-        let Some(text) = input
-            .text
-            .as_deref()
-            .filter(|t| t.starts_with(|c: char| c.is_ascii_digit()))
-        else {
-            return false;
+    /// The values the next point of the shape has, in the order of the value box.
+    fn measures(&self) -> &'static [Measure] {
+        use Measure::{Angle, Depth, Length, Radius, Width};
+        let Some(shape) = self.chain.as_ref().and_then(|c| c.shape.drawn) else {
+            return &[];
         };
-        // How many lengths, typed after how many points.
-        let (count, after) = match self.chain.as_ref().and_then(|c| c.shape.drawn) {
-            Some(DrawShape::Rectangle) => (2, 1),
-            Some(DrawShape::Polygon | DrawShape::PolygonOutside | DrawShape::Circle) => (1, 1),
-            Some(DrawShape::ArcEnds) => (1, 2),
-            _ => return false,
+        if !self.asks_point() {
+            return &[];
+        }
+        match (shape, self.points().len()) {
+            (DrawShape::Rectangle, 1) => &[Width, Depth],
+            (
+                DrawShape::Polygon
+                | DrawShape::PolygonOutside
+                | DrawShape::Circle
+                | DrawShape::ArcCenter,
+                1,
+            ) => &[Radius],
+            (DrawShape::ArcCenter, 2) => &[Angle, Length],
+            (DrawShape::ArcEnds | DrawShape::ArcTangent, 2) => &[Radius, Angle, Length],
+            _ => &[],
+        }
+    }
+
+    /// Each value of [`Self::measures`] with the next point at `to`; `None` where there is no
+    /// shape yet.
+    fn measured(&self, to: [f64; 2]) -> Vec<Option<f64>> {
+        let points = self.points();
+        let Some(&from) = points.first() else {
+            return Vec::new();
         };
-        if self.typed.is_some() || self.points().len() != after || !self.asks_point() {
+        // The arc through the points: its radius, sweep and length.
+        let arc = || {
+            let shape = self.chain.as_ref()?.shape.drawn?;
+            let bare = Build {
+                sides: 0,
+                offset: 0.0,
+                radius: 0.0,
+                flip: false,
+                like: wall_draw::template(0.0, [0.0; 2], LocationLine::Center),
+            };
+            let mut all = points.clone();
+            all.push(to);
+            let s = *wall_draw::path(shape, &all, &bare).ok()?.first()?;
+            let sweep = 4.0 * s.bulge.abs().atan();
+            let radius = length(sub(s.end, s.start)) / (2.0 * (sweep / 2.0).sin());
+            Some((radius, sweep, radius * sweep))
+        };
+        self.measures()
+            .iter()
+            .map(|m| match m {
+                Measure::Width => Some((to[0] - from[0]).abs()),
+                Measure::Depth => Some((to[1] - from[1]).abs()),
+                Measure::Radius if points.len() == 1 => Some(length(sub(to, from))),
+                Measure::Radius => arc().map(|a| a.0),
+                Measure::Angle => arc().map(|a| a.1),
+                Measure::Length => arc().map(|a| a.2),
+            })
+            .collect()
+    }
+
+    /// The field that reads and writes `measure` in the project's unit.
+    fn field(&self, measure: Measure) -> Option<QuantityField> {
+        let (units, separator) = self.units?;
+        let (dimension, kind) = match measure {
+            Measure::Angle => (Dimension::ANGLE, UnitKind::Angle),
+            _ => (Dimension::LENGTH, UnitKind::Length),
+        };
+        Some(QuantityField {
+            decimal_separator: separator,
+            range: Some((0.0, f64::MAX)),
+            ..QuantityField::new(dimension, units.format(kind))
+        })
+    }
+
+    fn shown(&self, measure: Measure, value: f64) -> Option<(String, &'static str)> {
+        let field = self.field(measure)?;
+        let dimension = match measure {
+            Measure::Angle => Dimension::ANGLE,
+            _ => Dimension::LENGTH,
+        };
+        Some((
+            field.number(Quantity::new(value, dimension)),
+            field.unit_symbol(),
+        ))
+    }
+
+    /// The measures of the shape toward `cursor` in one line, as the drawing shows them.
+    #[must_use]
+    pub fn measure_label(&self, cursor: [f64; 2]) -> Option<String> {
+        let measures = self.measures();
+        if measures.is_empty() {
+            return None;
+        }
+        let to = self.typed_point().ok().flatten().unwrap_or(cursor);
+        let written = |m: Measure, value: f64| {
+            let (number, unit) = self.shown(m, value)?;
+            let space = if m == Measure::Angle { "" } else { " " };
+            let mark = if m == Measure::Radius { "R " } else { "" };
+            Some(format!("{mark}{number}{space}{unit}"))
+        };
+        let mut parts: Vec<String> = measures
+            .iter()
+            .zip(self.measured(to))
+            .filter_map(|(m, value)| written(*m, value?))
+            .collect();
+        if measures == [Measure::Width, Measure::Depth] {
+            return Some(parts.join(" × "));
+        }
+        // The radius of an arc about a center is set by its start.
+        if measures.first() == Some(&Measure::Angle)
+            && let &[center, start] = self.points().as_slice()
+            && let Some(radius) = written(Measure::Radius, length(sub(start, center)))
+        {
+            parts.insert(0, radius);
+        }
+        Some(parts.join("  "))
+    }
+
+    /// Takes a key for the value box: a number or Tab opens it on a shape that takes values; true
+    /// when the key went into the box.
+    pub fn type_value(&mut self, input: &KeyInput) -> bool {
+        if self.measures().is_empty() {
             return false;
         }
+        if let Some(typed) = &mut self.typed {
+            // Until the box is drawn, the rest of the text is its too.
+            let (true, Some(text)) = (typed.fresh, &input.text) else {
+                return false;
+            };
+            typed.texts[typed.focus].push_str(text);
+            return true;
+        }
+        let text = match (&input.text, input.key) {
+            (Some(t), _) if t.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == ',') => {
+                t.clone()
+            }
+            (None, Some(Key::Tab)) => String::new(),
+            _ => return false,
+        };
         self.typed = Some(Typed {
-            texts: [text.to_owned(), String::new()],
-            count,
-            focus: 0,
-            field: QuantityField {
-                decimal_separator: separator,
-                range: Some((0.0, f64::MAX)),
-                ..QuantityField::new(Dimension::LENGTH, units.format(UnitKind::Length))
-            },
-            error: None,
+            texts: [text, String::new(), String::new()],
+            fresh: true,
+            ..Typed::default()
         });
         true
     }
 
-    /// The fields of the value box, while it is open.
+    /// The fields of the value box: there from the first point of a shape, following the pointer
+    /// until a value is typed.
     #[must_use]
-    pub fn value_box(&self) -> Option<Vec<DynamicField>> {
-        let typed = self.typed.as_ref()?;
-        let labels: [&str; 2] = if typed.count == 2 {
-            [
-                msg(Msg {
-                    message_id: "ab-wall-value-width",
-                }),
-                msg(Msg {
-                    message_id: "ab-wall-value-depth",
-                }),
-            ]
-        } else {
-            [
-                msg(Msg {
-                    message_id: "ab-wall-value-radius",
-                }),
-                "",
-            ]
-        };
-        Some(
-            (0..typed.count)
-                .map(|k| DynamicField {
-                    label: labels[k].to_owned(),
-                    text: typed.texts[k].clone(),
-                    unit: typed.field.unit_symbol().to_owned(),
-                    locked: !typed.texts[k].is_empty(),
-                    focused: k == typed.focus,
-                    escape_cancels: true,
-                    warning: typed.error.is_some() && k == typed.focus,
+    pub fn value_box(&self, cursor: Option<[f64; 2]>) -> Option<Vec<DynamicField>> {
+        let measures = self.measures();
+        if measures.is_empty() {
+            return None;
+        }
+        let to = self.typed_point().ok().flatten().or(cursor)?;
+        let typed = self.typed.as_ref();
+        measures
+            .iter()
+            .zip(self.measured(to))
+            .enumerate()
+            .map(|(k, (measure, value))| {
+                let (number, unit) = self.shown(*measure, value.unwrap_or(0.0))?;
+                let own = typed.map_or("", |t| t.texts[k].as_str());
+                Some(DynamicField {
+                    label: measure.label().to_owned(),
+                    text: if own.is_empty() {
+                        number
+                    } else {
+                        own.to_owned()
+                    },
+                    unit: unit.to_owned(),
+                    locked: !own.is_empty(),
+                    focused: typed.is_some_and(|t| t.focus == k),
+                    select_all: own.is_empty(),
+                    escape_cancels: typed.is_some(),
                     ..DynamicField::default()
                 })
-                .collect(),
-        )
+            })
+            .collect()
+    }
+
+    /// The line under each typed field: what it reads as, or why it does not give walls.
+    pub fn explain(&self, fields: &mut [DynamicField], localizer: &Localizer) {
+        let Some(typed) = &self.typed else {
+            return;
+        };
+        for (k, (slot, measure)) in fields.iter_mut().zip(self.measures()).enumerate() {
+            let text = typed.texts[k].trim();
+            let (false, Some(field)) = (text.is_empty(), self.field(*measure)) else {
+                continue;
+            };
+            let refused = typed.refused.as_ref().filter(|_| k == typed.focus);
+            if let Err(error) = field.read(text, None) {
+                slot.note = field.error_message(&error, "", localizer);
+                slot.warning = true;
+            } else if let Some((message, arguments)) = refused {
+                slot.note = localizer.format(message, arguments).text;
+                slot.warning = true;
+            } else if self.typed_as_point().is_none()
+                && let Some(echo) = field.echo(text, None, localizer)
+            {
+                slot.note = echo.text;
+                slot.warning = echo.warning;
+            }
+        }
     }
 
     /// Applies what the user did in the value box; true when its values are to be placed
     /// ([`Self::place_value`]).
     pub fn value_event(&mut self, event: &DynamicEvent) -> bool {
-        let Some(typed) = &mut self.typed else {
-            return false;
-        };
+        let measures = self.measures();
         match event {
-            DynamicEvent::Edited { index, text } => {
-                if let Some(slot) = typed.texts.get_mut(*index) {
-                    slot.clone_from(text);
-                    typed.error = None;
+            DynamicEvent::Edited { index, text } if *index < measures.len() => {
+                let typed = self.typed.get_or_insert_with(Typed::default);
+                typed.focus = *index;
+                typed.texts[*index].clone_from(text);
+                typed.refused = None;
+                typed.fresh = false;
+                // Radius, angle and arc length define the same arc between two ends; angle and
+                // arc length the same arc elsewhere.
+                let ends =
+                    self.chain.as_ref().and_then(|c| c.shape.drawn) == Some(DrawShape::ArcEnds);
+                for (k, other) in measures.iter().enumerate() {
+                    let same = |m| matches!(m, Measure::Angle | Measure::Length);
+                    if k != *index && (ends || same(*other) && same(measures[*index])) {
+                        typed.texts[k].clear();
+                    }
                 }
             }
-            DynamicEvent::Tab { index } => typed.focus = (index + 1) % typed.count,
+            DynamicEvent::Tab { index } if !measures.is_empty() => {
+                let typed = self.typed.get_or_insert_with(Typed::default);
+                typed.focus = (index + 1) % measures.len();
+            }
             DynamicEvent::Cancel { .. } => self.typed = None,
-            DynamicEvent::Enter { .. } => return true,
+            DynamicEvent::Enter { .. } => return self.typed.is_some(),
+            _ => {}
         }
         false
     }
 
-    /// The second point the typed lengths give, toward the pointer; an empty field takes the
+    /// The first field's text when it is a point, `x,y`, where the comma does not mark decimals.
+    fn typed_as_point(&self) -> Option<String> {
+        let text = self.typed.as_ref()?.texts[0].trim();
+        let (x, y) = text.split_once(',')?;
+        let number = |t: &str| t.trim().parse::<f64>().is_ok();
+        (self.units?.1 != ',' && number(x) && number(y)).then(|| text.to_owned())
+    }
+
+    /// The next point the typed values give, toward the pointer; an empty field takes the
     /// pointer's value.
     fn typed_point(&self) -> Result<Option<[f64; 2]>> {
         let points = self.points();
@@ -555,73 +940,163 @@ impl Tool {
             return Ok(None);
         };
         let toward = self.pointer.unwrap_or([from[0] + 1.0, from[1] + 1.0]);
-        let (dx, dy) = (toward[0] - from[0], toward[1] - from[1]);
-        let value = |k: usize| -> Result<Option<f64>> {
-            let text = typed.texts[k].trim();
-            if text.is_empty() {
+        let measures = self.measures();
+        let value = |wanted: Measure| -> Result<Option<f64>> {
+            let Some(k) = measures.iter().position(|m| *m == wanted) else {
                 return Ok(None);
+            };
+            let text = typed.texts[k].trim();
+            match self.field(wanted) {
+                Some(field) if !text.is_empty() => field.read(text, None).map(|q| Some(q.value())),
+                _ => Ok(None),
             }
-            typed.field.read(text, None).map(|q| Some(q.value()))
         };
-        if let Some(&[from, to]) = points.get(..) {
-            // The radius of an arc through both ends, bulging to the side of the pointer.
-            let Some(radius) = value(0)? else {
-                return Ok(Some(toward));
-            };
-            let arc = shape::Shape::ArcRadius {
-                from,
-                to,
-                radius,
-                side: toward,
-            };
-            let segment = arc
-                .segments()
-                .and_then(|s| s.first().copied())
-                .ok_or_else(|| Error::new(archbuilder_commands::error::codes::WALL_SHAPE))?;
-            let half = segment.bulge / 2.0;
-            return Ok(Some([
-                (from[0] + to[0]) / 2.0 + (to[1] - from[1]) * half,
-                (from[1] + to[1]) / 2.0 - (to[0] - from[0]) * half,
-            ]));
-        }
-        Ok(Some(if typed.count == 2 {
-            let along = |typed: Option<f64>, by: f64| match typed {
-                Some(v) if by < 0.0 => -v,
-                Some(v) => v,
-                None => by,
-            };
-            [
-                from[0] + along(value(0)?, dx),
-                from[1] + along(value(1)?, dy),
-            ]
-        } else {
-            let Some(radius) = value(0)? else {
-                return Ok(Some(toward));
-            };
-            let length = dx.hypot(dy);
-            let unit = if length > 0.0 {
-                [dx / length, dy / length]
-            } else {
-                [1.0, 0.0]
-            };
-            [from[0] + unit[0] * radius, from[1] + unit[1] * radius]
+        let drawn = self.chain.as_ref().and_then(|c| c.shape.drawn);
+        let (dx, dy) = (toward[0] - from[0], toward[1] - from[1]);
+        Ok(Some(match (drawn, points.as_slice()) {
+            (Some(DrawShape::Rectangle), _) => {
+                let along = |typed: Option<f64>, by: f64| match typed {
+                    Some(v) if by < 0.0 => -v,
+                    Some(v) => v,
+                    None => by,
+                };
+                [
+                    from[0] + along(value(Measure::Width)?, dx),
+                    from[1] + along(value(Measure::Depth)?, dy),
+                ]
+            }
+            (_, &[_]) => match value(Measure::Radius)? {
+                None => toward,
+                Some(radius) => {
+                    let span = dx.hypot(dy);
+                    let unit = if span > 0.0 {
+                        [dx / span, dy / span]
+                    } else {
+                        [1.0, 0.0]
+                    };
+                    [from[0] + unit[0] * radius, from[1] + unit[1] * radius]
+                }
+            },
+            (Some(drawn), &[a, b]) => return typed_arc(drawn, [a, b], toward, &value),
+            _ => toward,
         }))
     }
 
-    /// Places the shape with the typed values; the box stays open when they do not read.
+    /// Places the shape with the typed values; the box stays open until the command takes them.
     ///
     /// # Errors
     /// The errors of the command line.
     pub fn place_value(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
+        if let Some(point) = self.typed_as_point() {
+            self.typed = None;
+            return self.text(env, run, &point);
+        }
         match self.typed_point() {
-            Ok(Some(point)) => self.click(env, run, point),
+            Ok(Some(point)) => self.answer(env, run, point),
             Ok(None) => Ok(()),
             Err(error) => {
                 if let Some(typed) = &mut self.typed {
-                    typed.error = Some(error);
+                    typed.refuse(&error);
                 }
                 Ok(())
             }
         }
     }
+}
+
+/// The point of an arc that the typed radius, angle or arc length give, on the side of `toward`.
+fn typed_arc(
+    drawn: DrawShape,
+    points: [[f64; 2]; 2],
+    toward: [f64; 2],
+    value: &dyn Fn(Measure) -> Result<Option<f64>>,
+) -> Result<Option<[f64; 2]>> {
+    let refused = |code| Err(Error::new(code));
+    Ok(Some(match drawn {
+        DrawShape::ArcCenter => {
+            let [center, start] = points;
+            let sweep = match (value(Measure::Angle)?, value(Measure::Length)?) {
+                (Some(angle), _) => angle,
+                (None, Some(arc)) => arc / length(sub(start, center)),
+                (None, None) => return Ok(Some(toward)),
+            };
+            // The shorter arc is drawn.
+            if !(sweep > 0.0 && sweep <= std::f64::consts::PI) {
+                return refused(codes::ARC_SWEEP);
+            }
+            let turn = cross(sub(start, center), sub(toward, center));
+            turned(start, center, if turn < 0.0 { -sweep } else { sweep })
+        }
+        DrawShape::ArcTangent => {
+            let [tail, start] = points;
+            let span = length(sub(start, tail));
+            let d = [(start[0] - tail[0]) / span, (start[1] - tail[1]) / span];
+            let v = sub(toward, start);
+            let across = cross(d, v);
+            let side = if across < 0.0 { -1.0 } else { 1.0 };
+            let typed_radius = value(Measure::Radius)?;
+            let radius = typed_radius
+                .unwrap_or_else(|| length(v).powi(2) / (2.0 * across.abs()).max(f64::MIN_POSITIVE));
+            let typed_sweep = match (value(Measure::Angle)?, value(Measure::Length)?) {
+                (Some(angle), _) => Some(angle),
+                (None, Some(arc)) => Some(arc / radius),
+                (None, None) => None,
+            };
+            if typed_radius.is_none() && typed_sweep.is_none() {
+                return Ok(Some(toward));
+            }
+            let sweep =
+                typed_sweep.unwrap_or_else(|| 2.0 * across.abs().atan2(d[0] * v[0] + d[1] * v[1]));
+            if !(sweep > 0.0 && sweep < std::f64::consts::TAU) {
+                return refused(codes::ARC_SWEEP);
+            }
+            let center = [
+                start[0] - d[1] * side * radius,
+                start[1] + d[0] * side * radius,
+            ];
+            turned(start, center, side * sweep)
+        }
+        DrawShape::ArcEnds => {
+            let [from, to] = points;
+            if let Some(radius) = value(Measure::Radius)? {
+                // Toward the side of the pointer.
+                let arc = shape::Shape::ArcRadius {
+                    from,
+                    to,
+                    radius,
+                    side: toward,
+                };
+                let segment = arc
+                    .segments()
+                    .and_then(|s| s.first().copied())
+                    .ok_or_else(|| Error::new(codes::ARC_RADIUS))?;
+                let half = segment.bulge / 2.0;
+                return Ok(Some([
+                    (from[0] + to[0]) / 2.0 + (to[1] - from[1]) * half,
+                    (from[1] + to[1]) / 2.0 - (to[0] - from[0]) * half,
+                ]));
+            }
+            let chord = length(sub(to, from));
+            let sweep = match (value(Measure::Angle)?, value(Measure::Length)?) {
+                (Some(angle), _) => Some(angle),
+                (None, Some(arc)) => sweep_of(chord, arc),
+                (None, None) => return Ok(Some(toward)),
+            };
+            let Some(sweep) = sweep.filter(|s| *s > 0.0 && *s < std::f64::consts::TAU) else {
+                return refused(codes::ARC_SWEEP);
+            };
+            // The middle of the arc, on the side of the pointer.
+            let side = if cross(sub(to, from), sub(toward, from)) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            let out = side * (sweep / 4.0).tan() / 2.0;
+            [
+                f64::midpoint(from[0], to[0]) - (to[1] - from[1]) * out,
+                f64::midpoint(from[1], to[1]) + (to[0] - from[0]) * out,
+            ]
+        }
+        _ => toward,
+    }))
 }

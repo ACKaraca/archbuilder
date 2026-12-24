@@ -1630,6 +1630,12 @@ impl WallInteraction {
         if let Some(id) = self.keyword_named(cx, text) {
             return id;
         }
+        if self.tool.active()
+            && let Some(localizer) = self.localizer(cx.language())
+            && let Some(word) = crate::wall_tool::shape_word(text, localizer)
+        {
+            return word.to_owned();
+        }
         if cx.decimal_separator() != ',' {
             return text.to_owned();
         }
@@ -2061,8 +2067,7 @@ impl Interaction for WallInteraction {
 
     fn key(&mut self, cx: &InteractionContext<'_>, input: &KeyInput) -> KeyReply {
         self.habits.swallow_enter = None;
-        let (units, separator) = self.label_units;
-        if self.tool.type_value(input, units, separator) {
+        if self.tool.type_value(input) {
             return KeyReply::Consumed;
         }
         self.habit_key(cx, input)
@@ -2084,6 +2089,11 @@ impl Interaction for WallInteraction {
         if let Ok(document) = cx.document() {
             let unit = archbuilder_model::spatial::unit_settings(&document.snapshot());
             self.label_units = (unit, cx.decimal_separator());
+            self.tool.frame(unit, cx.decimal_separator());
+        }
+        // The value box and the reason a shape is refused are written from the catalogs.
+        if self.tool.chain().is_some() {
+            let _ = self.localizer(cx.language());
         }
         if self.wake > 0 {
             // Bringing the command line forward is an action of the shell, which draws again.
@@ -2118,10 +2128,12 @@ impl Interaction for WallInteraction {
         if self.rename_event(cx, event) {
             return;
         }
-        if self.tool.value_event(event)
-            && let Err(error) = self.with_tool(cx, |tool, env, run| tool.place_value(env, run))
-        {
-            self.notice_error(cx, &error);
+        if self.tool.value_event(event) {
+            let ran = self.with_tool(cx, |tool, env, run| tool.place_value(env, run));
+            if let Some(error) = ran.err().or_else(|| self.tool.take_error()) {
+                self.notice_error(cx, &error);
+                self.wake = WAKE_FRAMES;
+            }
         }
         if let Some(done) = self.direct.edited(event) {
             self.run_direct(cx, done);
@@ -2556,6 +2568,8 @@ impl Interaction for WallInteraction {
                             id: o.id.clone(),
                             label: o.label.clone(),
                             shortcut: o.shortcut,
+                            tooltip: None,
+                            selected: false,
                         })
                         .collect(),
                     parameters: Vec::new(),
@@ -2629,12 +2643,14 @@ impl Interaction for WallInteraction {
                         })
                 })
                 .or_else(|| {
-                    self.tool
-                        .value_box()
-                        .map(|fields| arc_app::shell::DynamicOutput {
-                            prompt: crate::wall_tool::VALUE_PROMPT.to_owned(),
-                            fields,
-                        })
+                    let mut fields = self.tool.value_box(self.cursor)?;
+                    if let Some((_, localizer)) = &self.messages {
+                        self.tool.explain(&mut fields, localizer);
+                    }
+                    Some(arc_app::shell::DynamicOutput {
+                        prompt: crate::wall_tool::VALUE_PROMPT.to_owned(),
+                        fields,
+                    })
                 }),
             pointer_icon: self.direct_icon,
             banner: self.habits.banner.clone(),
@@ -2756,7 +2772,13 @@ impl WallInteraction {
         let centers = self.room_centers(cx, chain.storey);
         // The origin, the start of the chain and the ends of the walls attract.
         scene.ends.push([0.0, 0.0]);
-        scene.ends.extend(chain.start.filter(|_| chain.walls >= 1));
+        scene.ends.extend(chain.start.filter(|_| chain.run >= 1));
+        // A path closes at its own start, and arcs and shapes meet their points; the last point
+        // itself would only give a segment without a length.
+        let own = self.tool.points();
+        scene
+            .ends
+            .extend(own.split_last().map_or(&[][..], |(_, before)| before));
         let tracked = self.tracked(chain.start);
         // The segment starts at the last point; the pointer follows the directions from it only
         // while a prompt asks for a point.
@@ -4758,6 +4780,12 @@ impl WallInteraction {
     /// The angle of the snapped direction, beside the rubber band's end.
     fn angle_label(&self) -> Option<ProductOverlay> {
         let z = self.elevation()?;
+        // A shape says its own measures: width and depth, or radius, angle and arc length.
+        if let Some(to) = self.cursor
+            && let Some(text) = self.tool.measure_label(to)
+        {
+            return Some(self.cursor_label(to, z, text));
+        }
         // While a wall is drawn the label shows its live length and angle at the cursor.
         let live = self.tool.chain().and_then(|chain| {
             let from = self
@@ -4777,24 +4805,12 @@ impl WallInteraction {
                     .to_degrees()
                     .rem_euclid(360.0);
                 let (unit, separator) = self.label_units;
-                // Near the view cube the label moves to the left of the cursor.
-                let back = if self.near_cube && self.ppu > 0.0 {
-                    CUBE_LABEL_SHIFT / self.ppu
-                } else {
-                    0.0
-                };
-                return Some(ProductOverlay::Label {
-                    at: Point3::new(
-                        to[0] - self.right_xy[0] * back,
-                        to[1] - self.right_xy[1] * back,
-                        z,
-                    ),
-                    text: format!(
-                        "{}  {}",
-                        unit.length_text(length, separator),
-                        unit.angle_text(degrees.to_radians(), separator)
-                    ),
-                });
+                let text = format!(
+                    "{}  {}",
+                    unit.length_text(length, separator),
+                    unit.angle_text(degrees.to_radians(), separator)
+                );
+                return Some(self.cursor_label(to, z, text));
             }
         }
         let ([x, y], degrees) = self.angle?;
@@ -4805,6 +4821,24 @@ impl WallInteraction {
                 .0
                 .angle_text(f64::from(degrees).to_radians(), self.label_units.1),
         })
+    }
+
+    /// A label beside the cursor at `to`.
+    fn cursor_label(&self, to: [f64; 2], z: f64, text: String) -> ProductOverlay {
+        // Near the view cube the label moves to the left of the cursor.
+        let back = if self.near_cube && self.ppu > 0.0 {
+            CUBE_LABEL_SHIFT / self.ppu
+        } else {
+            0.0
+        };
+        ProductOverlay::Label {
+            at: Point3::new(
+                to[0] - self.right_xy[0] * back,
+                to[1] - self.right_xy[1] * back,
+                z,
+            ),
+            text,
+        }
     }
 
     /// The dashed tracking lines.
@@ -4844,7 +4878,16 @@ impl WallInteraction {
     /// The rubber band: the baseline from the last point to the cursor, and the outline of the
     /// wall's footprint with the thickness and location line in effect.
     fn preview(&self) -> Vec<ProductOverlay> {
-        if let Some(shape) = self.tool.shape_preview(self.cursor) {
+        if let Some((mut shape, refused)) = self.tool.shape_preview(self.cursor) {
+            if let (Some(error), Some(to), Some(z), Some((_, localizer))) =
+                (refused, self.cursor, self.elevation(), &self.messages)
+            {
+                let reason = ProductOverlay::Label {
+                    at: Point3::new(to[0], to[1], z),
+                    text: localizer.format_error(&error).text,
+                };
+                shape.push(reason.colored(arc_ui::OverlayColor::Warning));
+            }
             return shape;
         }
         let (Some(chain), Some(to)) = (self.tool.chain(), self.cursor) else {

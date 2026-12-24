@@ -251,19 +251,24 @@ Exterior, Interior, Both). **Expect:** wrapped finish layers turn around the end
 are cleaned at the join by function. Set one end join to Butt, Square, Not joined; **Expect:** the
 corner changes. **Check:** moving an end by its handle keeps the join (T-5.15).
 
-**T-5.5.4 Curved wall.** Start the wall tool, choose **Arc** in the options strip (or type
-`archbuilder.wall.create_arc`): start point, end point, a point on the arc
-(`Pick a point on the arc`). **Expect:** an arc wall; Properties show Bulge (arc). Also
-set Exterior/Interior face lean, Profile and Bands on a straight wall (Properties) to see
-slanted, profiled and banded walls.
+**T-5.5.4 Curved wall.** Start the wall tool, click the start point, type `arc` (or type
+`archbuilder.wall.create_arc`), click the end point, then a point on the arc. **Expect:** an arc
+wall previewed with its radius, angle and arc length; Properties show Bulge (arc). Also set
+Exterior/Interior face lean, Profile and Bands on a straight wall (Properties) to see slanted,
+profiled and banded walls.
 
-**T-5.5.4a Wall shapes.** In the wall tool choose **Rectangle**, **Polygon**, **Circle** or
-**Arc shapes** in the options strip; the button of the shape in use goes to the next way of drawing
-(chained lines, single lines, path; polygon, outer polygon; center arc, arc by ends, tangent arc).
-Draw each by clicking; for a rectangle, polygon, circle or arc by ends also type the size or radius
-after the points it needs (`Tab` moves between width and depth, `Enter` places). `Enter` finishes a
-path. A tangent arc takes one click after a wall. Set **Offset**, **Corner radius**, **Sides**,
-**Join corners**, **Top level** and the location line. **Expect:** the dashed preview matches the
+**T-5.5.4a Wall shapes.** In the wall tool choose **Line**, **Rectangle**, **Polygon**,
+**Circle** or **Arc shapes** in the options strip, or type the name of a shape; the button of the
+family in use goes to the next way of drawing (chained lines, single lines, path; polygon, outer
+polygon; center arc, arc by ends, tangent arc). The buttons keep their places and have tooltips.
+Draw each by clicking and watch the measures at the pointer. Type a width and depth, radius, angle
+or arc length into the box (`Tab` moves between the fields, `Enter` or a click places); `4,3` typed
+there is a point where the decimal separator is not a comma. **Expect:** a refused value stays in
+the box with its reason, and a shape that cannot be built is drawn in the warning color with its
+reason while the points remain. `Enter` finishes a path, a click near its start closes it, `Esc` or
+Undo drops one point, and a tangent arc takes one click after a wall. Set **Thickness**,
+**Height**, **Offset**, **Corner radius**, **Sides**, **Join corners**, **Top level** and the
+location line, then change the shape: the values stay. **Expect:** the dashed preview matches the
 walls placed; each shape or path is one Undo; a rectangle on the interior face has the typed clear
 size; the strip fits the window at 1280 x 800.
 

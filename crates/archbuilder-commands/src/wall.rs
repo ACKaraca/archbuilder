@@ -1050,7 +1050,7 @@ const KEY_INTERIOR: Msg = Msg {
 pub struct WallPrompts;
 
 /// The point of a JSON `[x, y]`.
-pub(crate) fn point_of(value: Option<&Json>) -> Option<[f64; 2]> {
+pub fn point_of(value: Option<&Json>) -> Option<[f64; 2]> {
     let items = value?.as_array()?;
     match items.as_slice() {
         [x, y] => Some([x.as_f64()?, y.as_f64()?]),
@@ -1175,6 +1175,11 @@ impl Shown {
             .with_arg("location", self.location)
             // The values in effect as plain numbers and words, for a host that draws a preview.
             .with_arg("thickness_m", self.meters.0.to_string())
+            .with_arg("height_m", self.meters.1.to_string())
+            .with_arg(
+                "top_level",
+                self.top.map(|l| l.to_string()).unwrap_or_default(),
+            )
             .with_arg("flip", self.flip.to_string())
             .with_arg("arc", self.arc.to_string())
             .with_arg("join", self.join.to_string())
