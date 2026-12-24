@@ -111,16 +111,24 @@ are curves 1 and 3; the caps are `Top` and `Bottom`).
 Joins are derived, never stored: when the solids are made, the walls of a storey are read
 together and each wall's footprint gets its ends closed against the walls it meets. Only the
 per-end style above is authored. Walls whose ends coincide (within 0.1 mm) form a node: two walls
-miter, three or four close a star, two collinear walls with equal faces meet flush, and a straight
+of the same build-up miter; of two walls of different build-ups, without a choice at either end,
+the one with priority runs through to the far face of the other, which stops at its face
+(`join::through_first`). The build-up of a wall is what its record holds of its type: the
+thickness, and the thickness of the layers outside the core on each side. The wall with
+priority is the one with the thicker core; then the thicker wall; then, of two with the same
+core and thickness, the one with more outside its core on the exterior side. This order does not
+depend on which wall was made first or on an identifier; two types that differ only in the
+materials or functions of their layers count as one build-up. Three or four walls close a star, two collinear walls with equal faces meet flush, and a straight
 run through a node lets the others stop at its face. An end on the interior of another wall's
 baseline is a T and stops at that wall's near face without entering it. All rules use the faces
 (the location line and thickness decide where they are), so walls of different thickness and
 location line close without gap or overlap. `butt` and `square` make a corner of two walls run
 one wall through (this end stops at the other's face; `square` cuts it square), and the style of
 the other end decides which wall runs through; both ends butt cancel into the miter. `disallowed`
-takes the end out of every join (square end, overlap allowed). A corner that would reach more
-than two thicknesses past the end, or past the middle of the wall, is refused and the ends of
-that node stay square; the volume of a wall (the property grid, `inspect` and the IFC `NetVolume`: one rule) is that of its cleaned layers with the openings cut and the slab above it taken into account, so a
+takes the end out of every join (square end, overlap allowed). A miter that would reach more
+than three times the larger thickness past the end, or past the middle of the wall, falls back
+to a butt where the ends leave the choice (the longer wall runs through); a corner that cannot be
+made that way either is refused and the ends of that node stay square; the volume of a wall (the property grid, `inspect` and the IFC `NetVolume`: one rule) is that of its cleaned layers with the openings cut and the slab above it taken into account, so a
 closed rectangle counts each corner once. The viewport extracts the walls of a storey again when
 any of them is created, changed or deleted. The cleaned layers, the plan lines and the cleaned slabs are kept while
 the objects they are made from (the walls of the storey, their types and openings, the slab, the stairs, the levels)
@@ -128,8 +136,9 @@ are unchanged, so an edit that touches none of them recomputes nothing.
 
 **Corner arrangements.** The ways the walls whose ends meet at one point can join there are listed
 by `archbuilder_model::corner::arrangements` ([editing behavior](../product/editing-behavior.md),
-section 7.1): the join of all (two walls mitered, more in a star or stopped at the walls that run
-on), each wall stopped at the other (`butt`, and `square` where that is another shape), no join,
+section 7.1): the join without a choice (two walls of one build-up mitered, of two of different
+build-ups the one with priority running through, more in a star or stopped at the walls that run
+on), for two walls the miter by choice (both ends `butt`), each wall stopped at the other (`butt`, and `square` where that is another shape), no join,
 and for three walls or more the join without each one of them. Two entries that give the same
 footprints are listed once, so the list is finite and has no repeats, and each entry carries the
 footprints `join::footprints` makes of it, which is the preview. `archbuilder.wall.corner`
@@ -146,8 +155,7 @@ at their ends and at the far ends of those), which gives what the whole storey g
 list takes 1 ms in a release build. The
 corner tool (`apps/archbuilder/src/corner_tool.rs`) picks a corner, steps with previous and next,
 ghosts the entry in turn, and applies or cancels. Not built: the order in which three or more
-walls butt, the default by build-up and priority at an L, and the fall back of a long miter to a
-butt (a corner that would reach too far stays square, as before).
+walls butt.
 
 **Layers at joins.** The footprint above is divided into the layers of the wall's type, and where
 walls meet, each layer is cleaned by its function. The functions have a priority, from the highest:

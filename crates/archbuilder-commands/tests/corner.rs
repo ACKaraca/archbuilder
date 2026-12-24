@@ -127,24 +127,45 @@ fn two_walls_offer_the_miter_each_wall_through_and_no_join() {
         .collect();
     let has = |kind: Kind, wall: Option<ObjectId>| kinds.contains(&(kind.name().to_owned(), wall));
     assert!(has(Kind::Joined, None) && has(Kind::Apart, None));
-    assert!(has(Kind::Butt, Some(a)) && has(Kind::Butt, Some(b)));
+    // Without a choice the thicker wall runs through and the thinner one stops at it: that is
+    // the first entry, which the corner has, and "butt" of the thinner wall is not listed a
+    // second time. The miter is there by choice, and the butt the other way round.
+    assert_eq!(listed["current"], 0);
+    assert_eq!(kinds[0], ("joined".to_owned(), None));
+    assert!(has(Kind::Miter, None));
+    assert!(!has(Kind::Butt, Some(a)) && has(Kind::Butt, Some(b)));
     assert!(has(Kind::Square, Some(a)) && has(Kind::Square, Some(b)));
     // Leaving one wall out of two is no join: listed once, as "apart".
     assert!(!kinds.iter().any(|(k, _)| k == "without"));
     assert_eq!(kinds.len(), 6);
-    // The first wall stopped at the second: its end takes the butt style, the second stays.
+    // The second wall stopped at the first: its end takes the butt style, the first stays.
     let at = kinds
         .iter()
-        .position(|k| *k == ("butt".to_owned(), Some(a)))
+        .position(|k| *k == ("butt".to_owned(), Some(b)))
         .unwrap();
     env.run(
         "archbuilder.wall.corner",
         json!({"at": [5.0, 0.0], "arrangement": at}),
     )
     .unwrap();
-    assert_eq!(wall(&env, a).end_join, JoinStyle::Butt);
-    assert_eq!(wall(&env, b).start_join, JoinStyle::Auto);
+    assert_eq!(wall(&env, b).start_join, JoinStyle::Butt);
+    assert_eq!(wall(&env, a).end_join, JoinStyle::Auto);
     assert_eq!(corner(&env, [5.0, 0.0])["current"], at);
+    // The miter by choice is both ends butt, and the corner keeps it.
+    let miter = kinds
+        .iter()
+        .position(|k| *k == ("miter".to_owned(), None))
+        .unwrap();
+    env.run(
+        "archbuilder.wall.corner",
+        json!({"at": [5.0, 0.0], "arrangement": miter}),
+    )
+    .unwrap();
+    assert_eq!(
+        (wall(&env, a).end_join, wall(&env, b).start_join),
+        (JoinStyle::Butt, JoinStyle::Butt)
+    );
+    assert_eq!(corner(&env, [5.0, 0.0])["current"], miter);
     // At a right angle of equal walls a butt and a square end are the same shape: one entry.
     let c = wall_at(&env, [0.0, 10.0], [5.0, 10.0], 0.2);
     wall_at(&env, [5.0, 10.0], [5.0, 14.0], 0.2);
@@ -349,4 +370,56 @@ fn the_cost_of_a_corner_among_1000_walls() {
         "a join style set by its own command: {:?}",
         started.elapsed() / 20
     );
+}
+
+#[test]
+fn the_quantities_of_an_l_of_two_wall_thicknesses_follow_the_corner_without_a_choice() {
+    // A wall 0.30 m thick from (0, 0) to (4, 0) and one 0.15 m thick from (4, 0) to (4, 3),
+    // both 3 m high and drawn by their centers.
+    let env = Env::new();
+    let thick = wall_at(&env, [0.0, 0.0], [4.0, 0.0], 0.3);
+    let thin = wall_at(&env, [4.0, 0.0], [4.0, 3.0], 0.15);
+    let height = wall(&env, thick).height;
+    let volume = |id: ObjectId| common::volume(&env, id);
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+    // Without a choice the thicker wall runs through to the far face of the thinner one, at
+    // x = 4.075, and the thinner one stops at its face, at y = 0.15:
+    //   thick: 4.075 m by 0.30 m, thin: 2.85 m by 0.15 m.
+    near(volume(thick), 4.075 * 0.30 * height);
+    near(volume(thin), 2.85 * 0.15 * height);
+    // Mitered by choice the same plan is divided otherwise:
+    //   thick: (4.075 + 3.925) / 2 by 0.30, thin: (3.15 + 2.85) / 2 by 0.15,
+    // and the two add up to the same either way.
+    let list = corner(&env, [4.0, 0.0]);
+    let miter = list["arrangements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|row| row["kind"] == "miter")
+        .unwrap();
+    env.run(
+        "archbuilder.wall.corner",
+        json!({"at": [4.0, 0.0], "arrangement": miter}),
+    )
+    .unwrap();
+    near(volume(thick), 4.0 * 0.30 * height);
+    near(volume(thin), 3.0 * 0.15 * height);
+    near(
+        volume(thick) + volume(thin),
+        (4.075 * 0.30 + 2.85 * 0.15) * height,
+    );
+    // A stored choice stays: the corner still has the miter when the document is read again
+    // from its records (the styles are in the walls, nothing else is).
+    assert_eq!(corner(&env, [4.0, 0.0])["current"], miter);
+    // Back to no choice: the first entry.
+    env.run(
+        "archbuilder.wall.corner",
+        json!({"at": [4.0, 0.0], "arrangement": 0}),
+    )
+    .unwrap();
+    assert_eq!(
+        (wall(&env, thick).end_join, wall(&env, thin).start_join),
+        (JoinStyle::Auto, JoinStyle::Auto)
+    );
+    near(volume(thick), 4.075 * 0.30 * height);
 }

@@ -421,7 +421,10 @@ fn tee_ends(r: &Ray, spec: &Spec, through: &Through, near_left: &Stack) -> Optio
             d: through.dir,
         };
         let (first, second) = (line_of(k)?.hit(terminal)?, line_of(k + 1)?.hit(terminal)?);
-        if !r.fits([first, second], r.thickness + through.thickness) {
+        if !r.fits(
+            [first, second],
+            crate::join::STOP_LIMIT * (r.thickness + through.thickness),
+        ) {
             return None;
         }
         // Remember the points for the check of the layer lines' order.

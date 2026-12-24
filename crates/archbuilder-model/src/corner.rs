@@ -9,8 +9,9 @@
 //! as [`crate::join::footprints`] makes it, which is what the wall layers, the views and the
 //! quantities derive from.
 //!
-//! For two walls the list holds the miter, each wall running through with the other stopped at
-//! its face (butt, and cut square where that differs), and no join. For more walls it holds the
+//! For two walls the list holds the join without a choice (the miter for two of one build-up,
+//! else the wall with priority running through), the miter by choice, each wall running through
+//! with the other stopped at its face (butt, and cut square where that differs), and no join. For more walls it holds the
 //! join of all, the join without each one of them, and no join. At a T the wall that runs through
 //! has no end there and nothing to choose: the list is about the ends that stop at it.
 //!
@@ -56,8 +57,12 @@ pub struct Corner {
 /// What an arrangement does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// All walls join: two are mitered, more meet in a star or stop at the walls that run on.
+    /// All walls join as they do without a choice: two of one build-up are mitered, of two of
+    /// different build-ups the one with priority runs through, more meet in a star or stop at
+    /// the walls that run on.
     Joined,
+    /// Two walls are mitered by choice, whatever their build-ups.
+    Miter,
     /// One wall stops at the face of the other, which runs through.
     Butt,
     /// One wall stops, cut square across, where it first touches the other.
@@ -74,6 +79,7 @@ impl Kind {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Joined => "joined",
+            Self::Miter => "miter",
             Self::Butt => "butt",
             Self::Square => "square",
             Self::Without => "without",
@@ -244,6 +250,11 @@ pub fn arrangements(snapshot: &Snapshot, corner: &Corner) -> Vec<Arrangement> {
         styles
     };
     let mut candidates = vec![(Kind::Joined, None, all(JoinStyle::Auto))];
+    // Both ends butt is the miter by choice: for two walls of different build-ups, which do
+    // not miter by themselves (for two of one build-up it is the entry above, and listed once).
+    if n == 2 {
+        candidates.push((Kind::Miter, None, all(JoinStyle::Butt)));
+    }
     for (kind, style) in [
         (Kind::Butt, JoinStyle::Butt),
         (Kind::Square, JoinStyle::Square),
