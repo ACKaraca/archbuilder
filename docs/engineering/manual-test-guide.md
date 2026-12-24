@@ -253,7 +253,7 @@ corner changes. **Check:** moving an end by its handle keeps the join (T-5.15).
 
 **T-5.5.4 Curved wall.** Start the wall tool, click the start point, type `arc` (or type
 `archbuilder.wall.create_arc`), click the end point, then a point on the arc. **Expect:** an arc
-wall previewed with its radius, angle and arc length; Properties show Bulge (arc). Also set
+wall previewed with its radius, angle and arc length; Properties show its radius, angle and arc length. Also set
 Exterior/Interior face lean, Profile and Bands on a straight wall (Properties) to see slanted,
 profiled and banded walls.
 

@@ -1495,7 +1495,8 @@ random gestures. The rules per neighbor are the table of section 3.1 of
 - `archbuilder.wall.set_arc` also takes a `radius` (both ends stay; the walls standing on the arc
   follow along their own lines or their corner opens and is named; a door keeps its place, the
   nearest point of the new arc; a radius so large that the wall would be stored straight is
-  refused), or an `angle` or arc `length` (the center, the radius and one end stay).
+  refused), or an `angle` or arc `length` (the center, the radius and one end stay). The
+  properties of a curved wall show these three as rows that can be typed.
 - A wall that does not move is not rewritten: a foot that would move less than a nanometer
   stays to the last digit. A pinned door or window whose wall's start moves has its distance
   rewritten and stands where it stood, which the pin allows.

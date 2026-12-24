@@ -370,3 +370,22 @@ fn a_clicked_schedule_cell_is_a_text_field_that_keeps_ctrl_a_and_the_typing() {
         ui.labels()
     );
 }
+
+#[test]
+fn a_curved_wall_has_rows_for_its_circle_and_none_for_the_raw_arc_ratio() {
+    let mut ui = Ui::new("curved-rows");
+    ui.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [4.0, 0.0], "through": [2.0, -1.0]}),
+    );
+    let id = spatial::objects(&ui.snapshot(), archbuilder_model::types::WALL)[0].id;
+    ui.select(&[id]);
+    let rows = ui.frame(Vec::new(), Vec::new());
+    let named = |part: &str| {
+        rows.iter()
+            .filter_map(|n| n.label().or_else(|| n.value()))
+            .any(|t| t.contains(part))
+    };
+    assert!(named("Radius"));
+    assert!(!named("Bulge"));
+}
