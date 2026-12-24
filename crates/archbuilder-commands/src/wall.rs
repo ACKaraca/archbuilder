@@ -336,6 +336,12 @@ fn delete_set(
     for id in &walls {
         expect(ctx.snapshot(), *id, WALL)?;
     }
+    // The names of the walls, for a refusal that the deletion causes in another wall.
+    let named: Vec<String> = walls
+        .iter()
+        .filter_map(|id| spatial::get(ctx.snapshot(), *id))
+        .filter_map(|o| types::text(&o.values, 0).map(str::to_owned))
+        .collect();
     // The third set holds floors, rooms and stairs, which nothing else depends on.
     let mut room_count = 0;
     let mut stair_count = 0;
@@ -393,7 +399,7 @@ fn delete_set(
         }
     }
     txn.apply_delete_rules(&limits)?;
-    ensure_valid(ctx)?;
+    ensure_valid(ctx).map_err(|error| because_of_deletion(error, &named))?;
     Ok(Deleted {
         walls: walls.len(),
         inserts: count,
@@ -404,6 +410,29 @@ fn delete_set(
         frozen_edges: Some(frozen_edges).filter(|n| *n > 0),
         detached_walls: Some(detached).filter(|n| *n > 0),
     })
+}
+
+/// The refusal of a deletion of the walls `named` as the person meets it. Without a wall at
+/// its corner the wall beside it ends otherwise, and a door or window near that end may no
+/// longer fit: the rule then names the door and its own wall, and says nothing of the deletion
+/// that is the cause. The refusal stays; its text names the deleted wall first.
+fn because_of_deletion(error: Error, named: &[String]) -> Error {
+    if named.is_empty() || error.code() != archbuilder_model::error::codes::INSERT_OUTSIDE.code {
+        return error;
+    }
+    // Which of several walls is the cause is not known here: all are named, three at most.
+    let deleted = match named {
+        [first, second, third, _, ..] => format!("{first}, {second}, {third}, …"),
+        some => some.join(", "),
+    };
+    let mut out = Error::new(codes::DELETE_UNFITS).with_arg("deleted", deleted);
+    for (name, value) in error.arguments() {
+        out = out.with_arg(name, value.clone());
+    }
+    for (name, value) in error.details() {
+        out = out.with_detail(name, value.clone());
+    }
+    out
 }
 
 /// Deletes walls (with their inserts) in one transaction.

@@ -1309,7 +1309,8 @@ fn a_wall_that_leaves_a_corner_has_the_doors_it_left_behind_checked() {
     let deleted = env
         .run("archbuilder.wall.delete", json!({"walls": [x]}))
         .map(|o| o.value);
-    assert_eq!(code(deleted), "ab.model.insert_outside");
+    // A deletion says that it is the cause.
+    assert_eq!(code(deleted), "ab.cmd.delete_unfits");
     assert_eq!(env.dump(), before);
     // The plan says the same before the command.
     let ghost = plan(
@@ -1556,5 +1557,120 @@ fn the_open_corners_of_touched_walls_are_those_of_the_whole_search() {
             .filter(|(i, j)| of.contains(i) || of.contains(j))
             .collect();
         assert_eq!(open_corners_with(&walls, &of), expected);
+    }
+}
+
+// The fault found in the third review: a follower that would come out turned end for end stays,
+// and the held wall must not have gone to a corner with it.
+
+#[test]
+fn a_held_wall_does_not_go_to_a_corner_with_a_neighbor_that_cannot_follow() {
+    // A room with a chamfer: moving A up by 1.5 m would put B's start past its end.
+    let env = Env::new();
+    let a = wall_at(&env, [0.0, 0.0], [5.0, 0.0]);
+    let b = wall_at(&env, [5.0, 0.0], [6.0, 1.0]);
+    let c = wall_at(&env, [6.0, 1.0], [6.0, 5.0]);
+    let d = wall_at(&env, [0.0, 5.0], [0.0, 0.0]);
+    let (b0, c0) = (line(&env, b), line(&env, c));
+    let moved = move_by(&env, a, [0.0, 1.5], false).unwrap();
+    // A keeps its length, B and C stay, D follows at the other corner, and the corner with B
+    // is said to have opened.
+    near(line(&env, a).0, [0.0, 1.5]);
+    near(line(&env, a).1, [5.0, 1.5]);
+    assert_eq!(line(&env, b), b0);
+    assert_eq!(line(&env, c), c0);
+    near(line(&env, d).1, [0.0, 1.5]);
+    assert_eq!(moved["unjoined"].as_array().unwrap().len(), 1, "{moved}");
+
+    // Farther than the chamfer reaches: A was stretched to 8 m.
+    let env = Env::new();
+    let a = wall_at(&env, [0.0, 0.0], [5.0, 0.0]);
+    let b = wall_at(&env, [5.0, 0.0], [6.0, 1.0]);
+    let b0 = line(&env, b);
+    move_by(&env, a, [0.0, 3.0], false).unwrap();
+    near(line(&env, a).0, [0.0, 3.0]);
+    near(line(&env, a).1, [5.0, 3.0]);
+    assert_eq!(line(&env, b), b0);
+
+    // A neighbor that leans back over A: A was shortened to 2 m.
+    let env = Env::new();
+    let a = wall_at(&env, [0.0, 0.0], [5.0, 0.0]);
+    let b = wall_at(&env, [5.0, 0.0], [4.0, 1.0]);
+    let d = wall_at(&env, [0.0, 0.0], [0.0, 9.0]);
+    let b0 = line(&env, b);
+    move_by(&env, a, [0.0, 3.0], false).unwrap();
+    near(line(&env, a).0, [0.0, 3.0]);
+    near(line(&env, a).1, [5.0, 3.0]);
+    assert_eq!(line(&env, b), b0);
+    near(line(&env, d).0, [0.0, 3.0]);
+}
+
+#[test]
+fn a_corner_taken_along_does_not_stretch_a_wall_to_a_neighbor_that_cannot_follow() {
+    let env = Env::new();
+    let a = wall_at(&env, [-4.0, 0.0], [0.0, 0.0]);
+    let b = wall_at(&env, [0.0, 0.0], [4.0, 0.1]);
+    let c = wall_at(&env, [4.0, 0.1], [5.0, 1.0]);
+    let c0 = line(&env, c);
+    move_end(&env, a, [0.0, 1.5], true).unwrap();
+    // B goes with the corner; C would be turned end for end and stays, so B is not stretched
+    // along C's line.
+    near(line(&env, a).1, [0.0, 1.5]);
+    near(line(&env, b).0, [0.0, 1.5]);
+    let end = line(&env, b).1;
+    assert!(
+        (end[0] - 3.96).abs() < 0.01 && (end[1] - 1.60).abs() < 0.01,
+        "{end:?}"
+    );
+    assert_eq!(line(&env, c), c0);
+}
+
+#[test]
+fn a_deletion_refused_for_a_door_in_another_wall_names_the_deletion_as_the_cause() {
+    // Three walls at one point: while the third is there, the first ends square and its door
+    // fits up to the end. Without the third the first makes a corner with the second, and the
+    // door would no longer fit.
+    let env = Env::new();
+    let a = wall_at(&env, [0.0, 0.0], [5.0, 0.0]);
+    wall_at(&env, [5.0, 0.0], [5.0, 4.0]);
+    let y = wall_at(&env, [5.0, 0.0], [10.0, 0.0]);
+    env.run(
+        "archbuilder.door.place",
+        json!({"wall": a, "distance": 4.45}),
+    )
+    .unwrap();
+    let before = env.dump();
+    let refused = env
+        .run("archbuilder.wall.delete", json!({"walls": [y]}))
+        .unwrap_err();
+    // Still refused, and nothing changes; the text names the wall that was to be deleted, the
+    // door and the wall of the door.
+    assert_eq!(refused.code(), "ab.cmd.delete_unfits");
+    let arg = |name: &str| format!("{:?}", refused.arguments().get(name));
+    assert!(arg("deleted").contains("Wall 3"), "{}", arg("deleted"));
+    assert!(arg("name").contains("Door 1") && arg("wall").contains("Wall 1"));
+    assert_eq!(env.dump(), before);
+}
+
+// From the fourth check.
+
+#[test]
+fn held_walls_move_the_same_way_in_every_order_of_selection() {
+    // K carries C, and H rests on C; K and H move together. H's foot must be looked at when C
+    // has followed K, whichever of the two was selected first.
+    for first_k in [true, false] {
+        let env = Env::new();
+        let k = wall_at(&env, [0.0, 0.0], [10.0, 0.0]);
+        wall_at(&env, [5.0, 0.0], [9.0, 4.0]);
+        let h = wall_at(&env, [5.5, 0.5], [5.5, 4.0]);
+        let held = if first_k { [k, h] } else { [h, k] };
+        env.run(
+            "archbuilder.modify.move",
+            json!({"objects": held, "displacement": [0.0, 1.0]}),
+        )
+        .unwrap();
+        near(line(&env, h).0, [5.5, 1.5]);
+        near(line(&env, h).1, [5.5, 5.0]);
+        near(line(&env, k).0, [0.0, 1.0]);
     }
 }
