@@ -223,6 +223,15 @@ ab-room-tags-hidden = { $count } room tags not shown — zoom in
 ab-dim-edit-prompt = Set dimension
 ab-dim-edit-label = Length
 ab-dim-edit-angle-label = Angle
+ab-dim-edit-clear-label = Clear distance
+ab-dim-edit-center-label = Distance from center
+ab-dim-edit-radius-label = Radius
+ab-dim-edit-arc-label = Arc length
+ab-dim-edit-negative = The value must not be negative.
+ab-dim-edit-opens = { $count ->
+    [one] 1 corner opens
+   *[other] { $count } corners open
+}
 ab-menu-enter = Enter
 ab-menu-cancel = Cancel
 ab-menu-undo-point = Undo last point
