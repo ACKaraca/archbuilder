@@ -422,6 +422,10 @@ fn a_selection_has_the_tab_of_its_kind_and_its_commands_in_the_strip() {
     open(&mut ui, "Walls");
     assert_eq!(picked(tab), Some(Picked::Walls));
     assert!(buttons(&mut ui, "Flip hand").is_empty());
+    // The strip and the tab of walls: the walls' tab has every tool of joins and paint.
+    for name in ["Join bodies", "Cut body", "Corner", "Paint face"] {
+        assert_eq!(buttons(&mut ui, name).len(), 1, "{name}");
+    }
     // Move to Delete stand first in the strip, before the walls' own commands.
     let strip = |ui: &mut Ui, name: &str| buttons(ui, name)[1].x0;
     assert!(strip(&mut ui, "Move") < strip(&mut ui, "Delete"));
@@ -435,6 +439,9 @@ fn a_selection_has_the_tab_of_its_kind_and_its_commands_in_the_strip() {
     ui.select(&[shaft]);
     open(&mut ui, "Floors, ceilings and shafts");
     assert_eq!(picked(tab), Some(Picked::Floors));
+    assert_eq!(buttons(&mut ui, "Join bodies").len(), 1);
+    assert!(buttons(&mut ui, "Paint face").is_empty());
+    assert!(buttons(&mut ui, "Corner").is_empty());
     assert_eq!(buttons(&mut ui, "Edit boundary").len(), 2);
     let wall_type = spatial::objects(&ui.snapshot(), archbuilder_model::types::WALL_TYPE)[0].id;
     ui.select(&[wall_type]);
@@ -470,4 +477,89 @@ fn a_curved_wall_has_rows_for_its_circle_and_none_for_the_raw_arc_ratio() {
     };
     assert!(named("Radius"));
     assert!(!named("Bulge"));
+}
+
+/// Each tool of joins, cuts, corners and paint has a button in the Modify tab: the whole tab
+/// fits the window in both languages, and a click starts the tool.
+#[test]
+fn the_join_cut_corner_and_paint_buttons_start_their_tools_and_fit_the_window() {
+    for (language, tab, walls, buttons) in [
+        (
+            "en-US",
+            "Modify",
+            "Walls",
+            [
+                ("Join bodies", "Pick the first body"),
+                ("Separate", "Pick the first body"),
+                ("Swap priority", "Pick the first body"),
+                ("Cut body", "Pick the body to cut"),
+                ("Remove cut", "Pick the body to cut"),
+                ("Corner", "click where the walls meet"),
+                ("Paint face", "click a side of a wall"),
+            ],
+        ),
+        (
+            "tr-TR",
+            "Değiştir",
+            "Duvarlar",
+            [
+                ("Gövde birleştir", ""),
+                ("Gövde ayır", ""),
+                ("Öncelik değiştir", ""),
+                ("Gövde kes", ""),
+                ("Kesmeyi kaldır", ""),
+                ("Köşe", ""),
+                ("Yüzey boya", ""),
+            ],
+        ),
+    ] {
+        let mut ui = Ui::new("body-buttons");
+        arc_app::shell::platform::install_fonts(ui.ctx());
+        ui.draw_walls();
+        ui.language = language;
+        ui.localizer = archbuilder::localizer(&[language.to_owned()]).unwrap();
+        let at = ui
+            .frame(Vec::new(), Vec::new())
+            .iter()
+            .find(|n| n.role() == egui::accesskit::Role::Tab && n.label() == Some(tab))
+            .map(common::center)
+            .unwrap_or_else(|| panic!("no tab {tab}: {}", ui.labels()));
+        ui.frame(common::click_at(at), Vec::new());
+        for (name, asked) in buttons {
+            let nodes = ui.frame(Vec::new(), Vec::new());
+            let button = nodes
+                .iter()
+                .find(|n| n.role() == egui::accesskit::Role::Button && n.label() == Some(name))
+                .unwrap_or_else(|| panic!("no button {name}: {}", ui.labels()));
+            let bounds = button.bounds().unwrap();
+            assert!(
+                bounds.x1 <= 1280.0 && bounds.width() > 0.0,
+                "{name}: {bounds:?}"
+            );
+            ui.frame(common::click_at(common::center(button)), Vec::new());
+            ui.frame(Vec::new(), Vec::new());
+            assert!(ui.prompt().contains(asked), "{name}: {}", ui.prompt());
+            ui.key(egui::Key::Escape);
+        }
+        // Nothing of the tab, or of the tab of a selected wall, is past the window's edge.
+        let widest = |ui: &mut Ui| {
+            ui.frame(Vec::new(), Vec::new())
+                .iter()
+                .filter(|n| n.role() == egui::accesskit::Role::Button)
+                .filter_map(|n| n.bounds())
+                .filter(|b| b.y1 < 140.0)
+                .fold(0.0_f64, |x, b| x.max(b.x1))
+        };
+        assert!(widest(&mut ui) <= 1280.0, "{language}");
+        let wall = spatial::objects(&ui.snapshot(), archbuilder_model::types::WALL)[0].id;
+        ui.select(&[wall]);
+        let at = ui
+            .frame(Vec::new(), Vec::new())
+            .iter()
+            .find(|n| n.role() == egui::accesskit::Role::Tab && n.label() == Some(walls))
+            .map(common::center)
+            .unwrap_or_else(|| panic!("no tab {walls}: {}", ui.labels()));
+        ui.frame(common::click_at(at), Vec::new());
+        assert!(widest(&mut ui) <= 1280.0, "{language}, walls");
+    }
 }

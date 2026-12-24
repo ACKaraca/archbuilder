@@ -11,6 +11,7 @@
 //!   previous while the one in turn is ghosted, and applies it ([`crate::corner_tool`]).
 //! - **Paint face** asks for a side of a wall (the side the pointer is on is marked), a height
 //!   and a material, and makes one region: a band from the base to that height, or the whole side.
+//!   Its option to clear takes the material of the region on top of the side a click names.
 //!
 //! The tools take only what the open view shows ([`Scene`]): in a plan view the elements its
 //! drawing has under the pointer and the corners of its storey, in a model view what is not
@@ -32,11 +33,11 @@ use archbuilder_commands::bodies::{
     gives_way_in_join, refusal,
 };
 use archbuilder_commands::corner::WALL_CORNER;
-use archbuilder_commands::face::{FACE_PAINT, FACE_REGION_COMMAND};
+use archbuilder_commands::face::{FACE_CLEAR, FACE_PAINT};
 use archbuilder_model::corner::Kind;
 use archbuilder_model::types::{STOREY, WALL};
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{bodies, names, pick, spatial};
+use archbuilder_model::{bodies, face_region, names, pick, spatial};
 use serde_json::json;
 
 use crate::corner_tool::CornerTool;
@@ -61,6 +62,9 @@ const NOTICE_FACE_HEIGHT: Msg = Msg {
 const NOTICE_FACE_MATERIAL: Msg = Msg {
     message_id: "ab-notice-face-material",
 };
+const NOTICE_FACE_NOTHING_PAINTED: Msg = Msg {
+    message_id: "ab-notice-face-nothing-painted",
+};
 const NOTICE_FACE_NOTHING_THERE: Msg = Msg {
     message_id: "ab-notice-face-nothing-there",
 };
@@ -73,11 +77,20 @@ const OPTION_CORNER_NEXT: Msg = Msg {
 const OPTION_CORNER_PREVIOUS: Msg = Msg {
     message_id: "ab-option-corner-previous",
 };
+const OPTION_FACE_CLEAR: Msg = Msg {
+    message_id: "ab-option-face-clear",
+};
+const OPTION_FACE_PAINT: Msg = Msg {
+    message_id: "ab-option-face-paint",
+};
 const PROMPT_BODY_CUTTER: Msg = Msg {
     message_id: "ab-prompt-body-cutter",
 };
 const PROMPT_BODY_FIRST: Msg = Msg {
     message_id: "ab-prompt-body-first",
+};
+const PROMPT_BODY_OTHER: Msg = Msg {
+    message_id: "ab-prompt-body-other",
 };
 const PROMPT_BODY_SECOND: Msg = Msg {
     message_id: "ab-prompt-body-second",
@@ -106,6 +119,9 @@ const PROMPT_CORNER_SQUARE: Msg = Msg {
 const PROMPT_CORNER_WITHOUT: Msg = Msg {
     message_id: "ab-prompt-corner-step-without",
 };
+const PROMPT_FACE_CLEAR: Msg = Msg {
+    message_id: "ab-prompt-face-clear",
+};
 const PROMPT_FACE_HEIGHT: Msg = Msg {
     message_id: "ab-prompt-face-height",
 };
@@ -131,11 +147,11 @@ const MENU_CLOSED: std::time::Duration = std::time::Duration::from_millis(600);
 pub struct Scene<'a> {
     /// The open view, so that a change of view is noticed; `None` for the model view.
     pub view: Option<ObjectId>,
-    /// The storey of an open plan view: the corner tool works on it alone. `None` in a model
-    /// view, where the corners of every storey are seen.
+    /// The storey the corner tool works on alone: that of an open plan view, or of the element
+    /// the view ray meets. `None` where neither says one.
     pub storey: Option<ObjectId>,
-    /// In a plan view, the elements its drawing has under the pointer, in picking order.
-    /// `None` in a model view, where the model says what is under the point.
+    /// In a plan view, the elements its drawing has under the pointer, in picking order; in a
+    /// 3D view, the one the view ray meets. `None` where the model says what is under the point.
     pub under: Option<&'a [ObjectId]>,
     /// Whether the view shows the element: a hidden one is never taken.
     pub shown: &'a dyn Fn(ObjectId) -> bool,
@@ -221,6 +237,8 @@ enum State {
         side: Option<Side>,
         /// The height once it is given: `None` inside for the whole side.
         height: Option<Option<f64>>,
+        /// The next click takes paint away instead of choosing a side to paint.
+        clear: bool,
     },
 }
 
@@ -312,11 +330,28 @@ fn side_at(snapshot: &Snapshot, at: [f64; 2], aperture: f64, scene: &Scene<'_>) 
     let (p, along, _) = data.nearest(at);
     let t = data.tangent_at(along);
     let across = t[0] * (at[1] - p[1]) - t[1] * (at[0] - p[0]);
-    // On the baseline of a wall by its center the exterior side is taken.
+    let (low, high) = data.extent();
     Some(Side {
         wall,
-        exterior: across >= 0.0,
+        // Told from the middle of the wall, as the location line may lie on a face; on the
+        // middle the exterior side is taken.
+        exterior: across >= f64::midpoint(low, high),
     })
+}
+
+/// The painted region last made on `side` of which something shows.
+fn paint_on_top(snapshot: &Snapshot, side: Side) -> Option<ObjectId> {
+    let face = if side.exterior {
+        face_region::Face::Exterior
+    } else {
+        face_region::Face::Interior
+    };
+    let wall = spatial::get(snapshot, side.wall)?;
+    face_region::painted(snapshot, &wall)
+        .into_iter()
+        .rev()
+        .find(|p| p.face == face && !p.material.is_empty() && p.area != Some(0.0))
+        .map(|p| p.region)
 }
 
 /// The line of a side of a wall in plan.
@@ -421,7 +456,7 @@ impl GeometryTools {
                     tool.cancel();
                 }
             }
-            Some(State::Face { side, height }) if side.is_some_and(|s| !there(s.wall)) => {
+            Some(State::Face { side, height, .. }) if side.is_some_and(|s| !there(s.wall)) => {
                 *side = None;
                 *height = None;
             }
@@ -518,6 +553,7 @@ impl GeometryTools {
                 self.state = Some(State::Face {
                     side: None,
                     height: None,
+                    clear: false,
                 });
             }
             _ => {
@@ -562,9 +598,12 @@ impl GeometryTools {
                 name,
             } => {
                 let cutting = matches!(*command, BODY_CUT_COMMAND | BODY_REMOVE_CUT);
+                // Separate and swap priority take no body along with the first one.
+                let apart = matches!(*command, BODY_SEPARATE | BODY_SWAP_PRIORITY);
                 match (first, cutting) {
                     (None, false) => pick(PROMPT_BODY_FIRST.message_id),
                     (None, true) => pick(PROMPT_BODY_TARGET.message_id),
+                    (Some(_), false) if apart => pick(PROMPT_BODY_OTHER.message_id),
                     (Some(_), false) => {
                         pick(PROMPT_BODY_SECOND.message_id).with_arg("name", name.clone())
                     }
@@ -609,13 +648,23 @@ impl GeometryTools {
                 .with_arg("count", shown.count.to_string())
                 .with_arg("wall", tool.wall_name().unwrap_or_default().to_owned()),
             },
-            State::Face { side: None, .. } => Prompt::new(
-                "face-pick",
-                PROMPT_FACE_PICK.message_id,
-                Accept::Pick {
-                    types: vec![WALL.to_owned()],
-                },
-            ),
+            State::Face {
+                side: None, clear, ..
+            } => {
+                // The strip offers the other of the two: clear while painting, and back.
+                let (id, option) = if *clear {
+                    let paint = KeywordOption::new("paint", OPTION_FACE_PAINT.message_id);
+                    (PROMPT_FACE_CLEAR, paint.with_shortcut('p'))
+                } else {
+                    let clear = KeywordOption::new("clear", OPTION_FACE_CLEAR.message_id);
+                    (PROMPT_FACE_PICK, clear.with_shortcut('c'))
+                };
+                Prompt::new("face-pick", id.message_id, Accept::keywords([option])).or(
+                    Accept::Pick {
+                        types: vec![WALL.to_owned()],
+                    },
+                )
+            }
             State::Face { height: None, .. } => Prompt::new(
                 "face-height",
                 PROMPT_FACE_HEIGHT.message_id,
@@ -756,8 +805,16 @@ impl GeometryTools {
                     Reply::say(NOTICE_CORNER_NOTHING_THERE.message_id)
                 }
             }
-            Some(State::Face { side, .. }) if side.is_none() => {
+            Some(State::Face { side, clear, .. }) if side.is_none() => {
                 match side_at(snapshot, at, aperture, scene) {
+                    Some(found) if *clear => {
+                        let Some(region) = paint_on_top(snapshot, found) else {
+                            return Reply::say(NOTICE_FACE_NOTHING_PAINTED.message_id);
+                        };
+                        self.stop();
+                        let params = json!({"region": region.to_string()});
+                        Reply::run(Invocation::new(FACE_CLEAR, params))
+                    }
                     Some(found) => {
                         *side = Some(found);
                         self.overlays = side_line(snapshot, found).into_iter().collect();
@@ -795,8 +852,19 @@ impl GeometryTools {
                 Reply::default()
             }
             Some(State::Face {
+                side: None, clear, ..
+            }) => {
+                match names::fold(word).as_str() {
+                    "clear" | "c" | "temizle" => *clear = true,
+                    "paint" | "p" | "boya" => *clear = false,
+                    _ => {}
+                }
+                Reply::default()
+            }
+            Some(State::Face {
                 side: Some(_),
                 height,
+                ..
             }) if height.is_none() => {
                 // Enter takes the whole side; a number is the height of the band in meters, and
                 // a text with a unit says its own.
@@ -823,6 +891,7 @@ impl GeometryTools {
             Some(State::Face {
                 side: Some(side),
                 height: Some(height),
+                ..
             }) => {
                 if word.is_empty() {
                     return Reply::say(NOTICE_FACE_MATERIAL.message_id);
@@ -842,7 +911,7 @@ impl GeometryTools {
                     map.insert("outline".into(), json!(band));
                 }
                 self.stop();
-                Reply::run(Invocation::new(FACE_REGION_COMMAND, params))
+                Reply::run(Invocation::new(FACE_PAINT, params))
             }
             _ => Reply::default(),
         }
@@ -855,6 +924,7 @@ impl GeometryTools {
             Some(State::Corner(tool)) if tool.running() => tool.cancel(),
             Some(State::Face { height, .. }) if height.is_some() => *height = None,
             Some(State::Face { side, .. }) if side.is_some() => *side = None,
+            Some(State::Face { clear, .. }) if *clear => *clear = false,
             _ => {
                 self.stop();
                 return false;

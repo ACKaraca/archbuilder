@@ -9,10 +9,17 @@ use archbuilder_model::spatial;
 use archbuilder_model::types::{self, CEILING, FLOOR, ROOF, SEPARATION};
 use common::{Ui, click_at};
 
-fn open(name: &str) -> Ui {
+/// The running tool and the picked types are kept once for the process (`tool_type`), so the
+/// tests of this file run one at a time where they share one (`cargo test`).
+static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn open(name: &str) -> (Ui, std::sync::MutexGuard<'static, ()>) {
+    let alone = ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let ui = Ui::new(name);
     arc_app::shell::platform::install_fonts(ui.ctx());
-    ui
+    (ui, alone)
 }
 
 /// The straight lines painted on the window: a preview adds some.
@@ -36,7 +43,7 @@ fn count(ui: &Ui, key: &str) -> usize {
 
 #[test]
 fn a_floor_takes_a_rectangle_and_a_polygon_with_a_preview() {
-    let mut ui = open("floor-shapes");
+    let (mut ui, _alone) = open("floor-shapes");
     ui.menu("archbuilder.floor.create");
     ui.line("sketch");
     ui.line("rectangle");
@@ -68,7 +75,7 @@ fn a_floor_takes_a_rectangle_and_a_polygon_with_a_preview() {
 
 #[test]
 fn a_ceiling_takes_a_circle_and_a_roof_a_rectangle() {
-    let mut ui = open("ceiling-shapes");
+    let (mut ui, _alone) = open("ceiling-shapes");
     ui.menu("archbuilder.ceiling.create");
     ui.line("sketch");
     ui.line("circle");
@@ -92,7 +99,7 @@ fn a_ceiling_takes_a_circle_and_a_roof_a_rectangle() {
 
 #[test]
 fn separation_lines_take_a_rectangle() {
-    let mut ui = open("separation-shapes");
+    let (mut ui, _alone) = open("separation-shapes");
     ui.menu("archbuilder.separation.create");
     ui.line("rectangle");
     click_model(&mut ui, -20.0, -20.0);
@@ -129,7 +136,7 @@ fn button(ui: &mut Ui, name: &str) -> Option<egui::accesskit::Node> {
 
 #[test]
 fn the_strip_offers_the_shapes_and_shows_the_one_in_use() {
-    let mut ui = open("floor-buttons");
+    let (mut ui, _alone) = open("floor-buttons");
     // The floor tool starts by picking walls: a shape button switches to the sketch.
     ui.menu("archbuilder.floor.create");
     assert!(!press(&mut ui, "Rectangle"));
@@ -200,7 +207,7 @@ fn floor_areas(ui: &Ui) -> Vec<f64> {
 
 #[test]
 fn shapes_take_typed_sizes_and_stay_with_their_thickness_for_the_next_floor() {
-    let mut ui = open("floor-sizes");
+    let (mut ui, _alone) = open("floor-sizes");
     ui.menu("archbuilder.floor.create");
     ui.line("sketch");
     ui.line("circle");
@@ -239,7 +246,7 @@ fn shapes_take_typed_sizes_and_stay_with_their_thickness_for_the_next_floor() {
 
 #[test]
 fn a_shape_with_no_size_is_warned_and_escape_steps_back_in_the_separation_tool() {
-    let mut ui = open("separation-escape");
+    let (mut ui, _alone) = open("separation-escape");
     ui.menu("archbuilder.separation.create");
     ui.line("rectangle");
     assert!(ui.prompt().contains("specify a corner"), "{}", ui.prompt());
@@ -271,7 +278,7 @@ fn a_shape_with_no_size_is_warned_and_escape_steps_back_in_the_separation_tool()
 
 #[test]
 fn a_picked_type_takes_the_next_floor_and_undo_takes_one_element_a_press() {
-    let mut ui = open("floor-type-undo");
+    let (mut ui, _alone) = open("floor-type-undo");
     ui.menu("archbuilder.floor.create");
     for line in ["sketch", "polygon", "sides", "5", "thickness", "0.3"] {
         ui.line(line);
@@ -382,7 +389,7 @@ fn a_picked_type_keeps_the_mode_and_takes_the_element_after_the_one_begun() {
         ),
     ];
     for (name, key, slot, before, after, typed) in table {
-        let mut ui = open(&format!("{name}-type-pick"));
+        let (mut ui, _alone) = open(&format!("{name}-type-pick"));
         ui.menu(&format!("archbuilder.{name}.create"));
         let pick = |ui: &mut Ui, name: &str| {
             ui.invoke("archbuilder.type.pick", serde_json::json!({"name": name}));
@@ -426,7 +433,7 @@ fn a_picked_type_keeps_the_mode_and_takes_the_element_after_the_one_begun() {
 
 #[test]
 fn ctrl_z_after_an_outline_drawn_with_lines_takes_the_floor() {
-    let mut ui = open("floor-lines-undo");
+    let (mut ui, _alone) = open("floor-lines-undo");
     ui.menu("archbuilder.floor.create");
     ui.line("sketch");
     for (x, y) in [(-10.0, 0.0), (-6.0, 0.0), (-6.0, 4.0), (-10.0, 4.0)] {

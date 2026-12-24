@@ -64,7 +64,7 @@ use arc_doc::Snapshot;
 use arc_ui::egui::CursorIcon;
 use arc_ui::{
     DynamicEvent, DynamicField, HAlign, LabelSize, Localize, OverlayColor, ProductOverlay,
-    QuantityField, SnapKind, VAlign,
+    QuantityField, VAlign,
 };
 use archbuilder_commands::insert::{INSERT_FLIP_FACING, INSERT_FLIP_HAND, INSERT_REHOST};
 use archbuilder_commands::meet::{FixedHint, Gesture, Plan, Request};
@@ -391,6 +391,9 @@ enum What {
         end: usize,
         /// The other walls of the corner, held with it.
         with: Vec<ObjectId>,
+        /// The selected wall and its end that run straight on from here, as the other half of
+        /// a split: no corner, so the drag moves only the wall it goes into.
+        run_on: Option<(ObjectId, usize)>,
     },
     /// The middle handle of a curved wall.
     Bulge {
@@ -1007,6 +1010,84 @@ fn corner_mates(
         .copied()
         .filter(|id| *id != wall && meets(*id))
         .collect()
+}
+
+/// The marker of what a drag snapped to, where its name says all there is to say. Beside the
+/// grabbed part of a move the application's label names both.
+fn drag_marker(d: &Drag) -> Option<ProductOverlay> {
+    let (kind, at) = d
+        .out
+        .snap
+        .filter(|(kind, _)| d.out.grab.is_none() && kind.said_by_marker())?;
+    Some(ProductOverlay::Snap {
+        kind: kind.marker()?,
+        at: p3(at, d.z),
+    })
+}
+
+/// `text` in lines of about 45 characters, so that a reason at the pointer stays in the view.
+pub(crate) fn wrapped(text: &str) -> String {
+    let mut out = String::new();
+    let mut line = 0;
+    for word in text.split(' ') {
+        let n = word.chars().count();
+        if line > 0 && line + 1 + n > 45 {
+            out.push('\n');
+            line = 0;
+        } else if !out.is_empty() {
+            out.push(' ');
+            line += 1;
+        }
+        out.push_str(word);
+        line += n;
+    }
+    out
+}
+
+/// A drag of the end handle `end` of `wall`, with the other selected walls of its corner.
+fn end_drag(i: &Input<'_>, wall: ObjectId, end: usize) -> What {
+    let mut with = corner_mates(i.snapshot, i.selection, wall, end);
+    let run_on = run_on(i.snapshot, wall, end, &with);
+    if run_on.is_some() {
+        with.clear();
+    }
+    What::End {
+        wall,
+        end,
+        with,
+        run_on,
+    }
+}
+
+/// The one other wall at the corner `end` of `wall` (`mates`) when both are straight and run on
+/// in one line, with its end there.
+fn run_on(
+    snapshot: &Snapshot,
+    wall: ObjectId,
+    end: usize,
+    mates: &[ObjectId],
+) -> Option<(ObjectId, usize)> {
+    let [other] = mates else { return None };
+    let straight = |id| wall_of(snapshot, id).filter(|w| !w.wall.is_arc());
+    let (a, b) = (straight(wall)?.wall, straight(*other)?.wall);
+    let at = [a.start, a.end][end.min(1)];
+    let k = usize::from(dist2(b.end, at) < dist2(b.start, at));
+    let u = [a.start, a.end][1 - end.min(1)];
+    let v = [b.start, b.end][1 - k];
+    let (u, v) = ([u[0] - at[0], u[1] - at[1]], [v[0] - at[0], v[1] - at[1]]);
+    // Opposite ways from the shared point, within what a split leaves of rounding.
+    let straight_on = u[0] * v[0] + u[1] * v[1] < 0.0
+        && (u[0] * v[1] - u[1] * v[0]).abs() < 1.0e-6 * u[0].hypot(u[1]) * v[0].hypot(v[1]);
+    straight_on.then_some((*other, k))
+}
+
+/// Whether `at` lies from the end `end` of a straight wall toward its other end.
+fn goes_into(snapshot: &Snapshot, (wall, end): (ObjectId, usize), at: V2) -> bool {
+    wall_of(snapshot, wall).is_some_and(|w| {
+        let p = [w.wall.start, w.wall.end];
+        let (from, far) = (p[end.min(1)], p[1 - end.min(1)]);
+        (at[0] - from[0]) * (far[0] - from[0]) + (at[1] - from[1]) * (far[1] - from[1]) > 0.0
+    })
 }
 
 /// The elements under the pointer, topmost first. In the 3D view walls, doors, windows, columns
@@ -2091,11 +2172,7 @@ impl Direct {
             _ => hit,
         };
         let what = match hit {
-            Hit::Handle(HandleKind::End { wall, end }) => What::End {
-                wall,
-                end,
-                with: corner_mates(i.snapshot, i.selection, wall, end),
-            },
+            Hit::Handle(HandleKind::End { wall, end }) => end_drag(i, wall, end),
             Hit::Handle(HandleKind::Top { wall }) => What::Top { wall },
             Hit::Handle(HandleKind::ArcMiddle(wall)) => What::Bulge { wall },
             Hit::Handle(HandleKind::ArcCenter(wall)) => What::Move {
@@ -2204,6 +2281,18 @@ impl Direct {
         };
         let snapshot = i.snapshot;
         let mut out = Out::default();
+        // The half the drag goes into gets shorter and is the one held; the other stays.
+        if let What::End {
+            wall,
+            end,
+            run_on: Some(other),
+            ..
+        } = &mut drag.what
+            && goes_into(snapshot, *other, at)
+        {
+            std::mem::swap(wall, &mut other.0);
+            std::mem::swap(end, &mut other.1);
+        }
         match &drag.what {
             What::Move { objects } => {
                 let single = match objects.as_slice() {
@@ -2354,7 +2443,9 @@ impl Direct {
                 let shown = length_text(real[0].hypot(real[1]), i.unit, i.separator);
                 out.label = Some((p3(at, drag.z), shown));
             }
-            What::End { wall, end, with } => {
+            What::End {
+                wall, end, with, ..
+            } => {
                 let held = [&[*wall], with.as_slice()].concat();
                 let Some(dragged) = drag_wall_end(drag, i, at, &held, *end) else {
                     return;
@@ -2769,7 +2860,9 @@ impl Direct {
                 }
                 Command { name, params }
             }
-            What::End { wall, end, with } => {
+            What::End {
+                wall, end, with, ..
+            } => {
                 let mut params = json!({
                     "wall": wall.to_string(),
                     "end": if *end == 0 { "start" } else { "end" },
@@ -3066,6 +3159,16 @@ impl Direct {
         Some((d.out.grab.map(|(g, _)| g), kind, p3(at, d.z)))
     }
 
+    /// The grabbed part of a live move that snapped to nothing, and where the move puts it.
+    #[must_use]
+    pub fn held_part(&self) -> Option<(Grab, Point3)> {
+        let d = self
+            .drag
+            .as_ref()
+            .filter(|d| d.live && d.out.snap.is_none())?;
+        d.out.grab.map(|(grab, at)| (grab, p3(at, d.z)))
+    }
+
     /// The overlays: the preview of a drag, else the handles and the temporary dimensions of the
     /// selection.
     #[must_use]
@@ -3107,18 +3210,7 @@ impl Direct {
                     .colored(OverlayColor::Muted),
                 );
             }
-            // The snap's marker, else the grabbed part's.
-            let marker = d
-                .out
-                .snap
-                .and_then(|(kind, at)| Some((kind.marker()?, at)))
-                .or_else(|| d.out.grab.map(|(_, at)| (SnapKind::Node, at)));
-            if let Some((kind, at)) = marker {
-                out.push(ProductOverlay::Snap {
-                    kind,
-                    at: p3(at, d.z),
-                });
-            }
+            out.extend(drag_marker(d));
             // A curved wall says its values by the pointer and leaves this label empty.
             if let Some((at, text)) = &d.out.label
                 && (d.out.refused.is_some() || !text.is_empty())
@@ -3128,7 +3220,7 @@ impl Direct {
                     text: text.clone(),
                 };
                 out.push(match &d.out.refused {
-                    Some(reason) => label(reason).colored(OverlayColor::Warning),
+                    Some(reason) => label(&wrapped(reason)).colored(OverlayColor::Warning),
                     None => label(text),
                 });
             }
@@ -3146,13 +3238,8 @@ impl Direct {
                 o => o,
             }));
         }
-        if let Some(d) = self.drag.as_ref().filter(|d| d.live)
-            && let Some((kind, at)) = d.out.snap.and_then(|(k, at)| Some((k.marker()?, at)))
-        {
-            out.push(ProductOverlay::Snap {
-                kind,
-                at: p3(at, d.z),
-            });
+        if let Some(d) = self.drag.as_ref().filter(|d| d.live) {
+            out.extend(drag_marker(d));
         }
         let seen = shown(selection, &self.unseen);
         for h in handles(snapshot, &seen, frame) {

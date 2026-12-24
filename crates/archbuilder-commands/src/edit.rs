@@ -1282,6 +1282,48 @@ pub struct Split {
     pub radius: Option<f64>,
 }
 
+/// What [`split`] would do with a click at `p`, asked before it: the wall it takes, the distance
+/// from its start where it cuts, and the two pieces or why the cut is refused. An error means
+/// that there is no straight wall within `radius`.
+///
+/// # Errors
+/// `ab.cmd.no_wall_at`, `ab.cmd.arc_wall_unsupported` and invalid numbers.
+pub fn split_preview(
+    snapshot: &Snapshot,
+    storey: Option<ObjectId>,
+    p: [f64; 2],
+    radius: f64,
+    distance: Option<f64>,
+    gap: f64,
+) -> Result<(ObjectId, Wall, f64, Result<crate::meet::SplitPlan>)> {
+    let (id, w) = wall_at(snapshot, storey, p, radius)?;
+    let u = direction(&w).ok_or_else(|| Error::new(codes::NO_WALL_AT))?;
+    let length = w.length();
+    let picked = dot(sub(p, w.start), u);
+    let at = match distance {
+        Some(d) if d.is_finite() && d >= 0.0 => {
+            if picked <= length / 2.0 {
+                d
+            } else {
+                length - d
+            }
+        }
+        Some(_) => return Err(invalid()),
+        None => picked.clamp(0.0, length),
+    };
+    let plan = crate::meet::split_plan(snapshot, id, at, gap).map_err(|reason| match reason {
+        crate::meet::Impossible::TooShort { name, .. } => {
+            Error::new(codes::SPLIT_END).with_arg("name", name)
+        }
+        // An opening across the cut cannot go to either piece.
+        crate::meet::Impossible::Cut { name, wall, .. } => Error::new(codes::SPLIT_INSERT)
+            .with_arg("name", name)
+            .with_arg("wall", wall),
+        other => other.into(),
+    });
+    Ok((id, w, at, plan))
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "the checks, the pieces, the openings and the floor edges"
@@ -1296,33 +1338,10 @@ fn split(ctx: &mut Context<'_>, p: Split) -> Result<Edited> {
         Some(_) => return Err(invalid()),
     };
     let snapshot = ctx.snapshot().clone();
-    let (id, w) = wall_at(&snapshot, storey, p.at, radius)?;
+    let (id, w, _, plan) = split_preview(&snapshot, storey, p.at, radius, p.distance, gap)?;
+    let at = plan?.at;
     let u = direction(&w).ok_or_else(|| Error::new(codes::NO_WALL_AT))?;
-    let length = w.length();
-    let picked = dot(sub(p.at, w.start), u);
-    let at = match p.distance {
-        Some(d) if d.is_finite() && d >= 0.0 => {
-            if picked <= length / 2.0 {
-                d
-            } else {
-                length - d
-            }
-        }
-        Some(_) => return Err(invalid()),
-        None => picked.clamp(0.0, length),
-    };
     let (cut_low, cut_high) = (at - gap / 2.0, at + gap / 2.0);
-    // The marker on the canvas asks the same before the click.
-    crate::meet::split_plan(&snapshot, id, at, gap).map_err(|reason| match reason {
-        crate::meet::Impossible::TooShort { name, .. } => {
-            Error::new(codes::SPLIT_END).with_arg("name", name)
-        }
-        // An opening across the cut cannot go to either piece.
-        crate::meet::Impossible::Cut { name, wall, .. } => Error::new(codes::SPLIT_INSERT)
-            .with_arg("name", name)
-            .with_arg("wall", wall),
-        other => other.into(),
-    })?;
     let hosted = insert::hosted(&snapshot, id);
     let point = |s: f64| add(w.start, scale(u, s));
     let first = Wall {

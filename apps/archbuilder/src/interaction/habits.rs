@@ -661,8 +661,10 @@ impl WallInteraction {
     ) {
         self.angle = hit.and_then(|h| h.degrees.map(|d| (h.point, d)));
         self.guides = hit.map_or_else(Vec::new, |h| h.guides.clone());
-        self.snap = hit.and_then(|h| h.kind.marker().map(|kind| (kind, h.point)));
-        self.snap_name = hit.and_then(|h| {
+        self.snap = hit
+            .filter(|h| h.kind.said_by_marker())
+            .and_then(|h| h.kind.marker().map(|kind| (kind, h.point)));
+        self.snap_name = hit.filter(|h| !h.kind.said_by_marker()).and_then(|h| {
             let text = self.snap_text(cx, h.kind, h.point, self.elevation())?;
             Some((text, h.point))
         });
@@ -921,6 +923,12 @@ impl WallInteraction {
             running,
             can_back,
             selected: cx.selection().len(),
+            two_bodies: cx.selection().len() == 2
+                && snapshot.as_ref().is_some_and(|s| {
+                    cx.selection()
+                        .iter()
+                        .all(|id| archbuilder_model::bodies::is_body(s, *id))
+                }),
             kinds,
             clipboard: crate::clipboard::get().is_some(),
             has_last: self.habits.last.is_some(),
