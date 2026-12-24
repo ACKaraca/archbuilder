@@ -1670,3 +1670,42 @@ fn in_3d_a_selected_element_is_dragged_by_its_higher_part_on_an_upper_floor() {
     }
     assert!(failed.is_empty(), "{failed:?}");
 }
+
+#[test]
+fn a11_a_column_reads_the_corner_of_a_turned_neighbor_and_no_grid() {
+    let mut ui = Ui::new("turned-column");
+    for (at, rotation) in [([2.5, 2.0], std::f64::consts::FRAC_PI_6), ([4.0, 2.0], 0.0)] {
+        ui.run(
+            "archbuilder.column.create",
+            json!({"at": at, "section": "40x40", "rotation": rotation}),
+        );
+    }
+    ui.run(
+        "archbuilder.grid.create",
+        json!({"start": [3.5, -1.0], "end": [3.5, 5.0]}),
+    );
+    plan(&mut ui);
+    let snapshot = ui.snapshot();
+    let column = spatial::objects(&snapshot, "archbuilder.column")
+        .iter()
+        .find(|o| {
+            archbuilder_model::structural::anchors("archbuilder.column", &o.values)[0][0] > 3.0
+        })
+        .unwrap()
+        .id;
+    ui.select(&[column]);
+    let texts = drawn_texts(&mut ui);
+    assert!(texts.iter().any(|(t, _)| t == "1.027 m"), "{texts:?}");
+}
+
+#[test]
+fn a11_a_value_out_of_range_is_refused_in_words_of_the_interface() {
+    let mut ui = Ui::new("too-far");
+    let walls = room(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[0..1]);
+    type_into(&mut ui, "6 m", "1000000000");
+    let shown = steady(&mut ui);
+    assert!(shown.contains("too large"), "{shown}");
+    assert!(!shown.contains("end_x"), "{shown}");
+}

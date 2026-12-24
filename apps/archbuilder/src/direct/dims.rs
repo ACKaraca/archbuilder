@@ -823,6 +823,43 @@ fn nearest(references: &[Reference], origin: V2, dir: V2, along: Option<V2>) -> 
     best.into_iter().map(|(_, place)| place).collect()
 }
 
+/// The nearest reference in `dir` from a side around `near` that reaches `reach` to each hand.
+/// Measured from the middle and the two corners of the side, and from every corner that stands
+/// within it: a face that ends in front of a part of the side, or that is turned, is still the
+/// nearest.
+fn nearest_beside(
+    references: &[Reference],
+    near: V2,
+    dir: V2,
+    reach: f64,
+    along: Option<V2>,
+) -> Vec<Place> {
+    let side = [-dir[1], dir[0]];
+    let corners = references
+        .iter()
+        .flat_map(|r| &r.lines)
+        .flat_map(|(line, _)| line)
+        .filter_map(|p| {
+            let off = [p[0] - near[0], p[1] - near[1]];
+            let s = dot(off, side);
+            (dot(off, dir) > 0.0 && s.abs() < reach).then_some(s)
+        });
+    [0.0, reach, -reach]
+        .into_iter()
+        .chain(corners)
+        .map(|s| {
+            let from = add(near, side, s);
+            let hits = nearest(references, from, dir, along);
+            let first = hits.first().map_or(f64::INFINITY, |p| {
+                dot([p.at[0] - from[0], p.at[1] - from[1]], dir)
+            });
+            (first, hits)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, hits)| hits)
+        .unwrap_or_default()
+}
+
 /// A column, furniture or anything else: from its sides to what lies in that direction.
 fn box_dims(snapshot: &Snapshot, id: ObjectId, kind: &str, unseen: &[ObjectId]) -> Vec<Dim> {
     let Some(object) = spatial::get(snapshot, id) else {
@@ -867,7 +904,11 @@ fn box_dims(snapshot: &Snapshot, id: ObjectId, kind: &str, unseen: &[ObjectId]) 
         f64::midpoint(sn.0, sn.1),
     );
     let middle_anchor = matches!(kind, types::COLUMN | FAMILY_INSERT).then_some(("insertion", id));
-    let references = references(snapshot, id, unseen);
+    let mut references = references(snapshot, id, unseen);
+    // A column and furniture measure to faces: a grid or reference plane has none.
+    if both {
+        references.retain(|r| !kind_of(snapshot, r.object).is_some_and(|k| types::is_datum(&k)));
+    }
     let mut out = Vec::new();
     let axes: &[(V2, (f64, f64))] = if both {
         &[(u, su), (n, sn)]
@@ -878,24 +919,11 @@ fn box_dims(snapshot: &Snapshot, id: ObjectId, kind: &str, unseen: &[ObjectId]) 
         let half = (high - low) / 2.0;
         for (j, dir) in (0..).zip([*e, [-e[0], -e[1]]]) {
             let near = add(center, dir, half);
-            // From the middle and the two corners of the side: a face that ends in front of a
-            // part of it is still the nearest.
             let side = [-dir[1], dir[0]];
             let (a, b) = span(side);
             let reach = ((b - a) / 2.0 - 1.0e-3).max(0.0);
-            let mut found = [0.0, reach, -reach]
-                .into_iter()
-                .map(|s| {
-                    let from = add(near, side, s);
-                    let hits = nearest(&references, from, dir, (!both).then_some(u));
-                    let first = hits.first().map_or(f64::INFINITY, |p| {
-                        dot([p.at[0] - from[0], p.at[1] - from[1]], dir)
-                    });
-                    (first, hits)
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, hits)| hits)
-                .unwrap_or_default();
+            let along = (!both).then_some(u);
+            let mut found = nearest_beside(&references, near, dir, reach, along);
             // Drawn from the middle of the side.
             for place in &mut found {
                 place.at = add(

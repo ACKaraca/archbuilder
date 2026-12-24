@@ -262,6 +262,9 @@ const STATISTICS_REPORT: Message = Message {
 struct Message {
     message_id: &'static str,
 }
+const OUT_OF_RANGE: Message = Message {
+    message_id: "ab-edit-too-far",
+};
 const DRAG_GONE: Message = Message {
     message_id: "ab-drag-gone",
 };
@@ -1600,7 +1603,7 @@ impl WallInteraction {
     fn notice_error(&mut self, cx: &InteractionContext<'_>, error: &Error) {
         let text = self
             .localizer(cx.language())
-            .map_or_else(|| error.code().to_owned(), |l| l.format_error(error).text);
+            .map_or_else(|| error.code().to_owned(), |l| words(l, error));
         self.push_notice(text);
     }
 
@@ -1967,6 +1970,19 @@ fn edge_pan(pixel: [f64; 2], size: [f64; 2]) -> [f64; 2] {
         }
     };
     [side(pixel[0], size[0]), -side(pixel[1], size[1])]
+}
+
+/// What a refused command is told with. A value out of range names a field of a record, which
+/// means nothing on the canvas.
+fn words(l: &arc_app::locale::Localizer, error: &Error) -> String {
+    if matches!(
+        error.code(),
+        "doc.value.out_of_range" | "doc.value.not_finite"
+    ) {
+        l.format(OUT_OF_RANGE.message_id, &[]).text
+    } else {
+        l.format_error(error).text
+    }
 }
 
 /// The model distance of one arrow-key nudge, whatever the zoom.
@@ -3062,6 +3078,8 @@ impl WallInteraction {
     fn refresh_direct(&mut self, cx: &InteractionContext<'_>) {
         self.direct_overlays.clear();
         self.direct_icon = None;
+        // A command may have changed the selection: what was chosen belongs to the one before.
+        self.direct.note_selection(cx.selection());
         // The camera may have changed without the pointer: the handles keep their size on screen.
         let visible = visible_height(cx.camera());
         if self.image_height > 0.0 && visible > 0.0 {
@@ -3129,7 +3147,7 @@ impl WallInteraction {
         if let Some(error) = self.direct.plan_error() {
             let reason = self
                 .localizer(cx.language())
-                .map_or_else(|| error.code().to_owned(), |l| l.format_error(&error).text);
+                .map_or_else(|| error.code().to_owned(), |l| words(l, &error));
             self.direct.judge(Some(reason));
         } else if self.dry_run_cost < QUICK {
             self.judge_drag(cx);
@@ -3186,7 +3204,7 @@ impl WallInteraction {
             .err();
         refused.map(|error| {
             self.localizer(cx.language())
-                .map_or_else(|| error.code().to_owned(), |l| l.format_error(&error).text)
+                .map_or_else(|| error.code().to_owned(), |l| words(l, &error))
         })
     }
 

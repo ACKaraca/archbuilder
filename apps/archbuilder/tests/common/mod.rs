@@ -37,11 +37,11 @@ pub struct Ui {
     shell: Shell,
     ctx: egui::Context,
     pub localizer: arc_app::locale::Localizer,
-    /// The pointer shape the last frame asked for.
     /// The texts of the last frame, the labels on the canvas among them.
     pub painted: Vec<String>,
     /// The same texts with where each stands, when it is not turned.
     pub placed: Vec<(String, egui::Rect)>,
+    /// The pointer shape the last frame asked for.
     pub cursor: egui::CursorIcon,
     /// Whether another window has the focus.
     pub unfocused: bool,
