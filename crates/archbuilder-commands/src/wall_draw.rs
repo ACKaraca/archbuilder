@@ -599,6 +599,10 @@ fn fillet(ctx: &mut Context<'_>, p: &DrawWalls) -> Result<WallsDrawn> {
         return Err(Error::new(codes::WALL_SHAPE));
     };
     let radius = p.radius.unwrap_or(0.0);
+    if radius < 0.0 {
+        return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+    }
+    let except: Vec<ObjectId> = p.except.iter().flatten().map(|id| id.0).collect();
     let snapshot = ctx.snapshot().clone();
     let corner = edit::rounded_corner(
         &snapshot,
@@ -606,19 +610,37 @@ fn fillet(ctx: &mut Context<'_>, p: &DrawWalls) -> Result<WallsDrawn> {
         [first, other],
         fillet_radius(radius),
         REACH,
+        &except,
     )?;
-    let [(like, _), _] = corner.walls;
-    let like = spatial::get(&snapshot, like).ok_or_else(|| Error::new(codes::NO_WALL_AT))?;
+    let like = spatial::get(&snapshot, corner.like).ok_or_else(|| Error::new(codes::NO_WALL_AT))?;
     let model = Wall::from_values(&like.values).ok_or_else(|| Error::new(codes::NO_WALL_AT))?;
-    for (id, wall) in &corner.walls {
-        edit::reshape(ctx, *id, wall)?;
-    }
+    crate::meet::write(ctx.txn()?, &corner.changes)?;
     let wall_type = match like.values.get(types::wall::WALL_TYPE) {
         Some(Some(Value::Reference(id))) => Some(id.to_string()),
         _ => None,
     };
     let top_level = Wall::top_level(&like.values).map(IdParam);
     let length = |value: f64| Some(QuantityParam::Si(value));
+    if let Some(id) = corner.replaces {
+        crate::modify::ensure_valid_lenient(ctx)?;
+        let wall_type = wall_type
+            .as_deref()
+            .and_then(|t| ObjectId::from_str(t).ok());
+        return Ok(WallsDrawn {
+            walls: vec![IdParam(id)],
+            thickness: model.thickness,
+            wall_type: IdParam(wall_type.ok_or_else(|| Error::new(codes::NO_WALL_AT))?),
+            height: model.height,
+            top_level,
+            flip: false,
+            location_line: model.location.into(),
+            sides: p.sides.unwrap_or(DEFAULT_SIDES),
+            offset: p.offset.unwrap_or(0.0),
+            radius,
+            join: p.join.unwrap_or(true),
+            leaves: wall::leaves(corner.arc.start, corner.arc.end, corner.arc.bulge),
+        });
+    }
     let made = wall::create_wall(
         ctx,
         CreateWall {
@@ -642,6 +664,22 @@ fn fillet(ctx: &mut Context<'_>, p: &DrawWalls) -> Result<WallsDrawn> {
             join: p.join,
         },
     )?;
+    // The top is the first wall's too: its offset from the level, or the roof it stops under.
+    for field in [types::wall::TOP_OFFSET, types::wall::TOP_ATTACH] {
+        if let Some(Some(value)) = like.values.get(field) {
+            let name = if field == types::wall::TOP_OFFSET {
+                "top_offset"
+            } else {
+                "top_attach"
+            };
+            ctx.txn()?.modify(
+                made.wall.0,
+                arc_doc::FieldPath::new(name),
+                Some(value.clone()),
+            )?;
+        }
+    }
+    crate::modify::ensure_valid_lenient(ctx)?;
     Ok(WallsDrawn {
         walls: vec![made.wall],
         thickness: made.thickness,
@@ -820,6 +858,10 @@ fn keywords(shape: DrawShape, shown: &Shown, points: usize) -> Vec<KeywordOption
         KeywordOption::new(id, message.message_id)
             .with_shortcut(wall::shortcut(shown, english, turkish))
     };
+    // A rounded corner takes its walls from the two picked: only the radius is its own.
+    if shape == DrawShape::Fillet {
+        return vec![key("radius", &KEY_RADIUS, 'r', 'r')];
+    }
     let mut out = vec![
         key("thickness", &wall::KEY_THICKNESS, 't', 'k'),
         key("height", &wall::KEY_HEIGHT, 'h', 'y'),
@@ -830,7 +872,7 @@ fn keywords(shape: DrawShape, shown: &Shown, points: usize) -> Vec<KeywordOption
     if shape != DrawShape::PickFace {
         out.insert(2, key("location", &wall::KEY_LOCATION, 'l', 'o'));
     }
-    if shape.has_corners() || shape == DrawShape::Fillet {
+    if shape.has_corners() {
         out.push(key("radius", &KEY_RADIUS, 'r', 'r'));
     }
     if matches!(shape, DrawShape::Polygon | DrawShape::PolygonOutside) {
@@ -849,6 +891,15 @@ fn keywords(shape: DrawShape, shown: &Shown, points: usize) -> Vec<KeywordOption
         }
     }
     out
+}
+
+/// The radius the prompt states: a rounded corner takes the default where none is set.
+fn stated_radius(shape: DrawShape, radius: f64) -> f64 {
+    if shape == DrawShape::Fillet {
+        fillet_radius(radius)
+    } else {
+        radius
+    }
 }
 
 fn points_of(value: Option<&Json>) -> Vec<[f64; 2]> {
@@ -926,6 +977,7 @@ pub struct DrawPrompts;
 
 impl DrawPrompts {
     /// The shape, its points so far and the next step.
+    #[allow(clippy::too_many_lines, reason = "one pass over the answers")]
     fn scan(state: &PromptState<'_>) -> Result<(DrawShape, Vec<[f64; 2]>, Step)> {
         let name = state.preset.get("shape").and_then(Json::as_str);
         let shape = DrawShape::ALL
@@ -964,7 +1016,10 @@ impl DrawPrompts {
                 shown
                     .arg(prompt)
                     .with_arg("offset", length_text(offset, unit, separator))
-                    .with_arg("radius", length_text(radius, unit, separator))
+                    .with_arg(
+                        "radius",
+                        length_text(stated_radius(shape, radius), unit, separator),
+                    )
                     .with_arg("shape", shape.name())
                     .with_arg("offset_m", offset.to_string())
                     .with_arg("radius_m", radius.to_string())

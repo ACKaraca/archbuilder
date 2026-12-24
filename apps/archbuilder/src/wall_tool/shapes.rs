@@ -4,6 +4,7 @@
 use arc_app::locale::Localizer;
 use arc_app::shell::KeyInput;
 use arc_base::ObjectId;
+use arc_base::error::ErrorCode;
 use arc_base::math::Point3;
 use arc_base::{Dimension, Error, Quantity, Result};
 use arc_command::prompt::{Accept, PromptInput};
@@ -25,6 +26,20 @@ use archbuilder_model::wall::LocationLine;
 use serde_json::{Map, Value};
 
 use super::{Env, Runner, Tool, exterior_cue};
+
+/// The same error once more: an `Error` is not `Clone`.
+fn again(e: &Error) -> Error {
+    let code = ErrorCode {
+        code: e.code(),
+        category: e.category(),
+        message_id: e.message_id(),
+    };
+    e.arguments()
+        .iter()
+        .fold(Error::new(code), |out, (name, value)| {
+            out.with_arg(name, value.clone())
+        })
+}
 
 /// A message of the catalog, named by identifier.
 struct Msg {
@@ -512,8 +527,9 @@ impl Tool {
         let (location, flip) = (chain.location.clone(), chain.flip);
         chain.run = 0;
         chain.trail.push(None);
-        // A fillet copies the walls it joins; the options of the next walls stay.
+        // A fillet copies the walls it joins; the options of the next walls stay, and its radius.
         if chain.shape.drawn == Some(DrawShape::Fillet) {
+            chain.shape.radius = made.get("radius").and_then(Value::as_f64).unwrap_or(0.0);
             return;
         }
         Self::carry(chain, made);
@@ -601,10 +617,11 @@ impl Tool {
         self.reach = reach;
         self.hovered.clear();
         self.beside = None;
-        let Some((shape, storey, radius)) = self
+        self.reason = None;
+        let Some((shape, storey)) = self
             .chain
             .as_ref()
-            .and_then(|c| Some((c.shape.drawn?, c.storey, c.shape.radius)))
+            .and_then(|c| Some((c.shape.drawn?, c.storey)))
         else {
             return false;
         };
@@ -627,19 +644,38 @@ impl Tool {
                 self.beside = Some(beside);
             }
         } else if shape == DrawShape::Fillet {
-            self.beside = edit::axis_near(snapshot, storey, at, reach);
-            // With the first wall picked, the corner the second would give.
-            if let (Some(&[first]), Some(other)) = (self.points().get(..), self.beside) {
-                let radius = self
-                    .line
-                    .active()
-                    .and_then(|s| s.prompt())
-                    .and_then(|p| p.message.args.get("radius_m")?.parse().ok())
-                    .unwrap_or(radius);
-                let radius = wall_draw::fillet_radius(radius);
-                if let Ok(c) = edit::rounded_corner(snapshot, storey, [first, other], radius, reach)
-                {
-                    let (low, high) = c.walls[0].1.extent();
+            self.hover_corner(snapshot, storey, at, reach);
+        }
+        self.beside.is_some()
+    }
+
+    /// The wall under the pointer for a rounded corner and, with the first wall picked, the
+    /// corner the second would give, or why there is none.
+    fn hover_corner(&mut self, snapshot: &Snapshot, storey: ObjectId, at: [f64; 2], reach: f64) {
+        let beside = match edit::axis_near(snapshot, storey, at, reach, &self.except) {
+            Ok(beside) => beside,
+            Err(error) => {
+                self.reason = Some(error);
+                return;
+            }
+        };
+        self.beside = Some(beside);
+        let Some(&[first]) = self.points().get(..) else {
+            return;
+        };
+        // shortcut: a radius typed into the value box shows from the next move of the pointer.
+        let radius = self.corner_radius();
+        match edit::rounded_corner(
+            snapshot,
+            storey,
+            [first, beside],
+            radius,
+            reach,
+            &self.except,
+        ) {
+            Ok(c) => {
+                if let Some(first) = c.changes.first() {
+                    let (low, high) = first.new.extent();
                     self.hovered.extend(
                         [low, high]
                             .into_iter()
@@ -648,8 +684,65 @@ impl Tool {
                     );
                 }
             }
+            // Right after the first click the pointer is still on it.
+            Err(_) if length(sub(beside, first)) <= reach => {}
+            Err(error) => {
+                self.reason = Some(error);
+                self.hovered.push(Segment {
+                    start: first,
+                    end: beside,
+                    bulge: 0.0,
+                });
+            }
         }
-        self.beside.is_some()
+    }
+
+    pub(super) fn is_fillet(&self) -> bool {
+        self.chain.as_ref().and_then(|c| c.shape.drawn) == Some(DrawShape::Fillet)
+    }
+
+    /// The radius the next rounded corner takes: the one typed, else the one in force.
+    fn corner_radius(&self) -> f64 {
+        let typed = self.typed.as_ref().and_then(|t| {
+            let field = self.field(Measure::Radius)?;
+            field.read(t.texts[0].trim(), None).ok().map(|q| q.value())
+        });
+        let asked = self
+            .line
+            .active()
+            .and_then(|s| s.prompt())
+            .and_then(|p| p.message.args.get("radius_m")?.parse().ok());
+        let kept = self.chain.as_ref().map_or(0.0, |c| c.shape.radius);
+        wall_draw::fillet_radius(typed.or(asked).unwrap_or(kept))
+    }
+
+    /// Takes the radius typed for a rounded corner; false when it was refused.
+    pub(super) fn take_radius(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<bool> {
+        let Some(field) = self.field(Measure::Radius) else {
+            return Ok(false);
+        };
+        let Some(typed) = &mut self.typed else {
+            return Ok(true);
+        };
+        let text = typed.texts[0].trim();
+        if !text.is_empty() {
+            match field.read(text, None) {
+                Ok(radius) => {
+                    let points = self.points();
+                    self.keep_options();
+                    if let Some(chain) = &mut self.chain {
+                        chain.shape.radius = radius.value();
+                    }
+                    self.restart(env, run, points)?;
+                }
+                Err(error) => {
+                    typed.refuse(&error);
+                    return Ok(false);
+                }
+            }
+        }
+        self.typed = None;
+        Ok(true)
     }
 
     /// Takes what the view does not show; the command is asked again when that changed.
@@ -665,9 +758,12 @@ impl Tool {
         if self.except == except || !self.asks_point() {
             return Ok(());
         }
+        // The points clicked stay.
+        let lead = self.chain.as_ref().map_or(0, |c| c.lead.len());
+        let clicked = self.points().get(lead..).unwrap_or_default().to_vec();
+        self.keep_options();
         self.except = except;
-        self.line.cancel();
-        self.next(env, run)
+        self.restart(env, run, clicked)
     }
 
     /// What a pick passes over now.
@@ -791,11 +887,20 @@ impl Tool {
             }
         };
         if shape == DrawShape::Fillet {
-            let corner = self.hovered.iter();
-            return Some((
-                corner.map(|s| flatten(std::slice::from_ref(s))).collect(),
-                None,
-            ));
+            // Empty space is not a reason before the click.
+            let reason = self
+                .reason
+                .as_ref()
+                .filter(|e| e.code() != codes::NO_WALL_AT.code);
+            let corner = self.hovered.iter().map(|s| {
+                let overlay = flatten(std::slice::from_ref(s));
+                if reason.is_some() {
+                    overlay.colored(OverlayColor::Warning)
+                } else {
+                    overlay
+                }
+            });
+            return Some((corner.collect(), reason.map(again)));
         }
         let mut segments = if shape.picks().is_some() {
             let Some(&found) = self.hovered.first() else {
@@ -872,6 +977,7 @@ impl Tool {
             return &[];
         }
         match (shape, self.points().len()) {
+            (DrawShape::Fillet, _) => &[Radius],
             (DrawShape::Rectangle, 1) => &[Width, Depth],
             (
                 DrawShape::Polygon
@@ -889,6 +995,9 @@ impl Tool {
     /// Each value of [`Self::measures`] with the next point at `to`; `None` where there is no
     /// shape yet.
     fn measured(&self, to: [f64; 2]) -> Vec<Option<f64>> {
+        if self.is_fillet() {
+            return vec![Some(self.corner_radius())];
+        }
         let points = self.points();
         let Some(&from) = points.first() else {
             return Vec::new();
@@ -1133,7 +1242,9 @@ impl Tool {
     /// pointer's value.
     fn typed_point(&self) -> Result<Option<[f64; 2]>> {
         let points = self.points();
-        let (Some(typed), Some(&from)) = (&self.typed, points.first()) else {
+        // The value of a rounded corner is its radius, not a point.
+        let (Some(typed), Some(&from), false) = (&self.typed, points.first(), self.is_fillet())
+        else {
             return Ok(None);
         };
         if let Some(point) = self.typed_as_point() {
@@ -1187,6 +1298,9 @@ impl Tool {
     /// # Errors
     /// The errors of the command line.
     pub fn place_value(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
+        if self.is_fillet() {
+            return self.take_radius(env, run).map(|_| ());
+        }
         match self.typed_point() {
             Ok(Some(point)) => self.answer(env, run, point),
             Ok(None) => Ok(()),

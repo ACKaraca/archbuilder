@@ -35,7 +35,7 @@ use arc_command::prompt::{
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::floor::{Floor, Vertex, signed_area};
-use archbuilder_model::insert;
+use archbuilder_model::insert::{self, Insert};
 use archbuilder_model::shape::{self, Segment};
 use archbuilder_model::spatial;
 use archbuilder_model::transform::Xform;
@@ -46,11 +46,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
+use crate::meet::{Change, Hosted};
 use crate::modify::{
     MAX_OBJECTS, Modified, Set, copy_insert, copy_set, ensure_valid_lenient, gather, invalid,
     set_length, shifted_inserts, start_shift, transform_in_place,
 };
 use crate::structure::{create, language};
+use crate::wall_draw;
 
 /// The identifier of the align command.
 pub const MODIFY_ALIGN: &str = "archbuilder.modify.align";
@@ -173,10 +175,22 @@ fn wall_at(
     p: P,
     radius: f64,
 ) -> Result<(ObjectId, Wall)> {
+    wall_beside(snapshot, storey, p, radius, &[])
+}
+
+/// [`wall_at`] passing over the walls of `except`.
+fn wall_beside(
+    snapshot: &Snapshot,
+    storey: Option<ObjectId>,
+    p: P,
+    radius: f64,
+    except: &[ObjectId],
+) -> Result<(ObjectId, Wall)> {
     storeys(snapshot, storey)
         .into_iter()
         .flat_map(|s| spatial::walls(snapshot, s))
         .take(MAX_OBJECTS)
+        .filter(|o| !except.contains(&o.id))
         .filter_map(|o| Wall::from_values(&o.values).map(|w| (o.id, w)))
         .map(|(id, w)| (wall_distance(&w, p), id, w))
         .filter(|(d, _, _)| *d <= radius)
@@ -335,56 +349,147 @@ fn keep_side(w: &Wall, x: P, pick: P) -> Wall {
     }
 }
 
-/// The point of the baseline of the straight wall whose body is nearest `at`, within `reach`.
-#[must_use]
-pub fn axis_near(snapshot: &Snapshot, storey: ObjectId, at: P, reach: f64) -> Option<P> {
-    let (_, w) = wall_at(snapshot, Some(storey), at, reach).ok()?;
-    let u = direction(&w)?;
-    Some(add(
+/// The point of the baseline of the straight wall at `at` that is nearest to it, looking past
+/// the walls of `except`.
+///
+/// # Errors
+/// No wall there, or a curved one.
+pub fn axis_near(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    at: P,
+    reach: f64,
+    except: &[ObjectId],
+) -> Result<P> {
+    let (_, w) = wall_beside(snapshot, Some(storey), at, reach, except)?;
+    let u = direction(&w).ok_or_else(|| Error::new(codes::NO_WALL_AT))?;
+    Ok(add(
         w.start,
         scale(u, dot(sub(at, w.start), u).clamp(0.0, w.length())),
     ))
 }
 
 /// Two straight walls rounded off where their lines cross.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub struct Rounded {
-    /// The walls, cut back to where the arc starts.
-    pub walls: [(ObjectId, Wall); 2],
+    /// The walls as they stand and cut back to where the arc starts, and the arc already between
+    /// them, reshaped.
+    pub changes: Vec<Change>,
+    /// The first wall picked: the arc is like it.
+    pub like: ObjectId,
     /// The baseline of the arc wall between them, turned like the first wall.
     pub arc: Segment,
+    /// The arc wall that already joins the two, which this one replaces.
+    pub replaces: Option<ObjectId>,
+}
+
+/// The arc wall between the ends `at` of the walls `of`: the corner rounded before.
+fn arc_between(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    of: [ObjectId; 2],
+    at: [P; 2],
+) -> Option<(ObjectId, Wall)> {
+    let [p, q] = at;
+    spatial::walls(snapshot, storey)
+        .iter()
+        .take(MAX_OBJECTS)
+        .filter(|o| !of.contains(&o.id))
+        .filter_map(|o| Wall::from_values(&o.values).map(|w| (o.id, w)))
+        .find(|(_, w)| {
+            let joins = |p: P, q: P| wall_draw::near(w.start, p) && wall_draw::near(w.end, q);
+            w.is_arc() && (joins(p, q) || joins(q, p))
+        })
+}
+
+/// The wall `id` going from `old` to `new`, with its doors and windows: they keep their place on
+/// a straight wall, and their share of the length on an arc.
+fn corner_change(snapshot: &Snapshot, id: ObjectId, old: Wall, new: Wall) -> Result<Change> {
+    let inserts = if old.is_arc() {
+        let share = new.length() / old.length();
+        insert::hosted(snapshot, id)
+            .into_iter()
+            .map(|(o, i)| {
+                let at = i.distance * share;
+                (
+                    o.id,
+                    Insert::stored_distance(snapshot, &o, at),
+                    i.hand.code(),
+                )
+            })
+            .collect()
+    } else {
+        shifted_inserts(snapshot, id, &new, start_shift(&old, &new), None)?
+    };
+    Ok(Change {
+        wall: id,
+        held: true,
+        old,
+        new,
+        hosted: inserts
+            .into_iter()
+            .map(|(insert, distance, _)| Hosted {
+                insert,
+                distance,
+                hand: None,
+            })
+            .collect(),
+    })
+}
+
+/// The distance from the baseline of `w` to its middle, toward its left.
+fn middle(w: &Wall) -> f64 {
+    let (low, high) = w.extent();
+    f64::midpoint(low, high)
 }
 
 /// The corner of the walls at `picks`, rounded by `radius`; each pick is on the part of its wall
 /// that stays. The command and its preview both use this.
 ///
 /// # Errors
-/// No wall at a point, the same wall twice, parallel walls, or walls too short for the radius.
+/// No wall at a point, the same wall twice, parallel walls, walls too short for the radius, and
+/// what refuses the change: a pinned wall, a door or window in the part cut off.
 pub fn rounded_corner(
     snapshot: &Snapshot,
     storey: ObjectId,
     picks: [P; 2],
     radius: f64,
     reach: f64,
+    except: &[ObjectId],
 ) -> Result<Rounded> {
     finite(&picks)?;
     let [first, other] = picks;
-    let (a, wa) = wall_at(snapshot, Some(storey), first, reach)?;
-    let (b, wb) = wall_at(snapshot, Some(storey), other, reach)?;
+    let (a, wa) = wall_beside(snapshot, Some(storey), first, reach, except)?;
+    let (b, wb) = wall_beside(snapshot, Some(storey), other, reach, except)?;
     if a == b {
         return Err(Error::new(codes::SAME_WALL));
     }
     let (Some(ua), Some(ub)) = (direction(&wa), direction(&wb)) else {
         return Err(Error::new(codes::NO_WALL_AT));
     };
-    let corner = meet(wa.start, ua, wb.start, ub).ok_or_else(|| Error::new(codes::PARALLEL))?;
-    let (a_ends, b_ends) = (ends_at(&wa, corner, first), ends_at(&wb, corner, other));
+    let crossing = meet(wa.start, ua, wb.start, ub).ok_or_else(|| Error::new(codes::PARALLEL))?;
+    let (a_ends, b_ends) = (ends_at(&wa, crossing, first), ends_at(&wb, crossing, other));
+    // The arc runs on the line of the second wall that continues the first's: the same line of the
+    // wall, seen along the path through the corner, whatever way the second wall was drawn.
+    let turned = if a_ends == b_ends { -1.0 } else { 1.0 };
+    let like = Wall {
+        location: wa.location,
+        ..wb
+    };
+    let shift = scale(left(ub), middle(&wb) - turned * middle(&like));
+    let corner =
+        meet(wa.start, ua, add(wb.start, shift), ub).ok_or_else(|| Error::new(codes::PARALLEL))?;
     let far = |w: &Wall, ends: bool| if ends { w.start } else { w.end };
-    let segments = shape::polyline(&[far(&wa, a_ends), corner, far(&wb, b_ends)], false)
-        .and_then(|path| shape::fillet(&path, radius, false));
+    let path = [far(&wa, a_ends), corner, add(far(&wb, b_ends), shift)];
+    let segments =
+        shape::polyline(&path, false).and_then(|path| shape::fillet(&path, radius, false));
     let Some(&[_, mut arc, _]) = segments.as_deref() else {
         return Err(Error::new(codes::WALL_SHAPE));
     };
+    // The arc between the ends the two walls have now is one rounded before.
+    let end = |w: &Wall, ends: bool| if ends { w.end } else { w.start };
+    let (at_a, at_b) = (end(&wa, a_ends), add(end(&wb, b_ends), shift));
+    let old = arc_between(snapshot, storey, [a, b], [at_a, at_b]);
     let cut = |w: Wall, ends: bool, at: P| {
         if ends {
             Wall { end: at, ..w }
@@ -392,15 +497,44 @@ pub fn rounded_corner(
             Wall { start: at, ..w }
         }
     };
-    let walls = [
-        (a, cut(wa, a_ends, arc.start)),
-        (b, cut(wb, b_ends, arc.end)),
+    let mut cuts = vec![
+        (a, wa, cut(wa, a_ends, arc.start)),
+        (b, wb, cut(wb, b_ends, sub(arc.end, shift))),
     ];
     if !a_ends {
         std::mem::swap(&mut arc.start, &mut arc.end);
         arc.bulge = -arc.bulge;
     }
-    Ok(Rounded { walls, arc })
+    if let Some((id, w)) = old {
+        // It keeps its own direction, and with it the side its doors open to.
+        let turned = !wall_draw::near(w.start, if a_ends { at_a } else { at_b });
+        let (start, end, bulge) = if turned {
+            (arc.end, arc.start, -arc.bulge)
+        } else {
+            (arc.start, arc.end, arc.bulge)
+        };
+        cuts.push((
+            id,
+            w,
+            Wall {
+                start,
+                end,
+                bulge,
+                ..w
+            },
+        ));
+    }
+    let changes = cuts
+        .into_iter()
+        .map(|(id, old, new)| corner_change(snapshot, id, old, new))
+        .collect::<Result<Vec<_>>>()?;
+    crate::meet::rules(snapshot, &changes)?;
+    Ok(Rounded {
+        changes,
+        like: a,
+        arc,
+        replaces: old.map(|(id, _)| id),
+    })
 }
 
 /// What the editing commands return: what a modify command returns, and what the next run of a

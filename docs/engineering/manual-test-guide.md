@@ -264,7 +264,7 @@ family in use goes to the next way of drawing (chained lines, single lines, path
 polygon; center arc, arc by ends, tangent arc). The buttons keep their places and have tooltips.
 Draw each by clicking and watch the measures at the pointer. Type a width and depth, radius, angle
 or arc length into the box (`Tab` moves between the fields, `Enter` or a click places); `4, 3` or `4;3`
-typed there is a point; a comma alone marks decimals in every language. **Expect:** a refused value stays in
+typed there is a point; in the box a comma alone marks decimals in every language. **Expect:** a refused value stays in
 the box with its reason, and a shape that cannot be built is drawn in the warning color with its
 reason while the points remain. `Enter` finishes a path, a click near its start closes it, `Esc` or
 Undo drops one point, and a tangent arc takes one click after a wall. Set **Thickness**,
@@ -287,8 +287,10 @@ dashed preview under the pointer and one element (four separation lines for a re
 `Esc` drops the chosen shape before it ends the tool; the options read in both languages.
 
 **T-5.5.4c Rounded corner.** In the wall tool choose **Arc shapes** until **Rounded corner**, set
-**Corner radius**, click two walls of a corner on the parts to keep. **Expect:** the arc is
-previewed over the second wall; both walls end where it starts; one Undo restores the corner.
+**Corner radius** or type it into the box, click two walls of a corner on the parts to keep.
+**Expect:** the arc is previewed over the second wall; both walls end where it starts; one Undo
+restores the corner. Rounding the same corner again changes its arc. The next corner keeps the
+radius. A radius too large says why before the second click, and the first click stays.
 
 **T-5.5.5 Split and merge.** Modify > Edit > **Split**: pick the point, or type a distance; type
 `G` or choose Gap for a gap. **Expect:** two walls. **Merge**: pick the wall that stays, then the

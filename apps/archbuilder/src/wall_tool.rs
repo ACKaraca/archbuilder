@@ -117,6 +117,8 @@ pub struct Tool {
     except: Vec<ObjectId>,
     /// A wall already stands where the hovered pick would put one.
     taken: bool,
+    /// Why the wall under the pointer cannot give a rounded corner.
+    reason: Option<Error>,
     /// The click of the pick being made, then with the wall it gave.
     aimed: Option<[f64; 2]>,
     last_pick: Option<([f64; 2], ObjectId)>,
@@ -348,7 +350,8 @@ impl Tool {
             }
             _ => {}
         }
-        if let Some(location) = args.get("location") {
+        // "face" is the message's word for a pick against a face, not a location line.
+        if let Some(location) = args.get("location").filter(|l| *l != "face") {
             chain.location = Some(location.clone());
         }
         chain.flip = args.get("flip").is_some_and(|f| f == "true");
@@ -420,7 +423,7 @@ impl Tool {
         }
         let command = chain.shape.preset(&mut preset, chain.leaves);
         let picks = chain.shape.drawn.and_then(DrawShape::picks).is_some();
-        if picks && !self.except.is_empty() {
+        if (picks || chain.shape.drawn == Some(DrawShape::Fillet)) && !self.except.is_empty() {
             let except: Vec<String> = self.except.iter().map(ToString::to_string).collect();
             preset.insert("except".into(), Value::from(except));
         }
@@ -558,8 +561,13 @@ impl Tool {
     pub fn click(&mut self, env: &Env<'_>, run: Runner<'_>, at: [f64; 2]) -> Result<()> {
         // A typed value holds against the click, as the preview shows.
         if self.typed.is_some() {
-            self.pointer = Some(at);
-            return self.place_value(env, run);
+            if !self.is_fillet() {
+                self.pointer = Some(at);
+                return self.place_value(env, run);
+            }
+            if !self.take_radius(env, run)? {
+                return Ok(());
+            }
         }
         self.answer(env, run, at)
     }
@@ -582,7 +590,8 @@ impl Tool {
         let at = if picking {
             if !self.hover(&env.document.snapshot(), at, self.reach) {
                 let faces = self.picks_faces();
-                self.error = Some(archbuilder_commands::wall_draw::nothing_to_pick(faces));
+                let nothing = || archbuilder_commands::wall_draw::nothing_to_pick(faces);
+                self.error = Some(self.reason.take().unwrap_or_else(nothing));
                 return Ok(());
             }
             if self.taken {
@@ -600,11 +609,22 @@ impl Tool {
             y: at[1],
             z: None,
         });
+        // A refused corner keeps the radius and the first click.
+        let first = self.points().first().copied().filter(|_| self.is_fillet());
+        if first.is_some() {
+            self.keep_options();
+        }
         let localized = BTreeMap::new();
         let result = self
             .line
             .drive(&target(env, &localized), LineStep::Answer(input), run);
-        self.follow(env, run, result)
+        self.follow(env, run, result)?;
+        match first {
+            Some(first) if self.error.is_some() && self.points().is_empty() => {
+                self.answer(env, run, first)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// A line the user typed. While the tool asks, empty text (Enter) ends the chain; otherwise
@@ -747,6 +767,11 @@ impl Tool {
             return Ok(());
         };
         self.keep_options();
+        self.restart(env, run, again)
+    }
+
+    /// Starts the prompt over and gives it the points of `again`.
+    fn restart(&mut self, env: &Env<'_>, run: Runner<'_>, again: Vec<[f64; 2]>) -> Result<()> {
         self.line.cancel();
         self.line.set_last_point(None)?;
         self.next(env, run)?;
