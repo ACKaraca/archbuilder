@@ -24,6 +24,28 @@ impl WallInteraction {
         true
     }
 
+    /// Each frame: the tool looks again at what was picked when the document or the view is
+    /// another, so that after an undo its prompt never names a body that is gone, also while
+    /// the pointer rests.
+    pub(super) fn geometry_frame(&mut self, cx: &InteractionContext<'_>) {
+        if !self.geometry.running() {
+            return;
+        }
+        let Ok(document) = cx.document() else {
+            return;
+        };
+        let snapshot = document.snapshot();
+        let vis = &self.habits.vis;
+        let shown = |id| vis.shows(&snapshot, id);
+        let scene = Scene {
+            view: self.habits.plan,
+            storey: None,
+            under: None,
+            shown: &shown,
+        };
+        self.geometry.watch(&snapshot, &scene);
+    }
+
     /// The prompt of the tool while it runs.
     pub(super) fn geometry_prompt(&self) -> Option<Prompt> {
         self.geometry.prompt()
