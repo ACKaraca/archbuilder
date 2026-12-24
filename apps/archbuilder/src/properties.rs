@@ -1239,9 +1239,21 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
-        "bulge",
+        "arc_radius",
         Message {
-            message_id: "ab-prop-wall-bulge",
+            message_id: "ab-prop-wall-arc-radius",
+        },
+    ),
+    (
+        "arc_angle",
+        Message {
+            message_id: "ab-prop-wall-arc-angle",
+        },
+    ),
+    (
+        "arc_length",
+        Message {
+            message_id: "ab-prop-wall-arc-length",
         },
     ),
     (
@@ -3491,16 +3503,34 @@ fn shown(
                 fields.push(field);
                 values.push(value);
             }
-            // The shape of the wall: the bulge of an arc and the lean of each face are edited
-            // here; the profile and the bands are edited by their commands and shown as a count.
-            for at in [
-                types::wall::BULGE,
-                types::wall::LEAN_EXTERIOR,
-                types::wall::LEAN_INTERIOR,
-            ] {
+            // The shape of the wall: the lean of each face is edited here; the profile and the
+            // bands are edited by their commands and shown as a count. The raw arc ratio is not
+            // shown.
+            for at in [types::wall::LEAN_EXTERIOR, types::wall::LEAN_INTERIOR] {
                 if let Some(decl) = decl.schema.fields.get(at) {
                     fields.push(decl.clone());
                     values.push(object.values.get(at).cloned().flatten());
+                }
+            }
+            // A curved wall also shows its circle; each of the three can be typed.
+            if let Some(arc) =
+                archbuilder_model::wall::Wall::from_values(&object.values).and_then(|w| w.arc())
+            {
+                for (name, dimension, value) in [
+                    ("arc_radius", Dimension::LENGTH, arc.radius),
+                    ("arc_angle", Dimension::ANGLE, arc.sweep.abs()),
+                    (
+                        "arc_length",
+                        Dimension::LENGTH,
+                        arc.sweep.abs() * arc.radius,
+                    ),
+                ] {
+                    fields.push(
+                        FieldDecl::new(name, ValueType::Quantity(dimension)).in_aspect("geometry"),
+                    );
+                    values.push(Some(Value::Quantity(arc_base::Quantity::new(
+                        value, dimension,
+                    ))));
                 }
             }
             if let Some(profile) = archbuilder_model::wall::Profile::of(&object.values) {

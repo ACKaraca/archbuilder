@@ -139,6 +139,29 @@ pub struct SetArc {
     pub fixed: Option<crate::wall::BaselineEnd>,
 }
 
+/// The grid rows `arc_radius`, `arc_angle` and `arc_length` of a curved wall: the value of that
+/// name of [`WALL_SET_ARC`].
+pub(crate) fn set_arc_value(
+    ctx: &mut Context<'_>,
+    wall: ObjectId,
+    field: &str,
+    value: serde_json::Value,
+) -> Result<()> {
+    let value: QuantityParam =
+        serde_json::from_value(value).map_err(|_| Error::new(codes::VALUE_INVALID))?;
+    let mut p = SetArc {
+        walls: Some(vec![IdParam(wall)]),
+        ..SetArc::default()
+    };
+    match field {
+        "arc_radius" => p.radius = Some(value),
+        "arc_angle" => p.angle = Some(value),
+        _ => p.length = Some(value),
+    }
+    set_arc(ctx, p)?;
+    Ok(())
+}
+
 fn set_arc(ctx: &mut Context<'_>, p: SetArc) -> Result<Shaped> {
     let ids = walls_of(ctx, p.walls)?;
     let given = usize::from(p.bulge.is_some())

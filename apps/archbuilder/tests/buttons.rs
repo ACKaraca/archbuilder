@@ -419,3 +419,22 @@ fn a_selection_has_the_tab_of_its_kind_and_its_commands_in_the_strip() {
     ui.frame(Vec::new(), Vec::new());
     assert_eq!(ui.walls(), 0);
 }
+
+#[test]
+fn a_curved_wall_has_rows_for_its_circle_and_none_for_the_raw_arc_ratio() {
+    let mut ui = Ui::new("curved-rows");
+    ui.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [4.0, 0.0], "through": [2.0, -1.0]}),
+    );
+    let id = spatial::objects(&ui.snapshot(), archbuilder_model::types::WALL)[0].id;
+    ui.select(&[id]);
+    let rows = ui.frame(Vec::new(), Vec::new());
+    let named = |part: &str| {
+        rows.iter()
+            .filter_map(|n| n.label().or_else(|| n.value()))
+            .any(|t| t.contains(part))
+    };
+    assert!(named("Radius"));
+    assert!(!named("Bulge"));
+}

@@ -1014,6 +1014,9 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                 txn.modify(id, FieldPath::new("location_line"), Some(Value::Enum(code)))?;
                 ensure_valid(ctx)?;
             }
+            (WALL, "arc_radius" | "arc_angle" | "arc_length") => {
+                crate::wall_shape::set_arc_value(ctx, id, &p.field, value)?;
+            }
             (WALL, "top_constraint") => {
                 let object =
                     spatial::get(snapshot, id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
