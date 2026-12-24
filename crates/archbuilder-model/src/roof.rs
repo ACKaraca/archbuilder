@@ -997,9 +997,11 @@ impl Derived {
     /// it like shafts (see `bodies::gives_way_to`).
     fn derive(snapshot: &Snapshot, object: &arc_doc::Object) -> std::result::Result<Self, Refusal> {
         let mut derived = Self::plain(snapshot, object)?;
-        derived
-            .cuts
-            .extend(crate::bodies::passing(snapshot, object.id));
+        derived.cuts.extend(
+            crate::bodies::passing(snapshot, object.id)
+                .into_iter()
+                .map(|(_, outline)| outline),
+        );
         Ok(derived)
     }
 
