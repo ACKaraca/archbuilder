@@ -744,12 +744,12 @@ impl Toolbox<'_> {
     ) -> Result<(), String> {
         let now = self.layout(old.storey);
         // A point of each room beside the wall after the move.
-        let mut wanted: Vec<(ObjectId, P, P)> = Vec::new();
+        let mut wanted: Vec<(ObjectId, P)> = Vec::new();
         let mut want = |region: &Region, p: P| {
             if let Some(room) = &region.room
                 && !wanted.iter().any(|(id, ..)| *id == room.id)
             {
-                wanted.push((room.id, room.point, p));
+                wanted.push((room.id, p));
             }
         };
         for edge in &run.edges {
@@ -764,7 +764,15 @@ impl Toolbox<'_> {
                 }
             }
         }
-        for (id, point, probe) in wanted {
+        let snapshot = self.workspace.snapshot();
+        for (id, probe) in wanted {
+            // The move of the wall may have put the room back in its space already.
+            let Some(point) = spatial::get(&snapshot, id)
+                .and_then(|object| room::Room::from_values(&object.values))
+                .map(|room| room.point)
+            else {
+                continue;
+            };
             let region = now
                 .regions
                 .iter()
