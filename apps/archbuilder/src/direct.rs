@@ -1894,7 +1894,7 @@ impl Direct {
     }
 
     /// Forgets the choices on the dimensions when the selection is another.
-    fn note_selection(&mut self, selection: &[ObjectId]) {
+    pub(crate) fn note_selection(&mut self, selection: &[ObjectId]) {
         if self.chosen.selection != selection {
             self.chosen = Chosen {
                 selection: selection.to_vec(),
