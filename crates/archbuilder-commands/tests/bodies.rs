@@ -1183,3 +1183,63 @@ fn only_a_piece_on_the_line_a_wall_lost_refuses_the_edit_of_its_group() {
     );
     assert_eq!(edit(&env, first), Err("ab.cmd.group_piece".to_owned()));
 }
+
+// The findings of the review of unjoined bodies.
+
+#[test]
+fn a_column_in_the_middle_of_a_beam_is_an_overlap_and_one_at_its_end_is_not() {
+    let env = Env::new();
+    let beam = id(&run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [1.0, 0.0], "end": [4.0, 0.0], "section": "30x50", "z": 3.0}),
+    )["member"]);
+    // A column at the end of the beam: the beam is cut back at it and shares nothing.
+    column_at(&env, [4.0, 0.0]);
+    assert!(listed(&env)["overlaps"].as_array().unwrap().is_empty());
+    // A column the beam runs through shares its 0.4 m of the beam's section.
+    let middle = column_at(&env, [2.5, 0.0]);
+    let list = listed(&env);
+    let overlaps = list["overlaps"].as_array().unwrap();
+    assert_eq!(overlaps.len(), 1, "{list}");
+    close(overlaps[0]["volume"].as_f64().unwrap(), 0.4 * 0.3 * 0.5);
+    let both = overlaps[0]["bodies"].as_array().unwrap();
+    assert!(both.contains(&json!(beam)) && both.contains(&json!(middle)));
+}
+
+#[test]
+fn an_element_never_shares_more_than_it_has_and_a_sliver_is_no_overlap() {
+    let shared = |env: &Env, id: ObjectId| {
+        let s = env.snapshot();
+        archbuilder_model::quantity::of(&s, &spatial::get(&s, id).unwrap())
+            .unwrap()
+            .shared_volume
+    };
+    // A column in two walls as thick as it is, one over the other: each pair names the whole
+    // column, 0.48 m3, so the pairs together name twice what the column has.
+    let env = Env::new();
+    wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.4);
+    wall_of(&env, [0.0, 0.1], [5.0, 0.1], 0.4);
+    let column = column_at(&env, [2.5, 0.05]);
+    let own = column_volume(&env, column);
+    close(own, 0.48);
+    let listed_sum: f64 = listed(&env)["overlaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["bodies"].as_array().unwrap().contains(&json!(column)))
+        .map(|o| o["volume"].as_f64().unwrap())
+        .sum();
+    assert!(listed_sum > own, "{listed_sum}");
+    close(shared(&env, column).unwrap(), own);
+    // A column whose face lies half a millimeter inside a wall shares 0.0006 m3 by its size,
+    // and is no overlap: the two share less than 1 mm of depth.
+    let env = Env::new();
+    let wall = wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    column_at(&env, [2.5, 0.2995]);
+    assert!(listed(&env)["overlaps"].as_array().unwrap().is_empty());
+    assert_eq!(shared(&env, wall), None);
+    // Two millimeters inside, it is one.
+    column_at(&env, [4.0, 0.298]);
+    assert_eq!(listed(&env)["overlaps"].as_array().unwrap().len(), 1);
+}

@@ -1890,24 +1890,32 @@ Derived, never stored:
 - **Order of derivation** of an element: parameters, profile, openings, corners, joins, cuts,
   face regions.
 - **Overlaps.** `bodies::unjoined` lists pairs of a column or beam with another body that share
-  more than 1 mm of height and 0.0001 m3 and have no join or cut with an effect, each with the
+  more than 1 mm of depth (in height and in plan) and 0.0001 m3, stand in the model together
+  (not one demolished before the other is built, nor in a design option that is not shown) and
+  have no join or cut with an effect; a beam and a column it runs through are such a pair, a
+  beam and the column it ends at are not (its body is cut back there), each with the
   shared volume of the exact bodies, the outlines of the shared space in plan and its heights;
   `bodies::overlaps` is that list without the pairs left apart on purpose, which are not asked
   about again. Their quantities are not reduced: `quantity::of` gives every body the volume it
-  shares with bodies it is not joined to (`shared_volume`), and the schedules of walls,
+  shares with bodies it is not joined to (`shared_volume`, never more than the body has, where
+  three bodies stand in one place), and the schedules of walls,
   structural members and slabs have it as the column `shared`. `archbuilder.body.list` gives
   each overlap its point in plan (`at`) and takes `of`, the elements whose overlaps are wanted:
   what an element that was placed or dropped into another shares, for an offer at the spot.
 - **Not joined, in a plan.** The body the view cuts is in front of what lies below the cut, as
   for any two bodies. When the view cuts both, the higher of column, beam, wall, floor stands
   in front: the drawing of a wall gives way to a column or a beam it shares space with
-  (`bodies::in_front`, applied in the plan only), so the column's outline is complete and the
-  lines of the wall stop at it. The model does not change by this: the wall keeps its volume
+  (`bodies::in_front`, applied in the plan only, and only for a body that this view draws: one
+  hidden by its filter, its phase or its category takes nothing), so the column's outline is
+  complete and the lines of the wall stop at it. The model does not change by this: the wall keeps its volume
   and its 3D body, and the pair stays listed. A pair left apart is drawn the same way.
 - **On screen.** The viewport hatches the shared space of each overlap that is still to be
   answered (`apps/archbuilder/src/overlap_view.rs`): its outline and thin lines across it, as
-  overlays, so a sheet, a PDF and a DXF never have them. The hatch is found by the prisms
-  around the bodies (`bodies::marks`), which costs no layer of a wall on the interface thread.
+  overlays, so a sheet, a PDF and a DXF never have them. A view has the hatch of a pair only
+  when it shows both bodies: in a plan those its drawing has, and none hidden for the moment.
+  It is looked at in every frame, so it follows an undo, a new column and a hidden element
+  without a move of the pointer. The hatch is found by the prisms around the bodies
+  (`bodies::marks`), which costs no layer of a wall on the interface thread.
 - **Rings.** Bodies that take space from each other in a ring (a cutter from its target, the
   body of a join that runs through from the other) would each lose the space all share; the
   commands refuse to close one (`ab.cmd.body_ring`).
