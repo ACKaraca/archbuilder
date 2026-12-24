@@ -265,7 +265,12 @@ pub struct SetProperty {
     pub field: String,
     /// The value in canonical JSON form: a text, a number in meters (also as a text without a unit, `"0.35"`), an enum name or code, or a
     /// truth value.
+    #[serde(default)]
     pub value: serde_json::Value,
+    /// In place of `value`, for a number: the amount added to what each object holds, in meters,
+    /// radians or a count.
+    #[serde(default)]
+    pub change: Option<f64>,
 }
 
 pub(crate) fn named(name: &str) -> Value {
@@ -935,6 +940,9 @@ fn decode(ctx: &Context<'_>, value_type: &ValueType, json: &serde_json::Value) -
     reason = "one arm per special field of the property command"
 )]
 pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> {
+    if p.change.is_some() && !p.value.is_null() {
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
     if let Some(identifier) = p.field.strip_prefix(crate::project_parameter::FIELD_PREFIX) {
         let objects: Vec<ObjectId> = p.objects.iter().map(|IdParam(id)| *id).collect();
         return crate::project_parameter::set_property(ctx, &objects, identifier, &p.value);
@@ -942,7 +950,11 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
     let listed: Vec<ObjectId> = p.objects.iter().map(|IdParam(id)| *id).collect();
     crate::annotation::reject_mixed(ctx.snapshot(), &listed)?;
     for IdParam(id) in p.objects {
-        if crate::structural::set_property(ctx, id, &p.field, &p.value)? {
+        let value = match p.change {
+            Some(change) => changed(ctx, id, &p.field, change)?,
+            None => p.value.clone(),
+        };
+        if crate::structural::set_property(ctx, id, &p.field, &value)? {
             ensure_valid(ctx)?;
             continue;
         }
@@ -951,7 +963,7 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
         if let Some(param) = p.field.strip_prefix(crate::family_project::VALUE_FIELD)
             && matches!(key.as_str(), types::COMPONENT | types::FAMILY_INSERT)
         {
-            crate::family_project::set_instance_value(ctx, id, param, &p.value)?;
+            crate::family_project::set_instance_value(ctx, id, param, &value)?;
             continue;
         }
         if matches!(key.as_str(), types::PLAN_VIEW | types::MODEL_VIEW)
@@ -977,7 +989,7 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                             .map(|l| arc_doc::EnumVariant::new(l.name(), l.code()))
                             .collect(),
                     ),
-                    &p.value,
+                    &value,
                 ) {
                     Some(Value::Enum(code)) => code,
                     _ => return Err(Error::new(codes::VALUE_INVALID)),
@@ -1010,7 +1022,7 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                 let above = archbuilder_model::wall::Wall::levels_above(snapshot, &object);
                 // The grid sends the number of its choice (0 is unconnected, then the levels
                 // above in order); a level name or `unconnected` also does.
-                let top = match &p.value {
+                let top = match &value {
                     serde_json::Value::Number(n) => match n.as_u64() {
                         Some(0) => None,
                         Some(k) => Some(
@@ -1060,7 +1072,7 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                     .and_then(|s| spatial::get(snapshot, s))
                     .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
                 let above = archbuilder_model::room::levels_above(snapshot, &storey);
-                let top = match p.value.as_u64() {
+                let top = match value.as_u64() {
                     Some(0) => None,
                     Some(k) => Some(
                         usize::try_from(k - 1)
@@ -1085,7 +1097,7 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                     .and_then(|s| spatial::get(snapshot, s))
                     .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
                 let above = archbuilder_model::room::levels_above(snapshot, &storey);
-                let upper = match &p.value {
+                let upper = match &value {
                     serde_json::Value::Number(n) => match n.as_u64() {
                         Some(0) => None,
                         Some(k) => Some(
@@ -1111,7 +1123,7 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                 let value = decode(
                     ctx,
                     &ValueType::Quantity(arc_base::Dimension::LENGTH),
-                    &p.value,
+                    &value,
                 )
                 .ok_or_else(|| Error::new(codes::VALUE_INVALID))?;
                 let txn = ctx.txn()?;
@@ -1124,7 +1136,7 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                     .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
                 // The grid sends the number of its choice (the types of the kind in order); a
                 // name or an identifier also does.
-                let type_id = match &p.value {
+                let type_id = match &value {
                     serde_json::Value::Number(n) => n
                         .as_u64()
                         .and_then(|k| usize::try_from(k).ok())
@@ -1148,7 +1160,7 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                 return Err(Error::new(codes::FIELD_FROM_TYPE).with_arg("field", field.to_owned()));
             }
             (types::ROOF, field) if field == "roof_slope" || field.starts_with("roof_edge_") => {
-                if !crate::roof::set_property(ctx, id, field, &p.value)? {
+                if !crate::roof::set_property(ctx, id, field, &value)? {
                     return Err(
                         Error::new(codes::FIELD_UNKNOWN).with_arg("field", field.to_owned())
                     );
@@ -1216,7 +1228,7 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                     .and_then(|s| s.header.owner)
                     .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
                 let levels = spatial::levels(snapshot, building);
-                let chosen = match &p.value {
+                let chosen = match &value {
                     serde_json::Value::Number(n) => match n.as_u64() {
                         Some(0) => None,
                         Some(k) => Some(
@@ -1248,7 +1260,7 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                 ensure_valid(ctx)?;
             }
             (LEVEL | STOREY, "elevation") => {
-                let param: QuantityParam = serde_json::from_value(p.value.clone())
+                let param: QuantityParam = serde_json::from_value(value.clone())
                     .map_err(|_| Error::new(codes::VALUE_INVALID))?;
                 set_level_elevation(ctx, id, &param)?;
             }
@@ -1260,15 +1272,15 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                     .ok_or_else(|| {
                         Error::new(codes::FIELD_UNKNOWN).with_arg("field", p.field.as_str())
                     })?;
-                let value =
-                    if decl.optional && p.value.as_str().is_some_and(|s| s.trim().is_empty()) {
-                        None
-                    } else {
-                        Some(
-                            decode(ctx, &decl.value_type, &p.value)
-                                .ok_or_else(|| Error::new(codes::VALUE_INVALID))?,
-                        )
-                    };
+                let value = if decl.optional && value.as_str().is_some_and(|s| s.trim().is_empty())
+                {
+                    None
+                } else {
+                    Some(
+                        decode(ctx, &decl.value_type, &value)
+                            .ok_or_else(|| Error::new(codes::VALUE_INVALID))?,
+                    )
+                };
                 ctx.txn()?
                     .modify(id, FieldPath::new(p.field.as_str()), value)?;
                 ensure_valid(ctx)?;
@@ -1276,6 +1288,46 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
         }
     }
     Ok(())
+}
+
+/// `change` added to the number `id` holds in `field`, in the form `value` takes.
+fn changed(ctx: &Context<'_>, id: ObjectId, field: &str, change: f64) -> Result<serde_json::Value> {
+    let refused = || Error::new(codes::VALUE_INVALID);
+    let snapshot = ctx.snapshot();
+    let object = spatial::get(snapshot, id).ok_or_else(refused)?;
+    let key = spatial::type_of(snapshot, id).ok_or_else(refused)?;
+    // A storey's elevation is that of its level.
+    if key == STOREY && field == "elevation" {
+        let elevation = spatial::storey_elevation(snapshot, &object);
+        return Ok(serde_json::Value::from(elevation + change));
+    }
+    let (at, decl) = snapshot
+        .registry()
+        .get(&key)
+        .and_then(|d| {
+            d.schema
+                .fields
+                .iter()
+                .enumerate()
+                .find(|(_, f)| f.name == field)
+        })
+        .ok_or_else(|| Error::new(codes::FIELD_UNKNOWN).with_arg("field", field))?;
+    let held = object.values.get(at).and_then(Option::as_ref);
+    match held.or(decl.default.as_ref()) {
+        Some(Value::Quantity(q)) => Ok(serde_json::Value::from(q.value() + change)),
+        Some(Value::F64(number)) => Ok(serde_json::Value::from(number + change)),
+        Some(Value::I64(number)) if change.fract() == 0.0 => {
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "a whole number, saturating"
+            )]
+            let sum = number.saturating_add(change as i64);
+            Ok(serde_json::Value::from(sum))
+        }
+        // A wall without a top offset has none.
+        None if field == "top_offset" => Ok(serde_json::Value::from(change)),
+        _ => Err(refused()),
+    }
 }
 
 /// A message of the catalog, named by identifier.

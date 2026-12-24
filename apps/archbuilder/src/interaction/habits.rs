@@ -39,6 +39,12 @@ pub const GRID_SETTING: &str = "archbuilder.snap.grid_mm";
 struct Message {
     message_id: &'static str,
 }
+const SNAP_ON: Message = Message {
+    message_id: "ab-snap-on",
+};
+const SNAP_MEETS: Message = Message {
+    message_id: "ab-snap-meets",
+};
 
 const BANNER_HIDDEN: Message = Message {
     message_id: "ab-banner-hidden",
@@ -189,6 +195,7 @@ impl Habits {
             focused: true,
             select_all: true,
             escape_cancels: true,
+            ..DynamicField::default()
         })
     }
 }
@@ -319,6 +326,11 @@ fn repeatable(command: &str) -> bool {
 /// panel, where its information, units and location are edited.
 pub(super) const OPENS_PROPERTIES: [&str; 3] =
     [PROJECT_SET_INFO, PROJECT_SET_UNITS, COORDINATES_SET];
+
+/// The name of the wall the point `at` is on (see [`crate::snap::wall_named`]).
+fn wall_at(cx: &InteractionContext<'_>, at: [f64; 2], elevation: Option<f64>) -> Option<String> {
+    crate::snap::wall_named(&cx.document().ok()?.snapshot(), at, elevation)
+}
 
 impl WallInteraction {
     /// Whether an empty Enter only confirms the typed shortcut `mark` remembers: no input and
@@ -599,23 +611,109 @@ impl WallInteraction {
         self.picker.centers(&document.snapshot(), storey)
     }
 
-    /// The snap input of an event, with the grid and the switch of the habits.
+    /// The snap input of an event on `scene`, with the grid and the switch of the habits, the
+    /// points that throw guides and the point held last.
     pub(super) fn snap_input<'a>(
         &'a self,
+        scene: &'a crate::snap::Scene,
         pointer: [f64; 2],
         event: &PointerEvent,
-        ends: &'a [[f64; 2]],
-        walls: &'a [[[f64; 2]; 2]],
         from: Option<[f64; 2]>,
         centers: &'a [[f64; 2]],
+        tracked: &'a [[f64; 2]],
     ) -> crate::snap::Input<'a> {
-        let mut input = crate::snap::Input::new(pointer, event.pixels_per_unit, ends, walls, from);
+        let mut input = scene.input(pointer, event.pixels_per_unit, from);
         input.centers = centers;
-        input.grid = self.habits.grid;
-        input.object_snaps = self.habits.snap_on;
-        input.datums = &self.datum_snap.0;
-        input.datum_points = &self.datum_snap.1;
+        input.object_snaps = self.habits.snap_on && !event.modifiers.alt;
+        self.snap_session().apply(&mut input);
+        input.tracked = tracked;
+        input.keep = self.last_point.filter(|_| event.modifiers.shift);
         input
+    }
+
+    /// The settings and the memory the snaps read.
+    pub(super) fn snap_session(&self) -> crate::snap::Session<'_> {
+        crate::snap::Session {
+            grid: self.habits.grid,
+            datums: &self.datum_snap.0,
+            datum_points: &self.datum_snap.1,
+            rested: self.rested.points(),
+            held: self.held_snap,
+            skip: self.snap_skip,
+            // Tool scenes are built without what is not shown.
+            unseen: &[],
+        }
+    }
+
+    /// The points that throw guides: the start of the gesture and those the pointer rested on.
+    pub(super) fn tracked(&self, start: Option<[f64; 2]>) -> Vec<[f64; 2]> {
+        start
+            .into_iter()
+            .chain(self.rested.points().iter().copied())
+            .collect()
+    }
+
+    /// Shows what the pointer of a tool snapped to and remembers it.
+    pub(super) fn took_snap(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        hit: Option<&crate::snap::Snapped>,
+    ) {
+        self.angle = hit.and_then(|h| h.degrees.map(|d| (h.point, d)));
+        self.guides = hit.map_or_else(Vec::new, |h| h.guides.clone());
+        self.snap = hit.and_then(|h| h.kind.marker().map(|kind| (kind, h.point)));
+        self.snap_name = hit.and_then(|h| {
+            let text = self.snap_text(cx, h.kind, h.point, self.elevation())?;
+            Some((text, h.point))
+        });
+        self.last_point = hit.map(|h| h.point);
+        self.remember_snap(hit.map(|h| (h.kind, h.point)));
+    }
+
+    /// The short name of what was snapped to, "On Wall 3" for a wall's face or baseline.
+    pub(super) fn snap_text(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        kind: crate::snap::Kind,
+        at: [f64; 2],
+        elevation: Option<f64>,
+    ) -> Option<String> {
+        use crate::snap::Kind;
+        let name = kind.name()?;
+        let wall = matches!(kind, Kind::Face | Kind::Meets | Kind::Nearest)
+            .then(|| wall_at(cx, at, elevation))
+            .flatten();
+        let l = self.localizer(cx.language())?;
+        let on = if kind == Kind::Meets {
+            SNAP_MEETS
+        } else {
+            SNAP_ON
+        };
+        Some(match wall {
+            Some(wall) => l.format(on.message_id, &[("name", wall.into())]).text,
+            None => l.format(name.message_id, &[]).text,
+        })
+    }
+
+    /// Keeps the point snapped to: it holds the pointer, and a point rested on throws guides.
+    pub(super) fn remember_snap(&mut self, hit: Option<(crate::snap::Kind, [f64; 2])>) {
+        use crate::snap::Kind;
+        self.held_snap = hit
+            .filter(|(kind, _)| kind.marker().is_some())
+            .map(|(_, at)| at);
+        let point = hit
+            .filter(|(kind, _)| {
+                matches!(
+                    kind,
+                    Kind::Endpoint
+                        | Kind::Corner
+                        | Kind::Midpoint
+                        | Kind::Center
+                        | Kind::Intersection
+                )
+            })
+            .map(|(_, at)| at);
+        self.rested.note(point, std::time::Instant::now());
     }
 
     // ----- keys ----------------------------------------------------------------------------
@@ -624,7 +722,11 @@ impl WallInteraction {
     pub(super) fn habit_key(&mut self, cx: &InteractionContext<'_>, input: &KeyInput) -> KeyReply {
         let command = input.modifiers.command && !input.modifiers.alt;
         match (input.key, input.text.as_deref()) {
-            (Some(Key::Tab), _) if !self.busy() => self.tab_step(cx),
+            // During a drag Tab and Space stay here: neither leaves the viewport nor ends
+            // anything on the command line.
+            (Some(Key::Tab), _) if self.direct.active() => KeyReply::Consumed,
+            (None, Some(" ")) if self.direct.active() || self.band.is_some() => KeyReply::Consumed,
+            (Some(Key::Tab), _) if !self.busy() => self.tab_step(cx, input.modifiers.shift),
             (Some(Key::C), _) if command => {
                 let r = self.copy_to_clipboard(cx);
                 self.note_result(cx, r);
@@ -765,12 +867,13 @@ impl WallInteraction {
         self.habits.names = Some((key, names));
     }
 
-    /// Tab: the hover and the next click move to the next candidate under the pointer.
-    fn tab_step(&mut self, cx: &InteractionContext<'_>) -> KeyReply {
+    /// Tab: the hover and the next click move to the next candidate under the pointer, Shift+Tab
+    /// to the previous one.
+    fn tab_step(&mut self, cx: &InteractionContext<'_>, back: bool) -> KeyReply {
         let Some(mut event) = self.habits.pointer else {
             return KeyReply::Pass;
         };
-        if !self.picker.step() {
+        if !self.picker.step(back) {
             return KeyReply::Pass;
         }
         event.kind = PointerKind::Move;
@@ -793,6 +896,9 @@ impl WallInteraction {
 
     /// The entries of the context menu for the state the tab is in.
     pub(super) fn habit_menu(&self, cx: &InteractionContext<'_>) -> Vec<ContextEntry> {
+        if self.no_menu {
+            return Vec::new();
+        }
         let running = self.tool_running() || self.modify.running();
         let snapshot = cx.document().ok().map(arc_doc::Document::snapshot);
         let kinds = snapshot
@@ -990,6 +1096,13 @@ impl WallInteraction {
     /// Undo while a command runs steps back inside it, and cancels it at its first prompt; the
     /// document is undone only when nothing runs.
     pub(super) fn undo(&mut self, cx: &InteractionContext<'_>) -> Result<()> {
+        // During a drag or a box, undo ends that and nothing else.
+        if self.gesture_live() {
+            self.direct.cancel();
+            self.band = None;
+            self.refresh_direct(cx);
+            return Ok(());
+        }
         let running = self.tool_running() || self.modify.running();
         if !running {
             cx.ask(Intent::new(arc_app::commands::EDIT_UNDO));
@@ -1260,6 +1373,11 @@ impl WallInteraction {
                     (None, Ok(d)) => extents_3d(&d.snapshot(), cx.camera()),
                     _ => ViewRequest::Extents,
                 });
+                Ok(())
+            }
+            ui::NUDGE => self.nudge(cx, intent),
+            ui::NEXT_SNAP => {
+                self.next_snap(cx, intent);
                 Ok(())
             }
             ui::SNAP => {

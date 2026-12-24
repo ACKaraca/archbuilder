@@ -18,7 +18,8 @@ use arc_command::{Invocation, Invoker, Permission, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
 use arc_ui::DynamicEvent;
-use archbuilder::direct::{Direct, Done, Frame, Input, parse_length};
+use archbuilder::direct::{Direct, Done, Frame, Grab, Input, parse_length};
+use archbuilder::snap::Kind;
 use archbuilder_model::insert::{Insert, hosted};
 use archbuilder_model::spatial;
 use archbuilder_model::types::WALL;
@@ -91,11 +92,21 @@ impl Rig {
     }
 
     fn run(&self, command: &str, params: Value) -> arc_base::Result<arc_command::Outcome> {
+        self.run_on(command, params, &[])
+    }
+
+    fn run_on(
+        &self,
+        command: &str,
+        params: Value,
+        selection: &[ObjectId],
+    ) -> arc_base::Result<arc_command::Outcome> {
         Invoker::new(&self.registry).invoke(
             &self.document,
             &self.session,
             Invocation {
                 seed: 5,
+                selection: selection.to_vec(),
                 ..Invocation::new(command, params)
             },
         )
@@ -137,9 +148,9 @@ impl Rig {
         self.walls().into_iter().find(|(i, _)| *i == id).unwrap().1
     }
 
-    fn execute(&self, done: &Done) {
+    fn execute(&self, done: &Done, selection: &[ObjectId]) {
         for c in &done.commands {
-            self.run(c.name, c.params.clone()).unwrap();
+            self.run_on(c.name, c.params.clone(), selection).unwrap();
         }
     }
 
@@ -180,6 +191,15 @@ impl Pointer {
             shift: false,
             ctrl: self.ctrl,
             free: false,
+            session: archbuilder::snap::Session {
+                grid: 0.01,
+                datums: &[],
+                datum_points: &[],
+                rested: &[],
+                held: None,
+                skip: 0,
+                unseen: &[],
+            },
             unit: LengthUnit::Meter.into(),
             separator: '.',
             plan: None,
@@ -227,7 +247,7 @@ fn dragging_the_right_wall_two_meters_keeps_the_room_closed_in_one_undo_step() {
     .unwrap();
     assert_eq!(done.commands.len(), 1);
     assert_eq!(done.commands[0].name, "archbuilder.modify.move");
-    rig.execute(&done);
+    rig.execute(&done, &room[1..2]);
     assert_eq!(rig.wall_now(room[1]).start, [8.0, 0.0]);
     assert_eq!(
         rig.wall_now(room[0]).end,
@@ -246,24 +266,225 @@ fn dragging_the_right_wall_two_meters_keeps_the_room_closed_in_one_undo_step() {
 }
 
 #[test]
-fn an_unselected_wall_is_selected_when_the_drag_starts_and_a_short_press_is_a_click() {
+fn a18_a_press_takes_hold_of_a_selected_element_only_and_areas_last() {
+    let rig = Rig::new();
+    let room = rig.room();
+    rig.run("archbuilder.floor.create", json!({"picks": [[3.0, 2.0]]}))
+        .unwrap();
+    let floor = spatial::objects(&rig.document.snapshot(), archbuilder_model::types::FLOOR)[0].id;
+    let snapshot = rig.document.snapshot();
+    let drawn = [room[0], floor];
+    let mut direct = Direct::new();
+    let mut press = |selection: &[ObjectId], at: [f64; 2], shift: bool| {
+        let pointer = Pointer::plan(selection);
+        let claimed = direct.press(&Input {
+            plan: Some(if at[1] > 1.0 { &drawn[1..] } else { &drawn }),
+            shift,
+            ..pointer.at(&rig, &snapshot, at, 0.0)
+        });
+        direct.cancel();
+        claimed
+    };
+    assert!(!press(&[], [3.0, 0.0], false), "unselected wall: the box");
+    assert!(press(&[room[0]], [3.0, 0.0], false));
+    assert!(press(&[floor], [3.0, 2.0], false), "a selected floor moves");
+    assert!(!press(&[floor], [3.0, 2.0], true), "Shift draws the box");
+    assert!(
+        !press(&[floor], [3.0, 0.0], false),
+        "the wall on top is not selected"
+    );
+}
+
+#[test]
+fn the_release_moves_what_was_held_whatever_is_selected_by_then() {
+    let rig = Rig::new();
+    let room = rig.room();
+    let snapshot = rig.document.snapshot();
+    let mut direct = Direct::new();
+    let held = Pointer::plan(&room[0..2]);
+    assert!(direct.press(&held.at(&rig, &snapshot, [3.0, 0.0], 1.0)));
+    let all = Pointer::plan(&room);
+    assert!(direct.moved(&all.at(&rig, &snapshot, [3.0, -1.0], 1.0)));
+    let done = direct
+        .release(&all.at(&rig, &snapshot, [3.0, -1.0], 1.0))
+        .unwrap();
+    let ids: Vec<String> = room[0..2].iter().map(ToString::to_string).collect();
+    assert_eq!(done.commands[0].params["objects"], json!(ids));
+}
+
+#[test]
+fn a_room_goes_along_only_with_the_walls_around_it() {
+    let rig = Rig::new();
+    let walls = rig.room();
+    rig.run("archbuilder.room.place", json!({"points": [[3.0, 2.0]]}))
+        .unwrap();
+    let snapshot = rig.document.snapshot();
+    let room = spatial::objects(&snapshot, archbuilder_model::types::ROOM)[0].id;
+    let held = |others: &[ObjectId]| {
+        let selection: Vec<ObjectId> = others.iter().copied().chain([room]).collect();
+        let pointer = Pointer::plan(&selection);
+        let mut direct = Direct::new();
+        assert!(direct.press(&pointer.at(&rig, &snapshot, [3.0, 0.0], 1.0)));
+        direct.moved(&pointer.at(&rig, &snapshot, [3.0, -1.0], 1.0));
+        let done = direct
+            .release(&pointer.at(&rig, &snapshot, [3.0, -1.0], 1.0))
+            .unwrap();
+        let ids = done.commands[0].params["objects"].as_array().unwrap();
+        ids.iter().any(|v| v == &json!(room.to_string()))
+    };
+    assert!(!held(&walls[0..1]));
+    assert!(held(&walls));
+}
+
+#[test]
+fn a30_a_short_slip_of_the_pointer_runs_nothing() {
     let rig = Rig::new();
     let room = rig.room();
     let mut direct = Direct::new();
-    let pointer = Pointer::plan(&[]);
+    let mut pointer = Pointer::plan(&room[0..1]);
+    pointer.ctrl = true;
     let snapshot = rig.document.snapshot();
+    // 5 pixels: beyond the viewport's click travel, short of a drag.
     assert!(direct.press(&pointer.at(&rig, &snapshot, [3.0, 0.0], 1.0)));
-    assert!(direct.moved(&pointer.at(&rig, &snapshot, [3.0, 0.01], 1.0)));
-    assert_eq!(direct.take_select(), None, "not yet a drag");
+    assert!(direct.moved(&pointer.at(&rig, &snapshot, [3.05, 0.0], 1.0)));
+    assert!(!direct.dragging());
+    let done = direct.release(&pointer.at(&rig, &snapshot, [3.05, 0.0], 1.0));
+    assert!(done.is_none());
+    assert!(direct.take_click(), "the controller reports the click");
+    assert!(!direct.take_swallow());
+}
+
+#[test]
+fn the_grabbed_face_of_a_wall_snaps_to_the_face_of_another() {
+    let rig = Rig::new();
+    let still = rig.wall([0.0, 0.0], [4.0, 0.0]);
+    let moved = rig.wall([0.0, 1.0], [4.0, 1.0]);
+    let selection = [moved];
+    let snapshot = rig.document.snapshot();
+    let pointer = Pointer::plan(&selection);
+    let mut direct = Direct::new();
+    // Taken by its lower face (y = 0.9) and brought near the other wall's upper face (y = 0.1):
+    // the faces meet, although the pointer is nowhere near a whole step.
+    assert!(direct.press(&pointer.at(&rig, &snapshot, [2.0, 0.9], 0.0)));
+    assert!(direct.moved(&pointer.at(&rig, &snapshot, [2.1, 0.13], 0.0)));
+    let (grab, kind, at) = direct.snapped().unwrap();
+    assert_eq!(grab, Some(Grab::Face));
+    assert_eq!(kind, Kind::Face);
+    assert!((at.y - 0.1).abs() < 1.0e-9, "{at:?}");
+    let done = direct
+        .release(&pointer.at(&rig, &snapshot, [2.1, 0.13], 0.0))
+        .unwrap();
+    rig.execute(&done, &selection);
+    let start = |id| {
+        rig.walls()
+            .into_iter()
+            .find(|(o, _)| *o == id)
+            .unwrap()
+            .1
+            .start
+    };
+    assert!((start(moved)[1] - 0.2).abs() < 1.0e-9, "{:?}", start(moved));
+    assert!(start(still)[1].abs() < 1.0e-9);
+}
+
+#[test]
+fn a13_a_selected_column_drags_with_its_distances_to_the_nearest_faces() {
+    let rig = Rig::new();
+    rig.room();
+    rig.run(
+        "archbuilder.column.create",
+        json!({"at": [2.0, 2.0], "section": "40x40"}),
+    )
+    .unwrap();
+    let snapshot = rig.document.snapshot();
+    let column = spatial::objects(&snapshot, "archbuilder.column")[0].id;
+    let drawn = [column];
+    let selection = [column];
+    let pointer = Pointer::plan(&selection);
+    let at = |p: [f64; 2]| Input {
+        plan: Some(&drawn),
+        ..pointer.at(&rig, &snapshot, p, 0.0)
+    };
+    let mut direct = Direct::new();
+    assert!(direct.press(&at([2.0, 2.0])));
+    assert!(direct.moved(&at([3.0, 2.0])));
+    let shown = direct.overlays(
+        &snapshot,
+        &selection,
+        &plan(),
+        LengthUnit::Meter.into(),
+        '.',
+    );
+    let text = format!("{shown:?}");
+    // Gaps from the moved column to the faces of the 20 cm walls, one per plan axis.
+    assert!(text.contains("2.7 m") && text.contains("1.7 m"), "{text}");
+    let done = direct.release(&at([3.0, 2.0])).unwrap();
+    assert_eq!(done.commands[0].name, "archbuilder.modify.move");
+    rig.execute(&done, &selection);
+    let moved = archbuilder_model::pick::outline(&rig.document.snapshot(), &[], column);
+    let low = moved
+        .iter()
+        .flatten()
+        .map(|p| p[0])
+        .fold(f64::MAX, f64::min);
+    assert!((low - 2.8).abs() < 1e-6, "{low}");
+}
+
+#[test]
+fn a32_the_modifier_alone_turns_the_preview_into_a_copy() {
+    let rig = Rig::new();
+    let room = rig.room();
+    let mut direct = Direct::new();
+    let mut pointer = Pointer::plan(&room[0..1]);
+    let snapshot = rig.document.snapshot();
+    assert!(direct.press(&pointer.at(&rig, &snapshot, [3.0, 0.0], 0.0)));
+    assert!(direct.moved(&pointer.at(&rig, &snapshot, [3.0, -2.0], 0.0)));
+    assert_eq!(direct.command().unwrap().name, "archbuilder.modify.move");
+    pointer.ctrl = true;
+    assert!(direct.moved(&pointer.at(&rig, &snapshot, [3.0, -2.0], 0.0)));
+    assert_eq!(direct.command().unwrap().name, "archbuilder.modify.copy");
+    assert_eq!(
+        direct.icon(&room[0..1]),
+        Some(arc_ui::egui::CursorIcon::Copy)
+    );
+}
+
+#[test]
+fn a_refused_drag_shows_why_and_runs_nothing() {
+    let rig = Rig::new();
+    let room = rig.room();
+    let mut direct = Direct::new();
+    let pointer = Pointer::plan(&room[1..2]);
+    let snapshot = rig.document.snapshot();
+    assert!(direct.press(&pointer.at(&rig, &snapshot, [6.0, 2.0], 0.0)));
+    assert!(direct.moved(&pointer.at(&rig, &snapshot, [8.0, 2.0], 0.0)));
+    direct.judge(Some("no room for the door".to_owned()));
+    assert!(direct.command().is_some(), "asking again stays possible");
+    let shown = direct.overlays(
+        &snapshot,
+        &room[1..2],
+        &plan(),
+        LengthUnit::Meter.into(),
+        '.',
+    );
+    assert!(format!("{shown:?}").contains("no room for the door"));
     assert!(
         direct
-            .release(&pointer.at(&rig, &snapshot, [3.0, 0.01], 1.0))
+            .release(&pointer.at(&rig, &snapshot, [8.0, 2.0], 0.0))
             .is_none()
     );
-    assert!(!direct.take_swallow(), "the viewport's click selects");
-    assert!(direct.press(&pointer.at(&rig, &snapshot, [3.0, 0.0], 1.0)));
-    assert!(direct.moved(&pointer.at(&rig, &snapshot, [3.0, 1.0], 1.0)));
-    assert_eq!(direct.take_select(), Some(room[0]));
+}
+
+#[test]
+fn the_live_distances_go_to_the_nearest_face_on_each_axis() {
+    let wall = |x0: f64, y0: f64, x1: f64, y1: f64| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    let walls = [
+        wall(-0.1, 0.0, 0.1, 4.0),
+        wall(5.9, 0.0, 6.1, 4.0),
+        wall(0.0, -0.1, 6.0, 0.1),
+    ];
+    let found = archbuilder::direct::clearances([1.0, 1.0], [2.0, 2.0], &walls);
+    assert_eq!(found, [[[1.0, 1.5], [0.1, 1.5]], [[1.5, 1.0], [1.5, 0.1]]]);
 }
 
 #[test]
@@ -275,7 +496,7 @@ fn ctrl_at_release_copies() {
     pointer.ctrl = true;
     let done = drag(&rig, &mut direct, &pointer, [3.0, 0.0], [3.0, -2.0]).unwrap();
     assert_eq!(done.commands[0].name, "archbuilder.modify.copy");
-    rig.execute(&done);
+    rig.execute(&done, &room[0..1]);
     assert_eq!(rig.walls().len(), 5);
     assert_eq!(
         rig.wall_now(room[0]).start,
@@ -323,7 +544,7 @@ fn dragging_an_end_handle_onto_another_wall_end_makes_a_new_corner() {
     let pointer = Pointer::plan(&[a]);
     let done = drag(&rig, &mut direct, &pointer, [4.0, 0.0], [6.02, 0.01]).unwrap();
     assert_eq!(done.commands[0].name, "archbuilder.wall.move_end");
-    rig.execute(&done);
+    rig.execute(&done, &[a]);
     assert_eq!(
         rig.wall_now(a).end,
         [6.0, 0.0],
@@ -348,7 +569,7 @@ fn a_door_dragged_alone_slides_and_stops_at_the_end_of_the_clear_span() {
     let mut direct = Direct::new();
     let pointer = Pointer::plan(&[door]);
     let done = drag(&rig, &mut direct, &pointer, [2.0, 0.0], [30.0, 0.0]).unwrap();
-    rig.execute(&done);
+    rig.execute(&done, &[door]);
     let snapshot = rig.document.snapshot();
     let item = Insert::of(&snapshot, &spatial::get(&snapshot, door).unwrap()).unwrap();
     assert!(
@@ -383,7 +604,7 @@ fn the_top_handle_sets_the_height_in_a_view_from_the_side() {
     assert!(direct.moved(&at(4.02)));
     let done = direct.release(&at(4.02)).unwrap();
     assert_eq!(done.commands[0].name, "archbuilder.property.set");
-    rig.execute(&done);
+    rig.execute(&done, &[wall]);
     assert!((rig.wall_now(wall).height - 4.0).abs() < 1e-9);
     rig.undo();
     assert!((rig.wall_now(wall).height - 3.0).abs() < 1e-9);
@@ -419,7 +640,7 @@ fn a_typed_temporary_dimension_moves_the_wall_to_that_distance() {
             .is_none()
     );
     let done = direct.edited(&DynamicEvent::Enter { index: 0 }).unwrap();
-    rig.execute(&done);
+    rig.execute(&done, &[w2]);
     assert_eq!(rig.wall_now(w2).start, [0.0, 3.0]);
     assert!(direct.input().is_none());
     rig.undo();
@@ -495,7 +716,7 @@ fn dragging_a_joined_end_keeps_the_corner_closed_and_the_floor_enclosed() {
     let pointer = Pointer::plan(&room[0..1]);
     for target in [[5.0, 0.0], [7.0, 0.0]] {
         let done = drag(&rig, &mut direct, &pointer, [6.0, 0.0], target).unwrap();
-        rig.execute(&done);
+        rig.execute(&done, &room[0..1]);
         assert_eq!(rig.wall_now(room[0]).end, target);
         assert_eq!(
             rig.wall_now(room[1]).start,
@@ -666,7 +887,8 @@ fn in_a_plan_view_a_drag_takes_the_wall_the_drawing_shows_not_the_one_above_it()
         .map(|(id, _)| id)
         .find(|id| *id != ground)
         .unwrap();
-    let pointer = Pointer::plan(&[]);
+    let selection = [ground];
+    let pointer = Pointer::plan(&selection);
     let input = pointer.at(&rig, &snapshot, [5.0, 3.0], 0.0);
     // Straight down, the view ray meets the upper wall first: the 3D pick takes it.
     assert_eq!(archbuilder::direct::body_at(&input), Some(upper));
@@ -685,7 +907,7 @@ fn in_a_plan_view_a_drag_takes_the_wall_the_drawing_shows_not_the_one_above_it()
     };
     direct.moved(&to);
     let done = direct.release(&to).unwrap();
-    rig.execute(&done);
+    rig.execute(&done, &[ground]);
     // The ground wall moved (to the snap step near the pointer), the upper one stayed.
     assert!(
         rig.wall_now(ground).start[0] > 5.3,
@@ -738,7 +960,7 @@ fn the_handles_of_a_ramp_and_of_a_railing_by_path_move_what_they_belong_to() {
     let pointer = Pointer::plan(&[ramp]);
     let done = drag(&rig, &mut direct, &pointer, [8.0, 1.0], [2.0, 5.0]).unwrap();
     assert_eq!(done.commands[0].name, "archbuilder.ramp.move_end");
-    rig.execute(&done);
+    rig.execute(&done, &[ramp]);
     let r = ramp_now(&rig);
     assert_eq!(r.start, [1.0, 1.0]);
     assert!(
@@ -749,14 +971,14 @@ fn the_handles_of_a_ramp_and_of_a_railing_by_path_move_what_they_belong_to() {
     assert!((ramp_now(&rig).length - 6.0).abs() < 1.0e-9);
     // The foot handle: the end of the run stays at (8, 1); the foot goes to (1, 3).
     let done = drag(&rig, &mut direct, &pointer, [1.0, 1.0], [1.0, 3.0]).unwrap();
-    rig.execute(&done);
+    rig.execute(&done, &[ramp]);
     assert_eq!(ramp_now(&rig).start, [1.0, 3.0]);
     rig.undo();
     // The width handle: 0.5 m across the run line makes the ramp 1 m wide; the command is a
     // property change, one undo step.
     let done = drag(&rig, &mut direct, &pointer, [5.0, 1.6], [5.0, 1.5]).unwrap();
     assert_eq!(done.commands[0].name, "archbuilder.property.set");
-    rig.execute(&done);
+    rig.execute(&done, &[ramp]);
     assert!((ramp_now(&rig).width - 1.0).abs() < 1.0e-9);
     rig.undo();
     assert!((ramp_now(&rig).width - 1.2).abs() < 1.0e-9);
@@ -780,7 +1002,7 @@ fn the_handles_of_a_ramp_and_of_a_railing_by_path_move_what_they_belong_to() {
     let pointer = Pointer::plan(&[rail]);
     let done = drag(&rig, &mut direct, &pointer, [4.0, 8.0], [6.0, 8.0]).unwrap();
     assert_eq!(done.commands[0].name, "archbuilder.railing.move_point");
-    rig.execute(&done);
+    rig.execute(&done, &[rail]);
     let path_now = |rig: &Rig| {
         archbuilder_model::railing::Railing::from_values(
             &spatial::get(&rig.document.snapshot(), rail).unwrap().values,
@@ -803,5 +1025,29 @@ fn the_handles_of_a_ramp_and_of_a_railing_by_path_move_what_they_belong_to() {
         [5.0, 3.0],
     )
     .unwrap();
+    assert_eq!(done.commands[0].name, "archbuilder.modify.move");
+}
+
+#[test]
+fn a_door_dragged_into_another_wall_changes_its_host() {
+    let rig = Rig::new();
+    let first = rig.wall([0.0, 0.0], [6.0, 0.0]);
+    let second = rig.wall([0.0, 3.0], [6.0, 3.0]);
+    rig.run(
+        "archbuilder.door.place",
+        json!({"wall": first, "distance": 2.0}),
+    )
+    .unwrap();
+    let door = hosted(&rig.document.snapshot(), first)[0].0.id;
+    let mut direct = Direct::new();
+    let pointer = Pointer::plan(&[door]);
+    let done = drag(&rig, &mut direct, &pointer, [2.0, 0.0], [4.0, 3.02]).unwrap();
+    assert_eq!(done.commands[0].name, "archbuilder.insert.rehost");
+    rig.execute(&done, &[door]);
+    let snapshot = rig.document.snapshot();
+    assert!(hosted(&snapshot, first).is_empty());
+    assert!((hosted(&snapshot, second)[0].1.distance - 4.0).abs() < 1e-9);
+    // Between the walls it still slides on its own.
+    let done = drag(&rig, &mut direct, &pointer, [4.0, 3.0], [3.0, 2.0]).unwrap();
     assert_eq!(done.commands[0].name, "archbuilder.modify.move");
 }

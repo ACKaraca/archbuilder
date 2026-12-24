@@ -295,7 +295,7 @@ replies for tests.
 |---|---|
 | Address | `https`; plain `http` only for the local machine |
 | Model | Always a setting |
-| Key | The setting holds the name of an environment variable. The key is read when a request is sent and is never stored in a document, a setting, a log or an error |
+| Key | Entered in a masked field and kept for its address in the operating system's credential store, or for the session without one; a setting may name an environment variable instead. The key is read when a request is sent and is never stored in a document, a setting, a log or an error |
 
 ### Data that leaves the machine
 

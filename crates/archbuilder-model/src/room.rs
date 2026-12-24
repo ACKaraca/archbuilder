@@ -128,13 +128,9 @@ impl Footprint {
 /// The boundary of the region `region`: its loop at the interior wall faces and its holes at the
 /// outer faces of their walls, checked; `None` when a chain does not close or the loops are not a
 /// valid boundary.
-fn boundary_of(region: &WallRegion, walls: &[(ObjectId, Wall)]) -> Option<Boundary> {
-    let chain = |ids: &[ObjectId], face: Face| -> Option<Vec<[f64; 2]>> {
-        let chain: Vec<(ObjectId, Wall)> = ids
-            .iter()
-            .filter_map(|id| walls.iter().find(|(w, _)| w == id).copied())
-            .collect();
-        let vertices = floor::vertices_of_walls(&chain, face, 0.0).ok()?;
+fn boundary_of(region: &WallRegion) -> Option<Boundary> {
+    let chain = |walls: &[(ObjectId, Wall)], face: Face| -> Option<Vec<[f64; 2]>> {
+        let vertices = floor::vertices_of_walls(walls, face, 0.0).ok()?;
         Some(vertices.iter().map(|v| v.point).collect())
     };
     let mut loops = vec![chain(region.walls.as_ref()?, Face::Interior)?];
@@ -149,8 +145,8 @@ fn boundary_of(region: &WallRegion, walls: &[(ObjectId, Wall)]) -> Option<Bounda
 }
 
 /// The footprint of `region` when `p` is in it.
-fn footprint_in(region: &WallRegion, walls: &[(ObjectId, Wall)], p: [f64; 2]) -> Option<Footprint> {
-    let boundary = boundary_of(region, walls)?;
+fn footprint_in(region: &WallRegion, p: [f64; 2]) -> Option<Footprint> {
+    let boundary = boundary_of(region)?;
     if !boundary.contains(p) {
         return None;
     }
@@ -172,7 +168,7 @@ pub fn footprints(walls: &[(ObjectId, Wall)], points: &[[f64; 2]]) -> Vec<Footpr
         .iter()
         .map(|p| {
             let at = floor::smallest_around(&regions, *p)?;
-            Some((at, footprint_in(regions.get(at)?, walls, *p)?))
+            Some((at, footprint_in(regions.get(at)?, *p)?))
         })
         .collect();
     found
@@ -241,7 +237,7 @@ pub fn enclosed_regions(walls: &[(ObjectId, Wall)]) -> Enclosed {
     let regions = floor::regions(walls).unwrap_or_default();
     let mut out = Enclosed::default();
     for r in &regions {
-        let Some(loops) = boundary_of(r, walls).map(|b| b.loops) else {
+        let Some(loops) = boundary_of(r).map(|b| b.loops) else {
             out.unresolved += 1;
             continue;
         };

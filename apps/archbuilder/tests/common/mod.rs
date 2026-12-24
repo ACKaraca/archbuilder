@@ -26,6 +26,8 @@ pub struct Ui {
     shell: Shell,
     ctx: egui::Context,
     pub localizer: arc_app::locale::Localizer,
+    /// Whether another window has the focus.
+    pub unfocused: bool,
     /// The interface language the frames are drawn in.
     pub language: &'static str,
     _dir: TempDir,
@@ -87,6 +89,7 @@ impl Ui {
             shell,
             ctx,
             localizer,
+            unfocused: false,
             language: "en",
             requests: Vec::new(),
             _dir: TempDir(dir),
@@ -108,6 +111,7 @@ impl Ui {
                         egui::vec2(1280.0, 800.0),
                     )),
                     events,
+                    focused: !self.unfocused,
                     ..Default::default()
                 },
                 time: 1.0,
@@ -259,5 +263,107 @@ impl Ui {
     pub fn selected(&mut self) -> usize {
         self.frame(Vec::new(), Vec::new());
         archbuilder::chrome::selected(self.app.active().unwrap())
+    }
+}
+
+impl Ui {
+    /// Runs `command` on the active document, outside the window, and returns what it made.
+    pub fn run(&mut self, command: &str, params: serde_json::Value) -> serde_json::Value {
+        let tab = self.app.active().unwrap();
+        let session = arc_command::Session::new(
+            arc_command::Surface::Ui,
+            [arc_command::Permission::Read, arc_command::Permission::Edit],
+        );
+        let invocation = arc_command::Invocation {
+            seed: 11,
+            ..arc_command::Invocation::new(command, params)
+        };
+        let value = arc_command::Invoker::new(&self.app.product().headless().registry)
+            .invoke(self.app.tab(tab).unwrap().document(), &session, invocation)
+            .unwrap()
+            .value;
+        self.frame(Vec::new(), Vec::new());
+        value
+    }
+
+    /// Where the model point `p` shows in the window.
+    pub fn screen(&mut self, p: [f64; 3]) -> egui::Pos2 {
+        let nodes = self.frame(Vec::new(), Vec::new());
+        let canvas = nodes
+            .iter()
+            .find(|n| n.role() == accesskit::Role::Canvas)
+            .and_then(accesskit::Node::bounds)
+            .unwrap();
+        let tab = self.app.active().unwrap();
+        let camera = *self.shell.view(tab).unwrap().camera();
+        let (w, h) = (canvas.x1 - canvas.x0, canvas.y1 - canvas.y0);
+        let ndc = camera
+            .project(&arc_base::math::Point3::new(p[0], p[1], p[2]), w / h)
+            .unwrap();
+        egui::pos2(
+            (canvas.x0 + (ndc.x + 1.0) / 2.0 * w) as f32,
+            (canvas.y0 + (1.0 - ndc.y) / 2.0 * h) as f32,
+        )
+    }
+
+    /// The pointer at `at`, one frame.
+    pub fn point(&mut self, at: egui::Pos2) {
+        self.frame(vec![egui::Event::PointerMoved(at)], Vec::new());
+    }
+
+    /// The window gains or loses the focus, one frame.
+    pub fn focus(&mut self, focused: bool) {
+        self.unfocused = !focused;
+        self.frame(vec![egui::Event::WindowFocused(focused)], Vec::new());
+    }
+
+    /// A button pressed or let go at `at`, one frame.
+    pub fn button(&mut self, at: egui::Pos2, button: egui::PointerButton, pressed: bool) {
+        let event = egui::Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.frame(vec![egui::Event::PointerMoved(at), event], Vec::new());
+    }
+
+    /// A press at `from` moved to `to`, the button still down.
+    pub fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) {
+        self.point(from);
+        self.button(from, egui::PointerButton::Primary, true);
+        self.point(from + (to - from) * 0.5);
+        self.point(to);
+    }
+
+    /// The button let go at `at`.
+    pub fn drop_at(&mut self, at: egui::Pos2) {
+        self.button(at, egui::PointerButton::Primary, false);
+        self.frame(Vec::new(), Vec::new());
+    }
+
+    pub fn select(&mut self, ids: &[arc_base::ObjectId]) {
+        let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+        self.invoke(
+            arc_app::commands::SELECT_SET,
+            serde_json::json!({ "objects": ids }),
+        );
+    }
+
+    /// The selection of the active tab.
+    pub fn selection(&mut self) -> Vec<arc_base::ObjectId> {
+        self.frame(Vec::new(), Vec::new());
+        let tab = self.app.active().unwrap();
+        self.shell.view(tab).unwrap().selection().to_vec()
+    }
+
+    pub fn snapshot(&self) -> arc_doc::Snapshot {
+        let tab = self.app.active().unwrap();
+        self.app.tab(tab).unwrap().document().snapshot()
+    }
+
+    /// The context of the window, for what a test sets on it.
+    pub fn ctx(&self) -> &egui::Context {
+        &self.ctx
     }
 }
