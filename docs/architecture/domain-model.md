@@ -2100,9 +2100,13 @@ hidden, painted area, remaining finish).
 
 Limits: areas are derived for the two side faces of a wall, as length by height less openings
 and less what other bodies take of a straight wall; the cut of a corner or of a profile is not
-taken out. A region on another face or on a floor is stored and listed without an area. The
-regions are not drawn in 3D or in elevations yet and are not written to IFC: the loss report
-names them, one item per element (`ab.io.ifc.face_region_not_written`).
+taken out. A region on another face or on a floor is stored and listed without an area. In
+IFC a region of a wall's side with a material, of which something shows, is an `IfcCovering`
+(`CLADDING`) with the thin solid that 3D views show as its body, related to its wall and
+its material, with the painted area as `NetArea` (see the mapping in
+[interoperability](interoperability.md)); the wall's own finish area is not reduced there
+(`ab.io.ifc.face_region_finish_not_reduced`), and a region of another element is named in the
+loss report (`ab.io.ifc.face_region_not_written`).
 
 ## Regeneration and dependency rules
 

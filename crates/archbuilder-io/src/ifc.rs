@@ -32,6 +32,7 @@ use archbuilder_model::{cleanup, join, spatial};
 
 use crate::error::{codes, reasons};
 
+mod covering;
 mod curtain;
 mod datum;
 mod family;
@@ -184,6 +185,8 @@ struct Mapper<'a> {
     /// the right and on the left: an arc wall curves away from the opening's straight box, and
     /// a band projects from a face.
     opening_pad: [f64; 2],
+    /// The coverings written for painted regions, for their relations.
+    covers: Vec<covering::Cover>,
 }
 
 /// The `Qto_RoofBaseQuantities` of the roof quantity rules.
@@ -630,6 +633,7 @@ impl Mapper<'_> {
         self.elements.push(element);
         self.exported += 1;
         self.inserts(object, &wall, &frame, storey, level);
+        self.face_regions(object, storey, level);
     }
 
     /// The doors and windows of a wall, by distance along it and then identifier.
@@ -1852,6 +1856,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         elements: Vec::new(),
         types: Vec::new(),
         losses: Vec::new(),
+        covers: Vec::new(),
         exported: 0,
         opening_pad: [0.0; 2],
     };
@@ -1920,17 +1925,21 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
             &body,
         );
     }
-    // The regions of faces are not written: one item per element that has some.
+    // The painted regions of walls are written with their walls. Those of other elements are
+    // not: one item per element, counting the regions that have a material.
     let mut hosts: std::collections::BTreeMap<arc_base::ObjectId, usize> =
         std::collections::BTreeMap::new();
     for region in spatial::objects(snapshot, archbuilder_model::types::FACE_REGION)
         .iter()
         .filter_map(|o| archbuilder_model::face_region::Region::of(o))
+        .filter(|region| !region.material.is_empty())
     {
         *hosts.entry(region.host).or_default() += 1;
     }
     for (host, count) in hosts {
-        if let Some(host) = spatial::get(snapshot, host) {
+        if let Some(host) = spatial::get(snapshot, host).filter(|host| {
+            spatial::type_of(snapshot, host.id).as_deref() != Some(archbuilder_model::types::WALL)
+        }) {
             mapper.lose_n(
                 reasons::FACE_REGION_NOT_WRITTEN,
                 "IFCCOVERING",
@@ -1974,6 +1983,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     let mut written = write(&model, &write_options)?;
     let foreign_ids = hooks.foreign_ids();
     written.bytes = hooks.finish(written.bytes, &options.limits, &options.cancel);
+    written.bytes = covering::relate(written.bytes, &mapper.covers, options.schema);
     let info = project::Info::of(&project, &building);
     if info.issue_date.is_some() {
         mapper.lose(reasons::ISSUE_DATE_NOT_WRITTEN, "IFCPROJECT", &project);
