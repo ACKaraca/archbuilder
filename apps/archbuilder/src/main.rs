@@ -162,6 +162,17 @@ fn start() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // A release build has no console of its own: the line shows when the output is piped.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--version") {
+        return match writeln!(
+            std::io::stdout(),
+            "archbuilder {}",
+            env!("CARGO_PKG_VERSION")
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
     match start() {
         Ok(()) => ExitCode::SUCCESS,
         Err(line) => {
