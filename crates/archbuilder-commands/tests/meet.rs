@@ -1651,3 +1651,26 @@ fn a_deletion_refused_for_a_door_in_another_wall_names_the_deletion_as_the_cause
     assert!(arg("name").contains("Door 1") && arg("wall").contains("Wall 1"));
     assert_eq!(env.dump(), before);
 }
+
+// From the fourth check.
+
+#[test]
+fn held_walls_move_the_same_way_in_every_order_of_selection() {
+    // K carries C, and H rests on C; K and H move together. H's foot must be looked at when C
+    // has followed K, whichever of the two was selected first.
+    for first_k in [true, false] {
+        let env = Env::new();
+        let k = wall_at(&env, [0.0, 0.0], [10.0, 0.0]);
+        wall_at(&env, [5.0, 0.0], [9.0, 4.0]);
+        let h = wall_at(&env, [5.5, 0.5], [5.5, 4.0]);
+        let held = if first_k { [k, h] } else { [h, k] };
+        env.run(
+            "archbuilder.modify.move",
+            json!({"objects": held, "displacement": [0.0, 1.0]}),
+        )
+        .unwrap();
+        near(line(&env, h).0, [5.5, 1.5]);
+        near(line(&env, h).1, [5.5, 5.0]);
+        near(line(&env, k).0, [0.0, 1.0]);
+    }
+}

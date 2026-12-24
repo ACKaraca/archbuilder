@@ -1465,8 +1465,7 @@ random gestures. The rules per neighbor are the table of section 3.1 of
   its corner opens. A wall that follows is tested for being turned end for end only when both
   its ends have followed; then it stays as it was and its corners open, and the plan is made
   again without it as a follower, so that no held wall is stretched or shortened to a corner
-  with a wall that did not come (repeated while a round names a wall that is new, eight rounds
-  at most). Where two carriers
+  with a wall that did not come (repeated while a round names a wall that is new). Where two carriers
   cross at a held end, the end takes the one it slides least along. None of this depends on the
   order in which the walls were made (tests plan every order of four walls).
 - With other held walls (`with`), a curved one says where the corner goes: the point of its
