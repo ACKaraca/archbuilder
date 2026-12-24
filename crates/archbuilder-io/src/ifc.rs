@@ -187,6 +187,8 @@ struct Mapper<'a> {
     opening_pad: [f64; 2],
     /// The coverings written for painted regions, for their relations.
     covers: Vec<covering::Cover>,
+    /// The walls whose painted regions were written or reported with them.
+    painted: std::collections::BTreeSet<ObjectId>,
 }
 
 /// The `Qto_RoofBaseQuantities` of the roof quantity rules.
@@ -1857,6 +1859,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         types: Vec::new(),
         losses: Vec::new(),
         covers: Vec::new(),
+        painted: std::collections::BTreeSet::new(),
         exported: 0,
         opening_pad: [0.0; 2],
     };
@@ -1925,8 +1928,9 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
             &body,
         );
     }
-    // The painted regions of walls are written with their walls. Those of other elements are
-    // not: one item per element, counting the regions that have a material.
+    // The painted regions of walls are written with their walls. Those of other elements, of
+    // a wall that was left out and of one that is written as a curtain wall are not: one item
+    // per element, counting the regions that have a material.
     let mut hosts: std::collections::BTreeMap<arc_base::ObjectId, usize> =
         std::collections::BTreeMap::new();
     for region in spatial::objects(snapshot, archbuilder_model::types::FACE_REGION)
@@ -1937,9 +1941,8 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         *hosts.entry(region.host).or_default() += 1;
     }
     for (host, count) in hosts {
-        if let Some(host) = spatial::get(snapshot, host).filter(|host| {
-            spatial::type_of(snapshot, host.id).as_deref() != Some(archbuilder_model::types::WALL)
-        }) {
+        if let Some(host) = spatial::get(snapshot, host).filter(|h| !mapper.painted.contains(&h.id))
+        {
             mapper.lose_n(
                 reasons::FACE_REGION_NOT_WRITTEN,
                 "IFCCOVERING",

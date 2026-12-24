@@ -43,6 +43,7 @@ pub(super) struct Cover {
 impl Mapper<'_> {
     /// The painted regions of the wall `object` of which something shows, as coverings.
     pub(super) fn face_regions(&mut self, object: &Object, storey: ObjectId, level: f64) {
+        self.painted.insert(object.id);
         let slabs = face_region::slabs(self.snapshot, object);
         let mut written = 0;
         let mut dropped = 0;
@@ -106,6 +107,11 @@ fn body_is_empty(body: &arc_io_ifc::write::Body) -> bool {
     matches!(body, arc_io_ifc::write::Body::Brep { faces, .. } if faces.is_empty())
 }
 
+// shortcut: the two relations are records added to the written file, because the writer of
+// `arc-io-ifc` has no covering that covers an element (`IfcRelCoversBldgElements`) and no
+// material for an element without a layered type (`IfcRelAssociatesMaterial` to an
+// `IfcMaterial`); move them into the writer when it has both (the nearest open issue of the
+// foundation is arc-core#123, IFC schema support).
 /// Adds the relations of `covers` to the file the writer made, one record per line: what each
 /// wall is covered by, and the material of each covering. A file in which a wall or a covering
 /// is not found stays as it is.

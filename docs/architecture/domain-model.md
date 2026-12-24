@@ -2105,8 +2105,9 @@ IFC a region of a wall's side with a material, of which something shows, is an `
 (`CLADDING`) with the thin solid that 3D views show as its body, related to its wall and
 its material, with the painted area as `NetArea` (see the mapping in
 [interoperability](interoperability.md)); the wall's own finish area is not reduced there
-(`ab.io.ifc.face_region_finish_not_reduced`), and a region of another element is named in the
-loss report (`ab.io.ifc.face_region_not_written`).
+(`ab.io.ifc.face_region_finish_not_reduced`), and a region of another element, or of a wall
+that is left out or written as a curtain wall, is named in the loss report
+(`ab.io.ifc.face_region_not_written`).
 
 ## Regeneration and dependency rules
 

@@ -298,8 +298,9 @@ pub mod reasons {
         message_id: "ab-io-loss-face-region-finish-not-reduced",
     };
     /// The regions of the faces of an element with a material of their own that are not in the
-    /// IFC file: those of an element that is not a wall, and one whose shape could not be made
-    /// a body. One item per element, counting them.
+    /// IFC file: those of an element that is not a wall, of a wall that is left out or written
+    /// as a curtain wall, and one whose shape could not be made a body. One item per element,
+    /// counting them.
     pub const FACE_REGION_NOT_WRITTEN: Reason = Reason {
         code: "ab.io.ifc.face_region_not_written",
         outcome: Outcome::Dropped,

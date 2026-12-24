@@ -225,3 +225,41 @@ fn the_coverings_have_the_same_identifiers_in_every_export() {
         assert!(first.contains(&arc_io_ifc::write::global_id(region.id.as_u128())));
     }
 }
+
+#[test]
+fn the_paint_of_a_wall_that_is_written_as_a_curtain_wall_is_named_in_the_loss_report() {
+    let env = Env::new();
+    let curtain = env.run(
+        "archbuilder.curtain.type",
+        json!({"name": "CW", "vertical": {"kind": "fixed_distance", "value": 1.0},
+               "horizontal": {"kind": "fixed_number", "value": 1}}),
+    )["type"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let wall =
+        env.wall(json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "type": curtain, "height": 3.0}));
+    env.run(
+        "archbuilder.face.paint",
+        json!({"host": wall, "face": "exterior", "material": "Tile"}),
+    );
+    let (export, text) = exported(&env);
+    assert_eq!(records(&text, "IFCCURTAINWALL").len(), 1);
+    // No covering is written for it, and the report says so with the wall.
+    assert!(records(&text, "IFCCOVERING").is_empty());
+    let items: Vec<_> = export
+        .report
+        .items
+        .iter()
+        .filter(|i| i.reason == "ab.io.ifc.face_region_not_written")
+        .collect();
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0].object_id.as_deref(),
+        Some(wall.to_string().as_str())
+    );
+    assert_eq!(
+        reasons(&export, "ab.io.ifc.face_region_finish_not_reduced"),
+        0
+    );
+}
