@@ -288,14 +288,9 @@ pub(super) struct Layout {
 }
 
 /// A closed space, before its room is known.
-fn closed(r: &floor::WallRegion, by_id: &BTreeMap<ObjectId, Wall>) -> Region {
-    let chain: Vec<(ObjectId, Wall)> = r
-        .walls
-        .iter()
-        .flatten()
-        .filter_map(|id| by_id.get(id).map(|w| (*id, *w)))
-        .collect();
-    let corners = floor::vertices_of_walls(&chain, Face::Interior, 0.0).unwrap_or_default();
+fn closed(r: &floor::WallRegion) -> Region {
+    let chain = r.walls.as_deref().unwrap_or_default();
+    let corners = floor::vertices_of_walls(chain, Face::Interior, 0.0).unwrap_or_default();
     let n = corners.len();
     let edges = (0..n)
         .filter_map(|k| {
@@ -362,8 +357,7 @@ impl Layout {
         let mut bounds = separation::room_bounds(snapshot, storey);
         bounds.retain(|(id, _)| !beside.contains(id));
         let found = floor::regions(&bounds).unwrap_or_default();
-        let by_id: BTreeMap<ObjectId, Wall> = bounds.iter().copied().collect();
-        let mut regions: Vec<Region> = found.iter().map(|r| closed(r, &by_id)).collect();
+        let mut regions: Vec<Region> = found.iter().map(closed).collect();
         for entry in room::of_storey(snapshot, storey) {
             if beside.contains(&entry.id) {
                 continue;

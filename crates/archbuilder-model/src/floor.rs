@@ -1775,6 +1775,16 @@ fn crossing(a: &Wall, b: &Wall, tol: f64) -> Option<[f64; 2]> {
         .then(|| [a.start[0] + r[0] * t, a.start[1] + r[1] * t])
 }
 
+/// The walls of a loop in order, as they were given. The facets of an arc wall share its id, so a
+/// loop carries the pieces themselves.
+pub type Chain = Vec<(ObjectId, Wall)>;
+
+/// The ids of `chain`, in order.
+#[must_use]
+pub fn ids(chain: &[(ObjectId, Wall)]) -> Vec<ObjectId> {
+    chain.iter().map(|(id, _)| *id).collect()
+}
+
 /// One closed region of a storey's walls: a face of the plan the walls make.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WallRegion {
@@ -1784,11 +1794,11 @@ pub struct WallRegion {
     pub polygon: Vec<[f64; 2]>,
     /// The walls around the region in order, one entry per stretch (a through wall that another
     /// wall's ends land on appears twice); `None` when the loop has fewer than three walls.
-    pub walls: Option<Vec<ObjectId>>,
+    pub walls: Option<Chain>,
     /// The closed loops of walls inside the region that touch none of its walls (a courtyard), each
     /// as its walls in order: the region's holes, bounded by the outer faces of those walls. Only
     /// the outermost loops are listed; a loop inside a hole is a region of its own.
-    pub holes: Vec<Vec<ObjectId>>,
+    pub holes: Vec<Chain>,
     /// The area inside the center lines of the walls with the holes' center-line areas taken out,
     /// in square meters.
     pub center_area: f64,
@@ -1818,7 +1828,7 @@ pub fn smallest_around(regions: &[WallRegion], p: [f64; 2]) -> Option<usize> {
 /// or the search exceeds its bounds.
 #[must_use]
 pub fn loop_around(walls: &[(ObjectId, Wall)], p: [f64; 2]) -> Option<Vec<ObjectId>> {
-    region_around(walls, p)?.walls
+    region_around(walls, p)?.walls.map(|chain| ids(&chain))
 }
 
 /// The smallest region around `p`: the walls of its loop and the loops of its holes. A point in
@@ -1840,6 +1850,7 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
     if walls.is_empty() || walls.len() > MAX_PICKED {
         return None;
     }
+    let given = walls;
     let snapped = snap_ends_to_walls(walls);
     let walls = snapped.as_slice();
     let tol = 1.0e-3;
@@ -1972,23 +1983,19 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
         found.push(WallRegion {
             area,
             polygon,
-            walls: chain_of(&stack, &pieces, walls),
+            walls: chain_of(&stack, &pieces, given),
             holes: Vec::new(),
             center_area: area,
         });
         sides.push(stack);
     }
-    nest(&mut found, &sides, &pieces, walls);
+    nest(&mut found, &sides, &pieces, given);
     Some(found)
 }
 
 /// The walls along `sides` (indices of `pieces`, a closed walk), each once; `None` for fewer than
 /// three.
-fn chain_of(
-    sides: &[usize],
-    pieces: &[Piece],
-    walls: &[(ObjectId, Wall)],
-) -> Option<Vec<ObjectId>> {
+fn chain_of(sides: &[usize], pieces: &[Piece], walls: &[(ObjectId, Wall)]) -> Option<Chain> {
     let mut order: Vec<usize> = Vec::new();
     for &k in sides {
         let wall = pieces[k].wall;
@@ -2000,7 +2007,7 @@ fn chain_of(
     if order.len() > 1 && order.first() == order.last() {
         order.pop();
     }
-    (order.len() >= 3).then(|| order.into_iter().map(|k| walls[k].0).collect())
+    (order.len() >= 3).then(|| order.into_iter().map(|k| walls[k]).collect())
 }
 
 /// `walls` with each end that lands in the body of another wall (not at its ends, not on its
