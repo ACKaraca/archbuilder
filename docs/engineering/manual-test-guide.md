@@ -38,6 +38,9 @@ The toolchain is pinned by `rust-toolchain.toml`; `rustup` installs it on the fi
 `arc-core` foundation is fetched by revision from its repository, so the first build needs network
 access and takes several minutes.
 
+On Windows the build also needs the Visual Studio C++ build tools with a Windows SDK, and NASM or the
+environment variable `AWS_LC_SYS_PREBUILT_NASM=1` (for the TLS library of the assistant).
+
 **Windows (the primary target).** In a terminal in the repository folder:
 
 ```sh
@@ -518,7 +521,7 @@ and `uncut` ask the same way; with exactly the two bodies selected each runs at 
 steps back from the second body to the first, then ends the tool.
 
 Type `corner` and click where two walls meet. **Expect:** the status line says `Corner
-arrangement 1 of N`, and the walls are ghosted with `1/N` at the corner. `N` and `P` step and the
+arrangement 1 of N`, and the walls are ghosted with `1/N` at the corner. `N` or `P` and Enter step, and the
 ghost changes; `A` or Enter applies in one undo step; Escape lets the corner go.
 
 Type `paintface` and click a wall slightly to one side of its middle. **Expect:** the line of
@@ -709,6 +712,60 @@ at 1:100 (print at 100% or measure with the viewer's ruler); Turkish text prints
 when the title block is in Turkish (`language` `tr`). **Check:** the publication is recorded in the
 project (`inspect` lists an `archbuilder.publication`); undo removes the record, not the file.
 **Round.**
+
+### 5.29 Release 0.2.0: what to try by hand on Windows
+
+Use a release build (`cargo build --release -p archbuilder -p archbuilder-cli`).
+
+**T-5.29.1 The programs themselves.** Right-click each `.exe` > Properties > Details. **Expect:**
+ArchBuilder, a description, version 0.2.0 and the copyright; the arch icon in the folder and on the
+taskbar. `archbuilder-cli --version` and `archbuilder --version | more` print 0.2.0, as the start
+screen does. Start both on a machine without the Visual C++ redistributable, or run
+`dumpbin /dependents archbuilder.exe`. **Expect:** no `VCRUNTIME140.dll`.
+
+**T-5.29.2 Touchpad.** In a plan and in 3D: move two fingers, then pinch. **Expect:** two fingers
+pan, a pinch zooms about the pointer; with a mouse the wheel zooms. Set **Settings > Scrolling in
+views** to each value and try again.
+
+**T-5.29.3 Assistant key.** Architecture > Assistant > Settings: type a test value that is not a real
+key, **Save**, close and open the application, **Replace** with a test value
+copied in another program and pasted, **Remove**. **Expect:** only the last four
+characters show; Windows Credential Manager holds one entry after Save and none after Remove; the
+value is not in `settings.toml`, the project or `logs/`.
+
+**T-5.29.4 Two monitors.** With two monitors of different scaling, float a panel, drag it to the
+other monitor, close and open the application. **Expect:** the panel is on the same monitor, sharp
+and fully reachable. Unplug that monitor and start again. **Expect:** the panel is on screen.
+
+**T-5.29.5 Minimize, sleep and wake.** With a project open, minimize and restore; put the computer
+to sleep and wake it; restart the graphics driver (`Win+Ctrl+Shift+B`). **Expect:** the window draws
+again and nothing is lost.
+
+**T-5.29.6 Paste from another program.** Copy `3,5` and a room name in a text editor and paste them
+into a value field and the name field. **Expect:** the text arrives, and the number is read with the
+comma as a decimal.
+
+**T-5.29.7 Light theme.** **Settings > Appearance > Theme:** `light`. Select elements, run the wall
+tool, open the assistant. **Expect:** previews, markers, warnings and icons are readable.
+
+**T-5.29.8 Turkish strip width.** Set **Language** to `tr-TR` and narrow the window to about 1000
+points; run the wall tool, the floor tool and select walls. **Expect:** every option in the strip
+can be reached, and no label is cut in half.
+
+**T-5.29.9 Join and paint buttons.** Look at the seven buttons of **Join and paint** in the
+**Modify** tab, then right-click one wall, and two selected bodies. **Expect:** each button has an
+icon that can be told apart and a tooltip; the menu of one wall offers Corner, Join, Cut and Paint
+face, and that of two bodies the five tools of joins and cuts.
+
+**T-5.29.10 Large window (A25).** On a 3840 x 2160 display, maximize the window (the application has
+no full-screen command). Then, with two monitors, size the window about 5000 px wide across both.
+**Expect:** the views keep drawing and `logs/` has no line that says a size was rejected. If the
+graphics device cannot draw a size, one notice appears and the last good size stays; the picture
+does not freeze.
+
+**T-5.29.11 Turkish keyboard (A28).** Set **Language** to `tr-TR`. Select a wall and type `ıs`; type
+`3,5` into a length field; hold `AltGr` while dragging an element. **Expect:** `ıs` isolates the
+selection, the length is 3.500, and `AltGr` neither copies the element nor switches snapping off.
 
 ## 6. The CLI
 
@@ -907,10 +964,10 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
   built.
 - **The acceptance `build` scenario is flaky** (T-4.2).
 - **Sheets and PDF:** a view goes on one sheet only; legends and viewport rotation or
-  clipping are not on sheets yet, there is one PDF for all sheets or one sheet, no revisions or
-  title block types. Annotations are dimensions of walls and points, text notes and door and
+  clipping are not on sheets yet, there is one PDF for all sheets or one sheet, no title block
+  types. Annotations are dimensions of walls and points, text notes and door and
   window tags: angular, radial and spot dimensions and rich text are not built.
-- Not built: area plans, space program comparison, DWG and DXF, BCF.
+- Not built: space program comparison, DWG.
 
 ## 9. Recording results and filing issues
 
