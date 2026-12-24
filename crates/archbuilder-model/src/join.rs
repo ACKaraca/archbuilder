@@ -940,7 +940,8 @@ pub fn footprint_uncached(
 }
 
 /// The distance from `p` to the segment `a`-`b`.
-fn segment_distance(p: P, a: P, b: P) -> f64 {
+#[must_use]
+pub fn segment_distance(p: P, a: P, b: P) -> f64 {
     let ab = sub(b, a);
     let len2 = dot(ab, ab);
     let t = if len2 > 0.0 {

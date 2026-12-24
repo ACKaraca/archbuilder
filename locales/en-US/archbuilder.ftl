@@ -1900,5 +1900,6 @@ ab-notice-undone = Undone: { $what }
 ab-notice-redone = Redone: { $what }
 ab-offer-join = Join
 ab-offer-leave = Leave
+ab-edit-too-far = The value is too large: the element would leave the range of the model.
 ab-drag-gone = The drag ended: what it held is no longer there.
 ab-corner-open = Walls { $distance } apart · Join

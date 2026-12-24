@@ -1895,7 +1895,7 @@ impl Direct {
     }
 
     /// Forgets the choices on the dimensions when the selection is another.
-    fn note_selection(&mut self, selection: &[ObjectId]) {
+    pub(crate) fn note_selection(&mut self, selection: &[ObjectId]) {
         if self.chosen.selection != selection {
             self.chosen = Chosen {
                 selection: selection.to_vec(),
@@ -2019,6 +2019,15 @@ impl Direct {
     /// dimension, which the controller then takes the move for.
     pub fn hover(&mut self, i: &Input<'_>) -> bool {
         self.hover = self.hit(i);
+        matches!(
+            self.hover,
+            Some(Hit::Handle(_) | Hit::Dim(_) | Hit::Dot(..) | Hit::Keep(_))
+        )
+    }
+
+    /// Whether the pointer was last over a handle, a value or a keep mark.
+    #[must_use]
+    pub fn on_control(&self) -> bool {
         matches!(
             self.hover,
             Some(Hit::Handle(_) | Hit::Dim(_) | Hit::Dot(..) | Hit::Keep(_))

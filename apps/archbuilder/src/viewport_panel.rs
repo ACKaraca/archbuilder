@@ -188,6 +188,19 @@ impl Panel for HeaderViewport {
             [f64::from(size.x), f64::from(size.y)],
             ui.input(|i| i.focused),
             ui.input(|i| i.key_down(egui::Key::Space)),
+            // The command line takes the key from the events; what arrived still holds it.
+            ui.input(|i| {
+                i.raw.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Key {
+                            key: egui::Key::Escape,
+                            pressed: true,
+                            ..
+                        }
+                    )
+                })
+            }),
         );
         self.inner.show(ui, cx);
         if let Some(after) = crate::interaction::repaint_after() {
