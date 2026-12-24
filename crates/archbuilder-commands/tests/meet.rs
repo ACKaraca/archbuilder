@@ -1674,3 +1674,56 @@ fn held_walls_move_the_same_way_in_every_order_of_selection() {
         near(line(&env, k).0, [0.0, 1.0]);
     }
 }
+
+#[test]
+fn a_chain_of_followers_that_cannot_follow_needs_as_many_rounds_as_it_is_long() {
+    // A zigzag of ten held walls, each 4.243 m long, with a short wall from a point on one to
+    // the end of the next. Moved together, each short wall would be turned end for end, and
+    // each is found only when the one before it has been left out: a limit of eight rounds
+    // left the ninth and tenth held walls 3.84 m long.
+    let env = Env::new();
+    let thin = |a: [f64; 2], b: [f64; 2]| -> ObjectId {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": a, "end": b, "thickness": 0.05}),
+        )
+        .unwrap()
+        .value["wall"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let n = 10;
+    let mut e = [0.0, 0.0];
+    let mut held_lines = Vec::new();
+    let mut followers = vec![(e, [e[0] - 0.2, e[1] + 0.4])];
+    for k in 0..n {
+        let s = if k % 2 == 0 { 1.0 } else { -1.0 };
+        held_lines.push(([e[0] - 3.0 * s, e[1] - 3.0], e));
+        if k + 1 == n {
+            break;
+        }
+        let f = [e[0] - 0.8 * s, e[1] - 0.8];
+        let c = [f[0] + 0.2 * s, f[1] + 0.5];
+        followers.push((f, c));
+        e = c;
+    }
+    // The held walls first, then the followers.
+    let held: Vec<ObjectId> = held_lines.iter().map(|(a, b)| thin(*a, *b)).collect();
+    for (a, b) in followers {
+        thin(a, b);
+    }
+    env.run(
+        "archbuilder.modify.move",
+        json!({"objects": held, "displacement": [0.0, 1.0]}),
+    )
+    .unwrap();
+    for (k, id) in held.iter().enumerate() {
+        let length = wall(&env, *id).length();
+        assert!(
+            (length - 18.0_f64.sqrt()).abs() < 1e-9,
+            "held wall {k}: {length}"
+        );
+    }
+}
