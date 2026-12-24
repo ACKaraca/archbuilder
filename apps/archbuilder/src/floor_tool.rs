@@ -10,7 +10,8 @@
 //! made the tool asks for the next one, in the same mode. Escape steps out one level at a time:
 //! the first one cancels only the segment that follows the pointer and keeps the points placed
 //! (they stay editable, `undo` still removes the last), the second discards the sketch or the
-//! picks and asks again, the third ends the tool. A hole is a sketch of its own, in the selected
+//! picks and asks again, the third ends the tool. The shape and the values given for it stay for
+//! the next element; [`OutlineBox`] is the value box of a shape's second point. A hole is a sketch of its own, in the selected
 //! floor.
 //!
 //! The same tool runs `archbuilder.roof.create` ([`FloorTool::begin_roof`]): the picks, the sketch
@@ -28,9 +29,10 @@ use archbuilder_commands::opening::{SHAFT_CREATE, VERTICAL_OPENING_CREATE};
 use archbuilder_commands::outline;
 use archbuilder_commands::roof::ROOF_CREATE;
 use archbuilder_model::floor;
+use archbuilder_model::units::UnitSettings;
 use serde_json::{Map, Value};
 
-use crate::wall_tool::{Env, Runner};
+use crate::wall_tool::{Env, Measure, Runner, Typed, ValueBox};
 
 /// The state of the floor tool of one tab.
 #[derive(Debug, Default)]
@@ -385,7 +387,14 @@ impl FloorTool {
                 }
                 Ok(())
             }
-            other => self.follow(env, run, other),
+            other => {
+                let made = matches!(other, Ok(Submitted::Ran(_)));
+                self.follow(env, run, other)?;
+                if made {
+                    give(&mut self.line, env, run, kept(&before));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -483,6 +492,10 @@ impl FloorTool {
             .and_then(|s| s.prompt())
             .is_some_and(|p| p.accepts.iter().any(|a| matches!(a, Accept::Point { .. })));
         if text.is_empty() && takes_point {
+            // Enter with half a shape placed keeps it: the prompt says what is missing.
+            if self.shape().is_some_and(|s| s.2.is_some()) {
+                return Ok(());
+            }
             let (sketch, points) = self.progress();
             return match (sketch, points.len()) {
                 (true, n) if n >= 3 => self.answer(env, run, PromptInput::Keyword("close".into())),
@@ -519,8 +532,7 @@ impl FloorTool {
     /// # Errors
     /// The errors of the command line.
     pub fn escape(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
-        // A chosen shape is dropped before the tool ends.
-        if self.progress().1.is_empty() && self.shape().is_none() {
+        if self.progress().1.is_empty() {
             self.stop();
             return Ok(());
         }
@@ -528,10 +540,28 @@ impl FloorTool {
             self.band_off = true;
             return Ok(());
         }
+        self.restart(env, run, true)
+    }
+
+    /// Drops what was begun and not placed, and asks again with the values given, and with the
+    /// shape when `keep_shape`.
+    ///
+    /// # Errors
+    /// The errors of the command line.
+    pub(crate) fn restart(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        keep_shape: bool,
+    ) -> Result<()> {
         self.band_off = false;
         self.remember_mode();
+        let mut keep = kept(&self.answers());
+        keep.retain(|a| keep_shape || !is_shape_word(a));
         self.line.cancel();
-        self.next(env, run)
+        self.next(env, run)?;
+        give(&mut self.line, env, run, keep);
+        Ok(())
     }
 
     /// Ends the tool. A floor already made stays.
@@ -539,6 +569,139 @@ impl FloorTool {
         self.line.cancel();
         self.state = None;
         self.band_off = false;
+    }
+}
+
+/// The answers that hold for the next element: the shape and the values given for it.
+pub(crate) fn kept(answers: &[PromptInput]) -> Vec<PromptInput> {
+    let mut out = Vec::new();
+    let mut answers = answers.iter();
+    while let Some(answer) = answers.next() {
+        let PromptInput::Keyword(word) = answer else {
+            continue;
+        };
+        if outline::is_shape(word) {
+            out.push(answer.clone());
+        } else if matches!(
+            word.as_str(),
+            "sides" | "thickness" | "offset" | "slope" | "overhang" | "base" | "top"
+        ) && let Some(value) = answers.next()
+        {
+            out.extend([answer.clone(), value.clone()]);
+        }
+    }
+    out
+}
+
+pub(crate) fn is_shape_word(answer: &PromptInput) -> bool {
+    matches!(answer, PromptInput::Keyword(k) if outline::is_shape(k))
+}
+
+/// Gives `answers` to the prompts of the command that just started.
+pub(crate) fn give(
+    line: &mut CommandLine,
+    env: &Env<'_>,
+    run: Runner<'_>,
+    answers: Vec<PromptInput>,
+) {
+    for input in answers {
+        if line.active().is_none() {
+            return;
+        }
+        let localized = BTreeMap::new();
+        // An answer the new prompts do not take is left out.
+        let _ = line.drive(&target(env, &localized), LineStep::Answer(input), run);
+    }
+}
+
+/// The value box of the second point of a rectangle, polygon or circle: the wall tool's, for the
+/// shapes of the floor, ceiling, roof, shaft, opening and separation tools.
+#[derive(Debug, Default)]
+pub(crate) struct OutlineBox {
+    typed: Option<Typed>,
+    units: Option<(UnitSettings, char)>,
+    /// Where the pointer is, which gives a typed size its direction.
+    pointer: Option<[f64; 2]>,
+    /// The shape whose second point is asked for, and its first point.
+    shape: Option<(&'static str, [f64; 2])>,
+}
+
+impl OutlineBox {
+    /// Takes the project's units; called once a frame.
+    pub(crate) fn frame(&mut self, units: UnitSettings, separator: char) {
+        self.units = Some((units, separator));
+        if let Some(typed) = &mut self.typed {
+            typed.fresh = false;
+        }
+    }
+
+    /// Follows the running line; what was typed goes with the shape it was for.
+    pub(crate) fn follow(&mut self, line: Option<&CommandLine>, pointer: Option<[f64; 2]>) {
+        let shape = line.and_then(CommandLine::active).and_then(|session| {
+            let (word, _, first) = outline::given(session.answers().iter().map(|a| &a.input))?;
+            session
+                .prompt()
+                .filter(|p| p.accepts.iter().any(|a| matches!(a, Accept::Point { .. })))?;
+            let word = ["rectangle", "polygon", "circle"]
+                .into_iter()
+                .find(|w| *w == word)?;
+            Some((word, first?))
+        });
+        if shape != self.shape {
+            self.typed = None;
+            self.shape = shape;
+        }
+        self.pointer = pointer;
+    }
+}
+
+impl ValueBox for OutlineBox {
+    fn units(&self) -> Option<(UnitSettings, char)> {
+        self.units
+    }
+
+    fn typed(&self) -> Option<&Typed> {
+        self.typed.as_ref()
+    }
+
+    fn typed_mut(&mut self) -> &mut Option<Typed> {
+        &mut self.typed
+    }
+
+    fn measures(&self) -> &'static [Measure] {
+        match self.shape {
+            None => &[],
+            Some(("rectangle", _)) => &[Measure::Width, Measure::Depth],
+            Some(_) => &[Measure::Radius],
+        }
+    }
+
+    fn measured(&self, to: [f64; 2]) -> Vec<Option<f64>> {
+        let Some((_, from)) = self.shape else {
+            return Vec::new();
+        };
+        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+        self.measures()
+            .iter()
+            .map(|m| {
+                Some(match m {
+                    Measure::Width => dx.abs(),
+                    Measure::Depth => dy.abs(),
+                    _ => dx.hypot(dy),
+                })
+            })
+            .collect()
+    }
+
+    fn typed_point(&self) -> Result<Option<[f64; 2]>> {
+        let (Some(_), Some((word, from))) = (&self.typed, self.shape) else {
+            return Ok(None);
+        };
+        if let Some(point) = self.typed_as_point() {
+            return Ok(Some(point));
+        }
+        let toward = self.pointer.unwrap_or([from[0] + 1.0, from[1] + 1.0]);
+        self.sized(from, toward, word == "rectangle").map(Some)
     }
 }
 

@@ -1133,18 +1133,19 @@ ab-prompt-draw = Walls on { $storey }: { $step ->
 ab-keyword-outline-rectangle = Rectangle
 ab-keyword-outline-polygon = Polygon
 ab-keyword-outline-circle = Circle
+ab-keyword-outline-sides = Sides
 ab-prompt-outline-sides = Number of sides of the polygon
 ab-prompt-outline-point = { $shape ->
     [polygon] { $step ->
-        [0] Polygon: specify the center
-       *[1] Polygon of { $sides } sides: specify a corner
+        [first] Polygon of { $sides } sides: specify the center
+       *[second] Polygon of { $sides } sides: specify a corner
     }
     [circle] { $step ->
-        [0] Circle: specify the center
-       *[1] Circle: specify a point on it
+        [first] Circle: specify the center
+       *[second] Circle: specify a point on it
     }
    *[rectangle] { $step ->
-        [0] Rectangle: specify a corner
-       *[1] Rectangle: specify the opposite corner
+        [first] Rectangle: specify a corner
+       *[second] Rectangle: specify the opposite corner
     }
 }

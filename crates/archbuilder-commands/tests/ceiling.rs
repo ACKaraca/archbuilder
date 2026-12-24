@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use arc_base::ObjectId;
 use arc_command::{Invocation, Invoker, Outcome, Permission, Session, Surface};
+use arc_doc::LoadOptions;
 use arc_doc::graph::Evaluators;
+use arc_doc::package::{LockOwner, Metadata, Mode, Package};
 use arc_doc::{Document, DocumentConfig, Snapshot};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{CEILING, ROOM, SHAFT, VERTICAL_OPENING, WALL_OPENING};
@@ -1001,4 +1003,65 @@ fn a_paste_a_copy_or_a_move_that_puts_a_ceiling_through_a_slab_is_refused() {
         json!({"objects": [id], "displacement": [0.0, 0.5]}),
     )
     .unwrap();
+}
+
+#[test]
+fn a_circular_shaft_and_vertical_opening_keep_their_arcs_after_reopening() {
+    let radius = 2.01;
+    let circle = std::f64::consts::PI * radius * radius;
+    let (points, arcs) =
+        archbuilder_commands::outline::outline("circle", [0.0, 0.0], [radius, 0.0], 6).unwrap();
+    for command in [
+        "archbuilder.shaft.create",
+        "archbuilder.vertical_opening.create",
+    ] {
+        let env = Env::new();
+        let (_, floors, _) = tower(&env);
+        let at: Vec<[f64; 2]> = points.iter().map(|p| [p[0] + 5.0, p[1] + 3.0]).collect();
+        let whole = floor_area(&env, floors[1]);
+        let mut params = json!({"points": at, "arcs": arcs});
+        if command.ends_with("opening.create") {
+            params["host"] = json!(floors[1].to_string());
+        } else {
+            params["storey"] = json!(env.storeys()[0].to_string());
+        }
+        let made = env.run(command, params).unwrap();
+        let area = made.value["area"].as_f64().unwrap();
+        assert!((area - circle).abs() < 0.05, "{command}: {area}");
+
+        let file = std::env::temp_dir().join(format!(
+            "arcs-{}-{}.archb",
+            command.len(),
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&file);
+        let owner = LockOwner {
+            user: "test".into(),
+            host: "test".into(),
+            application: "ceiling tests".into(),
+            time_unix_ms: 0,
+        };
+        let mut package = Package::create(&file, &Metadata::default(), &owner).unwrap();
+        package
+            .save_document(&env.document, &[], None, &mut |_| Ok(()))
+            .unwrap();
+        drop(package);
+        let document = Package::open(&file, Mode::ReadOnly, &arc_base::Limits::DEFAULT)
+            .unwrap()
+            .open_document(
+                Arc::new(archbuilder_commands::types().unwrap()),
+                Arc::new(Evaluators::new()),
+                &LoadOptions::default(),
+                DocumentConfig::default(),
+            )
+            .unwrap();
+        let snapshot = document.snapshot();
+        let floor = spatial::get(&snapshot, floors[1]).unwrap();
+        let derived = archbuilder_model::floor::Derived::of(&snapshot, &floor).unwrap();
+        // The slab loses the circle, not the square through its quarter points.
+        let gone = (whole.0 - derived.area(), whole.1 - derived.volume());
+        assert!((gone.0 - circle).abs() < 0.05, "{command}: {gone:?}");
+        assert!((gone.1 - circle * 0.2).abs() < 0.01, "{command}: {gone:?}");
+        std::fs::remove_file(&file).unwrap();
+    }
 }

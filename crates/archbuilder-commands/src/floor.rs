@@ -816,6 +816,124 @@ impl FloorPrompts {
         }
     }
 
+    /// Reads the value that follows the keyword `word`: a shaft's levels and top offset, or the
+    /// thickness and offset. Other words are not values.
+    fn value(
+        &self,
+        word: &str,
+        state: &PromptState<'_>,
+        scan: &mut Scan,
+        at: &mut usize,
+    ) -> std::result::Result<(), Box<Prompt>> {
+        let language = state
+            .setting(LANGUAGE_SETTING)
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let unit = spatial::unit_settings(state.snapshot);
+        let text = |m| length_text(m, unit, decimal_separator(&language));
+        match word {
+            "base" | "top" => {
+                let prompt = Prompt::new(
+                    format!("value-{at}"),
+                    if word == "base" {
+                        PROMPT_SHAFT_BASE.message_id
+                    } else {
+                        PROMPT_SHAFT_TOP.message_id
+                    },
+                    Accept::Text {
+                        min_chars: 1,
+                        max_chars: Some(64),
+                    },
+                );
+                let Some(value) = state.answers.get(*at) else {
+                    return Err(Box::new(prompt));
+                };
+                *at += 1;
+                if let PromptInput::Text(t) = &value.input {
+                    if word == "base" {
+                        scan.base = Some(t.clone());
+                    } else {
+                        scan.top = Some(t.clone());
+                    }
+                }
+            }
+            "offset" if self.subject == Subject::Shaft => {
+                let prompt = Prompt::new(
+                    format!("value-{at}"),
+                    PROMPT_SHAFT_OFFSET.message_id,
+                    Accept::Distance {
+                        min: Some(BASE_OFFSET_RANGE.0),
+                        max: Some(BASE_OFFSET_RANGE.1),
+                    },
+                )
+                .with_default(PromptInput::Distance(scan.top_offset));
+                let Some(value) = state.answers.get(*at) else {
+                    return Err(Box::new(prompt));
+                };
+                *at += 1;
+                if let PromptInput::Distance(d) = value.input {
+                    scan.top_offset = d;
+                }
+            }
+            "thickness" | "offset" => {
+                let (message, range, now) = if word == "thickness" {
+                    (&PROMPT_THICKNESS, FLOOR_THICKNESS_RANGE, scan.thickness)
+                } else if self.subject == Subject::Ceiling {
+                    (&PROMPT_HEIGHT, BASE_OFFSET_RANGE, scan.offset)
+                } else {
+                    (&PROMPT_OFFSET, BASE_OFFSET_RANGE, scan.offset)
+                };
+                let prompt = Prompt::new(
+                    format!("value-{at}"),
+                    message.message_id,
+                    Accept::Distance {
+                        min: Some(range.0),
+                        max: Some(range.1),
+                    },
+                )
+                .with_default(PromptInput::Distance(now))
+                .with_arg("thickness", text(scan.thickness))
+                .with_arg("offset", text(scan.offset));
+                let Some(value) = state.answers.get(*at) else {
+                    return Err(Box::new(prompt));
+                };
+                *at += 1;
+                if let PromptInput::Distance(d) = value.input {
+                    if word == "thickness" {
+                        scan.thickness = d;
+                        scan.thickness_given = true;
+                    } else {
+                        scan.offset = d;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The options that give a value: they stay while a shape is being given.
+    fn value_options(&self, turkish: bool) -> Vec<KeywordOption> {
+        let words: &[(&str, &Msg, (char, char))] = match self.subject {
+            Subject::Shaft => &[
+                ("base", &KEY_SHAFT_BASE, ('b', 'b')),
+                ("top", &KEY_SHAFT_TOP, ('t', 't')),
+                ("offset", &KEY_SHAFT_OFFSET, ('o', 'o')),
+            ],
+            _ if self.sketch_only() => &[],
+            _ => &[
+                ("thickness", &KEY_THICKNESS, ('t', 'k')),
+                ("offset", &KEY_OFFSET, ('o', 'o')),
+            ],
+        };
+        words
+            .iter()
+            .map(|(word, key, (en, tr))| {
+                KeywordOption::new(*word, key.message_id).with_shortcut(shortcut(turkish, *en, *tr))
+            })
+            .collect()
+    }
+
     #[allow(
         clippy::too_many_lines,
         clippy::cognitive_complexity,
@@ -905,34 +1023,12 @@ impl FloorPrompts {
                     (_, _, true, 0) => &PROMPT_START,
                     (_, _, true, _) => &PROMPT_NEXT,
                 };
-                let mut options = Vec::new();
-                if !self.sketch_only() {
-                    options.push(
-                        KeywordOption::new("thickness", KEY_THICKNESS.message_id)
-                            .with_shortcut(shortcut(turkish, 't', 'k')),
-                    );
-                    options.push(
-                        KeywordOption::new("offset", KEY_OFFSET.message_id)
-                            .with_shortcut(shortcut(turkish, 'o', 'o')),
-                    );
-                }
+                let mut options = self.value_options(turkish);
                 if scan.sketch && !self.hole && count > 0 {
                     options.push(
                         KeywordOption::new("arc", KEY_ARC.message_id)
                             .with_shortcut(shortcut(turkish, 'a', 'y')),
                     );
-                }
-                if self.subject == Subject::Shaft {
-                    for (word, key, short) in [
-                        ("base", &KEY_SHAFT_BASE, ('b', 'b')),
-                        ("top", &KEY_SHAFT_TOP, ('t', 't')),
-                        ("offset", &KEY_SHAFT_OFFSET, ('o', 'o')),
-                    ] {
-                        options.push(
-                            KeywordOption::new(word, key.message_id)
-                                .with_shortcut(shortcut(turkish, short.0, short.1)),
-                        );
-                    }
                 }
                 if scan.sketch && count == 0 {
                     // A hole in a floor takes no arcs.
@@ -1019,7 +1115,9 @@ impl FloorPrompts {
                         }
                     }
                     word if scan.sketch && scan.points.is_empty() && outline::is_shape(word) => {
-                        match outline::walk(word, state, &mut at) {
+                        let options = self.value_options(turkish);
+                        let value = |k: &str, at: &mut usize| self.value(k, state, &mut scan, at);
+                        match outline::walk(word, state, &mut at, &options, turkish, value) {
                             Err(prompt) => return (scan, Step::Ask(*prompt)),
                             Ok(Some((points, arcs))) => {
                                 scan.points = points;
@@ -1059,82 +1157,11 @@ impl FloorPrompts {
                             scan.points.push(*end);
                         }
                     }
-                    "base" | "top" => {
-                        let prompt = Prompt::new(
-                            format!("value-{at}"),
-                            if k == "base" {
-                                PROMPT_SHAFT_BASE.message_id
-                            } else {
-                                PROMPT_SHAFT_TOP.message_id
-                            },
-                            Accept::Text {
-                                min_chars: 1,
-                                max_chars: Some(64),
-                            },
-                        );
-                        let Some(value) = state.answers.get(at) else {
-                            return (scan, Step::Ask(prompt));
-                        };
-                        at += 1;
-                        if let PromptInput::Text(t) = &value.input {
-                            if k == "base" {
-                                scan.base = Some(t.clone());
-                            } else {
-                                scan.top = Some(t.clone());
-                            }
+                    word => {
+                        if let Err(prompt) = self.value(word, state, &mut scan, &mut at) {
+                            return (scan, Step::Ask(*prompt));
                         }
                     }
-                    "offset" if self.subject == Subject::Shaft => {
-                        let prompt = Prompt::new(
-                            format!("value-{at}"),
-                            PROMPT_SHAFT_OFFSET.message_id,
-                            Accept::Distance {
-                                min: Some(BASE_OFFSET_RANGE.0),
-                                max: Some(BASE_OFFSET_RANGE.1),
-                            },
-                        )
-                        .with_default(PromptInput::Distance(scan.top_offset));
-                        let Some(value) = state.answers.get(at) else {
-                            return (scan, Step::Ask(prompt));
-                        };
-                        at += 1;
-                        if let PromptInput::Distance(d) = value.input {
-                            scan.top_offset = d;
-                        }
-                    }
-                    "thickness" | "offset" => {
-                        let (message, range, now) = if k == "thickness" {
-                            (&PROMPT_THICKNESS, FLOOR_THICKNESS_RANGE, scan.thickness)
-                        } else if self.subject == Subject::Ceiling {
-                            (&PROMPT_HEIGHT, BASE_OFFSET_RANGE, scan.offset)
-                        } else {
-                            (&PROMPT_OFFSET, BASE_OFFSET_RANGE, scan.offset)
-                        };
-                        let prompt = Prompt::new(
-                            format!("value-{at}"),
-                            message.message_id,
-                            Accept::Distance {
-                                min: Some(range.0),
-                                max: Some(range.1),
-                            },
-                        )
-                        .with_default(PromptInput::Distance(now))
-                        .with_arg("thickness", text(scan.thickness))
-                        .with_arg("offset", text(scan.offset));
-                        let Some(value) = state.answers.get(at) else {
-                            return (scan, Step::Ask(prompt));
-                        };
-                        at += 1;
-                        if let PromptInput::Distance(d) = value.input {
-                            if k == "thickness" {
-                                scan.thickness = d;
-                                scan.thickness_given = true;
-                            } else {
-                                scan.offset = d;
-                            }
-                        }
-                    }
-                    _ => {}
                 },
                 _ => {}
             }

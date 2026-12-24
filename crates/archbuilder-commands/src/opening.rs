@@ -242,7 +242,7 @@ fn create_shaft(ctx: &mut Context<'_>, p: CreateShaft) -> Result<OpeningCreated>
             Some(types::length(base_offset)),
             Some(types::length(top_offset)),
             Some(Floor::vertex_values(&vertices)),
-            None,
+            Floor::arc_values(&vertices),
             None,
             reference(base),
             reference(top),
@@ -285,7 +285,11 @@ fn create_cut(ctx: &mut Context<'_>, p: CreateCut) -> Result<OpeningCreated> {
         ctx,
         VERTICAL_OPENING,
         Some(host),
-        vec![Some(named(&name)), Some(Floor::vertex_values(&vertices))],
+        vec![
+            Some(named(&name)),
+            Some(Floor::vertex_values(&vertices)),
+            Floor::arc_values(&vertices),
+        ],
     )?;
     crate::datum::store_work_plane(ctx, id, p.work_plane)?;
     ensure_valid(ctx)?;

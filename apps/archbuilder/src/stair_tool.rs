@@ -15,11 +15,14 @@ use std::collections::BTreeMap;
 use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{Accept, Point, PromptInput};
 use arc_command::{CommandLine, LineStep, Submitted, Target};
+use archbuilder_commands::outline;
 use archbuilder_commands::roof_extrusion::PROFILE_PROMPT;
+use archbuilder_commands::spaces::SEPARATION_CREATE;
 use archbuilder_commands::stair::{STAIR_CREATE, previewed};
 use archbuilder_model::stair::Stair;
 use serde_json::{Map, Value};
 
+use crate::floor_tool::{give, is_shape_word, kept};
 use crate::wall_tool::{Env, Runner};
 
 /// What the railing or ramp the tool would make looks like in plan, as the pointer is now: the
@@ -45,6 +48,8 @@ pub struct StairTool {
     /// A railing or ramp type the tool gives what it creates (create similar): the parameter
     /// name and the type's identifier.
     similar: Option<(&'static str, String)>,
+    /// The first Escape hid the shape that follows the pointer; the next answer brings it back.
+    band_off: bool,
 }
 
 /// The outline and the walking line of the ramp from the foot `start` to the end of the run `to`,
@@ -280,6 +285,8 @@ impl StairTool {
     /// Takes a step of the line: a stair made asks for the next one; a refusal is kept as the
     /// pending error and the tool starts again.
     fn step(&mut self, env: &Env<'_>, run: Runner<'_>, step: LineStep<'_>) -> Result<()> {
+        self.band_off = false;
+        let before = self.answers();
         let localized = BTreeMap::new();
         match self.line.drive(&target(env, &localized), step, run) {
             Err(error) => {
@@ -296,7 +303,12 @@ impl StairTool {
             }
             Ok(Submitted::Ran(outcome)) => {
                 self.remember(env, &outcome.value);
-                self.next(env, run)
+                self.next(env, run)?;
+                // A separation shape stays for the next one.
+                if self.command == SEPARATION_CREATE {
+                    give(&mut self.line, env, run, kept(&before));
+                }
+                Ok(())
             }
             Ok(Submitted::Cancelled | Submitted::Idle) => {
                 self.stop();
@@ -367,6 +379,10 @@ impl StairTool {
             .and_then(|s| s.prompt())
             .is_some_and(|p| p.default.is_some());
         if text.is_empty() && !defaulted {
+            // Enter with half a shape placed keeps it: the prompt says what is missing.
+            if outline::given(self.answers().iter()).is_some_and(|s| s.2.is_some()) {
+                return Ok(());
+            }
             self.stop();
             return Ok(());
         }
@@ -381,8 +397,61 @@ impl StairTool {
         self.step(env, run, LineStep::Back)
     }
 
+    /// The inputs answered so far in the prompt in progress.
+    fn answers(&self) -> Vec<PromptInput> {
+        self.line
+            .active()
+            .map(|s| s.answers().iter().map(|a| a.input.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Whether Escape hid the shape that follows the pointer.
+    #[must_use]
+    pub fn band_off(&self) -> bool {
+        self.band_off
+    }
+
+    /// Escape in the separation tool, the step back of the floor tool: the first one with a shape
+    /// begun hides it, the next drops the points and asks again, and with no point it ends the tool.
+    ///
+    /// # Errors
+    /// The errors of the command line.
+    pub fn escape(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
+        let answers = self.answers();
+        if !answers.iter().any(|a| matches!(a, PromptInput::Point(_))) {
+            self.stop();
+            return Ok(());
+        }
+        // A chain of lines draws nothing that follows the pointer.
+        if !self.band_off && outline::given(answers.iter()).is_some() {
+            self.band_off = true;
+            return Ok(());
+        }
+        self.restart(env, run, true)
+    }
+
+    /// Drops what was begun and not placed and asks again, with the shape when `keep_shape`.
+    ///
+    /// # Errors
+    /// The errors of the command line.
+    pub(crate) fn restart(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        keep_shape: bool,
+    ) -> Result<()> {
+        self.band_off = false;
+        let mut keep = kept(&self.answers());
+        keep.retain(|a| keep_shape || !is_shape_word(a));
+        self.line.cancel();
+        self.next(env, run)?;
+        give(&mut self.line, env, run, keep);
+        Ok(())
+    }
+
     /// Ends the tool. Stairs already made stay.
     pub fn stop(&mut self) {
+        self.band_off = false;
         self.line.cancel();
         self.storey = None;
     }

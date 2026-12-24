@@ -21,7 +21,7 @@ use archbuilder_commands::wall_draw::{self, Build, DEFAULT_SIDES, DrawShape, WAL
 use archbuilder_model::floor::flatten_edge;
 use archbuilder_model::shape::{self, Segment};
 use archbuilder_model::spatial;
-use archbuilder_model::units::UnitKind;
+use archbuilder_model::units::{UnitKind, UnitSettings};
 use archbuilder_model::wall::LocationLine;
 use serde_json::{Map, Value};
 
@@ -402,7 +402,7 @@ impl ShapeOptions {
 
 /// A value of the shape being drawn: shown while drawing and typed in the value box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Measure {
+pub(crate) enum Measure {
     Width,
     Depth,
     Radius,
@@ -411,7 +411,7 @@ enum Measure {
 }
 
 impl Measure {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Width => msg(Msg {
                 message_id: "ab-wall-value-width",
@@ -434,18 +434,18 @@ impl Measure {
 
 /// What was typed in the value box, field by field.
 #[derive(Debug, Default)]
-pub(super) struct Typed {
+pub(crate) struct Typed {
     texts: [String; 3],
     focus: usize,
     /// Why the command refused the value: the message and its arguments.
     refused: Option<(&'static str, Vec<(&'static str, arc_base::error::Value)>)>,
     /// Opened since the last frame: the box has no keyboard focus yet.
-    pub(super) fresh: bool,
+    pub(crate) fresh: bool,
 }
 
 impl Typed {
     /// Says why the command refused the value; the box stays open.
-    pub(super) fn refuse(&mut self, error: &Error) {
+    pub(crate) fn refuse(&mut self, error: &Error) {
         let arguments = error.arguments().iter().map(|(k, v)| (*k, v.clone()));
         self.refused = Some((error.message_id(), arguments.collect()));
     }
@@ -488,6 +488,351 @@ fn sweep_of(chord: f64, arc: f64) -> Option<f64> {
         }
     }
     Some(f64::midpoint(low, high))
+}
+
+/// The value box of a shape being drawn: a tool says which values its next point has, and the
+/// box reads what is typed for them.
+pub(crate) trait ValueBox {
+    /// The project's units and decimal mark.
+    fn units(&self) -> Option<(UnitSettings, char)>;
+    fn typed(&self) -> Option<&Typed>;
+    fn typed_mut(&mut self) -> &mut Option<Typed>;
+    /// The values the next point of the shape has, in the order of the value box.
+    fn measures(&self) -> &'static [Measure];
+    /// Each value of [`Self::measures`] with the next point at `to`; `None` where there is no
+    /// shape yet.
+    fn measured(&self, to: [f64; 2]) -> Vec<Option<f64>>;
+    /// The next point the typed values give, toward the pointer; an empty field takes the
+    /// pointer's value.
+    ///
+    /// # Errors
+    /// A typed value that cannot be read, or that gives no shape.
+    fn typed_point(&self) -> Result<Option<[f64; 2]>>;
+    /// Whether typing into the field `edited` drops what was typed in the field `other`.
+    fn replaces(&self, _edited: usize, _other: usize) -> bool {
+        false
+    }
+
+    /// The number typed for `wanted`, if any.
+    ///
+    /// # Errors
+    /// A value that cannot be read or is out of range.
+    fn value(&self, wanted: Measure) -> Result<Option<f64>> {
+        let (Some(typed), Some(k)) = (
+            self.typed(),
+            self.measures().iter().position(|m| *m == wanted),
+        ) else {
+            return Ok(None);
+        };
+        let text = typed.texts[k].trim();
+        match self.field(wanted) {
+            Some(field) if !text.is_empty() => field.read(text, None).map(|q| Some(q.value())),
+            _ => Ok(None),
+        }
+    }
+
+    /// The second point of a rectangle from the corner `from`, or with `rectangle` false of a
+    /// shape about the center `from`, with the typed values and else `toward`.
+    ///
+    /// # Errors
+    /// A value that cannot be read or is out of range.
+    fn sized(&self, from: [f64; 2], toward: [f64; 2], rectangle: bool) -> Result<[f64; 2]> {
+        let (dx, dy) = (toward[0] - from[0], toward[1] - from[1]);
+        if rectangle {
+            let along = |typed: Option<f64>, by: f64| match typed {
+                Some(v) if by < 0.0 => -v,
+                Some(v) => v,
+                None => by,
+            };
+            return Ok([
+                from[0] + along(self.value(Measure::Width)?, dx),
+                from[1] + along(self.value(Measure::Depth)?, dy),
+            ]);
+        }
+        let Some(radius) = self.value(Measure::Radius)? else {
+            return Ok(toward);
+        };
+        let span = dx.hypot(dy);
+        let unit = if span > 0.0 {
+            [dx / span, dy / span]
+        } else {
+            [1.0, 0.0]
+        };
+        Ok([from[0] + unit[0] * radius, from[1] + unit[1] * radius])
+    }
+
+    fn field(&self, measure: Measure) -> Option<QuantityField> {
+        let (units, separator) = self.units()?;
+        let (dimension, kind) = match measure {
+            Measure::Angle => (Dimension::ANGLE, UnitKind::Angle),
+            _ => (Dimension::LENGTH, UnitKind::Length),
+        };
+        Some(QuantityField {
+            decimal_separator: separator,
+            range: Some((0.0, f64::MAX)),
+            ..QuantityField::new(dimension, units.format(kind))
+        })
+    }
+
+    fn shown(&self, measure: Measure, value: f64) -> Option<(String, &'static str)> {
+        let field = self.field(measure)?;
+        let dimension = match measure {
+            Measure::Angle => Dimension::ANGLE,
+            _ => Dimension::LENGTH,
+        };
+        Some((
+            field.number(Quantity::new(value, dimension)),
+            field.unit_symbol(),
+        ))
+    }
+
+    /// Takes a key for the value box: a number or Tab opens it on a shape that takes values; true
+    /// when the key went into the box.
+    fn type_value(&mut self, input: &KeyInput) -> bool {
+        if self.measures().is_empty() {
+            return false;
+        }
+        if let Some(typed) = self.typed_mut() {
+            // Until the box is drawn, the rest of the text is its too.
+            let (true, Some(text)) = (typed.fresh, &input.text) else {
+                return false;
+            };
+            typed.texts[typed.focus].push_str(text);
+            return true;
+        }
+        let text = match (&input.text, input.key) {
+            (Some(t), _) if t.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == ',') => {
+                t.clone()
+            }
+            (None, Some(Key::Tab)) => String::new(),
+            _ => return false,
+        };
+        *self.typed_mut() = Some(Typed {
+            texts: [text, String::new(), String::new()],
+            fresh: true,
+            ..Typed::default()
+        });
+        true
+    }
+
+    /// The fields of the value box: there from the first point of a shape, following the pointer
+    /// until a value is typed.
+    fn value_box(&self, cursor: Option<[f64; 2]>) -> Option<Vec<DynamicField>> {
+        let measures = self.measures();
+        if measures.is_empty() {
+            return None;
+        }
+        let to = self.typed_point().ok().flatten().or(cursor)?;
+        let typed = self.typed();
+        measures
+            .iter()
+            .zip(self.measured(to))
+            .enumerate()
+            .map(|(k, (measure, value))| {
+                let (number, unit) = self.shown(*measure, value.unwrap_or(0.0))?;
+                let own = typed.map_or("", |t| t.texts[k].as_str());
+                Some(DynamicField {
+                    label: measure.label().to_owned(),
+                    text: if own.is_empty() {
+                        number
+                    } else {
+                        own.to_owned()
+                    },
+                    unit: unit.to_owned(),
+                    locked: !own.is_empty(),
+                    focused: typed.is_some_and(|t| t.focus == k),
+                    select_all: own.is_empty(),
+                    escape_cancels: typed.is_some_and(|t| t.texts.iter().any(|s| !s.is_empty())),
+                    ..DynamicField::default()
+                })
+            })
+            .collect()
+    }
+
+    /// The line under each typed field: what it reads as, or why it does not give walls.
+    fn explain(&self, fields: &mut [DynamicField], localizer: &Localizer) {
+        let Some(typed) = self.typed() else {
+            return;
+        };
+        for (k, (slot, measure)) in fields.iter_mut().zip(self.measures()).enumerate() {
+            let text = typed.texts[k].trim();
+            let (false, Some(field)) = (text.is_empty(), self.field(*measure)) else {
+                continue;
+            };
+            let refused = typed.refused.as_ref().filter(|_| k == typed.focus);
+            if k == 0 && self.typed_as_point().is_some() {
+                continue;
+            }
+            if let Err(error) = field.read(text, None) {
+                slot.note = field.error_message(&error, "", localizer);
+                slot.warning = true;
+            } else if let Some((message, arguments)) = refused {
+                slot.note = localizer.format(message, arguments).text;
+                slot.warning = true;
+            } else if let Some(error) = (k == typed.focus)
+                .then(|| self.typed_point().err())
+                .flatten()
+            {
+                slot.note = localizer.format_error(&error).text;
+                slot.warning = true;
+            } else if let Some(echo) = field.echo(text, None, localizer) {
+                slot.note = echo.text;
+                slot.warning = echo.warning;
+            }
+        }
+    }
+
+    /// Applies what the user did in the value box; true when its values are to be placed
+    /// ([`Self::place_value`]).
+    fn value_event(&mut self, event: &DynamicEvent) -> bool {
+        let measures = self.measures();
+        match event {
+            DynamicEvent::Edited { index, text } if *index < measures.len() => {
+                let replaced: Vec<usize> = (0..measures.len())
+                    .filter(|k| k != index && self.replaces(*index, *k))
+                    .collect();
+                let typed = self.typed_mut().get_or_insert_with(Typed::default);
+                typed.focus = *index;
+                typed.texts[*index].clone_from(text);
+                typed.refused = None;
+                typed.fresh = false;
+                for k in replaced {
+                    typed.texts[k].clear();
+                }
+            }
+            DynamicEvent::Tab { index } if !measures.is_empty() => {
+                let typed = self.typed_mut().get_or_insert_with(Typed::default);
+                typed.focus = (index + 1) % measures.len();
+            }
+            DynamicEvent::Cancel { .. } => *self.typed_mut() = None,
+            DynamicEvent::Enter { .. } => return self.typed().is_some(),
+            _ => {}
+        }
+        false
+    }
+
+    /// The first field read as a point, `x;y` or `x, y`, while the other fields are empty: a
+    /// comma alone is a decimal mark in every language.
+    fn typed_as_point(&self) -> Option<[f64; 2]> {
+        let typed = self.typed()?;
+        if typed.texts[1..].iter().any(|t| !t.trim().is_empty()) {
+            return None;
+        }
+        let text = typed.texts[0].trim();
+        let (x, y) = text.split_once(';').or_else(|| text.split_once(", "))?;
+        let field = QuantityField {
+            range: None,
+            ..self.field(Measure::Width)?
+        };
+        let read = |t: &str| field.read(t.trim(), None).ok().map(|q| q.value());
+        Some([read(x)?, read(y)?])
+    }
+}
+
+impl ValueBox for Tool {
+    fn units(&self) -> Option<(UnitSettings, char)> {
+        self.units
+    }
+
+    fn typed(&self) -> Option<&Typed> {
+        self.typed.as_ref()
+    }
+
+    fn typed_mut(&mut self) -> &mut Option<Typed> {
+        &mut self.typed
+    }
+
+    fn replaces(&self, edited: usize, other: usize) -> bool {
+        // Radius, angle and arc length define the same arc between two ends; angle and arc
+        // length the same arc elsewhere.
+        let ends = self.chain.as_ref().and_then(|c| c.shape.drawn) == Some(DrawShape::ArcEnds);
+        let measures = self.measures();
+        let same = |k: usize| matches!(measures[k], Measure::Angle | Measure::Length);
+        ends || same(other) && same(edited)
+    }
+
+    fn measures(&self) -> &'static [Measure] {
+        use Measure::{Angle, Depth, Length, Radius, Width};
+        let Some(shape) = self.chain.as_ref().and_then(|c| c.shape.drawn) else {
+            return &[];
+        };
+        if !self.asks_point() {
+            return &[];
+        }
+        match (shape, self.points().len()) {
+            (DrawShape::Fillet, _) => &[Radius],
+            (DrawShape::Rectangle, 1) => &[Width, Depth],
+            (
+                DrawShape::Polygon
+                | DrawShape::PolygonOutside
+                | DrawShape::Circle
+                | DrawShape::ArcCenter,
+                1,
+            ) => &[Radius],
+            (DrawShape::ArcCenter, 2) => &[Angle, Length],
+            (DrawShape::ArcEnds | DrawShape::ArcTangent, 2) => &[Radius, Angle, Length],
+            _ => &[],
+        }
+    }
+
+    fn measured(&self, to: [f64; 2]) -> Vec<Option<f64>> {
+        if self.is_fillet() {
+            return vec![Some(self.corner_radius())];
+        }
+        let points = self.points();
+        let Some(&from) = points.first() else {
+            return Vec::new();
+        };
+        // The arc through the points: its radius, sweep and length.
+        let arc = || {
+            let shape = self.chain.as_ref()?.shape.drawn?;
+            let bare = Build {
+                sides: 0,
+                offset: 0.0,
+                radius: 0.0,
+                flip: false,
+                like: wall_draw::template(0.0, [0.0; 2], LocationLine::Center),
+            };
+            let mut all = points.clone();
+            all.push(to);
+            let s = *wall_draw::path(shape, &all, &bare).ok()?.first()?;
+            let sweep = 4.0 * s.bulge.abs().atan();
+            let radius = length(sub(s.end, s.start)) / (2.0 * (sweep / 2.0).sin());
+            Some((radius, sweep, radius * sweep))
+        };
+        self.measures()
+            .iter()
+            .map(|m| match m {
+                Measure::Width => Some((to[0] - from[0]).abs()),
+                Measure::Depth => Some((to[1] - from[1]).abs()),
+                Measure::Radius if points.len() == 1 => Some(length(sub(to, from))),
+                Measure::Radius => arc().map(|a| a.0),
+                Measure::Angle => arc().map(|a| a.1),
+                Measure::Length => arc().map(|a| a.2),
+            })
+            .collect()
+    }
+
+    /// The field that reads and writes `measure` in the project's unit.
+    fn typed_point(&self) -> Result<Option<[f64; 2]>> {
+        let points = self.points();
+        // The value of a rounded corner is its radius, not a point.
+        let (Some(_), Some(&from), false) = (self.typed(), points.first(), self.is_fillet()) else {
+            return Ok(None);
+        };
+        if let Some(point) = self.typed_as_point() {
+            return Ok(Some(point));
+        }
+        let toward = self.pointer.unwrap_or([from[0] + 1.0, from[1] + 1.0]);
+        let value = |wanted: Measure| self.value(wanted);
+        let drawn = self.chain.as_ref().and_then(|c| c.shape.drawn);
+        Ok(Some(match (drawn, points.as_slice()) {
+            (Some(DrawShape::Rectangle), _) => self.sized(from, toward, true)?,
+            (_, &[_]) => self.sized(from, toward, false)?,
+            (Some(drawn), &[a, b]) => return typed_arc(drawn, [a, b], toward, &value),
+            _ => toward,
+        }))
+    }
 }
 
 impl Tool {
@@ -967,97 +1312,6 @@ impl Tool {
         ))
     }
 
-    /// The values the next point of the shape has, in the order of the value box.
-    fn measures(&self) -> &'static [Measure] {
-        use Measure::{Angle, Depth, Length, Radius, Width};
-        let Some(shape) = self.chain.as_ref().and_then(|c| c.shape.drawn) else {
-            return &[];
-        };
-        if !self.asks_point() {
-            return &[];
-        }
-        match (shape, self.points().len()) {
-            (DrawShape::Fillet, _) => &[Radius],
-            (DrawShape::Rectangle, 1) => &[Width, Depth],
-            (
-                DrawShape::Polygon
-                | DrawShape::PolygonOutside
-                | DrawShape::Circle
-                | DrawShape::ArcCenter,
-                1,
-            ) => &[Radius],
-            (DrawShape::ArcCenter, 2) => &[Angle, Length],
-            (DrawShape::ArcEnds | DrawShape::ArcTangent, 2) => &[Radius, Angle, Length],
-            _ => &[],
-        }
-    }
-
-    /// Each value of [`Self::measures`] with the next point at `to`; `None` where there is no
-    /// shape yet.
-    fn measured(&self, to: [f64; 2]) -> Vec<Option<f64>> {
-        if self.is_fillet() {
-            return vec![Some(self.corner_radius())];
-        }
-        let points = self.points();
-        let Some(&from) = points.first() else {
-            return Vec::new();
-        };
-        // The arc through the points: its radius, sweep and length.
-        let arc = || {
-            let shape = self.chain.as_ref()?.shape.drawn?;
-            let bare = Build {
-                sides: 0,
-                offset: 0.0,
-                radius: 0.0,
-                flip: false,
-                like: wall_draw::template(0.0, [0.0; 2], LocationLine::Center),
-            };
-            let mut all = points.clone();
-            all.push(to);
-            let s = *wall_draw::path(shape, &all, &bare).ok()?.first()?;
-            let sweep = 4.0 * s.bulge.abs().atan();
-            let radius = length(sub(s.end, s.start)) / (2.0 * (sweep / 2.0).sin());
-            Some((radius, sweep, radius * sweep))
-        };
-        self.measures()
-            .iter()
-            .map(|m| match m {
-                Measure::Width => Some((to[0] - from[0]).abs()),
-                Measure::Depth => Some((to[1] - from[1]).abs()),
-                Measure::Radius if points.len() == 1 => Some(length(sub(to, from))),
-                Measure::Radius => arc().map(|a| a.0),
-                Measure::Angle => arc().map(|a| a.1),
-                Measure::Length => arc().map(|a| a.2),
-            })
-            .collect()
-    }
-
-    /// The field that reads and writes `measure` in the project's unit.
-    fn field(&self, measure: Measure) -> Option<QuantityField> {
-        let (units, separator) = self.units?;
-        let (dimension, kind) = match measure {
-            Measure::Angle => (Dimension::ANGLE, UnitKind::Angle),
-            _ => (Dimension::LENGTH, UnitKind::Length),
-        };
-        Some(QuantityField {
-            decimal_separator: separator,
-            range: Some((0.0, f64::MAX)),
-            ..QuantityField::new(dimension, units.format(kind))
-        })
-    }
-
-    fn shown(&self, measure: Measure, value: f64) -> Option<(String, &'static str)> {
-        let field = self.field(measure)?;
-        let dimension = match measure {
-            Measure::Angle => Dimension::ANGLE,
-            _ => Dimension::LENGTH,
-        };
-        Some((
-            field.number(Quantity::new(value, dimension)),
-            field.unit_symbol(),
-        ))
-    }
-
     /// The measures of the shape toward `cursor` in one line, as the drawing shows them.
     #[must_use]
     pub fn measure_label(&self, cursor: [f64; 2]) -> Option<String> {
@@ -1089,208 +1343,6 @@ impl Tool {
             parts.insert(0, radius);
         }
         Some(parts.join("  "))
-    }
-
-    /// Takes a key for the value box: a number or Tab opens it on a shape that takes values; true
-    /// when the key went into the box.
-    pub fn type_value(&mut self, input: &KeyInput) -> bool {
-        if self.measures().is_empty() {
-            return false;
-        }
-        if let Some(typed) = &mut self.typed {
-            // Until the box is drawn, the rest of the text is its too.
-            let (true, Some(text)) = (typed.fresh, &input.text) else {
-                return false;
-            };
-            typed.texts[typed.focus].push_str(text);
-            return true;
-        }
-        let text = match (&input.text, input.key) {
-            (Some(t), _) if t.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == ',') => {
-                t.clone()
-            }
-            (None, Some(Key::Tab)) => String::new(),
-            _ => return false,
-        };
-        self.typed = Some(Typed {
-            texts: [text, String::new(), String::new()],
-            fresh: true,
-            ..Typed::default()
-        });
-        true
-    }
-
-    /// The fields of the value box: there from the first point of a shape, following the pointer
-    /// until a value is typed.
-    #[must_use]
-    pub fn value_box(&self, cursor: Option<[f64; 2]>) -> Option<Vec<DynamicField>> {
-        let measures = self.measures();
-        if measures.is_empty() {
-            return None;
-        }
-        let to = self.typed_point().ok().flatten().or(cursor)?;
-        let typed = self.typed.as_ref();
-        measures
-            .iter()
-            .zip(self.measured(to))
-            .enumerate()
-            .map(|(k, (measure, value))| {
-                let (number, unit) = self.shown(*measure, value.unwrap_or(0.0))?;
-                let own = typed.map_or("", |t| t.texts[k].as_str());
-                Some(DynamicField {
-                    label: measure.label().to_owned(),
-                    text: if own.is_empty() {
-                        number
-                    } else {
-                        own.to_owned()
-                    },
-                    unit: unit.to_owned(),
-                    locked: !own.is_empty(),
-                    focused: typed.is_some_and(|t| t.focus == k),
-                    select_all: own.is_empty(),
-                    escape_cancels: typed.is_some_and(|t| t.texts.iter().any(|s| !s.is_empty())),
-                    ..DynamicField::default()
-                })
-            })
-            .collect()
-    }
-
-    /// The line under each typed field: what it reads as, or why it does not give walls.
-    pub fn explain(&self, fields: &mut [DynamicField], localizer: &Localizer) {
-        let Some(typed) = &self.typed else {
-            return;
-        };
-        for (k, (slot, measure)) in fields.iter_mut().zip(self.measures()).enumerate() {
-            let text = typed.texts[k].trim();
-            let (false, Some(field)) = (text.is_empty(), self.field(*measure)) else {
-                continue;
-            };
-            let refused = typed.refused.as_ref().filter(|_| k == typed.focus);
-            if k == 0 && self.typed_as_point().is_some() {
-                continue;
-            }
-            if let Err(error) = field.read(text, None) {
-                slot.note = field.error_message(&error, "", localizer);
-                slot.warning = true;
-            } else if let Some((message, arguments)) = refused {
-                slot.note = localizer.format(message, arguments).text;
-                slot.warning = true;
-            } else if let Some(error) = (k == typed.focus)
-                .then(|| self.typed_point().err())
-                .flatten()
-            {
-                slot.note = localizer.format_error(&error).text;
-                slot.warning = true;
-            } else if let Some(echo) = field.echo(text, None, localizer) {
-                slot.note = echo.text;
-                slot.warning = echo.warning;
-            }
-        }
-    }
-
-    /// Applies what the user did in the value box; true when its values are to be placed
-    /// ([`Self::place_value`]).
-    pub fn value_event(&mut self, event: &DynamicEvent) -> bool {
-        let measures = self.measures();
-        match event {
-            DynamicEvent::Edited { index, text } if *index < measures.len() => {
-                let typed = self.typed.get_or_insert_with(Typed::default);
-                typed.focus = *index;
-                typed.texts[*index].clone_from(text);
-                typed.refused = None;
-                typed.fresh = false;
-                // Radius, angle and arc length define the same arc between two ends; angle and
-                // arc length the same arc elsewhere.
-                let ends =
-                    self.chain.as_ref().and_then(|c| c.shape.drawn) == Some(DrawShape::ArcEnds);
-                for (k, other) in measures.iter().enumerate() {
-                    let same = |m| matches!(m, Measure::Angle | Measure::Length);
-                    if k != *index && (ends || same(*other) && same(measures[*index])) {
-                        typed.texts[k].clear();
-                    }
-                }
-            }
-            DynamicEvent::Tab { index } if !measures.is_empty() => {
-                let typed = self.typed.get_or_insert_with(Typed::default);
-                typed.focus = (index + 1) % measures.len();
-            }
-            DynamicEvent::Cancel { .. } => self.typed = None,
-            DynamicEvent::Enter { .. } => return self.typed.is_some(),
-            _ => {}
-        }
-        false
-    }
-
-    /// The first field read as a point, `x;y` or `x, y`, while the other fields are empty: a
-    /// comma alone is a decimal mark in every language.
-    fn typed_as_point(&self) -> Option<[f64; 2]> {
-        let typed = self.typed.as_ref()?;
-        if typed.texts[1..].iter().any(|t| !t.trim().is_empty()) {
-            return None;
-        }
-        let text = typed.texts[0].trim();
-        let (x, y) = text.split_once(';').or_else(|| text.split_once(", "))?;
-        let field = QuantityField {
-            range: None,
-            ..self.field(Measure::Width)?
-        };
-        let read = |t: &str| field.read(t.trim(), None).ok().map(|q| q.value());
-        Some([read(x)?, read(y)?])
-    }
-
-    /// The next point the typed values give, toward the pointer; an empty field takes the
-    /// pointer's value.
-    fn typed_point(&self) -> Result<Option<[f64; 2]>> {
-        let points = self.points();
-        // The value of a rounded corner is its radius, not a point.
-        let (Some(typed), Some(&from), false) = (&self.typed, points.first(), self.is_fillet())
-        else {
-            return Ok(None);
-        };
-        if let Some(point) = self.typed_as_point() {
-            return Ok(Some(point));
-        }
-        let toward = self.pointer.unwrap_or([from[0] + 1.0, from[1] + 1.0]);
-        let measures = self.measures();
-        let value = |wanted: Measure| -> Result<Option<f64>> {
-            let Some(k) = measures.iter().position(|m| *m == wanted) else {
-                return Ok(None);
-            };
-            let text = typed.texts[k].trim();
-            match self.field(wanted) {
-                Some(field) if !text.is_empty() => field.read(text, None).map(|q| Some(q.value())),
-                _ => Ok(None),
-            }
-        };
-        let drawn = self.chain.as_ref().and_then(|c| c.shape.drawn);
-        let (dx, dy) = (toward[0] - from[0], toward[1] - from[1]);
-        Ok(Some(match (drawn, points.as_slice()) {
-            (Some(DrawShape::Rectangle), _) => {
-                let along = |typed: Option<f64>, by: f64| match typed {
-                    Some(v) if by < 0.0 => -v,
-                    Some(v) => v,
-                    None => by,
-                };
-                [
-                    from[0] + along(value(Measure::Width)?, dx),
-                    from[1] + along(value(Measure::Depth)?, dy),
-                ]
-            }
-            (_, &[_]) => match value(Measure::Radius)? {
-                None => toward,
-                Some(radius) => {
-                    let span = dx.hypot(dy);
-                    let unit = if span > 0.0 {
-                        [dx / span, dy / span]
-                    } else {
-                        [1.0, 0.0]
-                    };
-                    [from[0] + unit[0] * radius, from[1] + unit[1] * radius]
-                }
-            },
-            (Some(drawn), &[a, b]) => return typed_arc(drawn, [a, b], toward, &value),
-            _ => toward,
-        }))
     }
 
     /// Places the shape with the typed values; the box stays open until the command takes them.

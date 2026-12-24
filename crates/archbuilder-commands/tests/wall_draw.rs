@@ -389,6 +389,31 @@ fn rounding_a_corner_again_replaces_its_arc() {
 }
 
 #[test]
+fn rounding_again_with_the_walls_picked_the_other_way_replaces_the_arc() {
+    let lines = ["exterior", "interior"];
+    for (x, y) in lines.iter().flat_map(|x| lines.map(|y| (*x, y))) {
+        for (toward_x, toward_y) in [(false, false), (false, true), (true, false), (true, true)] {
+            let env = Env::new();
+            for (end, line, toward) in [([5.0, 0.0], x, toward_x), ([0.0, 5.0], y, toward_y)] {
+                let mut points = [[0.0, 0.0], end];
+                if toward {
+                    points.reverse();
+                }
+                env.draw(json!({"shape": "path", "points": points,
+                    "thickness": 0.2, "location_line": line}))
+                    .unwrap();
+            }
+            for points in [[[3.0, 0.0], [0.0, 3.0]], [[0.0, 3.0], [3.0, 0.0]]] {
+                env.draw(json!({"shape": "fillet", "points": points, "radius": 2.0}))
+                    .unwrap();
+                let case = (x, y, toward_x, toward_y, points);
+                assert_eq!(env.walls().len(), 3, "{case:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn walls_drawn_away_from_their_corner_stay_closed_around_the_arc() {
     for line in ["exterior", "interior"] {
         let env = Env::new();
