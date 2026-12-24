@@ -2799,7 +2799,16 @@ impl WallInteraction {
             Some(m) if self.tool.picking() => {
                 let reach = crate::snap::APERTURE_PIXELS / self.ppu.max(1.0e-6);
                 if let Ok(document) = cx.document() {
-                    self.tool.hover(&document.snapshot(), [m.x, m.y], reach);
+                    let snapshot = document.snapshot();
+                    let except = self.unpickable(&snapshot, &unseen);
+                    if self.tool.passed_over() != except.as_slice() {
+                        let ran =
+                            self.with_tool(cx, |tool, env, run| tool.pass_over(env, run, except));
+                        if let Err(error) = ran {
+                            self.notice_error(cx, &error);
+                        }
+                    }
+                    self.tool.hover(&snapshot, [m.x, m.y], reach);
                 }
                 (None, Some([m.x, m.y]))
             }
@@ -4578,8 +4587,8 @@ impl WallInteraction {
                     }
                 }
         };
-        use archbuilder_model::types::{COLUMN, FLOOR, ROOF, WALL};
-        let mut unseen: Vec<ObjectId> = [WALL, COLUMN, FLOOR, ROOF]
+        use archbuilder_model::types::{COLUMN, FLOOR, MASS, ROOF, SEPARATION, WALL};
+        let mut unseen: Vec<ObjectId> = [WALL, COLUMN, FLOOR, ROOF, MASS, SEPARATION]
             .into_iter()
             .flat_map(|key| spatial::objects(&snapshot, key))
             .map(|o| o.id)
@@ -4587,6 +4596,22 @@ impl WallInteraction {
             .collect();
         unseen.sort_unstable();
         unseen
+    }
+
+    /// What a pick passes over, sorted: what the view does not show.
+    fn unpickable(&self, snapshot: &arc_doc::Snapshot, unseen: &[ObjectId]) -> Vec<ObjectId> {
+        use archbuilder_model::types::{GRID as GRID_LINE, REFERENCE_PLANE};
+        let mut out = unseen.to_vec();
+        // shortcut: datum lines heed hiding by element and kind, not a view's filters or crop.
+        out.extend(
+            [GRID_LINE, REFERENCE_PLANE]
+                .into_iter()
+                .flat_map(|key| spatial::objects(snapshot, key))
+                .map(|o| o.id)
+                .filter(|id| !self.habits.vis.shows(snapshot, *id)),
+        );
+        out.sort_unstable();
+        out
     }
 
     /// The outlines that mark the selected doors and windows, which the wall's body hides in plan.
@@ -4798,7 +4823,9 @@ impl WallInteraction {
             return Some(self.cursor_label(to, z, text));
         }
         // While a wall is drawn the label shows its live length and angle at the cursor.
-        let live = self.tool.chain().and_then(|chain| {
+        // A pick has no segment in progress to measure.
+        let live = self.tool.chain().filter(|_| !self.tool.picking());
+        let live = live.and_then(|chain| {
             let from = self
                 .tool
                 .line()

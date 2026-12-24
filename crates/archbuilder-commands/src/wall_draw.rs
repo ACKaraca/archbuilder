@@ -9,7 +9,7 @@ use arc_command::prompt::{
     Accept, KeywordOption, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
 };
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
-use arc_doc::Snapshot;
+use arc_doc::{Object as StoredObject, Snapshot};
 use archbuilder_model::datum::{self, Grid, RefPlane};
 use archbuilder_model::element_type::{Layers, TypeKind};
 use archbuilder_model::floor::MAX_BULGE;
@@ -280,9 +280,19 @@ fn ring(points: &[[f64; 2]], bulges: &[f64]) -> impl Iterator<Item = Segment> {
 }
 
 /// Everything a pick on `storey` may choose: lines, or the faces of elements.
-fn pickable(snapshot: &Snapshot, storey: ObjectId, faces: bool) -> Vec<Segment> {
+fn pickable(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    faces: bool,
+    except: &[ObjectId],
+) -> Vec<Segment> {
+    let shown = |o: &StoredObject| except.binary_search(&o.id).is_err();
     let mut out = Vec::new();
-    for object in spatial::walls(snapshot, storey).iter().take(MAX_OBJECTS) {
+    for object in spatial::walls(snapshot, storey)
+        .iter()
+        .filter(|o| shown(o))
+        .take(MAX_OBJECTS)
+    {
         let Some(w) = Wall::from_values(&object.values) else {
             continue;
         };
@@ -303,6 +313,7 @@ fn pickable(snapshot: &Snapshot, storey: ObjectId, faces: bool) -> Vec<Segment> 
     let children = |key| {
         spatial::children(snapshot, key, storey)
             .into_iter()
+            .filter(|o| shown(o))
             .take(MAX_OBJECTS)
     };
     for object in children(types::FLOOR) {
@@ -346,7 +357,7 @@ fn pickable(snapshot: &Snapshot, storey: ObjectId, faces: bool) -> Vec<Segment> 
     }
     let elevation = spatial::get(snapshot, storey).map(|o| spatial::storey_elevation(snapshot, &o));
     for line in datum::lines(snapshot, elevation).iter().take(MAX_OBJECTS) {
-        let Some(object) = spatial::get(snapshot, line.id) else {
+        let Some(object) = spatial::get(snapshot, line.id).filter(|o| shown(o)) else {
             continue;
         };
         if let Some(grid) = Grid::from_values(&object.values) {
@@ -372,7 +383,8 @@ fn pickable(snapshot: &Snapshot, storey: ObjectId, faces: bool) -> Vec<Segment> 
 
 /// The line (or with `faces` the face) of `storey` nearest `at` within `reach` meters, turned so
 /// that `at` lies to its right (the interior side of a wall along it), and a point right beside
-/// it on that side, which picks the same again. The command and its preview both use this.
+/// it on that side, which picks the same again. `except` (sorted) is passed over. The command and
+/// its preview both use this.
 #[must_use]
 pub fn picked(
     snapshot: &Snapshot,
@@ -380,6 +392,7 @@ pub fn picked(
     at: [f64; 2],
     reach: f64,
     faces: bool,
+    except: &[ObjectId],
 ) -> Option<(Segment, [f64; 2])> {
     // The distance from `at`, whether it is left of the segment there, and the point beside it.
     let measure = |s: Segment| -> Option<(f64, bool, [f64; 2], Segment)> {
@@ -407,7 +420,7 @@ pub fn picked(
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
     };
-    let (_, left, beside, mut s) = pickable(snapshot, storey, faces)
+    let (_, left, beside, mut s) = pickable(snapshot, storey, faces, except)
         .into_iter()
         .filter_map(measure)
         .filter(|(away, ..)| *away <= reach)
@@ -417,6 +430,37 @@ pub fn picked(
         s.bulge = -s.bulge;
     }
     Some((s, beside))
+}
+
+/// Whether a wall of `storey` already runs where one of these baselines of walls like `like`
+/// would put one: the same center line, either way round.
+#[must_use]
+pub fn occupied(snapshot: &Snapshot, storey: ObjectId, segments: &[Segment], like: &Wall) -> bool {
+    let middle = |segment: Segment, wall: &Wall| {
+        let (low, high) = wall.extent();
+        shape::offset(&[segment], f64::midpoint(low, high), false)?
+            .first()
+            .copied()
+    };
+    let walls: Vec<Segment> = spatial::walls(snapshot, storey)
+        .iter()
+        .filter_map(|o| Wall::from_values(&o.values))
+        .filter_map(|w| {
+            let axis = Segment {
+                start: w.start,
+                end: w.end,
+                bulge: w.bulge,
+            };
+            middle(axis, &w)
+        })
+        .collect();
+    let same = |a: f64, b: f64| (a - b).abs() <= Tolerance::DEFAULT.linear;
+    segments.iter().filter_map(|s| middle(*s, like)).any(|s| {
+        walls.iter().any(|w| {
+            near(w.start, s.start) && near(w.end, s.end) && same(w.bulge, s.bulge)
+                || near(w.start, s.end) && near(w.end, s.start) && same(w.bulge, -s.bulge)
+        })
+    })
 }
 
 /// The baseline of a wall along a picked segment, moved by the offset toward the point of the
@@ -494,6 +538,10 @@ pub struct DrawWalls {
     /// Whether the walls are flipped. A closed shape is not flipped: its exterior faces out.
     #[serde(default)]
     pub flip: Option<bool>,
+    /// What a pick passes over: what the caller's view does not show.
+    #[serde(default)]
+    #[schemars(length(max = 65536))]
+    pub except: Option<Vec<IdParam>>,
 }
 
 /// What `archbuilder.wall.draw` returns: the walls and the values of the last one.
@@ -541,11 +589,13 @@ fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
     )?;
     let layers =
         spatial::get(ctx.txn()?.snapshot(), kind).and_then(|t| Layers::from_values(&t.values));
+    // Flipped, a wall against a face would stand inside it.
+    let flipped = p.flip.unwrap_or(false) && p.shape != DrawShape::PickFace;
     let build = Build {
         sides: p.sides.unwrap_or(DEFAULT_SIDES),
         offset: p.offset.unwrap_or(0.0).clamp(-MAX_REACH, MAX_REACH),
         radius: p.radius.unwrap_or(0.0),
-        flip: p.flip.unwrap_or(false),
+        flip: flipped,
         like: template(
             layers
                 .as_ref()
@@ -560,13 +610,19 @@ fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
             let &[at] = p.points.as_slice() else {
                 return Err(Error::new(codes::WALL_SHAPE));
             };
-            let (segment, _) = picked(ctx.snapshot(), storey, at, REACH, faces)
-                .ok_or_else(|| Error::new(codes::NO_LINE_AT))?;
-            picked_path(segment, &build)?
+            let mut except: Vec<ObjectId> = p.except.iter().flatten().map(|id| id.0).collect();
+            except.sort_unstable();
+            let (segment, _) = picked(ctx.snapshot(), storey, at, REACH, faces, &except)
+                .ok_or_else(|| nothing_to_pick(faces))?;
+            let segments = picked_path(segment, &build)?;
+            if occupied(ctx.snapshot(), storey, &segments, &build.like) {
+                return Err(Error::new(codes::WALL_THERE));
+            }
+            segments
         }
         None => path(p.shape, &p.points, &build)?,
     };
-    let flip = p.flip.unwrap_or(false) && !p.shape.closed(&p.points);
+    let flip = flipped && !p.shape.closed(&p.points);
     let mut walls = Vec::with_capacity(segments.len());
     let mut last: Option<WallCreated> = None;
     for segment in segments {
@@ -609,6 +665,12 @@ fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
         join: last.join,
         leaves: last.leaves,
     })
+}
+
+/// A pick with nothing near, naming what can be picked.
+#[must_use]
+pub fn nothing_to_pick(faces: bool) -> Error {
+    Error::new(codes::NOTHING_TO_PICK).with_arg("faces", if faces { "yes" } else { "no" })
 }
 
 const KEY_OFFSET: Msg = Msg {
@@ -672,17 +734,20 @@ fn keywords(shape: DrawShape, shown: &Shown, points: usize) -> Vec<KeywordOption
     let mut out = vec![
         key("thickness", &wall::KEY_THICKNESS, 't', 'k'),
         key("height", &wall::KEY_HEIGHT, 'h', 'y'),
-        key("location", &wall::KEY_LOCATION, 'l', 'o'),
         key("offset", &KEY_OFFSET, 'o', 'e'),
         key("top", &wall::KEY_TOP, 'u', 'ü'),
     ];
+    // A wall against a face has that face as its location line, and no other side to flip to.
+    if shape != DrawShape::PickFace {
+        out.insert(2, key("location", &wall::KEY_LOCATION, 'l', 'o'));
+    }
     if shape.has_corners() {
         out.push(key("radius", &KEY_RADIUS, 'r', 'r'));
     }
     if matches!(shape, DrawShape::Polygon | DrawShape::PolygonOutside) {
         out.push(key("sides", &KEY_SIDES, 's', 'n'));
     }
-    if shape.is_arc() || shape.picks().is_some() || shape == DrawShape::Path {
+    if shape.is_arc() || matches!(shape, DrawShape::PickLine | DrawShape::Path) {
         out.push(key("flip", &wall::KEY_FLIP, 'f', 'ç'));
     }
     out.push(key("join", &wall::KEY_JOIN, 'j', 'b'));
@@ -818,6 +883,11 @@ impl DrawPrompts {
                     // For the message of the prompt: what differs from a plain shape.
                     .with_arg("rounded", if radius > 0.0 { "yes" } else { "no" })
                     .with_arg("moved", if offset == 0.0 { "no" } else { "yes" })
+            };
+            // The prompt of a pick against a face names no location line.
+            let args = |prompt: Prompt| match shape {
+                DrawShape::PickFace => args(prompt).with_arg("location", "face"),
+                _ => args(prompt),
             };
             let Some(answer) = state.answers.get(at) else {
                 let prompt = Prompt::new(

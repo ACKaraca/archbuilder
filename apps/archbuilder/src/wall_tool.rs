@@ -112,6 +112,13 @@ pub struct Tool {
     typed: Option<Typed>,
     /// What a click would pick, and how far from the pointer it is looked for, in meters.
     hovered: Option<shape::Segment>,
+    /// What the view does not show, sorted: a pick passes over it.
+    except: Vec<ObjectId>,
+    /// A wall already stands where the hovered pick would put one.
+    taken: bool,
+    /// The click of the pick being made, then with the wall it gave.
+    aimed: Option<[f64; 2]>,
+    last_pick: Option<([f64; 2], ObjectId)>,
     beside: Option<[f64; 2]>,
     reach: f64,
     /// The project's units and decimal mark, for the value box.
@@ -411,6 +418,11 @@ impl Tool {
             preset.insert("close_to".into(), Value::from(start.to_vec()));
         }
         let command = chain.shape.preset(&mut preset, chain.leaves);
+        let picks = chain.shape.drawn.and_then(DrawShape::picks).is_some();
+        if picks && !self.except.is_empty() {
+            let except: Vec<String> = self.except.iter().map(ToString::to_string).collect();
+            preset.insert("except".into(), Value::from(except));
+        }
         let lead = preset
             .get("points")
             .and_then(Value::as_array)
@@ -434,6 +446,22 @@ impl Tool {
     /// answer or a refused wall is kept as the pending error, and the prompt starts again from
     /// the end of the last wall placed.
     fn follow(&mut self, env: &Env<'_>, run: Runner<'_>, result: Result<Submitted>) -> Result<()> {
+        let progress = |tool: &Self| (tool.chain.as_ref().map(|c| c.walls), tool.points());
+        let before = progress(self);
+        let followed = self.follow_result(env, run, result);
+        // The values were for the point just taken; an option leaves them.
+        if progress(self) != before {
+            self.typed = None;
+        }
+        followed
+    }
+
+    fn follow_result(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        result: Result<Submitted>,
+    ) -> Result<()> {
         match result {
             Err(error) if self.chain.is_some() => {
                 self.error = Some(error);
@@ -460,11 +488,8 @@ impl Tool {
                 self.chain = None;
                 Ok(())
             }
-            Ok(_) => {
-                // The next point is asked for.
-                self.typed = None;
-                Ok(())
-            }
+            // The next point is asked for.
+            Ok(_) => Ok(()),
         }
     }
 
@@ -555,9 +580,16 @@ impl Tool {
         // nothing there says so.
         let at = if picking {
             if !self.hover(&env.document.snapshot(), at, self.reach) {
-                self.error = Some(Error::new(archbuilder_commands::error::codes::NO_LINE_AT));
+                let faces = self.picks_faces();
+                self.error = Some(archbuilder_commands::wall_draw::nothing_to_pick(faces));
                 return Ok(());
             }
+            if self.taken {
+                let there = archbuilder_commands::error::codes::WALL_THERE;
+                self.error = Some(Error::new(there));
+                return Ok(());
+            }
+            self.aimed = Some(at);
             self.beside.unwrap_or(at)
         } else {
             at

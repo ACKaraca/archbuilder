@@ -429,6 +429,18 @@ pub mod codes {
         category: Category::NotFound,
         message_id: "ab-cmd-no-line-at",
     };
+    /// A wall is picked into place and nothing that can be picked lies at the point.
+    pub const NOTHING_TO_PICK: ErrorCode = ErrorCode {
+        code: "ab.cmd.nothing_to_pick",
+        category: Category::NotFound,
+        message_id: "ab-cmd-nothing-to-pick",
+    };
+    /// A wall already has the baseline the new one would get.
+    pub const WALL_THERE: ErrorCode = ErrorCode {
+        code: "ab.cmd.wall_there",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-wall-there",
+    };
     /// The two lines are parallel and never meet.
     pub const PARALLEL: ErrorCode = ErrorCode {
         code: "ab.cmd.parallel",

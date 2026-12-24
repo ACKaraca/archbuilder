@@ -190,8 +190,11 @@ The shapes `pick_line` and `pick_face` take one point and place one wall along w
 on the storey: a grid line, reference plane, room separation line, wall center line or floor edge,
 or the face of a wall, column, floor or mass. The side of the point is the wall's interior side and
 the side an offset moves toward. A picked line takes the chosen position line; against a face the
-exterior face is the position line. Nothing within 0.3 m is refused (`ab.cmd.no_line_at`); the wall
-tool picks within its pointer aperture.
+exterior face is the position line, and it is not flipped. The optional `except` lists objects the
+pick passes over; the wall tool passes what its view does not show. Nothing within 0.3 m is refused
+(`ab.cmd.nothing_to_pick`), as is a wall on the center line of an existing one
+(`ab.cmd.wall_there`); the wall tool picks within its pointer aperture and also refuses the same
+click again while the wall it gave is there.
 
 - **Arc walls.** A wall on an arc is derived as straight facets on the chords of its baseline, flat
   within 2 mm, which join each other by miters and join other walls like straight walls: layers,
