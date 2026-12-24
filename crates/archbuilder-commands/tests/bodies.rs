@@ -1054,3 +1054,75 @@ fn what_a_command_would_refuse_is_known_before_it_runs() {
     assert_eq!(apart.unwrap_err().code(), "ab.cmd.bodies_apart");
     assert!(bodies::cuts(&env.snapshot()).is_empty());
 }
+
+#[test]
+fn only_a_piece_on_the_line_a_wall_lost_refuses_the_edit_of_its_group() {
+    let edit = |env: &Env, instance: ObjectId| {
+        env.run("archbuilder.group.edit", json!({"instance": instance}))
+            .map(|_| ())
+            .map_err(|e| e.code().to_owned())
+    };
+    // The wall of the first instance runs along x at y = 10, 5 m long: its start and its y.
+    let placed = |env: &Env| -> (ObjectId, f64, f64) {
+        let (wall, _) = elements_at(env, 10.0);
+        let s = env.snapshot();
+        let line =
+            archbuilder_model::wall::Wall::from_values(&spatial::get(&s, wall).unwrap().values)
+                .unwrap();
+        assert!(
+            (line.end[0] - line.start[0] - 5.0).abs() < 1e-9,
+            "{:?} {:?}",
+            line.start,
+            line.end
+        );
+        (wall, line.start[0], line.start[1])
+    };
+    let shorten = |env: &Env, to: f64| {
+        let (wall, x, y) = placed(env);
+        run(
+            env,
+            "archbuilder.wall.move_end",
+            json!({"wall": wall, "end": "end", "to": [x + to, y], "take_corner": false}),
+        );
+    };
+    // Fine: the wall is shortened by 2 m, and a wall of 2 m starts square at its new end.
+    let env = Env::new();
+    let [first, _, _] = three_instances(&env, false);
+    let (_, x, y) = placed(&env);
+    shorten(&env, 3.0);
+    wall_of(&env, [x + 3.0, y], [x + 3.0, y + 2.0], 0.2);
+    assert_eq!(edit(&env, first), Ok(()));
+    // Fine: walls of 2 m stand at the corner that was not touched, square and in line.
+    let env = Env::new();
+    let [first, _, _] = three_instances(&env, false);
+    let (_, x, y) = placed(&env);
+    shorten(&env, 3.0);
+    wall_of(&env, [x, y], [x, y + 2.0], 0.2);
+    wall_of(&env, [x - 2.0, y], [x, y], 0.2);
+    assert_eq!(edit(&env, first), Ok(()));
+    // Fine: another wall, of another thickness, is put into the gap.
+    let env = Env::new();
+    let [first, _, _] = three_instances(&env, false);
+    let (_, x, y) = placed(&env);
+    shorten(&env, 3.0);
+    wall_of(&env, [x + 3.0, y], [x + 5.0, y], 0.3);
+    assert_eq!(edit(&env, first), Ok(()));
+    // Refused: split twice. The pieces are 1 m and 2 m, neither as long as what the wall lost.
+    let env = Env::new();
+    let [first, _, _] = three_instances(&env, false);
+    let (_, x, y) = placed(&env);
+    run(&env, "archbuilder.wall.split", json!({"at": [x + 2.0, y]}));
+    run(&env, "archbuilder.wall.split", json!({"at": [x + 3.0, y]}));
+    assert_eq!(edit(&env, first), Err("ab.cmd.group_piece".to_owned()));
+    // Refused: split, and then the wall itself shortened.
+    let env = Env::new();
+    let [first, _, _] = three_instances(&env, false);
+    let (wall, x, y) = placed(&env);
+    run(&env, "archbuilder.wall.split", json!({"at": [x + 3.0, y]}));
+    run(
+        &env,
+        "archbuilder.wall.move_end",
+        json!({"wall": wall, "end": "end", "to": [x + 2.0, y], "take_corner": false}),
+    );
+    assert_eq!(edit(&env, first), Err("ab.cmd.group_piece".to_owned()));
+}
