@@ -757,6 +757,8 @@ fn a33_undo_of_a_move_out_of_view_is_named_and_the_arrow_frames_it() {
     let text = steady(&mut ui).replace(['\u{2068}', '\u{2069}'], "");
     let words = "Moved Wall 1 by 0.5 m · 2 walls follow";
     assert!(text.contains(words), "{text}");
+    // The line says it: no other follows.
+    assert!(!text.contains("Done: Move"), "{text}");
     ui.key(egui::Key::Escape);
     // Pan the room out of the view to the left.
     let view = canvas(&mut ui);
@@ -780,6 +782,23 @@ fn a33_undo_of_a_move_out_of_view_is_named_and_the_arrow_frames_it() {
     ui.frame(Vec::new(), Vec::new());
     let text = steady(&mut ui).replace(['\u{2068}', '\u{2069}'], "");
     assert!(text.contains(&format!("Undone: {words}")), "{text}");
+    // A redo and the undo after it are named the same way.
+    let count = |ui: &mut Ui, line: &str| {
+        let text = steady(ui).replace(['\u{2068}', '\u{2069}'], "");
+        text.matches(line).count()
+    };
+    let undone = format!("Undone: {words}");
+    let before = count(&mut ui, &undone);
+    ui.menu(arc_app::commands::EDIT_REDO);
+    ui.frame(Vec::new(), Vec::new());
+    assert!(count(&mut ui, &format!("Redone: {words}")) > 0);
+    ui.menu(arc_app::commands::EDIT_UNDO);
+    ui.frame(Vec::new(), Vec::new());
+    assert!(count(&mut ui, &undone) > before, "{}", steady(&mut ui));
+    // A tool that waits for its first point takes nothing from the click on the arrow.
+    ui.invoke("archbuilder.wall.create", json!({}));
+    ui.frame(Vec::new(), Vec::new());
+    let waiting = ui.prompt();
     // The arrow stands on the edge towards the changes; a click on it brings them back.
     let view = canvas(&mut ui);
     let sum = shown(&mut ui)
@@ -795,6 +814,24 @@ fn a33_undo_of_a_move_out_of_view_is_named_and_the_arrow_frames_it() {
     ui.frame(Vec::new(), Vec::new());
     assert!(shown(&mut ui).iter().all(|(seen, _)| *seen));
     assert_eq!(ui.selection(), selected);
+    assert_eq!(ui.prompt(), waiting);
+}
+
+#[test]
+fn a33_a_dragged_column_is_named() {
+    let mut ui = Ui::new("a33-column");
+    ui.run("archbuilder.column.create", json!({"at": [1.0, 1.0]}));
+    plan(&mut ui);
+    let column = only(&ui, "archbuilder.column");
+    let snapshot = ui.snapshot();
+    let object = spatial::get(&snapshot, column).unwrap();
+    let name = archbuilder_model::types::text(&object.values, 0)
+        .unwrap()
+        .to_owned();
+    ui.select(&[column]);
+    drag(&mut ui, [1.0, 1.0, 0.0], [2.0, 1.0, 0.0]);
+    let text = steady(&mut ui).replace(['\u{2068}', '\u{2069}'], "");
+    assert!(text.contains(&format!("Moved {name} by 1 m")), "{text}");
 }
 
 #[test]
