@@ -2311,6 +2311,8 @@ impl Interaction for WallInteraction {
             self.matching = None;
             self.attaching = None;
         }
+        let stepped = matches!(&action, LineAction::Invoke(i)
+            if i.command == crate::shortcuts::ui::NEXT_SNAP);
         let result = match action {
             LineAction::ClearInput => Ok(()),
             // Escape at the match prompt ends it; the shell says `*Cancel*` for the prompt.
@@ -2605,7 +2607,8 @@ impl Interaction for WallInteraction {
             self.datum_ghost.clear();
         }
         self.report_chains(cx);
-        if !self.modify.running() {
+        // A step to the next snap has just set the marker and its name.
+        if !stepped && !self.modify.running() {
             self.clear_modify_overlays();
         }
         self.note_last();

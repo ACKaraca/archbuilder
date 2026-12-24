@@ -1905,3 +1905,30 @@ fn a_selected_element_is_grabbed_while_the_plan_is_not_drawn() {
     }
     assert!(failed.is_empty(), "{failed:?}");
 }
+
+#[test]
+fn f4_names_the_next_snap_of_a_resting_wall_tool() {
+    let mut ui = Ui::new("f4-tool");
+    wall(&mut ui, [0.0, 0.0], [6.0, 0.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.line("wall");
+    ui.line("2,3");
+    let at = ui.screen([2.0, 0.11, 0.0]);
+    ui.point(at);
+    let named = |ui: &mut Ui| {
+        ui.frame(Vec::new(), Vec::new());
+        let names = ["Nearest", "Meets", "End point", "On ", "Perpendicular"];
+        let said = ui.painted.iter();
+        said.filter(|t| names.iter().any(|n| t.starts_with(n)))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let before = named(&mut ui);
+    assert_eq!(before.first().map(String::as_str), Some("Nearest"));
+    // Past the candidate without a name to the named one again, the pointer not moving.
+    ui.key(egui::Key::F4);
+    assert_eq!(named(&mut ui), Vec::<String>::new());
+    ui.key(egui::Key::F4);
+    assert_eq!(named(&mut ui), before);
+}
