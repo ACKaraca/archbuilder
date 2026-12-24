@@ -489,27 +489,50 @@ pub fn gives_way(snapshot: &Snapshot, object: &Object) -> bool {
 }
 
 /// Whether `loser` can give space to `winner`. A floor and a roof are cut through in plan, as
-/// by a shaft, so they give way only to a column or a beam, and a floor only to one that
-/// passes through its whole thickness; the other kinds give way to every body
-/// ([`gives_way`]).
+/// by a shaft, so they give way only to a column or a beam that passes through them: through
+/// the whole thickness of a floor, and through the real slab of a roof where the member stands
+/// (above its upper surface and below its underside there, not merely inside the box up to the
+/// ridge). A floor must stay one piece without the member. The other kinds give way to every
+/// body ([`gives_way`]).
 #[must_use]
 pub fn gives_way_to(snapshot: &Snapshot, loser: &Object, winner: &Object) -> bool {
     if !gives_way(snapshot, loser) {
         return false;
     }
     let kind = |o: &Object| spatial::type_of(snapshot, o.id);
-    let member = matches!(kind(winner).as_deref(), Some(COLUMN | BEAM));
+    let member = || {
+        Some(structural::plain_body(snapshot, winner)?)
+            .filter(|_| matches!(kind(winner).as_deref(), Some(COLUMN | BEAM)))
+    };
     match kind(loser).as_deref() {
-        Some(ROOF) => member,
-        Some(FLOOR) => {
-            member
-                && crate::floor::Derived::plain(snapshot, loser)
-                    .map(|d| d.z_range())
-                    .zip(structural::plain_body(snapshot, winner))
-                    .is_some_and(|((low, high), body)| {
-                        body.z.0 <= low + OVERLAP_DEPTH && body.z.1 >= high - OVERLAP_DEPTH
+        Some(ROOF) => member()
+            .zip(crate::roof::Derived::plain(snapshot, loser).ok())
+            .is_some_and(|(body, roof)| {
+                // Where the member stands under or in the roof: the points of its plan that
+                // the roof covers. It passes through when it reaches from below the underside
+                // to above the top at each of them.
+                let covered: Vec<(f64, f64)> = body
+                    .outlines
+                    .iter()
+                    .flatten()
+                    .filter_map(|p| roof.surface.underside(*p).zip(roof.surface.top_at(*p)))
+                    .collect();
+                !covered.is_empty()
+                    && covered.iter().all(|(under, top)| {
+                        body.z.0 <= under + OVERLAP_DEPTH && body.z.1 >= top - OVERLAP_DEPTH
                     })
-        }
+            }),
+        Some(FLOOR) => member()
+            .zip(crate::floor::Derived::plain(snapshot, loser))
+            .is_some_and(|(body, floor)| {
+                let (low, high) = floor.z_range();
+                body.z.0 <= low + OVERLAP_DEPTH
+                    && body.z.1 >= high - OVERLAP_DEPTH
+                    && body
+                        .outlines
+                        .iter()
+                        .all(|outline| floor.boundary.without(outline).is_some())
+            }),
         _ => true,
     }
 }

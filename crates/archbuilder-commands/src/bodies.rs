@@ -127,6 +127,14 @@ fn settle(ctx: &mut Context<'_>, winner: ObjectId, loser: ObjectId) -> Result<()
     if bodies::ring(snapshot).is_some() {
         return Err(named(codes::BODY_RING));
     }
+    // A floor stays one piece: a member that would close a ring of members through it, and
+    // so divide it, is refused (one member alone is refused before anything is written).
+    let divided = spatial::get(snapshot, loser)
+        .and_then(|floor| archbuilder_model::floor::Derived::of(snapshot, &floor))
+        .is_some_and(|d| d.unpassed > 0);
+    if divided {
+        return Err(named(codes::BODY_DIVIDES));
+    }
     ensure_valid(ctx)
 }
 

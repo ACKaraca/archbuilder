@@ -91,3 +91,55 @@ fn the_cost_of_joins_on_a_storey_of_840_walls_and_100_columns() {
     run(&env, "archbuilder.body.separate", pair(wall, column));
     println!("one separate command: {:?}", started.elapsed());
 }
+
+#[test]
+#[ignore = "a measurement"]
+#[allow(clippy::print_stdout, reason = "a measurement")]
+fn the_cost_of_an_edit_beside_four_slabs_with_45_columns_through_each() {
+    let env = Env::new();
+    for slab in 0..4 {
+        let x = 30.0 * f64::from(slab);
+        let floor = id(&run(
+            &env,
+            "archbuilder.floor.create",
+            json!({"points": [[x, 0.0], [x + 20.0, 0.0], [x + 20.0, 20.0], [x, 20.0]],
+                   "thickness": 0.2}),
+        )["floor"]);
+        for k in 0..45 {
+            let at = [
+                x + 2.0 + 2.0 * f64::from(k % 9),
+                2.0 + 4.0 * f64::from(k / 9),
+            ];
+            let column = id(&run(
+                &env,
+                "archbuilder.column.create",
+                json!({"at": at, "section": "40x40", "height": 3.0, "base_offset": -1.0}),
+            )["member"]);
+            run(&env, "archbuilder.body.cut", pair(floor, column));
+        }
+    }
+    // An edit that touches none of them, and its undo: each makes a snapshot in which the
+    // slabs are derived again when they are asked for.
+    let mut times = Vec::new();
+    for k in 0..10 {
+        let started = std::time::Instant::now();
+        run(
+            &env,
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 100.0 + f64::from(k)], "end": [5.0, 100.0 + f64::from(k)]}),
+        );
+        let s = env.snapshot();
+        let area: f64 = spatial::objects(&s, "archbuilder.floor")
+            .iter()
+            .filter_map(|f| archbuilder_model::floor::Derived::of(&s, f))
+            .map(|d| d.area())
+            .sum();
+        assert!((area - 4.0 * (400.0 - 45.0 * 0.16)).abs() < 1e-6, "{area}");
+        times.push(started.elapsed());
+    }
+    times.sort();
+    println!(
+        "an edit with the four slabs derived again: {:?} (median of 10)",
+        times[5]
+    );
+}

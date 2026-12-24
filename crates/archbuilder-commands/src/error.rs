@@ -107,6 +107,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-body-fixed",
     };
+    /// A member through a floor would leave the floor in two pieces.
+    pub const BODY_DIVIDES: ErrorCode = ErrorCode {
+        code: "ab.cmd.body_divides",
+        category: Category::Conflict,
+        message_id: "ab-cmd-body-divides",
+    };
     /// A join, a swap or a cut would close a ring of bodies that take space from each other.
     pub const BODY_RING: ErrorCode = ErrorCode {
         code: "ab.cmd.body_ring",

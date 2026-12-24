@@ -363,6 +363,7 @@ ab-cmd-body-pair = İki farklı duvar, kolon, kiriş, döşeme ya da çatı adla
 ab-cmd-bodies-apart = "{ $name }" ile "{ $other }" birbirine değmiyor; bu yüzden biri diğeriyle birleştirilemez ve diğeri tarafından kesilemez.
 ab-cmd-body-fixed = "{ $name }", "{ $other }" için yer açamaz: eğik duvar, profilli duvar, eğimli döşeme ve eğimli, döndürülmüş ya da dikdörtgen olmayan kiriş yer açamaz; döşeme ve çatı yalnızca içlerinden geçen bir kolona ya da kirişe yer açar; çatı ise yer almaz.
 ab-cmd-body-ring = "{ $name }" ile "{ $other }", birbirinden yer alan gövdelerin halkasını kapatırdı. Önce halkadaki bir çifti ayırın ya da önceliğini değiştirin.
+ab-cmd-body-divides = "{ $other }", içinden zaten geçen gövdelerle birlikte "{ $name }" döşemesini iki parçaya ayırır: bir döşeme tek parça kalır. "{ $other }" öğesini kısaltın ya da iki döşeme çizin.
 ab-cmd-not-joined = Bu iki gövdenin böyle bir birleşimi ya da kesmesi yok.
 ab-cmd-wall-corner-label = Duvar Köşesi
 ab-cmd-wall-corner-description = Uçları bir noktada buluşan duvarların orada nasıl birleşeceğini ayarlar: düzenleme listesindeki sırasıyla ya da bir sonrakine veya öncekine geçerek. Yalnızca o köşedeki uçlar değişir.
