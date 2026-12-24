@@ -743,6 +743,21 @@ fn what_was_picked_is_looked_at_again_when_the_document_or_the_view_changes() {
 }
 
 #[test]
+fn after_an_undo_the_prompt_names_no_body_that_is_gone_while_the_pointer_rests() {
+    let (mut ui, plan) = plan("geometry-undo-prompt");
+    wall_and_column(&mut ui, &plan);
+    ui.menu("archbuilder.body.join");
+    // The column is picked first: the prompt names it and asks for the second body.
+    click(&mut ui, 550.0, 450.0);
+    assert!(ui.prompt().contains("goes with"), "{}", ui.prompt());
+    // The column is undone away, and the pointer does not move: the tool asks for the first
+    // body again.
+    undo(&mut ui);
+    assert_eq!(ui.count(COLUMN), 0);
+    assert!(ui.prompt().contains("first body"), "{}", ui.prompt());
+}
+
+#[test]
 fn a_right_click_steps_back_without_a_menu_and_a_note_keeps_the_words_of_the_tools() {
     let (mut ui, plan) = plan("geometry-right-click");
     let (_, _) = wall_and_column(&mut ui, &plan);
