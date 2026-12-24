@@ -3,6 +3,7 @@
 
 use arc_app::locale::Localizer;
 use arc_app::shell::KeyInput;
+use arc_base::ObjectId;
 use arc_base::math::Point3;
 use arc_base::{Dimension, Error, Quantity, Result};
 use arc_command::prompt::{Accept, PromptInput};
@@ -18,6 +19,7 @@ use archbuilder_commands::wall::WALL_CREATE;
 use archbuilder_commands::wall_draw::{self, Build, DEFAULT_SIDES, DrawShape, WALL_DRAW};
 use archbuilder_model::floor::flatten_edge;
 use archbuilder_model::shape::{self, Segment};
+use archbuilder_model::spatial;
 use archbuilder_model::units::UnitKind;
 use archbuilder_model::wall::LocationLine;
 use serde_json::{Map, Value};
@@ -502,8 +504,12 @@ impl Tool {
             return;
         };
         chain.walls += 1;
-        // A wall against a face has that face as its position line; the next walls keep theirs.
-        let location = chain.location.clone();
+        let first = made.get("walls").and_then(|w| w.get(0));
+        let first = first.and_then(Value::as_str).and_then(|id| id.parse().ok());
+        self.last_pick = self.aimed.take().zip(first);
+        // A wall against a face has that face as its position line and is not flipped; the next
+        // walls keep theirs.
+        let (location, flip) = (chain.location.clone(), chain.flip);
         chain.run = 0;
         chain.trail.push(None);
         // A fillet copies the walls it joins; the options of the next walls stay.
@@ -513,6 +519,7 @@ impl Tool {
         Self::carry(chain, made);
         if chain.shape.drawn == Some(DrawShape::PickFace) {
             chain.location = location;
+            chain.flip = flip;
         }
         let number = |key: &str| made.get(key).and_then(Value::as_f64);
         chain.shape.offset = number("offset").unwrap_or(0.0);
@@ -602,7 +609,20 @@ impl Tool {
             return false;
         };
         if let Some(faces) = shape.picks() {
-            if let Some((line, beside)) = wall_draw::picked(snapshot, storey, at, reach, faces) {
+            let found = wall_draw::picked(snapshot, storey, at, reach, faces, &self.except);
+            // The same click again, while its wall is there, would stack a second one on it.
+            let again = self.last_pick.is_some_and(|(point, wall)| {
+                length(sub(point, at)) <= reach / 2.0 && spatial::get(snapshot, wall).is_some()
+            });
+            self.taken = again
+                || found
+                    .zip(self.build())
+                    .is_some_and(|((segment, _), (build, _))| {
+                        wall_draw::picked_path(segment, &build).is_ok_and(|segments| {
+                            wall_draw::occupied(snapshot, storey, &segments, &build.like)
+                        })
+                    });
+            if let Some((line, beside)) = found {
                 self.hovered.push(line);
                 self.beside = Some(beside);
             }
@@ -630,6 +650,36 @@ impl Tool {
             }
         }
         self.beside.is_some()
+    }
+
+    /// Takes what the view does not show; the command is asked again when that changed.
+    ///
+    /// # Errors
+    /// The errors of the command line.
+    pub fn pass_over(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        except: Vec<ObjectId>,
+    ) -> Result<()> {
+        if self.except == except || !self.asks_point() {
+            return Ok(());
+        }
+        self.except = except;
+        self.line.cancel();
+        self.next(env, run)
+    }
+
+    /// What a pick passes over now.
+    #[must_use]
+    pub fn passed_over(&self) -> &[ObjectId] {
+        &self.except
+    }
+
+    /// Whether the pick is against faces.
+    #[must_use]
+    pub fn picks_faces(&self) -> bool {
+        self.chain.as_ref().and_then(|c| c.shape.drawn?.picks()) == Some(true)
     }
 
     /// The points of the shape being drawn: those it starts from, then those clicked.
@@ -688,7 +738,8 @@ impl Tool {
                 .unwrap_or(chain.shape.sides),
             offset: number("offset_m", chain.shape.offset),
             radius: number("radius_m", chain.shape.radius),
-            flip: arg("flip").is_some_and(|f| f == "true"),
+            flip: chain.shape.drawn != Some(DrawShape::PickFace)
+                && arg("flip").is_some_and(|f| f == "true"),
             like: wall_draw::template(thickness, core, location.unwrap_or(LocationLine::Center)),
         };
         Some((build, location))
@@ -701,11 +752,27 @@ impl Tool {
         &self,
         cursor: Option<[f64; 2]>,
     ) -> Option<(Vec<ProductOverlay>, Option<Error>)> {
+        // A typed value that gives nothing: the shape through the pointer, in the warning color.
+        let (to, refused) = match self.typed_point() {
+            Ok(point) => (point.or(cursor), None),
+            Err(error) => (cursor, Some(error)),
+        };
+        let (mut overlays, error) = self.shape_toward(to)?;
+        if refused.is_some() {
+            overlays = overlays
+                .into_iter()
+                .map(|o| o.colored(OverlayColor::Warning))
+                .collect();
+        }
+        Some((overlays, refused.or(error)))
+    }
+
+    /// The preview of the shape with its next point at `to`, and why the walls cannot take it.
+    fn shape_toward(&self, to: Option<[f64; 2]>) -> Option<(Vec<ProductOverlay>, Option<Error>)> {
         let chain = self.chain.as_ref()?;
         let shape = chain.shape.drawn?;
         let nothing = Some((Vec::new(), None));
         let mut points = self.points();
-        let to = self.typed_point().ok().flatten().or(cursor);
         let at = |p: [f64; 2]| Point3::new(p[0], p[1], chain.elevation);
         let (build, _) = self.build()?;
         let flatten = |segments: &[Segment]| {
@@ -735,7 +802,11 @@ impl Tool {
                 return nothing;
             };
             match wall_draw::picked_path(found, &build) {
-                Ok(segments) => segments,
+                Ok(segments) if !self.taken => segments,
+                Ok(_) => {
+                    let outline = flatten(&[found]).colored(OverlayColor::Warning);
+                    return Some((vec![outline], Some(Error::new(codes::WALL_THERE))));
+                }
                 Err(error) => {
                     let outline = flatten(&[found]).colored(OverlayColor::Warning);
                     return Some((vec![outline], Some(error)));
@@ -785,26 +856,10 @@ impl Tool {
             }
             segments.reverse();
         }
-        let (low, high) = build.like.extent();
-        let mut overlays: Vec<ProductOverlay> = [low, high]
-            .into_iter()
-            .filter_map(|side| shape::offset(&segments, side, closed))
-            .map(|face| flatten(&face))
-            .collect();
-        // The walls of a closed shape face out; an open one says which side is out.
-        if !closed && let Some(s) = segments.get(segments.len() / 2) {
-            // The middle of an arc lies off its chord, to the right for a positive bulge.
-            let d = sub(s.end, s.start);
-            let off = [d[1] * s.bulge / 2.0, -d[0] * s.bulge / 2.0];
-            let shifted = |p: [f64; 2]| [p[0] + off[0], p[1] + off[1]];
-            if let Some(cue) = exterior_cue(shifted(s.start), shifted(s.end), high) {
-                overlays.push(ProductOverlay::Path {
-                    points: cue.into_iter().map(at).collect(),
-                    dashed: false,
-                });
-            }
-        }
-        Some((overlays, None))
+        Some((
+            faces(&segments, &build, closed, chain.elevation, &flatten),
+            None,
+        ))
     }
 
     /// The values the next point of the shape has, in the order of the value box.
@@ -901,7 +956,8 @@ impl Tool {
         if measures.is_empty() {
             return None;
         }
-        let to = self.typed_point().ok().flatten().unwrap_or(cursor);
+        // A refused value shows its reason here instead.
+        let to = self.typed_point().ok()?.unwrap_or(cursor);
         let written = |m: Measure, value: f64| {
             let (number, unit) = self.shown(m, value)?;
             let space = if m == Measure::Angle { "" } else { " " };
@@ -983,7 +1039,7 @@ impl Tool {
                     locked: !own.is_empty(),
                     focused: typed.is_some_and(|t| t.focus == k),
                     select_all: own.is_empty(),
-                    escape_cancels: typed.is_some(),
+                    escape_cancels: typed.is_some_and(|t| t.texts.iter().any(|s| !s.is_empty())),
                     ..DynamicField::default()
                 })
             })
@@ -1001,15 +1057,22 @@ impl Tool {
                 continue;
             };
             let refused = typed.refused.as_ref().filter(|_| k == typed.focus);
+            if k == 0 && self.typed_as_point().is_some() {
+                continue;
+            }
             if let Err(error) = field.read(text, None) {
                 slot.note = field.error_message(&error, "", localizer);
                 slot.warning = true;
             } else if let Some((message, arguments)) = refused {
                 slot.note = localizer.format(message, arguments).text;
                 slot.warning = true;
-            } else if self.typed_as_point().is_none()
-                && let Some(echo) = field.echo(text, None, localizer)
+            } else if let Some(error) = (k == typed.focus)
+                .then(|| self.typed_point().err())
+                .flatten()
             {
+                slot.note = localizer.format_error(&error).text;
+                slot.warning = true;
+            } else if let Some(echo) = field.echo(text, None, localizer) {
                 slot.note = echo.text;
                 slot.warning = echo.warning;
             }
@@ -1049,12 +1112,21 @@ impl Tool {
         false
     }
 
-    /// The first field's text when it is a point, `x,y`, where the comma does not mark decimals.
-    fn typed_as_point(&self) -> Option<String> {
-        let text = self.typed.as_ref()?.texts[0].trim();
-        let (x, y) = text.split_once(',')?;
-        let number = |t: &str| t.trim().parse::<f64>().is_ok();
-        (self.units?.1 != ',' && number(x) && number(y)).then(|| text.to_owned())
+    /// The first field read as a point, `x;y` or `x, y`, while the other fields are empty: a
+    /// comma alone is a decimal mark in every language.
+    fn typed_as_point(&self) -> Option<[f64; 2]> {
+        let typed = self.typed.as_ref()?;
+        if typed.texts[1..].iter().any(|t| !t.trim().is_empty()) {
+            return None;
+        }
+        let text = typed.texts[0].trim();
+        let (x, y) = text.split_once(';').or_else(|| text.split_once(", "))?;
+        let field = QuantityField {
+            range: None,
+            ..self.field(Measure::Width)?
+        };
+        let read = |t: &str| field.read(t.trim(), None).ok().map(|q| q.value());
+        Some([read(x)?, read(y)?])
     }
 
     /// The next point the typed values give, toward the pointer; an empty field takes the
@@ -1064,6 +1136,9 @@ impl Tool {
         let (Some(typed), Some(&from)) = (&self.typed, points.first()) else {
             return Ok(None);
         };
+        if let Some(point) = self.typed_as_point() {
+            return Ok(Some(point));
+        }
         let toward = self.pointer.unwrap_or([from[0] + 1.0, from[1] + 1.0]);
         let measures = self.measures();
         let value = |wanted: Measure| -> Result<Option<f64>> {
@@ -1112,10 +1187,6 @@ impl Tool {
     /// # Errors
     /// The errors of the command line.
     pub fn place_value(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
-        if let Some(point) = self.typed_as_point() {
-            self.typed = None;
-            return self.text(env, run, &point);
-        }
         match self.typed_point() {
             Ok(Some(point)) => self.answer(env, run, point),
             Ok(None) => Ok(()),
@@ -1127,6 +1198,40 @@ impl Tool {
             }
         }
     }
+}
+
+/// The two faces of the walls along `segments`, and for an open shape the mark of the side that
+/// is out.
+fn faces(
+    segments: &[Segment],
+    build: &Build,
+    closed: bool,
+    elevation: f64,
+    flatten: &dyn Fn(&[Segment]) -> ProductOverlay,
+) -> Vec<ProductOverlay> {
+    let (low, high) = build.like.extent();
+    let mut overlays: Vec<ProductOverlay> = [low, high]
+        .into_iter()
+        .filter_map(|side| shape::offset(segments, side, closed))
+        .map(|face| flatten(&face))
+        .collect();
+    // The walls of a closed shape face out; an open one says which side is out.
+    if !closed && let Some(s) = segments.get(segments.len() / 2) {
+        // The middle of an arc lies off its chord, to the right for a positive bulge.
+        let d = sub(s.end, s.start);
+        let off = [d[1] * s.bulge / 2.0, -d[0] * s.bulge / 2.0];
+        let shifted = |p: [f64; 2]| [p[0] + off[0], p[1] + off[1]];
+        if let Some(cue) = exterior_cue(shifted(s.start), shifted(s.end), high) {
+            overlays.push(ProductOverlay::Path {
+                points: cue
+                    .into_iter()
+                    .map(|p| Point3::new(p[0], p[1], elevation))
+                    .collect(),
+                dashed: false,
+            });
+        }
+    }
+    overlays
 }
 
 /// The point of an arc that the typed radius, angle or arc length give, on the side of `toward`.

@@ -360,6 +360,11 @@ ab-prompt-array-angle = Type the angle the items cover, or pick a direction (Ent
 ab-cmd-no-wall-at = No wall at that point. Pick on a wall.
 ab-cmd-arc-wall-unsupported = This edit works on straight walls only; the wall "{ $name }" is an arc. Make it straight first, or move, rotate, mirror or copy it instead.
 ab-cmd-no-line-at = No wall face, wall center line or floor edge at that point. Pick closer to one.
+ab-cmd-nothing-to-pick = Nothing to pick at that point. Pick closer to { $faces ->
+    [yes] a wall face, floor edge, mass or column
+   *[no] a wall, floor edge, grid line, reference plane or room separation line
+}.
+ab-cmd-wall-there = A wall already stands there.
 ab-cmd-parallel = The two lines are parallel and never meet.
 ab-cmd-same-wall = The same wall was picked twice. Pick another one.
 ab-cmd-would-cut = "{ $name }" would be cut.
@@ -1097,13 +1102,14 @@ ab-prompt-draw = Walls on { $storey }: { $step ->
     } (thickness { $thickness }, { $bound ->
         [level] top { $top }
        *[free] height { $height }
-    }, offset { $offset }, line { $location ->
-        [exterior] exterior face
-        [interior] interior face
-        [core_center] core center
-        [core_exterior] core exterior face
-        [core_interior] core interior face
-       *[other] center
+    }, offset { $offset }{ $location ->
+        [face] { "" }
+        [exterior] , line exterior face
+        [interior] , line interior face
+        [core_center] , line core center
+        [core_exterior] , line core exterior face
+        [core_interior] , line core interior face
+       *[other] , line center
     }{ $join ->
         [false] , corners not joined
        *[other] { "" }
