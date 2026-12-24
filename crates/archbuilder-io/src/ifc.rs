@@ -1702,22 +1702,41 @@ fn brep<'a>(
     Some(Body::Brep { vertices, faces })
 }
 
-/// `text` as the content of a STEP string.
+/// `text` as the content of a STEP string, as the writer of the foundation writes it, so that
+/// a text written here equals the same text written there: the characters that are not printable
+/// ASCII in runs, `\X2\` of four digits each, `\X4\` of eight for those above U+FFFF.
 fn step_text(text: &str) -> String {
+    use std::fmt::Write as _;
     let mut out = String::new();
+    // The run in effect: none, `\X2\` or `\X4\`.
+    let mut run: Option<bool> = None;
     for c in text.chars() {
-        match c {
-            '\'' => out.push_str("''"),
-            '\\' => out.push_str("\\\\"),
-            ' '..='~' => out.push(c),
-            _ => {
-                out.push_str("\\X2\\");
-                for unit in c.encode_utf16(&mut [0; 2]) {
-                    out.push_str(&format!("{unit:04X}"));
-                }
+        let wanted = (!(' '..='~').contains(&c)).then(|| u32::from(c) > 0xFFFF);
+        if wanted != run {
+            if run.is_some() {
                 out.push_str("\\X0\\");
             }
+            match wanted {
+                Some(true) => out.push_str("\\X4\\"),
+                Some(false) => out.push_str("\\X2\\"),
+                None => {}
+            }
+            run = wanted;
         }
+        match (wanted, c) {
+            (None, '\'') => out.push_str("''"),
+            (None, '\\') => out.push_str("\\\\"),
+            (None, _) => out.push(c),
+            (Some(true), _) => {
+                let _ = write!(out, "{:08X}", u32::from(c));
+            }
+            (Some(false), _) => {
+                let _ = write!(out, "{:04X}", u32::from(c));
+            }
+        }
+    }
+    if run.is_some() {
+        out.push_str("\\X0\\");
     }
     out
 }
@@ -1986,7 +2005,13 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     let mut written = write(&model, &write_options)?;
     let foreign_ids = hooks.foreign_ids();
     written.bytes = hooks.finish(written.bytes, &options.limits, &options.cancel);
-    written.bytes = covering::relate(written.bytes, &mapper.covers, options.schema);
+    let (bytes, unrelated) = covering::relate(written.bytes, &mapper.covers, options.schema);
+    written.bytes = bytes;
+    for wall in unrelated {
+        if let Some(wall) = spatial::get(snapshot, ObjectId::from_u128(wall)) {
+            mapper.lose(reasons::COVERING_NOT_RELATED, "IFCCOVERING", &wall);
+        }
+    }
     let info = project::Info::of(&project, &building);
     if info.issue_date.is_some() {
         mapper.lose(reasons::ISSUE_DATE_NOT_WRITTEN, "IFCPROJECT", &project);

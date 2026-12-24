@@ -2099,15 +2099,16 @@ wall that grows), `archbuilder.face.paint` (a region, or a whole face), `archbui
 hidden, painted area, remaining finish).
 
 Limits: areas are derived for the two side faces of a wall, as length by height less openings
-and less what other bodies take of a straight wall; the cut of a corner or of a profile is not
-taken out. A region on another face or on a floor is stored and listed without an area. In
+and less what other bodies take of a straight wall; a wall with a profile has the face its
+profile leaves (the outline less its holes). The cut of a corner is not taken out. A region on another face or on a floor is stored and listed without an area. In
 IFC a region of a wall's side with a material, of which something shows, is an `IfcCovering`
 (`CLADDING`) with the thin solid that 3D views show as its body, related to its wall and
 its material, with the painted area as `NetArea` (see the mapping in
 [interoperability](interoperability.md)); the wall's own finish area is not reduced there
-(`ab.io.ifc.face_region_finish_not_reduced`), and a region of another element, or of a wall
-that is left out or written as a curtain wall, is named in the loss report
-(`ab.io.ifc.face_region_not_written`).
+(`ab.io.ifc.face_region_finish_not_reduced`), and a region of another element, of a wall
+that is left out or written as a curtain wall, of a leaning wall, or of the top or an end of a
+wall is named in the loss report (`ab.io.ifc.face_region_not_written`). A covering has the phase
+status of its wall.
 
 ## Regeneration and dependency rules
 

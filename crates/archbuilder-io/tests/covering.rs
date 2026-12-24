@@ -263,3 +263,94 @@ fn the_paint_of_a_wall_that_is_written_as_a_curtain_wall_is_named_in_the_loss_re
         0
     );
 }
+
+#[test]
+fn paint_that_is_not_written_is_named_with_its_wall() {
+    let not_written = |env: &Env, wall: ObjectId| -> Option<i64> {
+        let (export, text) = exported(env);
+        assert!(records(&text, "IFCCOVERING").is_empty());
+        let items: Vec<_> = export
+            .report
+            .items
+            .iter()
+            .filter(|i| i.reason == "ab.io.ifc.face_region_not_written")
+            .collect();
+        assert!(items.len() <= 1);
+        let item = items.first()?;
+        assert_eq!(item.object_id.as_deref(), Some(wall.to_string().as_str()));
+        match item.arguments.get("count") {
+            Some(arc_io_common::loss::Argument::Int(n)) => Some(*n),
+            _ => None,
+        }
+    };
+    // The top and an end of a wall: no area is derived for them, and nothing is written.
+    let env = Env::new();
+    let wall =
+        env.wall(json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2, "height": 3.0}));
+    assert_eq!(not_written(&env, wall), None);
+    for face in ["top", "start"] {
+        env.run(
+            "archbuilder.face.paint",
+            json!({"host": wall, "face": face, "material": "Tile"}),
+        );
+    }
+    assert_eq!(not_written(&env, wall), Some(2));
+    // A leaning wall: the solid of its paint stands on the upright face.
+    let env = Env::new();
+    let wall =
+        env.wall(json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2, "height": 3.0}));
+    env.run(
+        "archbuilder.wall.set_lean",
+        json!({"walls": [wall], "degrees": 10.0}),
+    );
+    env.run(
+        "archbuilder.face.paint",
+        json!({"host": wall, "face": "exterior", "material": "Tile"}),
+    );
+    assert_eq!(not_written(&env, wall), Some(1));
+}
+
+#[test]
+fn the_paint_of_a_wall_with_a_profile_is_the_face_its_profile_leaves() {
+    // A gable 6 m long, 2 m at the eaves and 3 m at the ridge, with a hole of 1 by 1 m.
+    let env = Env::new();
+    let wall =
+        env.wall(json!({"start": [0.0, 0.0], "end": [6.0, 0.0], "thickness": 0.2, "height": 3.0}));
+    env.run(
+        "archbuilder.wall.set_profile",
+        json!({"wall": wall, "loops": [
+            [[0.0, 0.0], [6.0, 0.0], [6.0, 2.0], [3.0, 3.0], [0.0, 2.0]],
+            [[1.0, 0.5], [2.0, 0.5], [2.0, 1.5], [1.0, 1.5]]]}),
+    );
+    env.run(
+        "archbuilder.face.paint",
+        json!({"host": wall, "face": "exterior", "material": "Tile"}),
+    );
+    let (export, text) = exported(&env);
+    assert!(export.valid, "{:?}", export.report.items);
+    assert_eq!(records(&text, "IFCCOVERING").len(), 1);
+    let areas = painted(&env, wall);
+    assert!(
+        (areas[0] - (6.0 * 2.0 + 3.0 - 1.0)).abs() < 1.0e-9,
+        "{areas:?}"
+    );
+    assert!((net_areas(&text)[0] - 14.0).abs() < 1.0e-6);
+}
+
+#[test]
+fn a_covering_has_the_phase_of_its_wall() {
+    let env = Env::new();
+    let wall =
+        env.wall(json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2, "height": 3.0}));
+    band(&env, wall, "exterior", (0.5, 1.5), "Tile");
+    env.run("archbuilder.phase.create", json!({}));
+    env.run("archbuilder.element.demolish", json!({"elements": [wall]}));
+    let (_, text) = exported(&env);
+    assert_eq!(records(&text, "IFCCOVERING").len(), 1);
+    // The wall and its covering are demolished.
+    let demolished = text
+        .lines()
+        .filter(|l| l.contains("IFCPROPERTYENUMERATEDVALUE('Status'") && l.contains("'DEMOLISH'"))
+        .count();
+    assert_eq!(demolished, 2, "{text}");
+}
