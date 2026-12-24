@@ -8,18 +8,20 @@ use std::time::{Duration, Instant};
 use arc_app::application::TabId;
 use arc_app::shell::ViewRequest;
 use arc_base::{ObjectId, TransactionId};
-use arc_doc::{Document, Snapshot, StepSummary};
+use arc_doc::{Document, Snapshot, StepSummary, TxnKind};
 use arc_ui::{HAlign, LabelSize, OverlayColor, ProductOverlay, VAlign};
 use archbuilder_commands::bodies::{BODY_JOIN_COMMAND, BODY_LEAVE};
-use archbuilder_model::{bodies, pick};
+use archbuilder_model::{bodies, pick, spatial};
 
 use crate::direct::Frame;
 
 /// How long the changed elements stay marked, and how long the arrow stays.
 const FLASH: Duration = Duration::from_millis(700);
 const ARROW: Duration = Duration::from_secs(8);
-/// The most changed elements that are marked and counted.
+/// The most changed elements that are marked.
 const MAX_SHOWN: usize = 200;
+/// The most changed elements that are counted, pointed to and framed.
+const MAX_COUNTED: usize = 20_000;
 /// The most steps whose own words are kept.
 const MAX_NOTES: usize = 32;
 /// How far inside the edge the arrow stands, and how near a press takes it, in logical pixels.
@@ -33,6 +35,8 @@ const HALF: [f64; 2] = [34.0, 11.0];
 
 /// The outline rings of one element.
 type Rings = Vec<Vec<[f64; 3]>>;
+/// The lowest and the highest corner of what one element takes, in the model or on the screen.
+type Bounds<const N: usize> = [[f64; N]; 2];
 
 struct Seen {
     tab: TabId,
@@ -45,6 +49,8 @@ struct Seen {
 struct Offer {
     pair: [ObjectId; 2],
     at: [f64; 3],
+    /// Whether one of the two can give space, so that joining them can work.
+    join: bool,
 }
 
 /// What a press on something drawn here asks for.
@@ -58,7 +64,8 @@ pub(super) enum Taken {
 pub(super) struct Outcomes {
     seen: Option<Seen>,
     notes: VecDeque<(TransactionId, String)>,
-    changed: Vec<Rings>,
+    marked: Vec<Rings>,
+    changed: Vec<Bounds<3>>,
     since: Option<Instant>,
     /// The arrow as last drawn, in logical pixels right of and above the middle of the view.
     arrow: Option<[f64; 2]>,
@@ -67,35 +74,35 @@ pub(super) struct Outcomes {
     spot: Option<[f64; 2]>,
 }
 
-/// Where the arrow stands for elements whose middles are `offsets` (logical pixels right of and
-/// above the middle of a view of `size`): on the edge towards those outside it, or nowhere.
-fn edge_arrow(offsets: &[[f64; 2]], size: [f64; 2]) -> Option<[f64; 2]> {
+/// Where the arrow stands for elements that take `boxes` (logical pixels right of and above the
+/// middle of a view of `size`): on the edge towards those of which nothing is in sight, or
+/// nowhere.
+fn edge_arrow(boxes: &[Bounds<2>], size: [f64; 2]) -> Option<[f64; 2]> {
     let half = [size[0] / 2.0, size[1] / 2.0];
     if half.iter().any(|h| *h <= INSET) {
         return None;
     }
-    let outside = offsets
+    let outside = boxes
         .iter()
-        .filter(|o| o[0].abs() > half[0] || o[1].abs() > half[1]);
-    let sum = outside.fold(None, |sum: Option<[f64; 2]>, o| {
+        .filter(|[low, high]| (0..2).any(|k| low[k] > half[k] || high[k] < -half[k]));
+    let sum = outside.fold(None, |sum: Option<[f64; 2]>, [low, high]| {
         let s = sum.unwrap_or([0.0, 0.0]);
-        Some([s[0] + o[0], s[1] + o[1]])
+        Some([0, 1].map(|k| s[k] + f64::midpoint(low[k], high[k])))
     })?;
     let fit = |k: usize| (half[k] - INSET) / sum[k].abs().max(1.0e-9);
     let t = fit(0).min(fit(1));
     Some([sum[0] * t, sum[1] * t])
 }
 
-fn middle(rings: &Rings) -> Option<[f64; 3]> {
-    let points = rings.iter().flatten();
-    let (mut low, mut high) = ([f64::MAX; 3], [f64::MIN; 3]);
-    for p in points {
-        for k in 0..3 {
+fn bounds<const N: usize>(points: impl Iterator<Item = [f64; N]>) -> Option<Bounds<N>> {
+    points.fold(None, |found: Option<Bounds<N>>, p| {
+        let [mut low, mut high] = found.unwrap_or([p, p]);
+        for k in 0..N {
             low[k] = low[k].min(p[k]);
             high[k] = high[k].max(p[k]);
         }
-    }
-    (low[0] <= high[0]).then(|| [0, 1, 2].map(|k| f64::midpoint(low[k], high[k])))
+        Some([low, high])
+    })
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -125,7 +132,61 @@ pub(super) fn point(frame: &Frame, target: [f64; 3], at: [f64; 2]) -> arc_base::
     arc_base::math::Point3::new(p[0], p[1], p[2])
 }
 
+/// The pair that the change from `before` to `now` put into each other, and where they meet.
+/// Only a body whose own shape changed asks: a new name does not.
+fn offer_of(before: &Snapshot, now: &Snapshot, ids: &[ObjectId]) -> Option<Offer> {
+    let shape = |snapshot: &Snapshot, id| {
+        spatial::get(snapshot, id).and_then(|o| bodies::prisms_of(snapshot, &o, false))
+    };
+    let reshaped: Vec<ObjectId> = ids
+        .iter()
+        .copied()
+        .filter(|&id| shape(before, id) != shape(now, id))
+        .collect();
+    // shortcut: one pair at a time; the others wait for their next move.
+    let found = *bodies::overlaps_with(now, &reshaped).first()?;
+    let pair = [found.first, found.second];
+    let [a, b] = pair.map(|id| bounds(pick::outline(now, &[], id).into_iter().flatten()));
+    let (a, b) = (a?, b?);
+    // The spot is the middle of the box both bodies reach into.
+    let at = [0, 1, 2].map(|k| f64::midpoint(a[0][k].max(b[0][k]), a[1][k].min(b[1][k])));
+    let gives = |id| spatial::get(now, id).is_some_and(|o| bodies::gives_way(now, &o));
+    Some(Offer {
+        pair,
+        at,
+        join: pair.into_iter().any(gives),
+    })
+}
+
 impl Outcomes {
+    /// The pair that is being asked about.
+    pub(super) fn pair(&self) -> Option<[ObjectId; 2]> {
+        self.offer.as_ref().map(|o| o.pair)
+    }
+
+    /// Whether the offer is on the canvas.
+    pub(super) fn showing(&self) -> bool {
+        self.spot.is_some()
+    }
+
+    /// Ends the offer, if it is on the canvas: one that is not drawn waits.
+    pub(super) fn dismiss(&mut self) {
+        if self.spot.take().is_some() {
+            self.offer = None;
+        }
+    }
+
+    /// The buttons of the offer: what each runs, how far right of the spot it stands and its
+    /// words' place in `[Join, Leave]`. Join only where one of the two can give space.
+    fn buttons(offer: &Offer) -> impl Iterator<Item = (f64, &'static str, usize)> {
+        BUTTONS
+            .into_iter()
+            .zip([BODY_JOIN_COMMAND, BODY_LEAVE])
+            .enumerate()
+            .filter(|(k, _)| offer.join || *k > 0)
+            .map(|(k, (x, command))| (x, command, k))
+    }
+
     /// Keeps what the canvas said of the step that ends with `txn`.
     pub(super) fn note(&mut self, txn: TransactionId, text: String) {
         self.notes.push_back((txn, text));
@@ -140,64 +201,77 @@ impl Outcomes {
         found.map(|(_, text)| text.as_str())
     }
 
-    /// Looks at the document again. Returns the step that was just taken back (`false`) or
-    /// brought again (`true`).
+    /// Looks at the document again; `shown` tells whether the view shows an element. Returns
+    /// the step that was just taken back (`false`) or brought again (`true`).
     pub(super) fn follow(
         &mut self,
         tab: TabId,
         document: &Document,
+        shown: &dyn Fn(&Snapshot, ObjectId) -> bool,
     ) -> Option<(bool, StepSummary)> {
         let snapshot = document.snapshot();
-        let same = self.seen.as_ref().filter(|s| s.tab == tab);
-        if same.is_some_and(|s| s.snapshot.revision() == snapshot.revision()) {
+        let same = |s: &&Seen| s.tab == tab;
+        if let Some(seen) = self.seen.as_ref().filter(same)
+            && seen.snapshot.revision() == snapshot.revision()
+        {
             return None;
         }
         let undo = document.undo_step_list(1).into_iter().next();
         let redo = document.redo_step_list(1).into_iter().next();
         let mut step = None;
-        if let Some(before) = same {
-            let shape = |id: ObjectId| {
-                let now = pick::outline(&snapshot, &[], id);
-                if now.is_empty() {
-                    pick::outline(&before.snapshot, &[], id)
-                } else {
-                    now
-                }
-            };
+        if let Some(before) = self.seen.take().filter(|s| s.tab == tab) {
+            let mut marked = Vec::new();
             let ids = arc_doc::undo::differences(&before.snapshot, &snapshot);
-            let changed: Vec<Rings> = ids
+            let changed: Vec<Bounds<3>> = ids
                 .iter()
-                .copied()
-                .map(shape)
-                .filter(|rings| !rings.is_empty())
-                .take(MAX_SHOWN)
+                .filter_map(|&id| {
+                    // What is gone is looked at as it was.
+                    let now = pick::outline(&snapshot, &[], id);
+                    let (at, rings) = if now.is_empty() {
+                        (&before.snapshot, pick::outline(&before.snapshot, &[], id))
+                    } else {
+                        (&snapshot, now)
+                    };
+                    let found = bounds(rings.iter().flatten().copied())?;
+                    shown(at, id).then_some((found, rings))
+                })
+                .take(MAX_COUNTED)
+                .map(|(found, rings)| {
+                    if marked.len() < MAX_SHOWN {
+                        marked.push(rings);
+                    }
+                    found
+                })
                 .collect();
             if !changed.is_empty() {
-                self.changed = changed;
+                (self.marked, self.changed) = (marked, changed);
                 self.since = Some(Instant::now());
             }
-            step = if before.undo.is_some() && redo.as_ref().map(|s| s.last) == before.undo {
-                redo.clone().map(|s| (false, s))
-            } else if before.redo.is_some() && undo.as_ref().map(|s| s.last) == before.redo {
-                undo.clone().map(|s| (true, s))
-            } else {
-                None
+            // The newest record tells what happened, also when more than one step was taken
+            // since the last look.
+            let kind = document.with_journal(|j| j.last().map(|e| e.record().kind));
+            let (undone, redone) = (
+                redo.as_ref().map(|s| s.last) != before.redo,
+                undo.as_ref().map(|s| s.last) != before.undo,
+            );
+            step = match kind {
+                Some(TxnKind::UndoOf(_)) if undone => redo.clone().map(|s| (false, s)),
+                Some(TxnKind::RedoOf(old)) if redone => undo.clone().map(|s| {
+                    // A redo commits anew; the words kept for what it brings again hold for it.
+                    if let Some(words) = self.words(old).map(str::to_owned) {
+                        self.note(s.last, words);
+                    }
+                    (true, s)
+                }),
+                _ => None,
             };
             // What undo or redo brings back was asked about when it was put there.
             self.offer = None;
-            if step.is_none() && ids.iter().any(|id| bodies::is_body(&snapshot, *id)) {
-                // shortcut: one pair at a time; the others wait for their next move.
-                self.offer = bodies::overlaps(&snapshot)
-                    .into_iter()
-                    .find(|o| ids.contains(&o.first) || ids.contains(&o.second))
-                    .and_then(|o| {
-                        Some(Offer {
-                            pair: [o.first, o.second],
-                            at: middle(&shape(o.first))?,
-                        })
-                    });
+            if step.is_none() {
+                self.offer = offer_of(&before.snapshot, &snapshot, &ids);
             }
         } else {
+            self.marked.clear();
             self.changed.clear();
             self.since = None;
             self.offer = None;
@@ -218,15 +292,18 @@ impl Outcomes {
         frame: &Frame,
         target: [f64; 3],
         size: [f64; 2],
-        words: [String; 2],
+        words: Option<[String; 2]>,
     ) -> (Vec<ProductOverlay>, Option<Duration>) {
         self.arrow = None;
         self.spot = None;
         let mut out = Vec::new();
-        if let Some(offer) = &self.offer {
+        if let Some((offer, words)) = self.offer.as_ref().zip(words) {
             let spot = offset(frame, target, offer.at);
             self.spot = Some(spot);
-            for (x, text) in BUTTONS.into_iter().zip(words) {
+            for (x, _, k) in Self::buttons(offer) {
+                let Some(text) = words.get(k).cloned() else {
+                    continue;
+                };
                 let at = [spot[0] + x, spot[1] - BELOW];
                 let corner = |a: f64, b: f64| {
                     point(frame, target, [at[0] + a * HALF[0], at[1] + b * HALF[1]])
@@ -256,13 +333,14 @@ impl Outcomes {
             }
         }
         let Some(age) = self.since.map(|t| t.elapsed()).filter(|a| *a < ARROW) else {
+            self.marked.clear();
             self.changed.clear();
             return (out, None);
         };
         let mut next = ARROW.saturating_sub(age);
         if age < FLASH {
             next = FLASH.saturating_sub(age);
-            for ring in self.changed.iter().flatten() {
+            for ring in self.marked.iter().flatten() {
                 let path = ProductOverlay::Path {
                     points: ring
                         .iter()
@@ -275,13 +353,23 @@ impl Outcomes {
         }
         // A section or elevation is not framed by a rectangle of the plan.
         if frame.eye.is_some() || frame.top {
-            let offsets: Vec<[f64; 2]> = self
+            let boxes: Vec<Bounds<2>> = self
                 .changed
                 .iter()
-                .filter_map(middle)
-                .map(|p| offset(frame, target, p))
+                .filter_map(|[low, high]| {
+                    bounds((0..8_u8).map(|corner| {
+                        let pick = |k: usize| {
+                            if corner & (1 << k) == 0 {
+                                low[k]
+                            } else {
+                                high[k]
+                            }
+                        };
+                        offset(frame, target, [pick(0), pick(1), pick(2)])
+                    }))
+                })
                 .collect();
-            self.arrow = edge_arrow(&offsets, size);
+            self.arrow = edge_arrow(&boxes, size);
         }
         if let Some(at) = self.arrow {
             let n = at[0].hypot(at[1]).max(1.0e-9);
@@ -311,30 +399,23 @@ impl Outcomes {
     pub(super) fn take(&mut self, pixel: [f64; 2], size: [f64; 2]) -> Option<Taken> {
         let press = [pixel[0] - size[0] / 2.0, size[1] / 2.0 - pixel[1]];
         if let Some((offer, spot)) = self.offer.as_ref().zip(self.spot) {
-            let commands = [BODY_JOIN_COMMAND, BODY_LEAVE];
-            let hit = BUTTONS.into_iter().zip(commands).find(|(x, _)| {
+            let hit = Self::buttons(offer).find(|(x, ..)| {
                 (press[0] - spot[0] - x).abs() <= HALF[0]
                     && (press[1] - spot[1] + BELOW).abs() <= HALF[1]
             });
-            if let Some((_, name)) = hit {
+            if let Some((_, name, _)) = hit {
                 let [first, second] = offer.pair.map(|id| id.to_string());
                 let params = serde_json::json!({"first": first, "second": second});
                 self.offer = None;
                 return Some(Taken::Command(name, params));
             }
         }
-        self.offer = None;
+        self.dismiss();
         let at = self.arrow?;
         if (press[0] - at[0]).hypot(press[1] - at[1]) > REACH {
             return None;
         }
-        let (mut a, mut b) = ([f64::MAX; 2], [f64::MIN; 2]);
-        for p in self.changed.iter().flatten().flatten() {
-            for k in 0..2 {
-                a[k] = a[k].min(p[k]);
-                b[k] = b[k].max(p[k]);
-            }
-        }
+        let [a, b] = bounds(self.changed.iter().flatten().copied())?;
         self.since = None;
         self.arrow = None;
         Some(Taken::View(ViewRequest::Window {
@@ -351,11 +432,16 @@ mod tests {
     #[test]
     fn the_arrow_stands_on_the_edge_towards_what_is_outside() {
         let size = [800.0, 600.0];
-        assert_eq!(edge_arrow(&[[0.0, 0.0], [399.0, -299.0]], size), None);
-        let at = edge_arrow(&[[0.0, 0.0], [-2000.0, 0.0]], size);
-        assert_eq!(at, Some([-372.0, 0.0]));
-        let at = edge_arrow(&[[0.0, 1000.0]], size);
-        assert_eq!(at, Some([0.0, 272.0]));
-        assert_eq!(edge_arrow(&[[0.0, 1000.0]], [0.0, 0.0]), None);
+        let at = |p: [f64; 2]| [p, p];
+        assert_eq!(
+            edge_arrow(&[at([0.0, 0.0]), at([399.0, -299.0])], size),
+            None
+        );
+        // Something of it is in sight, however far its middle is.
+        assert_eq!(edge_arrow(&[[[300.0, 0.0], [3000.0, 0.0]]], size), None);
+        let found = edge_arrow(&[at([0.0, 0.0]), at([-2000.0, 0.0])], size);
+        assert_eq!(found, Some([-372.0, 0.0]));
+        assert_eq!(edge_arrow(&[at([0.0, 1000.0])], size), Some([0.0, 272.0]));
+        assert_eq!(edge_arrow(&[at([0.0, 1000.0])], [0.0, 0.0]), None);
     }
 }

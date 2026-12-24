@@ -845,6 +845,19 @@ fn compared(a: &str, b: &str) -> bool {
 /// cut either way). Their quantities are not reduced: the shared volume is counted in both.
 #[must_use]
 pub fn overlaps(snapshot: &Snapshot) -> Vec<Overlap> {
+    overlaps_of(snapshot, None)
+}
+
+/// [`overlaps`], but only those of a pair with one of `changed`: the others are not measured.
+#[must_use]
+pub fn overlaps_with(snapshot: &Snapshot, changed: &[ObjectId]) -> Vec<Overlap> {
+    if changed.is_empty() {
+        return Vec::new();
+    }
+    overlaps_of(snapshot, Some(changed))
+}
+
+fn overlaps_of(snapshot: &Snapshot, only: Option<&[ObjectId]>) -> Vec<Overlap> {
     let (joins, cuts) = (joins(snapshot), cuts(snapshot));
     let mut bodies: Vec<(ObjectId, String, Vec<Prism>)> = Vec::new();
     // The kinds that stand in other bodies come first, so the list is cut where it matters least.
@@ -865,6 +878,9 @@ pub fn overlaps(snapshot: &Snapshot) -> Vec<Overlap> {
             break;
         }
         for (b, kind_b, parts_b) in bodies.iter().skip(i + 1) {
+            if only.is_some_and(|ids| !ids.contains(a) && !ids.contains(b)) {
+                continue;
+            }
             // A record without an effect (a body that cannot give way) hides nothing.
             let settled = match cuts.iter().find(|c| c.is_of(*a, *b)) {
                 Some(cut) => cut_applies(snapshot, cut),

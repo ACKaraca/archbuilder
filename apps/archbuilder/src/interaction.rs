@@ -292,6 +292,14 @@ const OFFER_JOIN: Message = Message {
 const OFFER_LEAVE: Message = Message {
     message_id: "ab-offer-leave",
 };
+thread_local! {
+    /// Escape was pressed since the canvas last looked: it closes the offer. The keymap passes no
+    /// Escape on while nothing runs and nothing is selected, so it is read from the input.
+    static ESCAPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+const OUT_OF_RANGE: Message = Message {
+    message_id: "ab-edit-too-far",
+};
 const DRAG_GONE: Message = Message {
     message_id: "ab-drag-gone",
 };
@@ -1644,7 +1652,7 @@ impl WallInteraction {
     fn notice_error(&mut self, cx: &InteractionContext<'_>, error: &Error) {
         let text = self
             .localizer(cx.language())
-            .map_or_else(|| error.code().to_owned(), |l| l.format_error(error).text);
+            .map_or_else(|| error.code().to_owned(), |l| words(l, error));
         self.push_notice(text);
     }
 
@@ -2013,6 +2021,31 @@ fn edge_pan(pixel: [f64; 2], size: [f64; 2]) -> [f64; 2] {
     [side(pixel[0], size[0]), -side(pixel[1], size[1])]
 }
 
+/// The storey `id` belongs to; none for what belongs to no storey.
+// shortcut: a stair or shaft that rises through storeys counts for its own only.
+fn storey_above(snapshot: &arc_doc::Snapshot, mut id: ObjectId) -> Option<ObjectId> {
+    for _ in 0..3 {
+        id = spatial::get(snapshot, id)?.header.owner?;
+        if spatial::type_of(snapshot, id).as_deref() == Some(archbuilder_model::types::STOREY) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+/// What a refused command is told with. A value out of range names a field of a record, which
+/// means nothing on the canvas.
+fn words(l: &arc_app::locale::Localizer, error: &Error) -> String {
+    if matches!(
+        error.code(),
+        "doc.value.out_of_range" | "doc.value.not_finite"
+    ) {
+        l.format(OUT_OF_RANGE.message_id, &[]).text
+    } else {
+        l.format_error(error).text
+    }
+}
+
 /// The model distance of one arrow-key nudge, whatever the zoom.
 const NUDGE_STEP: f64 = 0.01;
 
@@ -2054,7 +2087,11 @@ pub(crate) fn note_window(
     size: [f64; 2],
     focused: bool,
     space: bool,
+    escape: bool,
 ) {
+    if escape {
+        ESCAPED.set(true);
+    }
     if !space {
         SPACE_USED.set(false);
     }
@@ -2092,6 +2129,10 @@ impl Interaction for WallInteraction {
             let size = WINDOW.get().2;
             if event.button == Some(arc_ui::egui::PointerButton::Primary)
                 && let Some(taken) = self.outcomes.take(event.pixel, size).or_else(|| {
+                    // A handle or a value under the pointer wins over a corner's button.
+                    if self.direct.on_control() {
+                        return None;
+                    }
                     let trim = archbuilder_commands::edit::MODIFY_TRIM;
                     let params = self.corners.take(event.pixel, size)?;
                     Some(outcome::Taken::Command(trim, params))
@@ -2110,9 +2151,14 @@ impl Interaction for WallInteraction {
                 self.arrow_pressed = true;
             }
         }
-        // The press on the arrow or on a button of the offer selects nothing.
-        if self.arrow_pressed {
-            self.arrow_pressed = event.kind != PointerKind::Release;
+        // The press on the arrow or on a button of the offer selects nothing and starts nothing,
+        // nor do its release and the click that release makes.
+        if self.arrow_pressed
+            && matches!(
+                event.kind,
+                PointerKind::Press | PointerKind::Release | PointerKind::Click
+            )
+        {
             return true;
         }
         self.just_reported = false;
@@ -2150,8 +2196,9 @@ impl Interaction for WallInteraction {
         command == arc_app::commands::EDIT_UNDO
             || command == crate::shortcuts::ui::NUDGE
             || command == crate::shortcuts::ui::NEXT_SNAP
-            // Escape during a drag or a box ends it and keeps the selection.
-            || command == arc_app::commands::SELECT_CLEAR && self.gesture_live()
+            // Escape during a drag or a box ends it, and closes the offer, keeping the selection.
+            || command == arc_app::commands::SELECT_CLEAR
+                && (self.gesture_live() || self.outcomes.showing())
             || FILE_COMMANDS.contains(&command)
     }
 
@@ -2278,8 +2325,11 @@ impl Interaction for WallInteraction {
             .or_else(|| self.modify.take_error());
         self.refresh_highlight(cx);
         self.update_view(cx, None);
-        let kept = self.gesture_live()
+        let kept = (self.gesture_live() || self.outcomes.showing())
             && matches!(&action, LineAction::Invoke(i) if i.command == arc_app::commands::SELECT_CLEAR);
+        if kept {
+            self.outcomes.dismiss();
+        }
         let action = if kept { LineAction::Cancel } else { action };
         if matches!(action, LineAction::Cancel | LineAction::ClearInput) {
             crate::component_picker::close();
@@ -3156,10 +3206,18 @@ impl WallInteraction {
     fn refresh_direct(&mut self, cx: &InteractionContext<'_>) {
         self.direct_overlays.clear();
         self.direct_icon = None;
+        // A command may have changed the selection: what was chosen belongs to the one before.
+        self.direct.note_selection(cx.selection());
         // The camera may have changed without the pointer: the handles keep their size on screen.
         let visible = visible_height(cx.camera());
-        if self.image_height > 0.0 && visible > 0.0 {
-            self.ppu = self.image_height / visible;
+        // Before the first pointer event the panel's height stands for the image's.
+        let height = if self.image_height > 0.0 {
+            self.image_height
+        } else {
+            WINDOW.get().2[1]
+        };
+        if height > 0.0 && visible > 0.0 {
+            self.ppu = height / visible;
         }
         if self.tool_running() || cx.read_only() {
             self.direct.cancel();
@@ -3223,7 +3281,7 @@ impl WallInteraction {
         if let Some(error) = self.direct.plan_error() {
             let reason = self
                 .localizer(cx.language())
-                .map_or_else(|| error.code().to_owned(), |l| l.format_error(&error).text);
+                .map_or_else(|| error.code().to_owned(), |l| words(l, &error));
             self.direct.judge(Some(reason));
         } else if self.dry_run_cost < QUICK {
             self.judge_drag(cx);
@@ -3280,7 +3338,7 @@ impl WallInteraction {
             .err();
         refused.map(|error| {
             self.localizer(cx.language())
-                .map_or_else(|| error.code().to_owned(), |l| l.format_error(&error).text)
+                .map_or_else(|| error.code().to_owned(), |l| words(l, &error))
         })
     }
 
@@ -3289,7 +3347,43 @@ impl WallInteraction {
         let Ok(document) = cx.document() else {
             return;
         };
-        if let Some((redone, step)) = self.outcomes.follow(cx.tab(), document) {
+        let busy = self.tool_running() || self.direct.active() || self.band.is_some();
+        let habits = &self.habits;
+        let filter = habits.plan.map(crate::plan_state::filter);
+        let storey = habits
+            .plan
+            .and_then(|v| crate::plan_state::storey_of(&document.snapshot(), v))
+            .map(|(s, _)| s);
+        // What another storey, a temporary hide or the view leaves out is not pointed to.
+        let shown = |snapshot: &arc_doc::Snapshot, id: ObjectId| {
+            habits.vis.shows(snapshot, id)
+                && !archbuilder_model::design_option::hidden_elements(snapshot).contains(&id)
+                && match &filter {
+                    Some(filter) => filter.shows(id),
+                    None => {
+                        !habits.lists.hidden.contains(&id)
+                            && habits
+                                .lists
+                                .isolated
+                                .as_ref()
+                                .is_none_or(|l| l.contains(&id))
+                    }
+                }
+                && storey.is_none_or(|s| storey_above(snapshot, id).is_none_or(|of| of == s))
+        };
+        // With a selection Escape arrives as a command ([`Interaction::handles`]).
+        if ESCAPED.take() && cx.selection().is_empty() {
+            self.outcomes.dismiss();
+        }
+        let step = self.outcomes.follow(cx.tab(), document, &shown);
+        // No offer while a tool or a gesture runs, nor where the view lacks one of the two.
+        let snapshot = document.snapshot();
+        let offered = !busy
+            && self
+                .outcomes
+                .pair()
+                .is_some_and(|pair| pair.into_iter().all(|id| shown(&snapshot, id)));
+        if let Some((redone, step)) = step {
             // What the canvas said of the step, else the command's name.
             let mut what = self.outcomes.words(step.last).map(str::to_owned);
             let Some(l) = self.localizer(cx.language()) else {
@@ -3311,7 +3405,8 @@ impl WallInteraction {
         let Some(l) = self.localizer(cx.language()) else {
             return;
         };
-        let words = [OFFER_JOIN, OFFER_LEAVE].map(|m| l.format(m.message_id, &[]).text);
+        let words =
+            offered.then(|| [OFFER_JOIN, OFFER_LEAVE].map(|m| l.format(m.message_id, &[]).text));
         let (overlays, next) = self.outcomes.overlays(
             &frame,
             [target.x, target.y, target.z],
@@ -3330,33 +3425,41 @@ impl WallInteraction {
         frame: &crate::direct::Frame,
         target: [f64; 3],
     ) {
-        let free = !self.tool_running() && !self.gesture_live();
+        let free = !self.tool_running() && !self.direct.active() && self.band.is_none();
         let shown = self.habits.plan.filter(|_| free).and_then(|view| {
             let snapshot = cx.document().ok()?.snapshot();
             let (storey, _) = crate::plan_state::storey_of(&snapshot, view)?;
-            Some((view, snapshot, storey))
+            Some((snapshot, storey))
         });
         let (unit, separator) = self.label_units;
-        // Out of the way while the localizer borrows the whole interaction.
-        let mut corners = std::mem::take(&mut self.corners);
-        let l = self.localizer(cx.language());
-        let (Some((view, snapshot, storey)), Some(l)) = (shown, l) else {
-            corners.clear();
-            self.corners = corners;
+        // The walls the view shows are asked for only when there is a corner to show.
+        if !shown.is_some_and(|(snapshot, storey)| self.corners.find(cx.tab(), &snapshot, storey)) {
+            self.corners.clear();
             return;
-        };
-        let filter = crate::plan_state::filter(view);
-        let marks = corners.overlays(
-            (cx.tab(), &snapshot, storey),
-            |id| filter.shows(id),
+        }
+        let unseen = self.unseen(cx);
+        let size = WINDOW.get().2;
+        let pointer = self
+            .habits
+            .pointer
+            .map(|p| [p.pixel[0] - size[0] / 2.0, size[1] / 2.0 - p.pixel[1]]);
+        let look = corners::Look {
             frame,
             target,
-            |gap| {
+            unseen: &unseen,
+            selection: cx.selection(),
+            pointer,
+        };
+        // Out of the way while the localizer borrows the whole interaction.
+        let mut corners = std::mem::take(&mut self.corners);
+        let marks = match self.localizer(cx.language()) {
+            Some(l) => corners.overlays(&look, |gap| {
                 let distance = archbuilder_model::units::length_text(gap, unit, separator);
                 l.format(CORNER_OPEN.message_id, &[("distance", distance.into())])
                     .text
-            },
-        );
+            }),
+            None => Vec::new(),
+        };
         self.corners = corners;
         self.outcome_overlays.extend(marks);
     }
@@ -3399,9 +3502,11 @@ impl WallInteraction {
             .filter(|id| !held.contains(id) && wall(&after, *id).is_some())
             .count();
         let one = held.first().copied().filter(|_| held.len() == 1);
+        // The first field of an element is its name.
         let name = one.and_then(|id| {
-            let (_, object) = wall(&after, id)?;
-            archbuilder_model::types::text(&object.values, archbuilder_model::types::wall::NAME)
+            let object = spatial::get(&after, id)?;
+            archbuilder_model::types::text(&object.values, 0)
+                .filter(|n| !n.is_empty())
                 .map(str::to_owned)
         });
         let unit = archbuilder_model::spatial::unit_settings(&after);
@@ -3443,6 +3548,8 @@ impl WallInteraction {
         }
         self.outcomes.note(txn, text.clone());
         self.push_notice(text);
+        // The line above says it: the shell adds no other.
+        self.just_reported = true;
     }
 
     /// Runs the commands of a finished gesture, each one undo step, and says what they report.

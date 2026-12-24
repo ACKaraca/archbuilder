@@ -875,6 +875,26 @@ pub struct TrimCorner {
     /// The pick radius in meters; 0.3 when absent.
     #[serde(default)]
     pub radius: Option<f64>,
+    /// The first wall, for a caller that knows it: the point then only says which part stays.
+    #[serde(default)]
+    pub first_wall: Option<IdParam>,
+    /// The second wall, likewise.
+    #[serde(default)]
+    pub other_wall: Option<IdParam>,
+    /// One of the two walls that stays as it is: only the other one moves to the corner.
+    #[serde(default)]
+    pub fixed: Option<IdParam>,
+}
+
+/// The straight wall `id`.
+fn straight_wall(snapshot: &Snapshot, id: ObjectId) -> Result<(ObjectId, Wall)> {
+    let wall = spatial::get(snapshot, id)
+        .and_then(|o| Wall::from_values(&o.values))
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    if wall.is_arc() {
+        return Err(Error::new(codes::ARC_WALL_UNSUPPORTED).with_arg("name", name_of(snapshot, id)));
+    }
+    Ok((id, wall))
 }
 
 fn trim_corner(ctx: &mut Context<'_>, p: TrimCorner) -> Result<Edited> {
@@ -882,8 +902,12 @@ fn trim_corner(ctx: &mut Context<'_>, p: TrimCorner) -> Result<Edited> {
     let radius = radius_of(p.radius)?;
     let storey = p.storey.map(|IdParam(id)| id);
     let snapshot = ctx.snapshot().clone();
-    let (a, wa) = wall_at(&snapshot, storey, p.first, radius)?;
-    let (b, wb) = wall_at(&snapshot, storey, p.other, radius)?;
+    let pick = |given: Option<IdParam>, at| match given {
+        Some(IdParam(id)) => straight_wall(&snapshot, id),
+        None => wall_at(&snapshot, storey, at, radius),
+    };
+    let (a, wa) = pick(p.first_wall, p.first)?;
+    let (b, wb) = pick(p.other_wall, p.other)?;
     if a == b {
         return Err(Error::new(codes::SAME_WALL));
     }
@@ -891,12 +915,24 @@ fn trim_corner(ctx: &mut Context<'_>, p: TrimCorner) -> Result<Edited> {
         return Err(Error::new(codes::NO_WALL_AT));
     };
     let corner = meet(wa.start, ua, wb.start, ub).ok_or_else(|| Error::new(codes::PARALLEL))?;
-    reshape(ctx, a, &keep_side(&wa, corner, p.first))?;
-    reshape(ctx, b, &keep_side(&wb, corner, p.other))?;
-    let meets = ensure_valid_lenient(ctx)?;
+    // A wall that already ends there is not written, so that nothing to do is no step.
+    let fixed = p.fixed.map(|IdParam(id)| id);
+    let mut objects = 0;
+    for (id, old, pick) in [(a, wa, p.first), (b, wb, p.other)] {
+        let new = keep_side(&old, corner, pick);
+        if fixed != Some(id) && new != old {
+            reshape(ctx, id, &new)?;
+            objects += 1;
+        }
+    }
+    let meets = if objects == 0 {
+        Vec::new()
+    } else {
+        ensure_valid_lenient(ctx)?
+    };
     Ok(Edited {
         modified: Modified {
-            objects: 2,
+            objects,
             meets,
             ..Modified::default()
         },
