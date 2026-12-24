@@ -643,6 +643,7 @@ pub(crate) fn shifted_inserts(
 /// Runs the model's rules on the open transaction; what is only a warning (a door or window that
 /// now opens into another wall) is returned as `[name, other]` pairs instead of refusing.
 pub(crate) fn ensure_valid_lenient(ctx: &mut Context<'_>) -> Result<Vec<[String; 2]>> {
+    crate::room::keep(ctx)?;
     crate::annotation::refresh_anchors(ctx)?;
     rules_of(ctx.txn()?)
 }

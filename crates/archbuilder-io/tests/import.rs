@@ -1111,3 +1111,87 @@ fn the_project_information_of_an_export_comes_back() {
     };
     assert_eq!(info(&fresh), info(&env));
 }
+
+#[test]
+fn the_coverings_of_painted_regions_come_back_as_regions_once_and_break_no_other_import() {
+    use archbuilder_model::types;
+    let dir = scratch("coverings");
+    let env = Env::new(&dir);
+    let run = |c: &str, p: Json| env.run(c, p).unwrap().value;
+    run("archbuilder.project.new", json!({}));
+    let wall = run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "height": 3.0}),
+    )["wall"]
+        .clone();
+    for (face, material) in [("exterior", "Tile"), ("interior", "Paint")] {
+        run(
+            "archbuilder.face.paint",
+            json!({"host": wall, "face": face, "material": material}),
+        );
+    }
+    let target = dir.join("painted.ifc");
+    let exported = run(
+        "archbuilder.file.export_ifc",
+        json!({"path": target.to_str().unwrap()}),
+    );
+    assert_eq!(exported["valid"], true);
+    let text = std::fs::read_to_string(&target).unwrap();
+    assert_eq!(text.matches("=IFCCOVERING(").count(), 2);
+    let ids = |document: &Document| -> std::collections::BTreeSet<arc_base::ObjectId> {
+        archbuilder_model::spatial::objects(&document.snapshot(), types::FACE_REGION)
+            .iter()
+            .map(|o| o.id)
+            .collect()
+    };
+    // An empty model takes the file as its own: the regions are regions again, under their
+    // identifiers, and the coverings of the file are not elements beside them.
+    let empty = Env::new(&dir);
+    empty
+        .run(
+            "archbuilder.file.import_ifc",
+            json!({"path": target.to_str().unwrap()}),
+        )
+        .unwrap();
+    assert_eq!(ids(&empty.document), ids(&env.document));
+    assert_eq!(count(&empty.document, types::FOREIGN_ELEMENT), 0);
+    // A model that has elements takes the ordinary mapping, as another program's file would
+    // be taken: each covering is an element kept as it is, and no region is made of them. (The
+    // wall of this model has the identifier of the file's wall, so that one is not made anew.)
+    let other = Env::new(&dir);
+    other.run("archbuilder.project.new", json!({})).unwrap();
+    other
+        .run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 9.0], "end": [5.0, 9.0], "height": 3.0}),
+        )
+        .unwrap();
+    let taken = other
+        .run(
+            "archbuilder.file.import_ifc",
+            json!({"path": target.to_str().unwrap()}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(taken["foreign"], 2, "{}", taken["classes"]);
+    assert_eq!(count(&other.document, types::WALL), 1);
+    assert_eq!(count(&other.document, types::FOREIGN_ELEMENT), 2);
+    assert_eq!(count(&other.document, types::FACE_REGION), 0);
+    // And it is written again with the coverings it kept.
+    let again = dir.join("again.ifc");
+    let exported = other
+        .run(
+            "archbuilder.file.export_ifc",
+            json!({"path": again.to_str().unwrap()}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(exported["valid"], true);
+    assert_eq!(
+        std::fs::read_to_string(&again)
+            .unwrap()
+            .matches("=IFCCOVERING(")
+            .count(),
+        2
+    );
+}

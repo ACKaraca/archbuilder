@@ -1881,3 +1881,47 @@ fn a_member_just_below_the_ridge_or_the_tip_of_a_roof_does_not_pass_through_it()
     );
     close(roof_volume(&env, roof), whole);
 }
+
+#[test]
+fn what_bodies_share_is_found_again_when_one_of_them_changes() {
+    // What a pair shares, and the pieces of a wall under the column in front of it, are kept
+    // from one revision to the next: a kept answer must go when one of the two bodies does.
+    let env = Env::new();
+    let (wall, column) = wall_and_column(&env, 3.0, 3.0);
+    let shared = |env: &Env| {
+        let listed = run(env, "archbuilder.body.list", json!({}));
+        listed["overlaps"][0]["volume"].as_f64().unwrap()
+    };
+    // The wall as a plan draws it under the column that is not joined to it.
+    let under = |env: &Env| -> f64 {
+        let s = env.snapshot();
+        let object = spatial::get(&s, wall).unwrap();
+        let over = bodies::in_front(&s, &object);
+        archbuilder_model::cleanup::wall_pieces_under(&s, &object, &over)
+            .unwrap()
+            .unwrap()
+            .iter()
+            .map(|piece| piece.solid.volume())
+            .sum()
+    };
+    let moved = |by: f64| {
+        run(
+            &env,
+            "archbuilder.modify.move",
+            json!({"objects": [column], "displacement": [0.0, by]}),
+        );
+    };
+    for _ in 0..2 {
+        close(shared(&env), 0.24);
+        close(under(&env), 3.0 - 0.24);
+        // Half of the column's depth out of the wall: half of the shared space.
+        moved(0.2);
+        close(shared(&env), 0.12);
+        close(under(&env), 3.0 - 0.12);
+        moved(-0.2);
+    }
+    // An element elsewhere changes neither answer.
+    wall_of(&env, [0.0, 9.0], [5.0, 9.0], 0.2);
+    close(shared(&env), 0.24);
+    close(under(&env), 3.0 - 0.24);
+}

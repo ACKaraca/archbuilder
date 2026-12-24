@@ -319,6 +319,16 @@ fn paint_face_takes_the_side_under_the_pointer_a_height_and_a_material() {
         .unwrap()
         .length();
     assert!((painted[0].area.unwrap() - length * 1.2).abs() < 1e-6);
+    // The history names the command the menu names.
+    let tab = ui.app.active().unwrap();
+    let label = ui.app.tab(tab).unwrap().document().undo_label();
+    assert!(
+        label
+            .as_deref()
+            .unwrap()
+            .contains("ab-cmd-face-paint-label"),
+        "{label:?}"
+    );
     undo(&mut ui);
     assert_eq!(ui.count(FACE_REGION), 0);
     // The other side, the whole of it (Enter at the height).
@@ -330,6 +340,63 @@ fn paint_face_takes_the_side_under_the_pointer_a_height_and_a_material() {
     let regions = face_region::of_host(&s, wall);
     assert_eq!(regions[0].face, face_region::Face::Interior);
     assert!(regions[0].outline.is_empty());
+}
+
+#[test]
+fn the_clear_option_of_paint_face_takes_the_paint_on_top_away() {
+    let (mut ui, plan) = plan("geometry-clear-paint");
+    ui.invoke(
+        "archbuilder.wall.create",
+        json!({"start": plan.model(350.0, 450.0), "end": plan.model(750.0, 450.0),
+               "thickness": 0.2, "height": 3.0}),
+    );
+    let wall = spatial::objects(&snapshot(&ui), WALL)[0].id;
+    for material in ["Plaster", "Tile"] {
+        ui.invoke(
+            "archbuilder.face.paint",
+            json!({"host": wall.to_string(), "material": material}),
+        );
+    }
+    let materials = |ui: &Ui| -> Vec<String> {
+        face_region::of_host(&snapshot(ui), wall)
+            .iter()
+            .map(|r| r.material.clone())
+            .collect()
+    };
+    let clear = |ui: &mut Ui| {
+        ui.menu("archbuilder.face.paint");
+        let nodes = ui.frame(Vec::new(), Vec::new());
+        let option = nodes
+            .iter()
+            .find(|n| n.label().is_some_and(|l| l.starts_with("Clear paint")))
+            .unwrap_or_else(|| panic!("no option: {}", ui.labels()));
+        ui.frame(common::click_at(common::center(option)), Vec::new());
+        ui.frame(Vec::new(), Vec::new());
+        assert!(ui.prompt().contains("painted side"), "{}", ui.prompt());
+    };
+    // One click, one region, one undo step: the one made last first.
+    clear(&mut ui);
+    click(&mut ui, 500.0, 448.0);
+    assert_eq!(materials(&ui), ["Plaster", ""]);
+    clear(&mut ui);
+    click(&mut ui, 500.0, 448.0);
+    assert_eq!(materials(&ui), ["", ""]);
+    undo(&mut ui);
+    assert_eq!(materials(&ui), ["Plaster", ""]);
+    // The other side has no paint: the tool says so and goes on; Escape is back to painting.
+    clear(&mut ui);
+    click(&mut ui, 500.0, 452.0);
+    assert!(
+        ui.labels().contains("Nothing is painted"),
+        "{}",
+        ui.labels()
+    );
+    ui.key(egui::Key::Escape);
+    assert!(
+        ui.prompt().contains("click a side of a wall"),
+        "{}",
+        ui.prompt()
+    );
 }
 
 #[test]
@@ -890,4 +957,75 @@ fn the_hatch_of_an_overlap_shows_where_the_drawn_plan_has_both_bodies() {
     // A drawing that is not built yet draws nothing.
     let none = tools.drawn(None);
     assert!(none.is_empty());
+}
+
+/// The level plane under the pointer lies behind what a 3D view shows: the face is taken by the
+/// view ray, on the wall it meets first and on the side it meets.
+#[test]
+fn in_3d_paint_face_takes_the_face_the_view_ray_meets() {
+    let mut ui = Ui::new("geometry-face-3d");
+    for y in [0.0, 3.0] {
+        ui.invoke(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, y], "end": [4.0, y], "thickness": 0.2, "height": 3.0}),
+        );
+    }
+    let front = spatial::objects(&snapshot(&ui), WALL)
+        .iter()
+        .find(|w| Wall::from_values(&w.values).unwrap().start[1] == 0.0)
+        .unwrap()
+        .id;
+    // Through the middle of the front face, the ray reaches the level plane under the back wall.
+    let view = ui.run(
+        "archbuilder.view.create_3d",
+        json!({"eye": [2.0, -10.0, 6.29], "target": [2.0, 0.0, 1.5]}),
+    );
+    ui.invoke(ui::OPEN_VIEW, json!({"view": view["view"]}));
+    ui.frame(Vec::new(), Vec::new());
+    ui.menu("archbuilder.face.paint");
+    let face = ui.screen([2.0, -0.1, 1.5]);
+    click(&mut ui, face.x, face.y);
+    ui.line("");
+    ui.line("Tile");
+    let s = snapshot(&ui);
+    let regions = face_region::of_host(&s, front);
+    assert_eq!(regions.len(), 1, "{}", ui.labels());
+    // The wall runs toward +x: the side seen from the south is its interior one.
+    assert_eq!(regions[0].face, face_region::Face::Interior);
+}
+
+#[test]
+fn paint_face_tells_the_side_of_a_wall_drawn_on_its_face_from_the_middle() {
+    let (mut ui, plan) = plan("geometry-face-line");
+    ui.invoke(
+        "archbuilder.wall.create",
+        json!({"start": plan.model(350.0, 450.0), "end": plan.model(750.0, 450.0),
+               "thickness": 0.2, "height": 3.0, "location_line": "exterior"}),
+    );
+    let wall = spatial::objects(&snapshot(&ui), WALL)[0].id;
+    ui.menu("archbuilder.face.paint");
+    // The line is the exterior face; just inside the body, that face is still the nearer one.
+    click(&mut ui, 500.0, 452.0);
+    ui.line("");
+    ui.line("Tile");
+    let s = snapshot(&ui);
+    assert_eq!(
+        face_region::of_host(&s, wall)[0].face,
+        face_region::Face::Exterior
+    );
+}
+
+#[test]
+fn separate_asks_for_the_second_body_without_saying_it_is_joined() {
+    let (mut ui, plan) = plan("geometry-separate-words");
+    wall_and_column(&mut ui, &plan);
+    ui.language = "tr-TR";
+    ui.localizer = archbuilder::localizer(&["tr-TR".to_owned()]).unwrap();
+    ui.menu("archbuilder.body.separate");
+    click(&mut ui, 400.0, 450.0);
+    assert!(
+        ui.prompt().contains("İkinci gövdeyi seçin"),
+        "{}",
+        ui.prompt()
+    );
 }

@@ -29,6 +29,7 @@ This map lists every document in the repository with one line on its purpose.
 
 - [roadmap.md](roadmap.md) — milestones mapped to suite phases with exit criteria.
 - [status.md](status.md) — what is built today.
+- [releases/0.2.0.md](releases/0.2.0.md) — what is new for users in 0.2.0 and its known limits.
 - [adr/README.md](adr/README.md) — product decision index and template.
 - [glossary.md](glossary.md) — product vocabulary.
 

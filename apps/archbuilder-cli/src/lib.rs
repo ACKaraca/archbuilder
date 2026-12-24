@@ -191,6 +191,7 @@ where
             "  family publish --out <file.archbfam> --name N --version V --family <definition.txt>=<version>   publish families into a new package"
         );
         let _ = writeln!(stderr, "{}", generate::USAGE);
+        let _ = writeln!(stderr, "  --version   print the version");
         return exit;
     }
     if args.first().and_then(|a| a.to_str()) == Some("inspect") {

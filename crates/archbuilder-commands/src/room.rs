@@ -418,6 +418,28 @@ fn storey_size(snapshot: &Snapshot, entry: &model::Entry) -> f64 {
     (high[0] - low[0]).hypot(high[1] - low[1])
 }
 
+/// Gives each room whose space a moved wall took from under its point its point back in that
+/// space, where no other room is: the rooms of [`model::displaced`] that have a seat. One whose
+/// space is taken or gone keeps its point. Every command that changes walls ends with this, in
+/// its own transaction.
+pub(crate) fn keep(ctx: &mut Context<'_>) -> Result<()> {
+    let txn = ctx.txn()?;
+    // Only a wall or a separation line that was there before can move across a point.
+    let changed: Vec<ObjectId> = txn.touched().keys().copied().collect();
+    if changed.is_empty() {
+        return Ok(());
+    }
+    for moved in model::displaced(txn.base(), txn.snapshot(), &changed) {
+        if let Some(seat) = moved.seat {
+            for (field, k) in [("x", 0), ("y", 1)] {
+                let value = Some(types::length(seat[k]));
+                txn.modify(moved.room, arc_doc::FieldPath::new(field), value)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The place of the label of a room record after the motion `xf`, as field values to write:
 /// a label that was put somewhere goes with its room. Empty for a room with the automatic place.
 pub(crate) fn moved_label(

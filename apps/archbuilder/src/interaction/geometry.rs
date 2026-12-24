@@ -80,17 +80,37 @@ impl WallInteraction {
             .pixels_per_unit
             .filter(|p| *p > 0.0)
             .map_or(0.05, |p| PICK_PIXELS / p);
-        let at = [model.x, model.y];
-        // Only what the open view shows: in a plan view what its drawing has under the pointer.
         let plan = self.habits.plan;
-        let under = plan.map(|view| super::plan_candidates(&snapshot, view, at, aperture, &[]));
+        // In a 3D view the element the view ray meets, at the point it meets it.
+        let drawing = self
+            .habits
+            .model
+            .is_some_and(|view| archbuilder_model::drawing::is_drawable(&snapshot, view));
+        let solid = plan.is_none() && !drawing;
+        let seen = solid
+            .then(|| self.first_seen(cx, &snapshot, model))
+            .flatten();
+        let at = seen.map_or([model.x, model.y], |(_, p)| [p[0], p[1]]);
+        let hit = seen.and_then(|(id, _)| archbuilder_model::spatial::get(&snapshot, id));
+        // A corner is picked by a point near it, and a face lies beside its line.
+        let aperture = aperture
+            + hit
+                .as_ref()
+                .and_then(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+                .map_or(0.0, |w| w.thickness / 2.0);
+        // Only what the open view shows: in a plan view what its drawing has under the pointer.
+        let under = match plan {
+            Some(view) => Some(super::plan_candidates(&snapshot, view, at, aperture, &[])),
+            None => solid.then(|| seen.map(|(id, _)| id).into_iter().collect()),
+        };
         let vis = &self.habits.vis;
         let shown = |id| vis.shows(&snapshot, id);
         let scene = Scene {
             view: plan,
             storey: plan
                 .and_then(|view| crate::plan_state::storey_of(&snapshot, view))
-                .map(|(storey, _)| storey),
+                .map(|(storey, _)| storey)
+                .or_else(|| hit.as_ref().and_then(|o| o.header.owner)),
             under: under.as_deref(),
             shown: &shown,
         };

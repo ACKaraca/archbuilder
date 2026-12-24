@@ -30,6 +30,14 @@ fn env(names: &[&str], fallback: &str) -> String {
 }
 
 fn main() -> ExitCode {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--version") {
+        let line = writeln!(
+            io::stdout(),
+            "archbuilder-cli {}",
+            env!("CARGO_PKG_VERSION")
+        );
+        return ExitCode::from(line.map_or(Exit::Failed, |()| Exit::Success).code());
+    }
     let owner = LockOwner {
         user: env(&["USER", "LOGNAME", "USERNAME"], ""), // same lookup as arc_app::user::system_user_name; the CLI has no arc-app
         host: env(&["HOSTNAME", "COMPUTERNAME"], "localhost"),

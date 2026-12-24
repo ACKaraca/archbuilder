@@ -32,6 +32,7 @@ use archbuilder_model::{cleanup, join, spatial};
 
 use crate::error::{codes, reasons};
 
+mod covering;
 mod curtain;
 mod datum;
 mod family;
@@ -184,6 +185,10 @@ struct Mapper<'a> {
     /// the right and on the left: an arc wall curves away from the opening's straight box, and
     /// a band projects from a face.
     opening_pad: [f64; 2],
+    /// The coverings written for painted regions, for their relations.
+    covers: Vec<covering::Cover>,
+    /// The walls whose painted regions were written or reported with them.
+    painted: std::collections::BTreeSet<ObjectId>,
 }
 
 /// The `Qto_RoofBaseQuantities` of the roof quantity rules.
@@ -630,6 +635,7 @@ impl Mapper<'_> {
         self.elements.push(element);
         self.exported += 1;
         self.inserts(object, &wall, &frame, storey, level);
+        self.face_regions(object, storey, level);
     }
 
     /// The doors and windows of a wall, by distance along it and then identifier.
@@ -1696,22 +1702,41 @@ fn brep<'a>(
     Some(Body::Brep { vertices, faces })
 }
 
-/// `text` as the content of a STEP string.
+/// `text` as the content of a STEP string, as the writer of the foundation writes it, so that
+/// a text written here equals the same text written there: the characters that are not printable
+/// ASCII in runs, `\X2\` of four digits each, `\X4\` of eight for those above U+FFFF.
 fn step_text(text: &str) -> String {
+    use std::fmt::Write as _;
     let mut out = String::new();
+    // The run in effect: none, `\X2\` or `\X4\`.
+    let mut run: Option<bool> = None;
     for c in text.chars() {
-        match c {
-            '\'' => out.push_str("''"),
-            '\\' => out.push_str("\\\\"),
-            ' '..='~' => out.push(c),
-            _ => {
-                out.push_str("\\X2\\");
-                for unit in c.encode_utf16(&mut [0; 2]) {
-                    out.push_str(&format!("{unit:04X}"));
-                }
+        let wanted = (!(' '..='~').contains(&c)).then(|| u32::from(c) > 0xFFFF);
+        if wanted != run {
+            if run.is_some() {
                 out.push_str("\\X0\\");
             }
+            match wanted {
+                Some(true) => out.push_str("\\X4\\"),
+                Some(false) => out.push_str("\\X2\\"),
+                None => {}
+            }
+            run = wanted;
         }
+        match (wanted, c) {
+            (None, '\'') => out.push_str("''"),
+            (None, '\\') => out.push_str("\\\\"),
+            (None, _) => out.push(c),
+            (Some(true), _) => {
+                let _ = write!(out, "{:08X}", u32::from(c));
+            }
+            (Some(false), _) => {
+                let _ = write!(out, "{:04X}", u32::from(c));
+            }
+        }
+    }
+    if run.is_some() {
+        out.push_str("\\X0\\");
     }
     out
 }
@@ -1852,6 +1877,8 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         elements: Vec::new(),
         types: Vec::new(),
         losses: Vec::new(),
+        covers: Vec::new(),
+        painted: std::collections::BTreeSet::new(),
         exported: 0,
         opening_pad: [0.0; 2],
     };
@@ -1920,17 +1947,21 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
             &body,
         );
     }
-    // The regions of faces are not written: one item per element that has some.
+    // The painted regions of walls are written with their walls. Those of other elements, of
+    // a wall that was left out and of one that is written as a curtain wall are not: one item
+    // per element, counting the regions that have a material.
     let mut hosts: std::collections::BTreeMap<arc_base::ObjectId, usize> =
         std::collections::BTreeMap::new();
     for region in spatial::objects(snapshot, archbuilder_model::types::FACE_REGION)
         .iter()
         .filter_map(|o| archbuilder_model::face_region::Region::of(o))
+        .filter(|region| !region.material.is_empty())
     {
         *hosts.entry(region.host).or_default() += 1;
     }
     for (host, count) in hosts {
-        if let Some(host) = spatial::get(snapshot, host) {
+        if let Some(host) = spatial::get(snapshot, host).filter(|h| !mapper.painted.contains(&h.id))
+        {
             mapper.lose_n(
                 reasons::FACE_REGION_NOT_WRITTEN,
                 "IFCCOVERING",
@@ -1974,6 +2005,13 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     let mut written = write(&model, &write_options)?;
     let foreign_ids = hooks.foreign_ids();
     written.bytes = hooks.finish(written.bytes, &options.limits, &options.cancel);
+    let (bytes, unrelated) = covering::relate(written.bytes, &mapper.covers, options.schema);
+    written.bytes = bytes;
+    for wall in unrelated {
+        if let Some(wall) = spatial::get(snapshot, ObjectId::from_u128(wall)) {
+            mapper.lose(reasons::COVERING_NOT_RELATED, "IFCCOVERING", &wall);
+        }
+    }
     let info = project::Info::of(&project, &building);
     if info.issue_date.is_some() {
         mapper.lose(reasons::ISSUE_DATE_NOT_WRITTEN, "IFCPROJECT", &project);

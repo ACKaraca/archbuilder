@@ -931,7 +931,7 @@ fn pieces_in(
 
 /// A layer of a wall over a band of heights, after the corners, the openings and the slabs and
 /// before joins and cuts.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Part {
     class: PieceClass,
     layer: usize,
@@ -1147,7 +1147,72 @@ pub fn wall_pieces_under(
     object: &Object,
     over: &[crate::bodies::Taker],
 ) -> Option<arc_base::Result<Vec<Piece>>> {
-    make_pieces_under(snapshot, object, true, over)
+    // Every view that draws the wall asks, at every revision, and the answer is the same as
+    // long as what it is made from is: it is kept under the wall with those inputs.
+    let Some(key) = under_key(snapshot, object, over) else {
+        return make_pieces_under(snapshot, object, true, over);
+    };
+    let kept = UNDER.lock().ok().and_then(|store| {
+        let entries = store.as_ref()?.get(&object.id)?;
+        entries
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.clone())
+    });
+    if let Some(pieces) = kept {
+        return Some(Ok(pieces));
+    }
+    let made = make_pieces_under(snapshot, object, true, over)?;
+    if let (Ok(pieces), Ok(mut store)) = (&made, UNDER.lock()) {
+        let store = store.get_or_insert_with(std::collections::HashMap::new);
+        if store.len() >= 4 * CACHE_ENTRIES {
+            store.clear();
+        }
+        let entries = store.entry(object.id).or_default();
+        if entries.len() >= SAME_KEY {
+            entries.remove(0);
+        }
+        entries.push((key, pieces.clone()));
+    }
+    Some(made)
+}
+
+/// What the pieces of a wall under bodies in front of it are made from: the wall, its base,
+/// its layers in bands, and what the bodies joined to it and those in front take.
+#[derive(PartialEq)]
+struct UnderKey {
+    wall: Wall,
+    base: f64,
+    parts: Arc<Vec<Part>>,
+    takers: Vec<crate::bodies::Taker>,
+}
+
+type UnderStore = std::collections::HashMap<ObjectId, Vec<(UnderKey, Vec<Piece>)>>;
+static UNDER: Mutex<Option<UnderStore>> = Mutex::new(None);
+
+/// The inputs of [`make_pieces_under`] for the wall `object`, when they are all in the key: a
+/// wall with a profile and one under a roof are made from more, and are not kept.
+fn under_key(
+    snapshot: &Snapshot,
+    object: &Object,
+    over: &[crate::bodies::Taker],
+) -> Option<UnderKey> {
+    let wall = Wall::of(snapshot, object)?;
+    let (base, _) = wall_range(snapshot, object)?;
+    if Profile::of(&object.values).is_some() || insert::attached_roof(snapshot, object).is_some() {
+        return None;
+    }
+    let mut takers = Vec::new();
+    if crate::bodies::gives_way(snapshot, object) {
+        takers = crate::bodies::takers(snapshot, object.id);
+        takers.extend(over.iter().cloned());
+    }
+    Some(UnderKey {
+        wall,
+        base,
+        parts: layer_parts(snapshot, object, true)?,
+        takers,
+    })
 }
 
 fn make_pieces_under(

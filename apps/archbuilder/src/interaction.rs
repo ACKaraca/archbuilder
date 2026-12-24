@@ -280,6 +280,12 @@ const ELEMENTS: Message = Message {
 const FOLLOW: Message = Message {
     message_id: "ab-notice-follow",
 };
+const ROOM_SEATED: Message = Message {
+    message_id: "ab-notice-room-seated",
+};
+const ROOM_LEFT: Message = Message {
+    message_id: "ab-notice-room-left",
+};
 const UNDONE: Message = Message {
     message_id: "ab-notice-undone",
 };
@@ -3190,7 +3196,10 @@ impl WallInteraction {
                 if let Some(at) = at {
                     self.cursor = Some(at);
                     self.modify.aim(at);
-                    self.ghost = self.make_ghost(&snapshot, &objects, at, z);
+                    self.ghost = match self.split_ghost(cx, &snapshot, at, z) {
+                        Some(mark) => mark,
+                        None => self.make_ghost(&snapshot, &objects, at, z),
+                    };
                 }
                 false
             }
@@ -3216,6 +3225,83 @@ impl WallInteraction {
             }
             _ => false,
         }
+    }
+
+    /// What a split would do at `at`, shown before the click: a mark across the wall with the
+    /// two lengths, or in the warning color with why it cannot be cut there. `None` when no
+    /// split runs.
+    fn split_ghost(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        snapshot: &arc_doc::Snapshot,
+        at: [f64; 2],
+        z: f64,
+    ) -> Option<Vec<ProductOverlay>> {
+        use arc_command::prompt::PromptInput;
+        let run = self
+            .modify
+            .current()
+            .filter(|r| r.command == archbuilder_commands::edit::WALL_SPLIT)?;
+        let (storey, radius) = (run.storey, run.radius?);
+        // What was typed for this cut, read as the prompt reads it.
+        let mut gap = run
+            .keep
+            .get("gap")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        let (mut distance, mut asking_gap) = (None, false);
+        for answer in self.modify.line().active().map_or(&[][..], |s| s.answers()) {
+            match answer.input {
+                PromptInput::Keyword(_) => asking_gap = true,
+                PromptInput::Distance(d) if asking_gap => (gap, asking_gap) = (d, false),
+                PromptInput::Distance(d) => distance = Some(d),
+                _ => {}
+            }
+        }
+        let Ok((_, wall, cut, plan)) =
+            archbuilder_commands::edit::split_preview(snapshot, storey, at, radius, distance, gap)
+        else {
+            return Some(Vec::new());
+        };
+        let (p, t) = (wall.point_at(cut), wall.tangent_at(cut));
+        let (low, high) = wall.extent();
+        let across = |o: f64| Point3::new(p[0] - t[1] * o, p[1] + t[0] * o, z);
+        let mark = ProductOverlay::Path {
+            points: vec![
+                across(low - wall.thickness / 2.0),
+                across(high + wall.thickness / 2.0),
+            ],
+            dashed: false,
+        };
+        Some(match plan {
+            Ok(plan) => {
+                let unit = archbuilder_model::spatial::unit_settings(snapshot);
+                let separator = cx.decimal_separator();
+                let middles = [cut / 2.0, f64::midpoint(cut, wall.length())];
+                std::iter::once(mark)
+                    .chain(middles.iter().zip(plan.lengths).map(|(along, length)| {
+                        let m = wall.point_at(*along);
+                        ProductOverlay::Label {
+                            at: Point3::new(m[0], m[1], z),
+                            text: archbuilder_model::units::length_text(length, unit, separator),
+                        }
+                    }))
+                    .collect()
+            }
+            Err(error) => {
+                let text = self
+                    .localizer(cx.language())
+                    .map_or_else(|| error.code().to_owned(), |l| words(l, &error));
+                let reason = ProductOverlay::Label {
+                    at: Point3::new(at[0], at[1], z),
+                    text: crate::direct::wrapped(&text),
+                };
+                [mark, reason]
+                    .into_iter()
+                    .map(|o| o.colored(arc_ui::OverlayColor::Warning))
+                    .collect()
+            }
+        })
     }
 
     /// Says the point a click picked, in the project's unit, in the history.
@@ -3461,26 +3547,49 @@ impl WallInteraction {
             unit,
             cx.decimal_separator(),
         );
-        // "Corner → On Wall 3": both sides of what the move snapped.
-        if let Some((grab, kind, at)) = self.direct.snapped()
-            && let Some(target) = self.snap_text(cx, kind, [at.x, at.y], Some(at.z))
-        {
-            let text = match grab.zip(self.localizer(cx.language())) {
-                Some((grab, l)) => {
-                    let part = l.format(grab.name().message_id, &[]).text;
-                    l.format(
-                        SNAP_PAIR.message_id,
-                        &[("part", part.into()), ("target", target.into())],
-                    )
-                    .text
+        self.drag_name(cx);
+        self.gesture_labels(cx);
+        self.direct_icon = self.direct.icon(cx.selection());
+    }
+
+    /// "Corner → On Wall 3": the part a move grabbed and what it snapped to. What the snap's
+    /// marker already says on its own gets no second label.
+    fn drag_name(&mut self, cx: &InteractionContext<'_>) {
+        let said = self
+            .direct
+            .snapped()
+            .map(|(grab, kind, at)| (grab, Some(kind), at))
+            .or_else(|| {
+                self.direct
+                    .held_part()
+                    .map(|(grab, at)| (Some(grab), None, at))
+            });
+        let Some((grab, kind, at)) = said else {
+            return;
+        };
+        let target = kind
+            .filter(|kind| grab.is_some() || !kind.said_by_marker())
+            .and_then(|kind| self.snap_text(cx, kind, [at.x, at.y], Some(at.z)));
+        let text = match self.localizer(cx.language()) {
+            Some(l) => {
+                let part = grab.map(|grab| l.format(grab.name().message_id, &[]).text);
+                match (part, target) {
+                    (Some(part), Some(target)) => Some(
+                        l.format(
+                            SNAP_PAIR.message_id,
+                            &[("part", part.into()), ("target", target.into())],
+                        )
+                        .text,
+                    ),
+                    (part, target) => part.or(target),
                 }
-                None => target,
-            };
+            }
+            None => target,
+        };
+        if let Some(text) = text {
             self.direct_overlays
                 .push(ProductOverlay::Label { at, text });
         }
-        self.gesture_labels(cx);
-        self.direct_icon = self.direct.icon(cx.selection());
     }
 
     /// Previews the move of a live drag that waits for its frame.
@@ -3706,10 +3815,23 @@ impl WallInteraction {
                 object,
             ))
         };
-        let followers = arc_doc::undo::differences(before, &after)
-            .into_iter()
-            .filter(|id| !held.contains(id) && wall(&after, *id).is_some())
+        let changed = arc_doc::undo::differences(before, &after);
+        let followers = changed
+            .iter()
+            .filter(|id| !held.contains(id) && wall(&after, **id).is_some())
             .count();
+        // The rooms whose space a wall took from under their point; one the user moved is theirs.
+        let (mut seated, left) = archbuilder_model::room::seating(before, &after, &changed);
+        seated.retain(|id| !held.contains(id));
+        let numbers = |ids: &[ObjectId]| {
+            let number = |id: &ObjectId| {
+                let object = spatial::get(&after, *id)?;
+                archbuilder_model::room::Room::from_values(&object.values)
+                    .map(|r| r.number.unwrap_or(r.name))
+            };
+            ids.iter().filter_map(number).collect::<Vec<_>>().join(", ")
+        };
+        let rooms = [(ROOM_SEATED, numbers(&seated)), (ROOM_LEFT, numbers(&left))];
         let one = held.first().copied().filter(|_| held.len() == 1);
         // The first field of an element is its name.
         let name = one.and_then(|id| {
@@ -3754,6 +3876,12 @@ impl WallInteraction {
         if followers > 0 {
             let follow = l.format(FOLLOW.message_id, &[("count", count(followers).into())]);
             text = format!("{text} · {}", follow.text);
+        }
+        for (message, names) in rooms {
+            if !names.is_empty() {
+                let said = l.format(message.message_id, &[("name", names.into())]);
+                text = format!("{text} · {}", said.text);
+            }
         }
         self.outcomes.note(txn, text.clone());
         self.push_notice(text);
@@ -5147,23 +5275,34 @@ impl WallInteraction {
         let (Some(model), Ok(document)) = (event.model, cx.document()) else {
             return;
         };
-        let Some((origin, direction)) = view_ray(cx, model) else {
-            return;
-        };
         let snapshot = document.snapshot();
+        let hit = self.first_seen(cx, &snapshot, model);
+        if let Some((id, _)) = hit.filter(|(id, _)| !cx.selection().contains(id)) {
+            cx.ask(habits::select_intent(&[id], "replace"));
+        }
+    }
+
+    /// What the view ray through `model` meets first of what a model view shows, and where. The
+    /// point the pointer has on the level plane lies behind or below what is seen there.
+    fn first_seen(
+        &self,
+        cx: &InteractionContext<'_>,
+        snapshot: &arc_doc::Snapshot,
+        model: Point3,
+    ) -> Option<(ObjectId, [f64; 3])> {
+        let (origin, direction) = view_ray(cx, model)?;
         let hidden: std::collections::BTreeSet<ObjectId> =
             self.habits.lists.hidden.iter().copied().collect();
         let only = self.habits.lists.isolated.as_ref();
         let shown: Vec<ObjectId> = crate::visibility::KINDS
             .into_iter()
-            .flat_map(|key| spatial::objects(&snapshot, key))
+            .flat_map(|key| spatial::objects(snapshot, key))
             .map(|o| o.id)
             .filter(|id| !hidden.contains(id) && only.is_none_or(|l| l.contains(id)))
+            .filter(|id| self.habits.vis.shows(snapshot, *id))
             .collect();
-        let hit = archbuilder_io::mesh::first_hit(&snapshot, &shown, origin, direction);
-        if let Some((id, _)) = hit.filter(|(id, _)| !cx.selection().contains(id)) {
-            cx.ask(habits::select_intent(&[id], "replace"));
-        }
+        let (id, t) = archbuilder_io::mesh::first_hit(snapshot, &shown, origin, direction)?;
+        Some((id, [0, 1, 2].map(|k| origin[k] + direction[k] * t)))
     }
 
     /// The walls, columns, floors and roofs the view does not show, sorted: nothing hidden

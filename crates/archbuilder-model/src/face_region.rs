@@ -358,6 +358,16 @@ fn open_face(snapshot: &Snapshot, object: &Object, face: Face) -> Option<Area> {
         Some(under) => under,
         None => rectangle((0.0, length), (0.0, height))?,
     };
+    // A wall with a profile has the face its profile leaves: the outline, less its holes.
+    if let Some(profile) =
+        crate::wall::Profile::of(&object.values).filter(|p| p.fits(length, height))
+    {
+        let mut loops = profile.loops.iter().filter_map(|l| bodies::region(l));
+        rest = combine(&rest, &loops.next()?, BooleanOp::Intersection)?;
+        for hole in loops {
+            rest = combine(&rest, &hole, BooleanOp::Difference)?;
+        }
+    }
     for insert in crate::insert::openings_of(snapshot, object.id) {
         let (from, to) = insert.extent();
         let Some(hole) = rectangle(
