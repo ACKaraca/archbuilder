@@ -359,6 +359,11 @@ ab-prompt-array-angle = Öğelerin kapladığı açıyı yazın veya bir yön se
 ab-cmd-no-wall-at = O noktada duvar yok. Bir duvarın üzerinden seçin.
 ab-cmd-arc-wall-unsupported = Bu düzenleme yalnızca düz duvarlarda çalışır; "{ $name }" duvarı bir yaydır. Önce düzleştirin ya da taşıyın, döndürün, yansıtın veya kopyalayın.
 ab-cmd-no-line-at = O noktada duvar yüzü, duvar eksen çizgisi veya döşeme kenarı yok. Birine daha yakın seçin.
+ab-cmd-nothing-to-pick = O noktada seçilecek bir şey yok. { $faces ->
+    [yes] Bir duvar yüzüne, döşeme kenarına, kütleye veya kolona
+   *[no] Bir duvara, döşeme kenarına, aksa, referans düzlemine veya oda ayırma çizgisine
+} daha yakın seçin.
+ab-cmd-wall-there = Orada zaten bir duvar var.
 ab-cmd-parallel = İki çizgi paralel, hiç kesişmiyor.
 ab-cmd-same-wall = Aynı duvar iki kez seçildi. Başka bir duvar seçin.
 ab-cmd-would-cut = "{ $name }" kesilirdi.
@@ -1095,13 +1100,14 @@ ab-prompt-draw = { $storey } üzerinde duvarlar: { $step ->
     } (kalınlık { $thickness }, { $bound ->
         [level] üst kot { $top }
        *[free] yükseklik { $height }
-    }, öteleme { $offset }, çizgi { $location ->
-        [exterior] dış yüz
-        [interior] iç yüz
-        [core_center] çekirdek ekseni
-        [core_exterior] çekirdek dış yüzü
-        [core_interior] çekirdek iç yüzü
-       *[other] eksen
+    }, öteleme { $offset }{ $location ->
+        [face] { "" }
+        [exterior] , çizgi dış yüz
+        [interior] , çizgi iç yüz
+        [core_center] , çizgi çekirdek ekseni
+        [core_exterior] , çizgi çekirdek dış yüzü
+        [core_interior] , çizgi çekirdek iç yüzü
+       *[other] , çizgi eksen
     }{ $join ->
         [false] , köşeler ayrık
        *[other] { "" }

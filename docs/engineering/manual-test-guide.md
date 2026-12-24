@@ -262,8 +262,8 @@ profiled and banded walls.
 family in use goes to the next way of drawing (chained lines, single lines, path; polygon, outer
 polygon; center arc, arc by ends, tangent arc). The buttons keep their places and have tooltips.
 Draw each by clicking and watch the measures at the pointer. Type a width and depth, radius, angle
-or arc length into the box (`Tab` moves between the fields, `Enter` or a click places); `4,3` typed
-there is a point where the decimal separator is not a comma. **Expect:** a refused value stays in
+or arc length into the box (`Tab` moves between the fields, `Enter` or a click places); `4, 3` or `4;3`
+typed there is a point; a comma alone marks decimals in every language. **Expect:** a refused value stays in
 the box with its reason, and a shape that cannot be built is drawn in the warning color with its
 reason while the points remain. `Enter` finishes a path, a click near its start closes it, `Esc` or
 Undo drops one point, and a tangent arc takes one click after a wall. Set **Thickness**,
@@ -275,7 +275,9 @@ size; the strip fits the window at 1280 x 800.
 **T-5.5.4b Picked walls.** In the wall tool choose **Pick**; the button switches between along a
 line and against a face. Draw a floor, then click beside each of its edges from the inside with
 against a face. **Expect:** a dashed preview under the pointer, four joined walls inside the floor,
-one Undo each. Repeat along a grid line with an **Offset**. A click with nothing near says so.
+one Undo each. Repeat along a grid line with an **Offset**. A click with nothing near says so, a
+second click at the same place puts no second wall, hidden elements are not picked, and against a
+face there is no location line or Flip.
 
 **T-5.5.4c Rounded corner.** In the wall tool choose **Arc shapes** until **Rounded corner**, set
 **Corner radius**, click two walls of a corner on the parts to keep. **Expect:** the arc is

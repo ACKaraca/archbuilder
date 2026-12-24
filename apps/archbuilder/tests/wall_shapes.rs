@@ -13,6 +13,7 @@ mod common;
 use arc_ui::egui;
 use archbuilder_model::room;
 use archbuilder_model::spatial;
+use archbuilder_model::types;
 use archbuilder_model::wall::{LocationLine, Wall};
 use common::{Ui, click_at};
 use serde_json::json;
@@ -429,10 +430,11 @@ fn shape_names_and_numbers_are_taken_as_they_are_typed() {
     let made = walls(&ui);
     assert_eq!(made.len(), 2, "{:?}", texts(&mut ui));
     assert!((span(&made)[0] - 1.0).abs() < 1.0e-9, "{:?}", span(&made));
-    // `4,3` is a point, not a width.
+    // `4, 3` is a point, not a width.
     ui.line("Rectangle");
     click_model(&mut ui, -20.0, -20.0);
-    type_value(&mut ui, "4,3");
+    type_value(&mut ui, "4, 3");
+    assert!(!says(&mut ui, "Enter a number"), "{:?}", texts(&mut ui));
     ui.key(egui::Key::Enter);
     let made = walls(&ui);
     assert_eq!(made.len(), 6);
@@ -655,4 +657,171 @@ fn the_strip_of_a_path_fits_the_window_in_both_languages() {
             .fold(0.0, f64::max);
         assert!(right > 0.0 && right <= 1280.0, "{language}: {right}");
     }
+}
+
+#[test]
+fn a_comma_in_the_value_box_marks_decimals_in_both_languages() {
+    for (language, location, interior) in [
+        ("en-US", "Location line", "Interior face"),
+        ("tr-TR", "Konum çizgisi", "İç yüz"),
+    ] {
+        let mut ui = wall_tool(&format!("a23-comma-{language}"));
+        ui.localizer = archbuilder::localizer(&[language.to_owned()]).unwrap();
+        ui.language = language.split('-').next().unwrap();
+        ui.frame(Vec::new(), Vec::new());
+        ui.line(if language == "tr-TR" {
+            "dikdörtgen"
+        } else {
+            "rectangle"
+        });
+        press(&mut ui, location);
+        press(&mut ui, interior);
+        click_model(&mut ui, 0.0, 0.0);
+        point_at(&mut ui, 30.0, 20.0);
+        type_value(&mut ui, "3,45");
+        assert!(says(&mut ui, "= 3"), "{language}: {:?}", texts(&mut ui));
+        ui.key(egui::Key::Tab);
+        type_value(&mut ui, "4,20");
+        ui.key(egui::Key::Enter);
+        assert_eq!(ui.walls(), 4, "{language}");
+        let got = area(&mut ui, [1.7, 2.1]);
+        assert!((got - 14.49).abs() < 1.0e-6, "{language}: {got}");
+    }
+}
+
+#[test]
+fn a_point_typed_with_a_semicolon_is_a_corner_in_turkish() {
+    let mut ui = wall_tool("point-semicolon");
+    ui.localizer = archbuilder::localizer(&["tr-TR".to_owned()]).unwrap();
+    ui.language = "tr";
+    ui.frame(Vec::new(), Vec::new());
+    ui.line("dikdörtgen");
+    click_model(&mut ui, 0.0, 0.0);
+    type_value(&mut ui, "3,5;4,2");
+    ui.key(egui::Key::Enter);
+    let made = walls(&ui);
+    assert_eq!(made.len(), 4, "{:?}", texts(&mut ui));
+    assert!((span(&made)[0] - 3.5).abs() < 1.0e-9 && (span(&made)[1] - 4.2).abs() < 1.0e-9);
+}
+
+#[test]
+fn an_impossible_typed_value_warns_and_a_placed_one_is_forgotten() {
+    let mut ui = wall_tool("typed-refused");
+    ui.line("center arc");
+    click_model(&mut ui, 0.0, 0.0);
+    click_model(&mut ui, 4.0, 0.0);
+    point_at(&mut ui, 0.0, 4.0);
+    type_value(&mut ui, "200");
+    assert!(
+        says(&mut ui, "angle of a curved wall"),
+        "{:?}",
+        texts(&mut ui)
+    );
+    ui.key(egui::Key::Escape);
+    // A shape placed by a typed radius leaves nothing typed: one Escape ends the tool.
+    ui.line("circle");
+    click_model(&mut ui, 0.0, 0.0);
+    point_at(&mut ui, 20.0, 0.0);
+    type_value(&mut ui, "3");
+    ui.key(egui::Key::Enter);
+    assert_eq!(ui.walls(), 2);
+    ui.key(egui::Key::Escape);
+    assert_eq!(ui.prompt(), "Command");
+}
+
+#[test]
+fn an_option_button_keeps_the_typed_value() {
+    let mut ui = wall_tool("typed-option");
+    press(&mut ui, "Rectangle");
+    click_model(&mut ui, 0.0, 0.0);
+    point_at(&mut ui, 30.0, 20.0);
+    type_value(&mut ui, "3");
+    press(&mut ui, "Location line");
+    press(&mut ui, "Interior face");
+    point_at(&mut ui, 30.0, 20.0);
+    ui.key(egui::Key::Tab);
+    type_value(&mut ui, "4");
+    ui.key(egui::Key::Enter);
+    let made = walls(&ui);
+    assert_eq!(made.len(), 4);
+    // The baselines on the interior face have the typed width.
+    assert!((span(&made)[0] - 3.0).abs() < 1.0e-9, "{:?}", span(&made));
+    assert!(made.iter().all(|w| w.location == LocationLine::Interior));
+}
+
+/// A floor 40 by 20 about the origin and the pick tool against faces.
+fn picking_faces(name: &str) -> (Ui, arc_base::ObjectId) {
+    let mut ui = wall_tool(name);
+    ui.run(
+        "archbuilder.floor.create",
+        json!({"points": [[-20.0, -10.0], [20.0, -10.0], [20.0, 10.0], [-20.0, 10.0]]}),
+    );
+    let floor = spatial::objects(&ui.snapshot(), types::FLOOR)[0].id;
+    press(&mut ui, "Pick");
+    press(&mut ui, "Pick");
+    (ui, floor)
+}
+
+#[test]
+fn a_carried_flip_leaves_a_wall_against_a_face_outside_the_body() {
+    let mut ui = wall_tool("pick-flip");
+    ui.run(
+        "archbuilder.floor.create",
+        json!({"points": [[-20.0, -10.0], [20.0, -10.0], [20.0, 10.0], [-20.0, 10.0]]}),
+    );
+    // A flipped wall, far from the floor, leaves its flip behind.
+    click_model(&mut ui, -20.0, 30.0);
+    press(&mut ui, "Flip");
+    click_model(&mut ui, 20.0, 30.0);
+    ui.key(egui::Key::Escape);
+    ui.menu("archbuilder.wall.create");
+    press(&mut ui, "Pick");
+    press(&mut ui, "Pick");
+    point_at(&mut ui, 0.0, -9.0);
+    click_model(&mut ui, 0.0, -9.0);
+    let made = walls(&ui);
+    assert_eq!(made.len(), 2);
+    let against = made.iter().find(|w| w.start[1] < 0.0).unwrap();
+    let outline = against.plain_footprint();
+    assert!(
+        outline.iter().all(|c| c[1] >= -10.0 - 1.0e-9),
+        "{outline:?}"
+    );
+}
+
+#[test]
+fn a_pick_names_no_location_line_and_refuses_a_second_wall_on_the_first() {
+    let (mut ui, _) = picking_faces("pick-twice");
+    assert!(!ui.prompt().contains(", line "), "{}", ui.prompt());
+    click_model(&mut ui, 0.0, 0.0);
+    assert!(says(&mut ui, "mass or column"), "{:?}", texts(&mut ui));
+    click_model(&mut ui, 0.0, -9.0);
+    assert_eq!(ui.walls(), 1);
+    // No length or angle from the pick to the pointer.
+    point_at(&mut ui, 10.0, 5.0);
+    assert!(!says(&mut ui, "°"), "{:?}", texts(&mut ui));
+    // The same click again, and one inside the wall just placed.
+    click_model(&mut ui, 0.0, -9.0);
+    assert_eq!(ui.walls(), 1);
+    assert!(says(&mut ui, "already stands"), "{:?}", texts(&mut ui));
+    click_model(&mut ui, 4.0, -9.92);
+    assert_eq!(ui.walls(), 1);
+    // Undone, the same click places it again.
+    ui.menu("app.edit.undo");
+    assert_eq!(ui.walls(), 0);
+    click_model(&mut ui, 0.0, -9.0);
+    assert_eq!(ui.walls(), 1);
+}
+
+#[test]
+fn a_pick_passes_over_what_the_view_hides() {
+    let (mut ui, floor) = picking_faces("pick-hidden");
+    ui.select(&[floor]);
+    ui.invoke(archbuilder::shortcuts::ui::HIDE, json!({}));
+    ui.menu("archbuilder.wall.create");
+    press(&mut ui, "Pick");
+    press(&mut ui, "Pick");
+    point_at(&mut ui, 0.0, -9.0);
+    click_model(&mut ui, 0.0, -9.0);
+    assert!(walls(&ui).is_empty());
 }
