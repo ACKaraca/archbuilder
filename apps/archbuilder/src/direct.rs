@@ -627,11 +627,28 @@ fn picked_last(snapshot: &Snapshot, id: ObjectId) -> bool {
 /// The box around what is drawn of an element, for the view ray.
 fn drawn_box(snapshot: &Snapshot, id: ObjectId) -> Option<(V3, V3)> {
     let lines = archbuilder_model::pick::outline(snapshot, &[], id);
-    // A railing is outlined by its walking line; its rail stands above that.
-    let rail = spatial::get(snapshot, id)
-        .and_then(|o| archbuilder_model::railing::Derived::of(snapshot, &o).ok())
-        .map(|d| d.rail);
-    let mut points = lines.iter().flatten().chain(rail.iter().flatten());
+    // The outline lies at the base: what stands above it is added.
+    let above = spatial::get(snapshot, id).map_or_else(Vec::new, |object| {
+        use archbuilder_model::{railing, ramp, roof, stair};
+        let raised = |top: f64| lines.iter().flatten().map(|p| [p[0], p[1], top]).collect();
+        match kind_of(snapshot, id).as_deref() {
+            // The rail's heights are above the level.
+            Some(RAILING) => railing::Derived::of(snapshot, &object).map_or_else(
+                |_| Vec::new(),
+                |d| d.rail.iter().map(|p| [p[0], p[1], d.base + p[2]]).collect(),
+            ),
+            Some(STAIR) => stair::Placed::of(snapshot, &object)
+                .and_then(|p| Some(raised(p.base + p.layout.ok()?.height)))
+                .unwrap_or_default(),
+            Some(RAMP) => ramp::Placed::of(snapshot, &object)
+                .and_then(|p| Some(raised(p.base + p.layout.ok()?.height)))
+                .unwrap_or_default(),
+            Some(ROOF) => roof::Derived::of(snapshot, &object)
+                .map_or_else(|_| Vec::new(), |d| raised(d.surface.top())),
+            _ => Vec::new(),
+        }
+    });
+    let mut points = lines.iter().flatten().chain(&above);
     let first = *points.next()?;
     Some(points.fold((first, first), |(mut lo, mut hi), p| {
         for k in 0..3 {
