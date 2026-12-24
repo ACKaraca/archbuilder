@@ -235,6 +235,20 @@ fn apply_exceptions(values: &mut [Option<Value>], member: &Member, inst: &Instan
     {
         set(values, xi, types::length(meters_of(values, xi) + offset[0]));
         set(values, yi, types::length(meters_of(values, yi) + offset[1]));
+        shift_label(values, member.kind, *offset);
+    }
+}
+
+/// Moves the place of the label of a room record by `by`, when the label was put somewhere: a
+/// room that an instance offsets takes its label along.
+fn shift_label(values: &mut [Option<Value>], kind: &str, by: [f64; 2]) {
+    if kind != types::ROOM {
+        return;
+    }
+    let label = types::meters(values, room::LABEL_X).zip(types::meters(values, room::LABEL_Y));
+    if let Some((x, y)) = label {
+        set(values, room::LABEL_X, types::length(x + by[0]));
+        set(values, room::LABEL_Y, types::length(y + by[1]));
     }
 }
 
@@ -712,6 +726,7 @@ fn capture(ctx: &mut Context<'_>, instance: ObjectId) -> Result<BTreeSet<ObjectI
             );
             set(&mut source, xi, types::length(x));
             set(&mut source, yi, types::length(y));
+            shift_label(&mut source, m.kind, [-offset[0], -offset[1]]);
         }
         let mut local = group::placed_values(m.kind, &source, &unchain, inst.mirror, wall_length)
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
