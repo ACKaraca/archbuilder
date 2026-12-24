@@ -757,6 +757,8 @@ fn a33_undo_of_a_move_out_of_view_is_named_and_the_arrow_frames_it() {
     let text = steady(&mut ui).replace(['\u{2068}', '\u{2069}'], "");
     let words = "Moved Wall 1 by 0.5 m · 2 walls follow";
     assert!(text.contains(words), "{text}");
+    // The line says it: no other follows.
+    assert!(!text.contains("Done: Move"), "{text}");
     ui.key(egui::Key::Escape);
     // Pan the room out of the view to the left.
     let view = canvas(&mut ui);
@@ -780,6 +782,23 @@ fn a33_undo_of_a_move_out_of_view_is_named_and_the_arrow_frames_it() {
     ui.frame(Vec::new(), Vec::new());
     let text = steady(&mut ui).replace(['\u{2068}', '\u{2069}'], "");
     assert!(text.contains(&format!("Undone: {words}")), "{text}");
+    // A redo and the undo after it are named the same way.
+    let count = |ui: &mut Ui, line: &str| {
+        let text = steady(ui).replace(['\u{2068}', '\u{2069}'], "");
+        text.matches(line).count()
+    };
+    let undone = format!("Undone: {words}");
+    let before = count(&mut ui, &undone);
+    ui.menu(arc_app::commands::EDIT_REDO);
+    ui.frame(Vec::new(), Vec::new());
+    assert!(count(&mut ui, &format!("Redone: {words}")) > 0);
+    ui.menu(arc_app::commands::EDIT_UNDO);
+    ui.frame(Vec::new(), Vec::new());
+    assert!(count(&mut ui, &undone) > before, "{}", steady(&mut ui));
+    // A tool that waits for its first point takes nothing from the click on the arrow.
+    ui.invoke("archbuilder.wall.create", json!({}));
+    ui.frame(Vec::new(), Vec::new());
+    let waiting = ui.prompt();
     // The arrow stands on the edge towards the changes; a click on it brings them back.
     let view = canvas(&mut ui);
     let sum = shown(&mut ui)
@@ -795,6 +814,24 @@ fn a33_undo_of_a_move_out_of_view_is_named_and_the_arrow_frames_it() {
     ui.frame(Vec::new(), Vec::new());
     assert!(shown(&mut ui).iter().all(|(seen, _)| *seen));
     assert_eq!(ui.selection(), selected);
+    assert_eq!(ui.prompt(), waiting);
+}
+
+#[test]
+fn a33_a_dragged_column_is_named() {
+    let mut ui = Ui::new("a33-column");
+    ui.run("archbuilder.column.create", json!({"at": [1.0, 1.0]}));
+    plan(&mut ui);
+    let column = only(&ui, "archbuilder.column");
+    let snapshot = ui.snapshot();
+    let object = spatial::get(&snapshot, column).unwrap();
+    let name = archbuilder_model::types::text(&object.values, 0)
+        .unwrap()
+        .to_owned();
+    ui.select(&[column]);
+    drag(&mut ui, [1.0, 1.0, 0.0], [2.0, 1.0, 0.0]);
+    let text = steady(&mut ui).replace(['\u{2068}', '\u{2069}'], "");
+    assert!(text.contains(&format!("Moved {name} by 1 m")), "{text}");
 }
 
 #[test]
@@ -1734,16 +1771,55 @@ fn in_3d_a_selected_element_is_dragged_by_its_higher_part_on_an_upper_floor() {
     assert!(failed.is_empty(), "{failed:?}");
 }
 
-/// A wall with a column standing in it, and where the offer's buttons are then drawn.
-fn column_in_a_wall(ui: &mut Ui) -> (egui::Pos2, egui::Pos2) {
-    wall(ui, [0.0, 0.0], [5.0, 0.0]);
+#[test]
+fn a11_a_column_reads_the_corner_of_a_turned_neighbor_and_no_grid() {
+    let mut ui = Ui::new("turned-column");
+    for (at, rotation) in [([2.5, 2.0], std::f64::consts::FRAC_PI_6), ([4.0, 2.0], 0.0)] {
+        ui.run(
+            "archbuilder.column.create",
+            json!({"at": at, "section": "40x40", "rotation": rotation}),
+        );
+    }
+    ui.run(
+        "archbuilder.grid.create",
+        json!({"start": [3.5, -1.0], "end": [3.5, 5.0]}),
+    );
+    plan(&mut ui);
+    let snapshot = ui.snapshot();
+    let column = spatial::objects(&snapshot, "archbuilder.column")
+        .iter()
+        .find(|o| {
+            archbuilder_model::structural::anchors("archbuilder.column", &o.values)[0][0] > 3.0
+        })
+        .unwrap()
+        .id;
+    ui.select(&[column]);
+    let texts = drawn_texts(&mut ui);
+    assert!(texts.iter().any(|(t, _)| t == "1.027 m"), "{texts:?}");
+}
+
+#[test]
+fn a11_a_value_out_of_range_is_refused_in_words_of_the_interface() {
+    let mut ui = Ui::new("too-far");
+    let walls = room(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[0..1]);
+    type_into(&mut ui, "6 m", "1000000000");
+    let shown = steady(&mut ui);
+    assert!(shown.contains("too large"), "{shown}");
+    assert!(!shown.contains("end_x"), "{shown}");
+}
+
+/// A wall with a column standing in it at `x`, and where the offer's buttons are then drawn.
+fn column_in_a_wall(ui: &mut Ui, length: f64, x: f64) -> (egui::Pos2, egui::Pos2) {
+    wall(ui, [0.0, 0.0], [length, 0.0]);
     plan(ui);
     ui.run(
         "archbuilder.column.create",
-        json!({"at": [2.5, 0.0], "section": "40x40"}),
+        json!({"at": [x, 0.0], "section": "40x40"}),
     );
     settle(ui);
-    let spot = ui.screen([2.5, 0.0, 0.0]);
+    let spot = ui.screen([x, 0.0, 0.0]);
     (
         spot + egui::vec2(-38.0, 34.0),
         spot + egui::vec2(38.0, 34.0),
@@ -1761,9 +1837,13 @@ fn a_column_dropped_into_a_wall_is_offered_a_join() {
     use archbuilder_model::bodies::{State, joins, overlaps};
     for (name, leave) in [("offer-join", false), ("offer-leave", true)] {
         let mut ui = Ui::new(name);
-        let (join_button, leave_button) = column_in_a_wall(&mut ui);
+        let (join_button, leave_button) = column_in_a_wall(&mut ui, 5.0, 2.5);
         assert_eq!(overlaps(&ui.snapshot()).len(), 1);
+        let wall = only(&ui, "archbuilder.wall");
+        ui.select(&[wall]);
         press(&mut ui, if leave { leave_button } else { join_button });
+        // The button does its own action only: it selects and empties nothing.
+        assert_eq!(ui.selection(), [wall], "{name}");
         let snapshot = ui.snapshot();
         let states: Vec<State> = joins(&snapshot).iter().map(|j| j.state).collect();
         let wanted = if leave { State::Leave } else { State::Joined };
@@ -1775,10 +1855,78 @@ fn a_column_dropped_into_a_wall_is_offered_a_join() {
 #[test]
 fn a_press_elsewhere_ends_the_join_offer() {
     let mut ui = Ui::new("offer-away");
-    let (join_button, _) = column_in_a_wall(&mut ui);
+    let (join_button, _) = column_in_a_wall(&mut ui, 5.0, 2.5);
     let elsewhere = ui.screen([1.0, -0.6, 0.0]);
     assert!(canvas(&mut ui).contains(elsewhere));
     press(&mut ui, elsewhere);
     press(&mut ui, join_button);
     assert!(archbuilder_model::bodies::joins(&ui.snapshot()).is_empty());
+}
+
+/// Whether the last frame drew the button `text`.
+fn drawn(ui: &mut Ui, text: &str) -> bool {
+    drawn_texts(ui).iter().any(|(t, _)| t == text)
+}
+
+#[test]
+fn the_join_offer_stands_at_the_overlap_and_goes_with_escape() {
+    // Near the start of a long wall, far from the middle of either.
+    let mut ui = Ui::new("offer-spot");
+    let (join_button, _) = column_in_a_wall(&mut ui, 60.0, 0.6);
+    assert!(drawn(&mut ui, "Join"));
+    ui.key(egui::Key::Escape);
+    assert!(!drawn(&mut ui, "Join"));
+    press(&mut ui, join_button);
+    assert!(archbuilder_model::bodies::joins(&ui.snapshot()).is_empty());
+
+    // With a selection, Escape closes the offer first and keeps it.
+    let mut ui = Ui::new("offer-escape");
+    column_in_a_wall(&mut ui, 5.0, 2.5);
+    let wall = only(&ui, "archbuilder.wall");
+    ui.select(&[wall]);
+    ui.key(egui::Key::Escape);
+    assert!(!drawn(&mut ui, "Join"));
+    assert_eq!(ui.selection(), [wall]);
+}
+
+#[test]
+fn a_new_name_a_running_tool_and_a_hidden_body_show_no_offer() {
+    let mut ui = Ui::new("offer-hidden");
+    column_in_a_wall(&mut ui, 5.0, 2.5);
+    ui.invoke("archbuilder.wall.create", json!({}));
+    ui.frame(Vec::new(), Vec::new());
+    assert!(!drawn(&mut ui, "Join"), "a tool runs");
+    ui.key(egui::Key::Escape);
+    assert!(drawn(&mut ui, "Join"), "the offer waited for the tool");
+    let column = only(&ui, "archbuilder.column");
+    ui.select(&[column]);
+    ui.invoke(ui::HIDE, json!({}));
+    settle(&mut ui);
+    assert!(!drawn(&mut ui, "Join"), "the column is hidden");
+
+    let mut ui = Ui::new("offer-rename");
+    column_in_a_wall(&mut ui, 5.0, 2.5);
+    ui.key(egui::Key::Escape);
+    let wall = only(&ui, "archbuilder.wall");
+    ui.run(
+        "archbuilder.property.set",
+        json!({"objects": [wall.to_string()], "field": "name", "value": "North"}),
+    );
+    settle(&mut ui);
+    assert!(!drawn(&mut ui, "Join"), "a new name is no new overlap");
+}
+
+#[test]
+fn beams_that_cross_are_offered_only_to_be_left() {
+    let mut ui = Ui::new("offer-beams");
+    for [start, end] in [[[0.0, 1.0], [4.0, 1.0]], [[2.0, -1.0], [2.0, 3.0]]] {
+        plan(&mut ui);
+        ui.run(
+            "archbuilder.beam.create",
+            json!({"start": start, "end": end, "section": "30x50"}),
+        );
+    }
+    settle(&mut ui);
+    assert!(drawn(&mut ui, "Leave"));
+    assert!(!drawn(&mut ui, "Join"));
 }
