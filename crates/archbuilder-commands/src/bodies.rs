@@ -110,6 +110,16 @@ fn set_state(ctx: &mut Context<'_>, a: ObjectId, b: ObjectId, state: State) -> R
 /// records as the command has written them: the body that loses space must be able to give it
 /// (`winner` takes from `loser`), and no ring of bodies that take from each other may close.
 fn settle(ctx: &mut Context<'_>, winner: ObjectId, loser: ObjectId) -> Result<()> {
+    // The members that could not be taken out of the floor before this command.
+    let left_out = |snapshot: &Snapshot| {
+        spatial::get(snapshot, loser)
+            .filter(|o| {
+                spatial::type_of(snapshot, o.id).as_deref() == Some(archbuilder_model::types::FLOOR)
+            })
+            .and_then(|floor| archbuilder_model::floor::Derived::of(snapshot, &floor))
+            .map_or_else(Vec::new, |d| d.unpassed)
+    };
+    let before = left_out(ctx.txn()?.base());
     let snapshot = ctx.snapshot();
     let named = |code| {
         Error::new(code)
@@ -127,12 +137,19 @@ fn settle(ctx: &mut Context<'_>, winner: ObjectId, loser: ObjectId) -> Result<()
     if bodies::ring(snapshot).is_some() {
         return Err(named(codes::BODY_RING));
     }
-    // A floor stays one piece: a member that would close a ring of members through it, and
-    // so divide it, is refused (one member alone is refused before anything is written). Only
-    // this member is asked about: one that came to divide the floor by a later change has no
-    // effect and does not stand in the way of others.
-    if !bodies::taken_out(snapshot, loser, winner) {
-        return Err(named(codes::BODY_DIVIDES));
+    // A floor stays one piece: a command that would close a ring of members through it, and
+    // so divide it, is refused (one member alone is refused before anything is written). The
+    // members are taken out in the order of their records, so the one that cannot be taken
+    // out may be another than the member of this command: the command is refused when any
+    // member is left out that was not before. One that came to divide the floor by a later
+    // change was left out before, has no effect and stands in the way of no other.
+    if let Some(new) = left_out(snapshot)
+        .into_iter()
+        .find(|id| !before.contains(id))
+    {
+        return Err(Error::new(codes::BODY_DIVIDES)
+            .with_arg("name", bodies::name_of(snapshot, loser))
+            .with_arg("other", bodies::name_of(snapshot, new)));
     }
     ensure_valid(ctx)
 }

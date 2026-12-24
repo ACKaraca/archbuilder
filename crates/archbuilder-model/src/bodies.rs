@@ -509,10 +509,37 @@ pub fn gives_way_to(snapshot: &Snapshot, loser: &Object, winner: &Object) -> boo
             .zip(crate::roof::Derived::plain(snapshot, loser).ok())
             .is_some_and(|(body, roof)| {
                 // Where the member stands under or in the roof: the points of the sides of its
-                // plan that the roof covers, read every 0.1 m, so that a ridge, a hip or a
-                // valley between two corners is seen. It passes through when it reaches from
+                // plan that the roof covers, read every 0.1 m, and where the roof is highest
+                // over the plan: the ends of its ridges, hips and valleys inside it and the
+                // points where they cross its sides. It passes through when it reaches from
                 // below the underside to above the top at each of them; the parts that stick
                 // out past the edge of the roof do not count.
+                let lines = roof.surface.lines();
+                let high = body.outlines.iter().flat_map(|outline| {
+                    let ends = lines
+                        .iter()
+                        .flat_map(|l| [l.from, l.to])
+                        .filter(|p| crate::floor::inside(outline, *p));
+                    let crossings = lines.iter().flat_map(|l| {
+                        (0..outline.len()).filter_map(|k| {
+                            let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
+                            let (r, s) = (
+                                [l.to[0] - l.from[0], l.to[1] - l.from[1]],
+                                [b[0] - a[0], b[1] - a[1]],
+                            );
+                            let denom = r[0] * s[1] - r[1] * s[0];
+                            if denom.abs() < 1.0e-12 {
+                                return None;
+                            }
+                            let d = [a[0] - l.from[0], a[1] - l.from[1]];
+                            let t = (d[0] * s[1] - d[1] * s[0]) / denom;
+                            let u = (d[0] * r[1] - d[1] * r[0]) / denom;
+                            ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u))
+                                .then(|| [l.from[0] + r[0] * t, l.from[1] + r[1] * t])
+                        })
+                    });
+                    ends.chain(crossings).collect::<Vec<_>>()
+                });
                 let covered: Vec<(f64, f64)> = body
                     .outlines
                     .iter()
@@ -533,6 +560,7 @@ pub fn gives_way_to(snapshot: &Snapshot, loser: &Object, winner: &Object) -> boo
                             })
                         })
                     })
+                    .chain(high)
                     .filter_map(|p| roof.surface.underside(p).zip(roof.surface.top_at(p)))
                     .collect();
                 !covered.is_empty()

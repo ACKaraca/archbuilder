@@ -1719,3 +1719,119 @@ fn a_member_moved_to_divide_a_floor_has_no_effect_and_blocks_no_other() {
     run(&env, "archbuilder.body.cut", pair(floor, column));
     close(floor_of(&env, floor).area(), with_beam - 0.16);
 }
+
+// The third check of bodies that give way.
+
+#[test]
+fn the_member_that_closes_a_ring_is_refused_whatever_the_order_of_the_records() {
+    // The members are taken out of a floor in the order of their records, cuts before joins,
+    // and the records are in the order of their identifiers, which every command makes anew:
+    // the one that cannot be taken out may be another than the member of the command. Eight
+    // documents whose records get other identifiers each, with cuts alone, and with joins in
+    // which the beam runs through and a cut at the end.
+    for trial in 0..16_u64 {
+        let env = Env::new();
+        let seeded = |command: &str, params: Json, seed: u64| {
+            let invocation = arc_command::Invocation {
+                seed,
+                ..arc_command::Invocation::new(command, params)
+            };
+            arc_command::Invoker::new(&env.registry).invoke(&env.document, &env.session, invocation)
+        };
+        let floor = id(&run(
+            &env,
+            "archbuilder.floor.create",
+            json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]], "thickness": 0.2}),
+        )["floor"]);
+        let c = [[2.0, 1.5], [8.0, 1.5], [8.0, 4.5], [2.0, 4.5]];
+        let ring: Vec<ObjectId> = (0..4)
+            .map(|k| {
+                id(&run(
+                    &env,
+                    "archbuilder.beam.create",
+                    json!({"start": c[k], "end": c[(k + 1) % 4], "section": "30x50", "z": 0.1}),
+                )["member"])
+            })
+            .collect();
+        let joins = trial >= 8;
+        for (k, member) in (0_u64..).zip(&ring[..3]) {
+            let seed = 1000 * (trial + 1) + 17 * k * (trial + 3);
+            if joins {
+                seeded("archbuilder.body.join", pair(floor, *member), seed).unwrap();
+                seeded(
+                    "archbuilder.body.swap_priority",
+                    pair(floor, *member),
+                    seed + 1,
+                )
+                .unwrap();
+            } else {
+                seeded("archbuilder.body.cut", pair(floor, *member), seed).unwrap();
+            }
+        }
+        let before = floor_of(&env, floor);
+        assert!(before.area() < 59.9, "trial {trial}");
+        let refused = seeded(
+            "archbuilder.body.cut",
+            pair(floor, ring[3]),
+            5 + trial * 7919,
+        )
+        .map(|_| ())
+        .unwrap_err();
+        assert_eq!(refused.code(), "ab.cmd.body_divides", "trial {trial}");
+        let after = floor_of(&env, floor);
+        assert!(after.unpassed.is_empty(), "trial {trial}");
+        close(after.area(), before.area());
+    }
+}
+
+#[test]
+fn a_member_just_below_the_ridge_or_the_tip_of_a_roof_does_not_pass_through_it() {
+    let top_at = |env: &Env, roof: ObjectId, p: [f64; 2]| {
+        let s = env.snapshot();
+        archbuilder_model::roof::Derived::of(&s, &spatial::get(&s, roof).unwrap())
+            .unwrap()
+            .surface
+            .top_at(p)
+            .unwrap()
+    };
+    // A deep beam across the house that ends 20 mm below the top of the ridge, with its ends
+    // so that no point read every 0.1 m along its sides falls on the ridge.
+    let env = Env::new();
+    let roof = roofed_house(&env);
+    let whole = roof_volume(&env, roof);
+    let ridge = top_at(&env, roof, [5.0, 3.0]);
+    let beam = id(&run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [5.0, 0.05], "end": [5.0, 5.95], "section": "300x3000", "z": ridge - 0.02}),
+    )["member"]);
+    assert_eq!(
+        code_of(&env, "archbuilder.body.cut", pair(roof, beam)),
+        "ab.cmd.body_fixed"
+    );
+    close(roof_volume(&env, roof), whole);
+    // A column 2 m wide under the tip of a pyramid that ends 50 mm below the tip: every point
+    // of its sides is above the roof, its middle is not.
+    let env = Env::new();
+    let c = [[0.0, 0.0], [6.0, 0.0], [6.0, 6.0], [0.0, 6.0]];
+    for k in 0..4 {
+        wall_of(&env, c[k], c[(k + 1) % 4], 0.2);
+    }
+    let roof = id(&run(
+        &env,
+        "archbuilder.roof.create",
+        json!({"picks": [[3.0, 3.0]], "slope": 30.0_f64.to_radians()}),
+    )["roof"]);
+    let whole = roof_volume(&env, roof);
+    let tip = top_at(&env, roof, [3.0, 3.0]);
+    let column = id(&run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [3.0, 3.0], "section": "2000x2000", "height": tip - 0.05}),
+    )["member"]);
+    assert_eq!(
+        code_of(&env, "archbuilder.body.cut", pair(roof, column)),
+        "ab.cmd.body_fixed"
+    );
+    close(roof_volume(&env, roof), whole);
+}
