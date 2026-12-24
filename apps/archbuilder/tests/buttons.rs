@@ -370,3 +370,52 @@ fn a_clicked_schedule_cell_is_a_text_field_that_keeps_ctrl_a_and_the_typing() {
         ui.labels()
     );
 }
+
+#[test]
+fn a_selection_has_the_tab_of_its_kind_and_its_commands_in_the_strip() {
+    use archbuilder::chrome::{Picked, picked};
+    let mut ui = Ui::new("picked-kind");
+    arc_app::shell::platform::install_fonts(ui.ctx());
+    ui.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [4.0, 0.0]}),
+    );
+    ui.run(
+        "archbuilder.floor.create",
+        json!({"points": [[0.0, 2.0], [4.0, 2.0], [4.0, 5.0]]}),
+    );
+    let wall = spatial::objects(&ui.snapshot(), archbuilder_model::types::WALL)[0].id;
+    let floor = spatial::objects(&ui.snapshot(), archbuilder_model::types::FLOOR)[0].id;
+    // The buttons called `name`: one in the tab and one in the strip under it.
+    let buttons = |ui: &mut Ui, name: &str| {
+        let mut found: Vec<_> = ui
+            .frame(Vec::new(), Vec::new())
+            .into_iter()
+            .filter(|n| n.role() == egui::accesskit::Role::Button && n.label() == Some(name))
+            .filter_map(|n| n.bounds())
+            .collect();
+        found.sort_by(|a, b| a.y0.total_cmp(&b.y0));
+        found
+    };
+    ui.select(&[floor]);
+    let tab = ui.app.active().unwrap();
+    assert_eq!(picked(tab), Some(Picked::Floors));
+    assert_eq!(buttons(&mut ui, "Edit boundary").len(), 2);
+    ui.select(&[wall, floor]);
+    assert_eq!(picked(tab), Some(Picked::Other));
+    // Only its tab has the walls' command; the strip keeps to what takes mixed elements.
+    assert_eq!(buttons(&mut ui, "Attach top").len(), 1);
+    ui.select(&[wall]);
+    assert_eq!(picked(tab), Some(Picked::Walls));
+    assert!(buttons(&mut ui, "Flip hand").is_empty());
+    let delete = buttons(&mut ui, "Delete");
+    assert_eq!(delete.len(), 2);
+    #[allow(clippy::cast_possible_truncation, reason = "screen points")]
+    let at = egui::pos2(
+        f64::midpoint(delete[1].x0, delete[1].x1) as f32,
+        f64::midpoint(delete[1].y0, delete[1].y1) as f32,
+    );
+    ui.frame(common::click_at(at), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    assert_eq!(ui.walls(), 0);
+}

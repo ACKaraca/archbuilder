@@ -536,6 +536,42 @@ fn plan_candidates(
     })
 }
 
+/// What the elements of `selection` are; none when it holds no element, only records of the
+/// project's structure or nothing.
+fn picked(snapshot: &arc_doc::Snapshot, selection: &[ObjectId]) -> Option<crate::chrome::Picked> {
+    use crate::chrome::Picked;
+    use archbuilder_model::types;
+    let mut kinds = selection
+        .iter()
+        .filter_map(|id| spatial::type_of(snapshot, *id))
+        .filter(|k| {
+            ![
+                types::PROJECT,
+                types::SITE,
+                types::BUILDING,
+                types::STOREY,
+                types::LEVEL,
+                types::PLAN_VIEW,
+                types::MODEL_VIEW,
+                types::SHEET,
+                types::SCHEDULE,
+            ]
+            .contains(&k.as_str())
+        })
+        .map(|k| match k.as_str() {
+            types::WALL => Picked::Walls,
+            types::DOOR | types::WINDOW => Picked::Openings,
+            types::FLOOR | types::CEILING => Picked::Floors,
+            _ => Picked::Other,
+        });
+    let first = kinds.next()?;
+    Some(if kinds.all(|k| k == first) {
+        first
+    } else {
+        Picked::Other
+    })
+}
+
 /// The plane point input lands on: the level plane of the storey the wall tool draws on (the
 /// selection's storey, else the lowest), for [`arc_app::shell::ShellConfig::work_plane`].
 #[must_use]
@@ -550,23 +586,7 @@ pub fn work_plane(app: &Application, tab: TabId, selection: &[ObjectId]) -> Opti
     crate::chrome::publish(
         tab,
         selection.len(),
-        selection.iter().any(|id| {
-            use archbuilder_model::types;
-            spatial::type_of(&snapshot, *id).is_some_and(|k| {
-                ![
-                    types::PROJECT,
-                    types::SITE,
-                    types::BUILDING,
-                    types::STOREY,
-                    types::LEVEL,
-                    types::PLAN_VIEW,
-                    types::MODEL_VIEW,
-                    types::SHEET,
-                    types::SCHEDULE,
-                ]
-                .contains(&k.as_str())
-            })
-        }),
+        picked(&snapshot, selection),
         found
             .and_then(|(id, _)| spatial::get(&snapshot, id))
             .and_then(|o| archbuilder_model::types::text(&o.values, 0).map(str::to_owned)),
@@ -960,6 +980,8 @@ pub struct WallInteraction {
     label_units: (archbuilder_model::units::UnitSettings, char),
     /// Tab, the context menu, the clipboard, shortcuts, hide and isolate (see [`habits`]).
     habits: habits::Habits,
+    /// The commands of the selection the options strip offers while no tool runs.
+    quick: Vec<(String, String, Option<String>)>,
     /// Match type while it runs: the source once picked.
     matching: Option<Option<ObjectId>>,
     /// Attach top in progress: waiting for walls, or for the roof or floor.
@@ -1046,6 +1068,7 @@ impl WallInteraction {
             right_xy: [1.0, 0.0],
             label_units: (archbuilder_model::units::UnitSettings::default(), '.'),
             habits: habits::Habits::default(),
+            quick: Vec::new(),
             matching: None,
             attaching: None,
             match_type_name: String::new(),
@@ -2137,6 +2160,14 @@ impl Interaction for WallInteraction {
                 && self.band.is_none(),
         );
         self.refresh_direct(cx);
+        self.quick = match cx.document() {
+            Ok(document) if !cx.read_only() && !self.tool_running() && !self.direct.active() => {
+                picked(&document.snapshot(), cx.selection())
+                    .map(crate::chrome::quick_commands)
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
     }
 
     fn dynamic(&mut self, cx: &InteractionContext<'_>, event: &DynamicEvent) {
@@ -2596,6 +2627,19 @@ impl Interaction for WallInteraction {
         self.tool.controls(&mut options);
         if let Some(run) = self.outline_run() {
             crate::floor_tool::shape_buttons(&mut options, run.chosen, run.circle);
+        }
+        if prompt.is_none() && options.is_empty() {
+            options.options = self
+                .quick
+                .iter()
+                .map(|(line, label, tooltip)| OptionControl {
+                    id: line.clone(),
+                    label: label.clone(),
+                    shortcut: None,
+                    tooltip: tooltip.clone(),
+                    selected: false,
+                })
+                .collect();
         }
         // The selection is the tab's: the shell fills `has_selection` and the highlight from it.
         InteractionOutput {

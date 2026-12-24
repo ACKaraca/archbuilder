@@ -124,9 +124,10 @@ The window is built on the shell of `arc-core`: a menu bar with quick access but
 Save, Save As, Undo, Redo), command tabs below it, a left column, the viewport and a short bottom
 strip. The command tabs (`apps/archbuilder/src/chrome.rs`) are Architecture, Modify, View, Manage
 and Exchange; each holds labeled groups of icon buttons, large for the primary tools and small
-(three to a column) for the secondary ones. A Selection tab shows only while the active document
-has a selection, becomes current when it appears and holds the transform, edit, element, hosted
-element and type commands. Every button submits a command line, so each stays reachable from the
+(three to a column) for the secondary ones. A contextual tab shows only while elements are selected,
+for their kind (walls; doors and windows; floors and ceilings; else Selection), becomes current when
+it appears and holds the transform, edit, element and type commands that work on that kind. While no
+tool runs, the options strip offers the selection's main commands, taken from that tab. Every button submits a command line, so each stays reachable from the
 menus, the context menu and the typed shortcuts. The left column holds the project browser above
 the properties, types and settings tabs; the bottom strip holds the command line and the warnings.
 The status bar shows the working storey and the number of selected objects. The icons are original

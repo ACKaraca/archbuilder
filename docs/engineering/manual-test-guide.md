@@ -113,8 +113,9 @@ folder to test a first start, and delete that folder to start again.
   `windows.toml` remembers it.
 - **Menu.** File (with an Export submenu: Export IFC, Export mesh, Export keys; and an Import
   submenu: Import IFC, Import keys), Structure and Modify.
-- **Command tabs.** Architecture, Modify, View, Manage and Exchange are always there; a contextual
-  Selection tab appears while something is selected. The buttons are listed per feature below. A
+- **Command tabs.** Architecture, Modify, View, Manage and Exchange are always there; a contextual tab
+  appears while elements are selected (**Walls**, **Doors and windows**, **Floors and ceilings**, else
+  **Selection**), and the options strip offers the same selection's main commands while no tool runs. The buttons are listed per feature below. A
   button starts a command exactly as if its identifier were typed in the Command line.
 - **Quick access.** New, Open, Save, Save As, Undo, Redo, then the status line: `Storey: <name>`,
   `<n> selected`, and the Snap toggle (`F3`).
@@ -301,7 +302,7 @@ use `archbuilder.curtain.grid_add`, `grid_move`, `grid_remove`, `panel` and `sch
 Command line. A door or window can be a panel. **Check:** IFC export (T-7.2) lists panels filled by
 doors or windows as approximated.
 
-**T-5.5.7 Attach and detach top.** Selection tab > Walls and inserts: **Attach top** (select the
+**T-5.5.7 Attach and detach top.** Walls tab (or the options strip): **Attach top** (select the
 walls, `Enter`, click a roof or floor, or `Enter` for the one above), **Detach top**. **Expect:**
 the wall top follows the underside; a wall that cannot follow keeps its top and is listed in
 Warnings.
@@ -320,7 +321,7 @@ along wall, Width, Sill height, Frame, Frame depth, Operation, Hand, Opens to, W
 Casement, Awning, Hopper, Pivot (the Types panel sets the type's default). **Expect:** the
 leaf and the plan symbol follow the recipe.
 
-**T-5.6.3 Flip.** Selection tab > Walls and inserts: **Flip hand**, **Flip facing**. **Expect:**
+**T-5.6.3 Flip.** Doors and windows tab (or the options strip): **Flip hand**, **Flip facing**. **Expect:**
 hinge side and swing side change.
 
 **T-5.6.4 Change of host.** Select a door and a second wall, Architecture > Openings > **Host**.
