@@ -262,6 +262,9 @@ const STATISTICS_REPORT: Message = Message {
 struct Message {
     message_id: &'static str,
 }
+const SNAP_PAIR: Message = Message {
+    message_id: "ab-snap-pair",
+};
 
 /// What a delete says when doors and windows went with their wall.
 const INSERTS_DELETED: Message = Message {
@@ -633,28 +636,63 @@ pub fn snap_direction(from: [f64; 2], to: [f64; 2]) -> Option<([f64; 2], i32)> {
     Some(([from[0] + c * length, from[1] + s * length], k * 15))
 }
 
-/// The baselines of the walls of `storey`, which a new wall snaps to and closes on.
-fn baselines(cx: &InteractionContext<'_>, storey: ObjectId) -> Vec<[[f64; 2]; 2]> {
+/// The scene of `storey` around the pointer of `event` (see [`crate::snap::Scene::of_storey`]).
+fn scene_at(
+    snapshot: &arc_doc::Snapshot,
+    storey: ObjectId,
+    unseen: &[ObjectId],
+    event: &PointerEvent,
+) -> crate::snap::Scene {
+    let at = event.model.map_or([0.0; 2], |m| [m.x, m.y]);
+    crate::snap::Scene::of_storey(snapshot, storey, unseen, at, event.pixels_per_unit)
+}
+
+/// What the snaps of `storey` look at: the elements the view shows as they are drawn, and in a
+/// plan view the other cut lines of its drawing (jambs, cut bodies).
+fn snap_scene(
+    cx: &InteractionContext<'_>,
+    storey: ObjectId,
+    unseen: &[ObjectId],
+    event: &PointerEvent,
+) -> crate::snap::Scene {
     let Ok(document) = cx.document() else {
-        return Vec::new();
+        return crate::snap::Scene::default();
     };
     let snapshot = document.snapshot();
-    let mut out: Vec<[[f64; 2]; 2]> = spatial::walls(&snapshot, storey)
-        .iter()
-        .filter_map(|w| archbuilder_model::wall::Wall::from_values(&w.values))
-        .map(|w| [w.start, w.end])
+    let mut scene = scene_at(&snapshot, storey, unseen, event);
+    let on_arc = |p: [f64; 2]| {
+        scene.arcs.iter().any(|wall| {
+            let q = wall.point_at(wall.distance_of(p));
+            (p[0] - q[0]).hypot(p[1] - q[1]) <= wall.thickness
+        })
+    };
+    // A cut line on a face is that face, which the scene has with its wall's baseline. A curved
+    // wall is met on its arc instead.
+    let on_face = |source: ObjectId, line: [[f64; 2]; 2]| {
+        spatial::get(&snapshot, source)
+            .and_then(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+            .is_some_and(|w| crate::snap::face_of(&w, line).is_some())
+    };
+    let cuts: Vec<_> = cut_segments(&snapshot, cx.tab(), storey)
+        .into_iter()
+        .filter(|(source, s)| !(on_face(*source, *s) || on_arc(s[0]) && on_arc(s[1])))
+        .map(|(_, s)| s)
         .collect();
-    // In a plan view the cut lines of its drawing attract too: their corners are end points, their
-    // middles and crossings the other snaps.
-    out.extend(cut_segments(&snapshot, cx.tab(), storey));
-    out
+    scene.ends.extend(cuts.iter().flatten().copied());
+    scene.edges.extend(cuts);
+    scene
 }
 
 /// The most cut-line segments the snaps look at.
 const MAX_CUT_SEGMENTS: usize = 4_000;
 
-/// The segments of the cut lines of the open plan view of `storey`; none without one.
-fn cut_segments(snapshot: &arc_doc::Snapshot, tab: TabId, storey: ObjectId) -> Vec<[[f64; 2]; 2]> {
+/// The segments of the cut lines of the open plan view of `storey`, each with the object it draws;
+/// none without one.
+fn cut_segments(
+    snapshot: &arc_doc::Snapshot,
+    tab: TabId,
+    storey: ObjectId,
+) -> Vec<(ObjectId, [[f64; 2]; 2])> {
     use arc_view::{PrimitiveKind, VisibilityClass};
     let Some(built) = crate::plan_state::current_in(tab, snapshot)
         .and_then(|v| crate::plan_state::peek(snapshot, v))
@@ -678,7 +716,7 @@ fn cut_segments(snapshot: &arc_doc::Snapshot, tab: TabId, storey: ObjectId) -> V
             out.extend(
                 points
                     .windows(2)
-                    .filter_map(|w| Some([*w.first()?, *w.get(1)?])),
+                    .filter_map(|w| Some((link.source, [*w.first()?, *w.get(1)?]))),
             );
         }
         if out.len() >= MAX_CUT_SEGMENTS {
@@ -845,6 +883,17 @@ pub struct WallInteraction {
     cursor: Option<[f64; 2]>,
     /// The end point the pointer snapped to, for its marker.
     snap: Option<(arc_ui::SnapKind, [f64; 2])>,
+    /// The short name shown at the marker.
+    snap_name: Option<(String, [f64; 2])>,
+    /// The point snapped to last, which holds on to the pointer.
+    held_snap: Option<[f64; 2]>,
+    /// Where a tool's pointer last landed, whose direction Shift keeps.
+    last_point: Option<[f64; 2]>,
+    /// The candidates stepped past with the next and previous keys, and the pixel where.
+    snap_skip: i32,
+    skip_at: [f64; 2],
+    /// The points the pointer rested on while a tool asks for points.
+    rested: crate::snap::Rested,
     /// The tracking lines to draw, each from the end point that tracks to the cursor.
     guides: Vec<[[f64; 2]; 2]>,
     /// The point and the direction in degrees when the pointer snapped to a 15 degree direction.
@@ -939,6 +988,12 @@ impl WallInteraction {
             seed: mixed(seed.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed)),
             cursor: None,
             snap: None,
+            snap_name: None,
+            held_snap: None,
+            last_point: None,
+            snap_skip: 0,
+            skip_at: [0.0; 2],
+            rested: crate::snap::Rested::default(),
             guides: Vec::new(),
             angle: None,
             plane: None,
@@ -1331,6 +1386,7 @@ impl WallInteraction {
         self.angle = None;
         self.guides.clear();
         self.snap = None;
+        self.snap_name = None;
     }
 
     /// Ends both tools.
@@ -1942,6 +1998,12 @@ impl Interaction for WallInteraction {
             self.double_click(cx, event);
             return false;
         }
+        // A pointer that moves on starts over at the best snap.
+        if self.snap_skip != 0
+            && (event.pixel[0] - self.skip_at[0]).hypot(event.pixel[1] - self.skip_at[1]) > 3.0
+        {
+            self.snap_skip = 0;
+        }
         if matches!(event.kind, PointerKind::Move | PointerKind::Click) {
             self.habits.pointer = Some(*event);
         }
@@ -1962,6 +2024,7 @@ impl Interaction for WallInteraction {
         // Undo steps back inside a running command and cancels it at its first prompt.
         command == arc_app::commands::EDIT_UNDO
             || command == crate::shortcuts::ui::NUDGE
+            || command == crate::shortcuts::ui::NEXT_SNAP
             // Escape during a drag or a box ends it and keeps the selection.
             || command == arc_app::commands::SELECT_CLEAR && self.gesture_live()
             || FILE_COMMANDS.contains(&command)
@@ -1999,6 +2062,13 @@ impl Interaction for WallInteraction {
         self.say_stair_warnings(cx);
         self.refresh_highlight(cx);
         self.follow_drag(cx);
+        // What the snap held and tracked ends with the tool or the drag it served.
+        if !self.tool_running() && !self.direct.active() {
+            self.held_snap = None;
+            self.last_point = None;
+            self.snap_skip = 0;
+            self.rested.clear();
+        }
         NUDGEABLE.set(
             !cx.selection().is_empty()
                 && !cx.read_only()
@@ -2472,6 +2542,7 @@ impl Interaction for WallInteraction {
                 .preview()
                 .into_iter()
                 .chain(self.marker())
+                .chain(self.snap_label())
                 .chain(self.tracking())
                 .chain(self.angle_label())
                 .chain(self.insert_overlays())
@@ -2623,12 +2694,13 @@ impl WallInteraction {
             }
             return self.pick_idle(cx, event);
         };
-        let walls = baselines(cx, chain.storey);
+        let unseen = self.unseen(cx);
+        let mut scene = snap_scene(cx, chain.storey, &unseen, event);
         let centers = self.room_centers(cx, chain.storey);
-        // The origin, the start of the chain and the ends of the walls attract and track.
-        let mut ends = vec![[0.0, 0.0]];
-        ends.extend(chain.start.filter(|_| chain.walls >= 1));
-        ends.extend(walls.iter().flatten().copied());
+        // The origin, the start of the chain and the ends of the walls attract.
+        scene.ends.push([0.0, 0.0]);
+        scene.ends.extend(chain.start.filter(|_| chain.walls >= 1));
+        let tracked = self.tracked(chain.start);
         // The segment starts at the last point; the pointer follows the directions from it only
         // while a prompt asks for a point.
         let from = self
@@ -2639,16 +2711,13 @@ impl WallInteraction {
             .or(chain.end)
             .filter(|_| self.tool.line().active().is_some());
         let hit = event.model.and_then(|m| {
-            crate::snap::snap(&self.snap_input([m.x, m.y], event, &ends, &walls, from, &centers))
+            let input = self.snap_input(&scene, [m.x, m.y], event, from, &centers, &tracked);
+            crate::snap::snap(&input)
         });
-        self.angle = hit.as_ref().and_then(|h| h.degrees.map(|d| (h.point, d)));
-        self.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
         let at = hit.as_ref().map(|h| h.point);
+        self.took_snap(cx, hit.as_ref());
         match event.kind {
             PointerKind::Move => {
-                self.snap = hit
-                    .as_ref()
-                    .and_then(|h| h.kind.marker().map(|kind| (kind, h.point)));
                 if at.is_some() {
                     self.cursor = at;
                 }
@@ -2690,22 +2759,22 @@ impl WallInteraction {
             return false;
         };
         self.plane = Some(z);
-        let walls = baselines(cx, storey);
+        let unseen = self.unseen(cx);
+        let mut scene = snap_scene(cx, storey, &unseen, event);
         let centers = self.room_centers(cx, storey);
-        let mut ends = vec![[0.0, 0.0]];
-        ends.extend(walls.iter().flatten().copied());
+        scene.ends.push([0.0, 0.0]);
         let from = self.modify.line().base_point().map(|p| [p.x, p.y]);
+        let tracked = self.tracked(from);
         let hit = event.model.and_then(|m| {
-            crate::snap::snap(&self.snap_input([m.x, m.y], event, &ends, &walls, from, &centers))
+            let mut input = self.snap_input(&scene, [m.x, m.y], event, from, &centers, &tracked);
+            // What moves is not a wall end.
+            input.axis_end = false;
+            crate::snap::snap(&input)
         });
-        self.angle = hit.as_ref().and_then(|h| h.degrees.map(|d| (h.point, d)));
-        self.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
         let at = hit.as_ref().map(|h| h.point);
+        self.took_snap(cx, hit.as_ref());
         match event.kind {
             PointerKind::Move => {
-                self.snap = hit
-                    .as_ref()
-                    .and_then(|h| h.kind.marker().map(|kind| (kind, h.point)));
                 if let Some(at) = at {
                     self.cursor = Some(at);
                     self.modify.aim(at);
@@ -2947,6 +3016,24 @@ impl WallInteraction {
             unit,
             cx.decimal_separator(),
         );
+        // "Corner → On Wall 3": both sides of what the move snapped.
+        if let Some((grab, kind, at)) = self.direct.snapped()
+            && let Some(target) = self.snap_text(cx, kind, [at.x, at.y], Some(at.z))
+        {
+            let text = match grab.zip(self.localizer(cx.language())) {
+                Some((grab, l)) => {
+                    let part = l.format(grab.name().message_id, &[]).text;
+                    l.format(
+                        SNAP_PAIR.message_id,
+                        &[("part", part.into()), ("target", target.into())],
+                    )
+                    .text
+                }
+                None => target,
+            };
+            self.direct_overlays
+                .push(ProductOverlay::Label { at, text });
+        }
         self.direct_icon = self.direct.icon(cx.selection());
     }
 
@@ -2984,6 +3071,35 @@ impl WallInteraction {
                 Err(error) => self.notice_error(cx, &error),
             }
         }
+    }
+
+    /// Steps to another snap candidate under the pointer and shows it, for the drag or the tool.
+    fn next_snap(&mut self, cx: &InteractionContext<'_>, intent: &Intent) {
+        let last = if self.direct.dragging() {
+            self.dragged
+        } else {
+            self.habits.pointer
+        };
+        let Some(last) = last else {
+            return;
+        };
+        let step = if intent
+            .params
+            .get("step")
+            .and_then(serde_json::Value::as_i64)
+            == Some(-1)
+        {
+            -1
+        } else {
+            1
+        };
+        self.snap_skip += step;
+        self.skip_at = last.pixel;
+        let event = PointerEvent {
+            kind: PointerKind::Move,
+            ..last
+        };
+        self.pointer_inner(cx, &event);
     }
 
     /// Moves the selection by [`NUDGE_STEP`] per step of the intent, along the screen's axes.
@@ -3147,6 +3263,7 @@ impl WallInteraction {
 
     /// Direct manipulation of the selection with the pointer; `None` when it leaves the event to
     /// the viewport and the picking.
+    #[allow(clippy::too_many_lines, reason = "one arm per kind of pointer event")]
     fn direct_pointer(
         &mut self,
         cx: &InteractionContext<'_>,
@@ -3179,6 +3296,15 @@ impl WallInteraction {
                 )
             })
         };
+        // Only a press and a drag snap.
+        let unseen = if self.direct.dragging() || event.kind != PointerKind::Move {
+            self.unseen(cx)
+        } else {
+            Vec::new()
+        };
+        // Copies, so that the input does not borrow the controller it changes.
+        let datums = self.datum_snap.clone();
+        let rested = self.rested.points().to_vec();
         let input = crate::direct::Input {
             snapshot: &snapshot,
             selection: cx.selection(),
@@ -3190,6 +3316,15 @@ impl WallInteraction {
             ctrl: event.modifiers.ctrl,
             // Plan snap points lie off the plane of a section.
             free: event.modifiers.alt || !self.habits.snap_on || side.is_some(),
+            session: crate::snap::Session {
+                datums: &datums.0,
+                datum_points: &datums.1,
+                rested: &rested,
+                grid: self.habits.grid,
+                held: self.held_snap,
+                skip: self.snap_skip,
+                unseen: &unseen,
+            },
             unit: archbuilder_model::spatial::unit_settings(&snapshot),
             separator: cx.decimal_separator(),
             plan: candidates.as_deref(),
@@ -3199,6 +3334,8 @@ impl WallInteraction {
             PointerKind::Move => {
                 let taken = self.direct.moved(&input);
                 if self.direct.dragging() {
+                    let hit = self.direct.snapped();
+                    self.remember_snap(hit.map(|(_, kind, at)| (kind, [at.x, at.y])));
                     self.dragged = Some(*event);
                     self.judge_drag(cx);
                 }
@@ -4223,6 +4360,59 @@ impl WallInteraction {
         }
     }
 
+    /// The walls, columns, floors and roofs the view does not show, sorted: nothing hidden
+    /// attracts the pointer. A plan shows what its drawing holds, which follows categories,
+    /// phases, design options and temporary hides; a model view hides what its lists name.
+    fn unseen(&self, cx: &InteractionContext<'_>) -> Vec<ObjectId> {
+        let Ok(document) = cx.document() else {
+            return Vec::new();
+        };
+        let snapshot = document.snapshot();
+        let drawn: Option<std::collections::BTreeSet<ObjectId>> =
+            crate::plan_state::current_in(cx.tab(), &snapshot)
+                .and_then(|view| crate::plan_state::peek(&snapshot, view))
+                .map(|built| {
+                    built
+                        .results()
+                        .iter()
+                        .flat_map(|r| r.links.iter())
+                        .flat_map(|l| std::iter::once(l.source).chain(l.joined.iter().map(|j| j.0)))
+                        .collect()
+                });
+        // What an open plan's filter lets through, for while its drawing is being rebuilt.
+        let filter = self.habits.plan.map(crate::plan_state::filter);
+        // A section or an elevation lists only itself: its drawing holds the rest.
+        let drawing = self
+            .habits
+            .model
+            .is_some_and(|view| archbuilder_model::drawing::is_drawable(&snapshot, view));
+        let optional = archbuilder_model::design_option::hidden_elements(&snapshot);
+        let lists = &self.habits.lists;
+        let seen = |id: ObjectId| {
+            self.habits.vis.shows(&snapshot, id)
+                && match &drawn {
+                    Some(drawn) => drawn.contains(&id),
+                    None if drawing => !optional.contains(&id),
+                    None if filter.is_some() => {
+                        !optional.contains(&id) && filter.as_ref().is_some_and(|f| f.shows(id))
+                    }
+                    None => {
+                        !lists.hidden.contains(&id)
+                            && lists.isolated.as_ref().is_none_or(|l| l.contains(&id))
+                    }
+                }
+        };
+        use archbuilder_model::types::{COLUMN, FLOOR, ROOF, WALL};
+        let mut unseen: Vec<ObjectId> = [WALL, COLUMN, FLOOR, ROOF]
+            .into_iter()
+            .flat_map(|key| spatial::objects(&snapshot, key))
+            .map(|o| o.id)
+            .filter(|id| !seen(*id))
+            .collect();
+        unseen.sort_unstable();
+        unseen
+    }
+
     /// The outlines that mark the selected doors and windows, which the wall's body hides in plan.
     fn refresh_highlight(&mut self, cx: &InteractionContext<'_>) {
         self.highlight.clear();
@@ -4495,6 +4685,16 @@ impl WallInteraction {
         Some(ProductOverlay::Snap {
             kind,
             at: Point3::new(at[0], at[1], z),
+        })
+    }
+
+    /// The short name of what the pointer is on, at the marker.
+    fn snap_label(&self) -> Option<ProductOverlay> {
+        let (text, at) = self.snap_name.clone()?;
+        let z = self.elevation()?;
+        Some(ProductOverlay::Label {
+            at: Point3::new(at[0], at[1], z),
+            text,
         })
     }
 
@@ -5032,27 +5232,17 @@ impl WallInteraction {
             return false;
         };
         let snapshot = document.snapshot();
-        let walls = archbuilder_model::floor::storey_walls(&snapshot, storey);
-        let baselines: Vec<[[f64; 2]; 2]> = walls.iter().map(|(_, w)| [w.start, w.end]).collect();
+        let mut scene = scene_at(&snapshot, storey, &self.unseen(cx), event);
         let centers = self.room_centers(cx, storey);
-        let mut ends = vec![[0.0, 0.0]];
-        ends.extend(walls.iter().flat_map(|(_, w)| w.plain_footprint()));
+        scene.ends = vec![[0.0, 0.0]];
         let from = self.stairs.line().base_point().map(|p| [p.x, p.y]);
+        let tracked = self.tracked(from);
         let hit = event.model.and_then(|m| {
-            crate::snap::snap(&self.snap_input(
-                [m.x, m.y],
-                event,
-                &ends,
-                &baselines,
-                from,
-                &centers,
-            ))
+            let mut input = self.snap_input(&scene, [m.x, m.y], event, from, &centers, &tracked);
+            input.axis_end = false;
+            crate::snap::snap(&input)
         });
-        self.angle = hit.as_ref().and_then(|h| h.degrees.map(|d| (h.point, d)));
-        self.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
-        self.snap = hit
-            .as_ref()
-            .and_then(|h| h.kind.marker().map(|kind| (kind, h.point)));
+        self.took_snap(cx, hit.as_ref());
         let at = hit.map(|h| h.point);
         if let Some(at) = at {
             self.cursor = Some(at);
@@ -5106,21 +5296,18 @@ impl WallInteraction {
         let storey = self
             .working_storey(&snapshot, cx.selection())
             .map(|(s, _)| s);
-        let walls = storey
-            .map(|s| archbuilder_model::floor::storey_walls(&snapshot, s))
+        let mut scene = storey
+            .map(|s| scene_at(&snapshot, s, &self.unseen(cx), event))
             .unwrap_or_default();
-        let baselines: Vec<[[f64; 2]; 2]> = walls.iter().map(|(_, w)| [w.start, w.end]).collect();
-        let mut ends = vec![[0.0, 0.0]];
-        ends.extend(walls.iter().flat_map(|(_, w)| w.plain_footprint()));
+        scene.ends = vec![[0.0, 0.0]];
         let from = self.datums.line().base_point().map(|p| [p.x, p.y]);
+        let tracked = self.tracked(from);
         let hit = event.model.and_then(|m| {
-            crate::snap::snap(&self.snap_input([m.x, m.y], event, &ends, &baselines, from, &[]))
+            let mut input = self.snap_input(&scene, [m.x, m.y], event, from, &[], &tracked);
+            input.axis_end = false;
+            crate::snap::snap(&input)
         });
-        self.angle = hit.as_ref().and_then(|h| h.degrees.map(|d| (h.point, d)));
-        self.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
-        self.snap = hit
-            .as_ref()
-            .and_then(|h| h.kind.marker().map(|kind| (kind, h.point)));
+        self.took_snap(cx, hit.as_ref());
         let at = hit.map(|h| h.point);
         if let Some(at) = at {
             self.cursor = Some(at);
@@ -5309,32 +5496,28 @@ impl WallInteraction {
             .map(|d| archbuilder_model::floor::storey_walls(&d.snapshot(), state.storey))
             .unwrap_or_default();
         let at = if sketch {
-            let baselines: Vec<[[f64; 2]; 2]> =
-                walls.iter().map(|(_, w)| [w.start, w.end]).collect();
+            let mut scene = cx
+                .document()
+                .map(|d| {
+                    let unseen = self.unseen(cx);
+                    scene_at(&d.snapshot(), state.storey, &unseen, event)
+                })
+                .unwrap_or_default();
             let centers = self.room_centers(cx, state.storey);
-            let mut ends = vec![[0.0, 0.0]];
-            ends.extend(points.iter().copied());
-            ends.extend(walls.iter().flat_map(|(_, w)| w.plain_footprint()));
+            scene.ends = vec![[0.0, 0.0]];
+            scene.ends.extend(points.iter().copied());
+            let tracked = self.tracked(points.first().copied());
             let hit = event.model.and_then(|m| {
-                crate::snap::snap(&self.snap_input(
-                    [m.x, m.y],
-                    event,
-                    &ends,
-                    &baselines,
-                    points.last().copied(),
-                    &centers,
-                ))
+                let from = points.last().copied();
+                let mut input =
+                    self.snap_input(&scene, [m.x, m.y], event, from, &centers, &tracked);
+                input.axis_end = false;
+                crate::snap::snap(&input)
             });
-            self.angle = hit.as_ref().and_then(|h| h.degrees.map(|d| (h.point, d)));
-            self.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
-            self.snap = hit
-                .as_ref()
-                .and_then(|h| h.kind.marker().map(|kind| (kind, h.point)));
+            self.took_snap(cx, hit.as_ref());
             hit.map(|h| h.point)
         } else {
-            self.snap = None;
-            self.guides.clear();
-            self.angle = None;
+            self.took_snap(cx, None);
             event.model.map(|m| [m.x, m.y])
         };
         if let Some(at) = at {

@@ -170,6 +170,9 @@ anything is typed; clicking the other mark swaps them.
 | 6 | guide through a rested point; 15° directions | 6 |
 | 7 | grid and round values | always |
 
+Columns, floors and roofs attract by their edges too: their corners (class 2; a column's stay in
+class 1), the middles of their edges (class 3) and the edges themselves (class 5).
+
 3. The present candidate stays until another is 3 px better or the pointer leaves its reach by 3 px.
 4. When several class 1 points lie within 6 px, the one of the same kind as the thing being placed wins:
    an axis takes the wall end, a face takes the face corner.

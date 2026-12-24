@@ -426,6 +426,13 @@ outlined and the door moves to it. In
 a section, drag a selected wall: it moves along the view and stays selected. In the 3D view, drag a
 selected ceiling or floor where walls lie behind it, and a selected column in front of a door.
 
+Draw a wall near other walls and columns. **Expect:** the marker names what is snapped to
+(`End point`, `Corner`, `Midpoint`, `On Wall 1`); ending on a face of a wall reads `Meets` and the
+new wall ends on its baseline; rest on a point for half a second and move away: a horizontal or
+vertical guide runs through it. `F4` and `Shift+F4` step through the candidates, `Shift` keeps the
+direction, `Alt` suspends snapping. Drag a wall by a face, an end or its middle: that part is
+marked and is what snaps, and the label names both sides. A curved wall is met on its arc.
+
 ### 5.16 Element types and the type editor
 
 Manage > Types (and Modify > Types): **Edit Type** opens the Types panel on the selected element's

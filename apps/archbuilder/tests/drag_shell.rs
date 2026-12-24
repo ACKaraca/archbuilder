@@ -502,3 +502,283 @@ fn in_a_section_a_selected_grid_line_is_dragged() {
     assert_eq!(ui.selection(), [grid]);
     assert_ne!(values(&ui, grid), before);
 }
+
+/// Walls far out, so that a drag stays clear of the edge of the view, where the view pans.
+fn far_out(ui: &mut Ui) {
+    for y in [-4.0, 8.0] {
+        wall(ui, [-4.0, y], [10.0, y]);
+    }
+}
+
+/// Places a wall from (2, 3) down with the wall tool, clicking at `at`; returns it.
+fn draw_down_to(ui: &mut Ui, at: [f64; 2]) -> archbuilder_model::wall::Wall {
+    let before: Vec<ObjectId> = spatial::objects(&ui.snapshot(), WALL)
+        .iter()
+        .map(|o| o.id)
+        .collect();
+    ui.line("wall");
+    ui.line("2,3");
+    let at = ui.screen([at[0], at[1], 0.0]);
+    ui.point(at);
+    ui.button(at, PointerButton::Primary, true);
+    ui.drop_at(at);
+    ui.key(egui::Key::Escape);
+    ui.key(egui::Key::Escape);
+    let snapshot = ui.snapshot();
+    let new = spatial::objects(&snapshot, WALL)
+        .into_iter()
+        .find(|o| !before.contains(&o.id))
+        .unwrap();
+    archbuilder_model::wall::Wall::from_values(&new.values).unwrap()
+}
+
+#[test]
+fn a15_a_wall_drawn_onto_a_face_of_a_drawn_plan_lands_on_the_baseline() {
+    let mut ui = Ui::new("a15-drawn");
+    room(&mut ui);
+    plan(&mut ui);
+    let new = draw_down_to(&mut ui, [2.0, 0.11]);
+    assert_eq!(new.end, [2.0, 0.0]);
+}
+
+/// Where the column's plan box is centered.
+fn column_at(ui: &Ui) -> [f64; 3] {
+    middle(ui, only(ui, "archbuilder.column"))
+}
+
+#[test]
+fn a_column_corner_lands_on_the_inner_corner_the_joins_leave() {
+    let mut ui = Ui::new("inner-corner");
+    room(&mut ui);
+    far_out(&mut ui);
+    ui.run(
+        "archbuilder.column.create",
+        json!({"at": [3.0, 2.0], "section": "40x40"}),
+    );
+    plan(&mut ui);
+    let column = only(&ui, "archbuilder.column");
+    ui.select(&[column]);
+    let before = column_at(&ui);
+    // Taken by its lower right corner and brought a little past the inner corner (5.9, 0.1).
+    drag(&mut ui, [3.2, 1.8, 0.0], [5.93, 0.13, 0.0]);
+    let after = column_at(&ui);
+    let by = [after[0] - before[0], after[1] - before[1]];
+    assert!(
+        (by[0] - 2.7).abs() < 1.0e-9 && (by[1] + 1.7).abs() < 1.0e-9,
+        "{by:?}"
+    );
+}
+
+#[test]
+fn a_column_of_an_odd_size_moves_by_whole_steps() {
+    let mut ui = Ui::new("odd-column");
+    far_out(&mut ui);
+    ui.run(
+        "archbuilder.column.create",
+        json!({"at": [2.0, 1.0], "section": "25x25"}),
+    );
+    plan(&mut ui);
+    let column = only(&ui, "archbuilder.column");
+    ui.select(&[column]);
+    let before = column_at(&ui);
+    // By a corner, which lies between two grid lines.
+    drag(&mut ui, [2.125, 1.125, 0.0], [3.125, 1.125, 0.0]);
+    let after = column_at(&ui);
+    assert!((after[0] - before[0] - 1.0).abs() < 1.0e-9, "{after:?}");
+}
+
+#[test]
+fn a_hidden_wall_attracts_nothing() {
+    let mut ui = Ui::new("hidden-target");
+    let walls = room(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[0..1]);
+    ui.invoke(ui::HIDE, json!({}));
+    settle(&mut ui);
+    let new = draw_down_to(&mut ui, [2.0, 0.11]);
+    assert!((new.end[1] - 0.11).abs() < 0.02, "{:?}", new.end);
+}
+
+#[test]
+fn f4_steps_the_snap_while_the_command_line_has_the_focus() {
+    let mut ui = Ui::new("f4");
+    room(&mut ui);
+    plan(&mut ui);
+    ui.line("wall");
+    ui.line("2,3");
+    let at = ui.screen([2.0, 0.11, 0.0]);
+    ui.point(at);
+    ui.key(egui::Key::F4);
+    ui.button(at, PointerButton::Primary, true);
+    ui.drop_at(at);
+    ui.key(egui::Key::Escape);
+    let snapshot = ui.snapshot();
+    let ends: Vec<[f64; 2]> = spatial::objects(&snapshot, WALL)
+        .iter()
+        .filter_map(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+        .filter(|w| w.start == [2.0, 3.0])
+        .map(|w| w.end)
+        .collect();
+    assert_eq!(ends.len(), 1);
+    assert_ne!(ends[0], [2.0, 0.0], "the next candidate");
+}
+
+#[test]
+fn the_snap_names_the_wall_the_point_is_on() {
+    let mut ui = Ui::new("wall-name");
+    wall(&mut ui, [0.0, 0.0], [6.0, 0.0]);
+    let stem = wall(&mut ui, [1.0, 0.0], [1.0, 3.0]);
+    let snapshot = ui.snapshot();
+    let name = archbuilder_model::types::text(
+        &spatial::get(&snapshot, stem).unwrap().values,
+        archbuilder_model::types::wall::NAME,
+    )
+    .map(str::to_owned);
+    // On the axis of the second wall, within a thickness of the first.
+    let found = archbuilder::snap::wall_named(&snapshot, [1.0, 0.17], None);
+    assert_eq!(found, name);
+}
+
+#[test]
+fn edges_of_columns_and_floors_are_targets() {
+    let mut ui = Ui::new("edges");
+    ui.run(
+        "archbuilder.floor.create",
+        json!({"points": [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]}),
+    );
+    ui.run(
+        "archbuilder.column.create",
+        json!({"at": [8.0, 1.0], "section": "40x40"}),
+    );
+    let snapshot = ui.snapshot();
+    let storey = only(&ui, "archbuilder.storey");
+    let scene = archbuilder::snap::Scene::of_storey(&snapshot, storey, &[], [0.0; 2], Some(100.0));
+    let at = |pointer: [f64; 2]| {
+        let mut input = scene.input(pointer, Some(100.0), None);
+        input.axis_end = false;
+        let hit = archbuilder::snap::snap(&input).unwrap();
+        (hit.point, hit.kind)
+    };
+    use archbuilder::snap::Kind;
+    assert_eq!(at([4.03, 3.03]), ([4.0, 3.0], Kind::Corner), "floor corner");
+    assert_eq!(at([2.02, 0.03]), ([2.0, 0.0], Kind::Midpoint), "floor edge");
+    assert_eq!(at([1.2, 0.04]), ([1.2, 0.0], Kind::Nearest));
+    assert_eq!(
+        at([8.21, 1.09]),
+        ([8.2, 1.09], Kind::Nearest),
+        "column edge"
+    );
+    assert_eq!(at([8.01, 0.81]), ([8.0, 0.8], Kind::Midpoint));
+}
+
+#[test]
+fn corners_and_edges_of_roofs_are_targets() {
+    let mut ui = Ui::new("roof-edges");
+    ui.run(
+        "archbuilder.roof.create",
+        json!({"points": [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]}),
+    );
+    let snapshot = ui.snapshot();
+    let storey = only(&ui, "archbuilder.storey");
+    let scene = archbuilder::snap::Scene::of_storey(&snapshot, storey, &[], [0.0; 2], Some(100.0));
+    let at = |pointer: [f64; 2]| {
+        let mut input = scene.input(pointer, Some(100.0), None);
+        input.axis_end = false;
+        let hit = archbuilder::snap::snap(&input).unwrap();
+        (hit.point, hit.kind)
+    };
+    use archbuilder::snap::Kind;
+    // The outline as drawn, 0.5 m out from the footprint by the overhang.
+    assert_eq!(at([4.53, 3.53]), ([4.5, 3.5], Kind::Corner), "roof corner");
+    let (on, kind) = at([1.2, -0.46]);
+    assert!((on[0] - 1.2).abs() < 1.0e-9 && on[1] == -0.5, "{on:?}");
+    assert_eq!(kind, Kind::Nearest, "roof edge");
+}
+
+#[test]
+fn a_wall_end_is_a_target_while_the_plan_is_drawn_anew() {
+    let mut ui = Ui::new("rebuilding");
+    wall(&mut ui, [0.0, 0.0], [5.0, 0.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    // An edit, and no time for the new drawing.
+    wall(&mut ui, [8.0, 0.0], [8.0, 1.0]);
+    let new = draw_down_to(&mut ui, [4.98, 0.02]);
+    assert_eq!(new.end, [5.0, 0.0]);
+}
+
+#[test]
+fn a5_an_end_dragged_past_the_reach_of_a_15_degree_ray_goes_where_the_pointer_is() {
+    let mut ui = Ui::new("a5-reach");
+    let w = wall(&mut ui, [0.0, 0.0], [5.0, 0.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&[w]);
+    drag(&mut ui, [5.0, 0.0, 0.0], [5.0, 1.0, 0.0]);
+    let snapshot = ui.snapshot();
+    let object = spatial::get(&snapshot, w).unwrap();
+    let after = archbuilder_model::wall::Wall::from_values(&object.values).unwrap();
+    // Within a pointer's pixel of (5, 1), not on the ray at (4.92, 1.32).
+    assert!(
+        (after.end[0] - 5.0).abs() < 0.02 && (after.end[1] - 1.0).abs() < 0.02,
+        "{:?}",
+        after.end
+    );
+}
+
+/// Zooms the plan about `at` until a meter is near `per_meter` pixels wide.
+fn zoom(ui: &mut Ui, at: [f64; 2], per_meter: f32) {
+    for _ in 0..200 {
+        let a = ui.screen([at[0], at[1], 0.0]);
+        let width = ui.screen([at[0] + 1.0, at[1], 0.0]).x - a.x;
+        let off = (per_meter / width).ln();
+        if off.abs() < 0.04 {
+            return;
+        }
+        ui.point(a);
+        let delta = egui::vec2(0.0, (off * 60.0).clamp(-30.0, 30.0));
+        ui.frame(
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                source: egui::MouseWheelSource::Unknown,
+                delta,
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            Vec::new(),
+        );
+    }
+    panic!("no zoom near {per_meter} px/m");
+}
+
+#[test]
+fn a_move_by_a_meter_is_a_meter_at_every_zoom() {
+    for (k, per_meter) in [45.0, 60.0, 100.0, 150.0].into_iter().enumerate() {
+        let mut ui = Ui::new(&format!("meter-{k}"));
+        let w = wall(&mut ui, [1.0, 0.0], [3.0, 0.0]);
+        for (at, section) in [([0.0, 1.0], "35x35"), ([0.0, 2.0], "25x25")] {
+            ui.run(
+                "archbuilder.column.create",
+                json!({"at": at, "section": section}),
+            );
+        }
+        plan(&mut ui);
+        zoom(&mut ui, [2.0, 0.5], per_meter);
+        settle(&mut ui);
+        ui.select(&[w]);
+        let before = middle(&ui, w);
+        drag(&mut ui, [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]);
+        let by = middle(&ui, w)[0] - before[0];
+        assert!((by - 1.0).abs() < 1.0e-9, "wall at {per_meter}: {by}");
+        for column in spatial::objects(&ui.snapshot(), "archbuilder.column") {
+            ui.key(egui::Key::Escape);
+            settle(&mut ui);
+            ui.select(&[column.id]);
+            let before = middle(&ui, column.id);
+            let [x, y] = [before[0], before[1]];
+            drag(&mut ui, [x, y, 0.0], [x + 1.0, y, 0.0]);
+            let by = middle(&ui, column.id)[0] - before[0];
+            assert!((by - 1.0).abs() < 1.0e-9, "column at {per_meter}: {by}");
+        }
+    }
+}
