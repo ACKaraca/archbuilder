@@ -287,9 +287,30 @@ pub mod reasons {
         severity: Severity::Info,
         message_id: "ab-io-loss-body-relation-not-written",
     };
-    /// The regions of the faces of an element with a material of their own (a tiled band, a
-    /// painted side): they are not in the IFC file, whose bodies carry the materials of the
-    /// element's type. One item per element, counting its regions.
+    /// A wall with painted regions that are written as coverings: the area of the wall's own
+    /// finish on that side is not reduced in the file, so a reader that adds the finish of the
+    /// wall and its coverings counts the painted area twice. One item per wall, counting its
+    /// coverings.
+    pub const FACE_REGION_FINISH_NOT_REDUCED: Reason = Reason {
+        code: "ab.io.ifc.face_region_finish_not_reduced",
+        outcome: Outcome::Approximated,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-face-region-finish-not-reduced",
+    };
+    /// A covering of a painted region that is in the IFC file without the relation to its wall
+    /// or to its material, because the record of the wall or of the covering was not found in
+    /// the written file. One item per covering, with its wall.
+    pub const COVERING_NOT_RELATED: Reason = Reason {
+        code: "ab.io.ifc.covering_not_related",
+        outcome: Outcome::Approximated,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-covering-not-related",
+    };
+    /// The regions of the faces of an element with a material of their own that are not in the
+    /// IFC file: those of an element that is not a wall, of a wall that is left out or written
+    /// as a curtain wall, of a leaning wall, of a face other than the two sides of a wall (its
+    /// top, its ends), and one whose shape could not be made a body. One item per element,
+    /// counting them.
     pub const FACE_REGION_NOT_WRITTEN: Reason = Reason {
         code: "ab.io.ifc.face_region_not_written",
         outcome: Outcome::Dropped,

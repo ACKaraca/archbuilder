@@ -224,14 +224,15 @@ fn a20_a_joined_wall_is_written_resolved_and_the_relation_is_named_in_the_loss_r
     );
     // Joined: the body and the quantity of the wall are without the column's space, once.
     assert_eq!(net(&document), (true, false, 1));
-    // The regions of the wall's faces are not written, and the report says so for the wall.
+    // The painted sides of the wall are coverings; the wall's own finish is not reduced, and
+    // the report says so for the wall.
     let regions = |document: &Document| -> usize {
         export_ifc(&document.snapshot(), &ExportOptions::default())
             .unwrap()
             .report
             .items
             .iter()
-            .filter(|i| i.reason == "ab.io.ifc.face_region_not_written")
+            .filter(|i| i.reason == "ab.io.ifc.face_region_finish_not_reduced")
             .count()
     };
     assert_eq!(regions(&document), 0);

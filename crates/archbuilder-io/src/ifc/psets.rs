@@ -26,6 +26,14 @@ pub(super) fn phase_status(snapshot: &Snapshot, elements: &mut [Element]) {
         .to_vec();
     for element in elements {
         let id = ObjectId::from_u128(element.id);
+        // The covering of a painted region has the phase of its wall.
+        let id = archbuilder_model::spatial::get(snapshot, id)
+            .filter(|o| {
+                archbuilder_model::spatial::type_of(snapshot, o.id).as_deref()
+                    == Some(archbuilder_model::types::FACE_REGION)
+            })
+            .and_then(|o| archbuilder_model::face_region::Region::of(&o))
+            .map_or(id, |region| region.host);
         let status = match phasing.status(snapshot, id) {
             Some(Status::New) if last > 0 => "NEW",
             Some(Status::Existing | Status::New) => "EXISTING",
