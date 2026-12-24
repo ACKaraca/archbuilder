@@ -740,6 +740,11 @@ tool, open the assistant. **Expect:** previews, markers, warnings and icons are 
 points; run the wall tool, the floor tool and select walls. **Expect:** every option in the strip
 can be reached, and no label is cut in half.
 
+**T-5.29.9 Join and paint buttons.** Look at the seven buttons of **Join and paint** in the
+**Modify** tab, then right-click one wall, and two selected bodies. **Expect:** each button has an
+icon that can be told apart and a tooltip; the menu of one wall offers Corner, Join, Cut and Paint
+face, and that of two bodies the five tools of joins and cuts.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
