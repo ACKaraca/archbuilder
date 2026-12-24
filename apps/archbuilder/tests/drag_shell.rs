@@ -2415,3 +2415,16 @@ fn a_dimension_end_dragged_back_to_its_place_keeps_the_selection() {
     ui.frame(Vec::new(), Vec::new());
     assert_eq!(ui.selection(), [dimension]);
 }
+
+#[test]
+fn the_flash_after_a_change_leaves_the_wall_layers_to_the_workers() {
+    let mut ui = Ui::new("flash-layers");
+    let moved = wall(&mut ui, [0.0, 0.0], [4.0, 0.0]);
+    ui.run(
+        "archbuilder.modify.move",
+        json!({"objects": [moved.to_string()], "displacement": [0.0, 1.0]}),
+    );
+    let snapshot = ui.snapshot();
+    let object = spatial::get(&snapshot, moved).unwrap();
+    assert!(archbuilder_model::cleanup::wall_net_volume_ready(&snapshot, &object).is_none());
+}

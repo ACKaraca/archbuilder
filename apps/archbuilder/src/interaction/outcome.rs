@@ -11,6 +11,8 @@ use arc_base::{ObjectId, TransactionId};
 use arc_doc::{Document, Snapshot, StepSummary, TxnKind};
 use arc_ui::{HAlign, LabelSize, OverlayColor, ProductOverlay, VAlign};
 use archbuilder_commands::bodies::{BODY_JOIN_COMMAND, BODY_LEAVE};
+use archbuilder_model::types::WALL;
+use archbuilder_model::wall::Wall;
 use archbuilder_model::{bodies, pick, spatial};
 
 use crate::direct::Frame;
@@ -94,6 +96,22 @@ fn edge_arrow(boxes: &[Bounds<2>], size: [f64; 2]) -> Option<[f64; 2]> {
     Some([sum[0] * t, sum[1] * t])
 }
 
+/// The rings that mark an element. A wall's is its plain footprint: the cleaned outline needs the
+/// layers of its whole storey, which the extraction workers derive, not the window's thread.
+fn rings(snapshot: &Snapshot, id: ObjectId) -> Rings {
+    let wall = spatial::get(snapshot, id)
+        .filter(|_| spatial::type_of(snapshot, id).as_deref() == Some(WALL))
+        .and_then(|o| {
+            let storey = spatial::get(snapshot, o.header.owner?)?;
+            let w = Wall::of(snapshot, &o)?;
+            let z = spatial::storey_elevation(snapshot, &storey) + w.base_offset + w.height;
+            let ring = w.plain_outline();
+            let closed = ring.iter().chain(ring.first());
+            Some(vec![closed.map(|p| [p[0], p[1], z]).collect()])
+        });
+    wall.unwrap_or_else(|| pick::outline(snapshot, &[], id))
+}
+
 fn bounds<const N: usize>(points: impl Iterator<Item = [f64; N]>) -> Option<Bounds<N>> {
     points.fold(None, |found: Option<Bounds<N>>, p| {
         let [mut low, mut high] = found.unwrap_or([p, p]);
@@ -147,7 +165,7 @@ fn offer_of(before: &Snapshot, now: &Snapshot, ids: &[ObjectId]) -> Option<Offer
         .into_iter()
         .find(|o| reshaped(o.first) || reshaped(o.second))?;
     let pair = [found.first, found.second];
-    let [a, b] = pair.map(|id| bounds(pick::outline(now, &[], id).into_iter().flatten()));
+    let [a, b] = pair.map(|id| bounds(rings(now, id).into_iter().flatten()));
     let (a, b) = (a?, b?);
     // The spot is the middle of the box both bodies reach into.
     let at = [0, 1, 2].map(|k| f64::midpoint(a[0][k].max(b[0][k]), a[1][k].min(b[1][k])));
@@ -227,9 +245,9 @@ impl Outcomes {
                 .iter()
                 .filter_map(|&id| {
                     // What is gone is looked at as it was.
-                    let now = pick::outline(&snapshot, &[], id);
+                    let now = rings(&snapshot, id);
                     let (at, rings) = if now.is_empty() {
-                        (&before.snapshot, pick::outline(&before.snapshot, &[], id))
+                        (&before.snapshot, rings(&before.snapshot, id))
                     } else {
                         (&snapshot, now)
                     };
