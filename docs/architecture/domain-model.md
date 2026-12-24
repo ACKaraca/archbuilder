@@ -1929,9 +1929,15 @@ instance had are replaced), and an instance that is separated leaves them betwee
 elements.
 
 Limits: bodies are vertical prisms over regions of plan, so a sloped floor and a beam that is not
-rectangular take the prism around them. Of the kinds only columns and upright walls without a
-profile give way; a beam, a floor, a leaning wall and a wall with a profile take space but keep
-their own body, and a roof takes none. Under a roof, the part of a wall above the top of a taker
+rectangular take the prism around them. What gives way (`bodies::gives_way`, and for a pair
+`bodies::gives_way_to`): an upright wall without a profile and a column, to every body; a beam
+whose body is a level prism (a rectangular section, not turned, not sloped), to every body, in
+pieces of its plan and its heights like a column; a level floor and a roof, only to a column or a
+beam that passes through them (a floor: through its whole thickness), which cuts them in plan as
+a shaft does (`bodies::passing`), so the area, the volume, the views and the exchange file of the
+slab have the hole. A leaning wall, a wall with a profile, a sloped floor and any other beam take
+space but keep their own body, and a roof takes none: a join or a cut that would ask otherwise is
+refused (`ab.cmd.body_fixed`). Under a roof, the part of a wall above the top of a taker
 is left out where the roof comes down to that top. Whether a join touches is found with the
 prisms around the bodies (a wall by the footprints of its facets).
 

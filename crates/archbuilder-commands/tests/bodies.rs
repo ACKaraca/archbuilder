@@ -372,13 +372,14 @@ fn a_pair_has_one_relation_and_a_ring_of_takers_is_refused() {
 fn a_join_or_cut_that_would_have_no_effect_is_refused_with_the_reason() {
     let env = Env::new();
     let wall = wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    // A beam that is turned about its axis is no level prism and cannot give way: not to a
+    // cut, and not to a wall that runs through it.
     let beam = id(&run(
         &env,
         "archbuilder.beam.create",
-        json!({"start": [2.5, -2.0], "end": [2.5, 2.0], "section": "30x50"}),
+        json!({"start": [2.5, -2.0], "end": [2.5, 2.0], "section": "30x50", "rotation": "30 deg"}),
     )["member"]);
     let before = env.dump();
-    // A beam cannot give way: not to a cut, and not to a wall that runs through it.
     assert_eq!(
         code_of(&env, "archbuilder.body.cut", pair(beam, wall)),
         "ab.cmd.body_fixed"
@@ -1110,4 +1111,167 @@ fn an_overlap_marks_the_quantities_of_both_bodies_and_says_where_it_is() {
     assert_eq!(shared(wall), None);
     assert_eq!(shared(column), None);
     close(common::volume(&env, wall), 2.76);
+}
+
+// Beams, floors and roofs that give way (the table of section 7).
+
+fn member_volume(env: &Env, member: ObjectId) -> f64 {
+    column_volume(env, member)
+}
+
+fn floor_of(env: &Env, id: ObjectId) -> archbuilder_model::floor::Derived {
+    let s = env.snapshot();
+    archbuilder_model::floor::Derived::of(&s, &spatial::get(&s, id).unwrap()).unwrap()
+}
+
+#[test]
+fn a_level_beam_gives_way_to_a_column_a_deeper_beam_and_a_cutter() {
+    let env = Env::new();
+    // A beam 30 by 50 over 4 m, and a column 40 by 40 it runs into at its middle.
+    let beam = |from: [f64; 2], to: [f64; 2], section: &str| {
+        id(&run(
+            &env,
+            "archbuilder.beam.create",
+            json!({"start": from, "end": to, "section": section, "z": 3.0}),
+        )["member"])
+    };
+    let long = beam([0.0, 0.0], [4.0, 0.0], "30x50");
+    let column = column_at(&env, [2.0, 0.0]);
+    let whole = member_volume(&env, long);
+    assert!(whole > 0.5, "{whole}");
+    // Column and beam: the column runs through, the beam loses the column's plan over the
+    // height the two share.
+    let joined = run(&env, "archbuilder.body.join", pair(long, column));
+    assert_eq!(joined["through"], json!(column));
+    // The column's 0.4 m along the beam, by the beam's section.
+    let shared = 0.4 * 0.3 * 0.5;
+    close(member_volume(&env, long), whole - shared);
+    close(member_volume(&env, column), 0.48);
+    // Beam and beam: the deeper one runs through; swapped, the other does.
+    let cross = beam([1.0, -1.0], [1.0, 1.0], "30x70");
+    let cross_whole = member_volume(&env, cross);
+    let joined = run(&env, "archbuilder.body.join", pair(long, cross));
+    assert_eq!(joined["through"], json!(cross));
+    close(member_volume(&env, cross), cross_whole);
+    let after_cross = member_volume(&env, long);
+    assert!(after_cross < whole - shared - 0.01, "{after_cross}");
+    run(&env, "archbuilder.body.swap_priority", pair(long, cross));
+    close(member_volume(&env, long), whole - shared);
+    assert!(member_volume(&env, cross) < cross_whole - 0.01);
+    // A cut by a wall takes the wall's space from the beam.
+    let wall = wall_of(&env, [3.0, -1.0], [3.0, 1.0], 0.2);
+    let before = member_volume(&env, long);
+    run(&env, "archbuilder.body.cut", pair(long, wall));
+    close(member_volume(&env, long), before - 0.2 * 0.3 * 0.5);
+    run(&env, "archbuilder.body.remove_cut", pair(long, wall));
+    close(member_volume(&env, long), before);
+}
+
+#[test]
+fn a_floor_gives_way_to_a_column_that_passes_through_it_and_to_no_wall() {
+    let env = Env::new();
+    let floor = id(&run(
+        &env,
+        "archbuilder.floor.create",
+        json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]], "thickness": 0.2}),
+    )["floor"]);
+    close(floor_of(&env, floor).area(), 60.0);
+    // A column from 1 m below the slab to 2 m above it, in its middle.
+    let column = id(&run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [5.0, 3.0], "section": "40x40", "height": 3.0, "base_offset": -1.0}),
+    )["member"]);
+    let whole = member_volume(&env, column);
+    // Floor with column: the floor runs through, the column is cut where the slab is.
+    let joined = run(&env, "archbuilder.body.join", pair(floor, column));
+    assert_eq!(joined["through"], json!(floor));
+    close(member_volume(&env, column), whole - 0.4 * 0.4 * 0.2);
+    close(floor_of(&env, floor).area(), 60.0);
+    // Swapped: the column runs through, and the slab has a hole of its plan, in its area and
+    // its volume alike.
+    run(&env, "archbuilder.body.swap_priority", pair(floor, column));
+    close(member_volume(&env, column), whole);
+    let holed = floor_of(&env, floor);
+    close(holed.area(), 60.0 - 0.16);
+    close(holed.volume(), (60.0 - 0.16) * 0.2);
+    assert_eq!(holed.boundary.loops.len(), 2);
+    let s = env.snapshot();
+    let counted = archbuilder_model::quantity::of(&s, &spatial::get(&s, floor).unwrap()).unwrap();
+    close(counted.net_area.unwrap(), 60.0 - 0.16);
+    // A cut says the same without a join.
+    run(&env, "archbuilder.body.separate", pair(floor, column));
+    close(floor_of(&env, floor).area(), 60.0);
+    run(&env, "archbuilder.body.cut", pair(floor, column));
+    close(floor_of(&env, floor).area(), 60.0 - 0.16);
+    env.document.undo().wait().unwrap();
+    // A column that stands on the slab does not pass through it, and a wall is no body a slab
+    // gives way to: both are refused with the reason, and nothing is stored.
+    let standing = column_at(&env, [2.0, 2.0]);
+    let wall = wall_of(&env, [1.0, 1.0], [9.0, 1.0], 0.2);
+    let before = env.dump();
+    assert_eq!(
+        code_of(&env, "archbuilder.body.cut", pair(floor, standing)),
+        "ab.cmd.body_fixed"
+    );
+    assert_eq!(
+        code_of(&env, "archbuilder.body.cut", pair(floor, wall)),
+        "ab.cmd.body_fixed"
+    );
+    assert_eq!(env.dump(), before);
+    // The wall and the slab can be joined, with the slab running through as the table says.
+    let joined = run(&env, "archbuilder.body.join", pair(floor, wall));
+    assert_eq!(joined["through"], json!(floor));
+    assert_eq!(
+        code_of(&env, "archbuilder.body.swap_priority", pair(floor, wall)),
+        "ab.cmd.body_fixed"
+    );
+    close(floor_of(&env, floor).area(), 60.0);
+}
+
+#[test]
+fn a_roof_gives_way_to_a_column_that_passes_through_it() {
+    let env = Env::new();
+    let c = [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]];
+    for k in 0..4 {
+        wall_of(&env, c[k], c[(k + 1) % 4], 0.2);
+    }
+    let roof = id(&run(
+        &env,
+        "archbuilder.roof.create",
+        json!({"picks": [[5.0, 3.0]], "slope": 30.0_f64.to_radians()}),
+    )["roof"]);
+    let volume = |env: &Env| {
+        let s = env.snapshot();
+        archbuilder_model::roof::Derived::of(&s, &spatial::get(&s, roof).unwrap())
+            .unwrap()
+            .solid()
+            .unwrap()
+            .volume()
+    };
+    let whole = volume(&env);
+    // A column from the floor up through one slope of the roof.
+    let column = id(&run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [5.0, 1.5], "section": "40x40", "height": 8.0}),
+    )["member"]);
+    let column_whole = member_volume(&env, column);
+    // Roof with column: the column runs through, the roof has a hole of its plan.
+    let joined = run(&env, "archbuilder.body.join", pair(roof, column));
+    assert_eq!(joined["through"], json!(column));
+    let holed = volume(&env);
+    assert!(
+        holed < whole - 0.02 && holed > whole - 0.2,
+        "{holed} of {whole}"
+    );
+    close(member_volume(&env, column), column_whole);
+    // A roof takes no space: the pair cannot be swapped.
+    assert_eq!(
+        code_of(&env, "archbuilder.body.swap_priority", pair(roof, column)),
+        "ab.cmd.body_fixed"
+    );
+    // Separated, the roof is whole again.
+    run(&env, "archbuilder.body.separate", pair(roof, column));
+    close(volume(&env), whole);
 }

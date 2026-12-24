@@ -993,7 +993,24 @@ impl Derived {
         result
     }
 
+    /// The roof with the columns and beams it gives way to by a join or a cut passing through
+    /// it like shafts (see `bodies::gives_way_to`).
     fn derive(snapshot: &Snapshot, object: &arc_doc::Object) -> std::result::Result<Self, Refusal> {
+        let mut derived = Self::plain(snapshot, object)?;
+        derived
+            .cuts
+            .extend(crate::bodies::passing(snapshot, object.id));
+        Ok(derived)
+    }
+
+    /// The roof as its record and its shafts alone make it, before joins and cuts.
+    ///
+    /// # Errors
+    /// The [`Refusal`] that names what is wrong.
+    pub fn plain(
+        snapshot: &Snapshot,
+        object: &arc_doc::Object,
+    ) -> std::result::Result<Self, Refusal> {
         let roof = Roof::from_values(&object.values).ok_or(Refusal::Malformed)?;
         let level = object
             .header

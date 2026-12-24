@@ -116,9 +116,12 @@ fn settle(ctx: &mut Context<'_>, winner: ObjectId, loser: ObjectId) -> Result<()
             .with_arg("name", bodies::name_of(snapshot, loser))
             .with_arg("other", bodies::name_of(snapshot, winner))
     };
-    let gives = spatial::get(snapshot, loser).is_some_and(|o| bodies::gives_way(snapshot, &o));
-    let takes = spatial::get(snapshot, winner).is_some_and(|o| bodies::takes_space(snapshot, &o));
-    if !gives || !takes {
+    let able = spatial::get(snapshot, loser)
+        .zip(spatial::get(snapshot, winner))
+        .is_some_and(|(l, w)| {
+            bodies::gives_way_to(snapshot, &l, &w) && bodies::takes_space(snapshot, &w)
+        });
+    if !able {
         return Err(named(codes::BODY_FIXED));
     }
     if bodies::ring(snapshot).is_some() {
@@ -272,10 +275,12 @@ pub fn refusal(
     // The body that loses space must be able to give it, and the other must have a body to take
     // it with.
     let fixed = |loser: ObjectId, winner: ObjectId| {
-        let gives = spatial::get(snapshot, loser).is_some_and(|o| bodies::gives_way(snapshot, &o));
-        let takes =
-            spatial::get(snapshot, winner).is_some_and(|o| bodies::takes_space(snapshot, &o));
-        (!gives || !takes).then(|| named(codes::BODY_FIXED, loser, winner))
+        let able = spatial::get(snapshot, loser)
+            .zip(spatial::get(snapshot, winner))
+            .is_some_and(|(l, w)| {
+                bodies::gives_way_to(snapshot, &l, &w) && bodies::takes_space(snapshot, &w)
+            });
+        (!able).then(|| named(codes::BODY_FIXED, loser, winner))
     };
     let apart =
         || (!touching(snapshot, first, second)).then(|| named(codes::BODIES_APART, first, second));

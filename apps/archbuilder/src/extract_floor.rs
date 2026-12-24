@@ -91,6 +91,18 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
             SHAFT | VERTICAL_OPENING => {
                 cut |= live.count() > 0 || !group.deleted.is_empty();
             }
+            // A join or a cut may let a column or a beam pass through a slab; one that was
+            // deleted no longer names its slab.
+            archbuilder_model::types::BODY_JOIN | archbuilder_model::types::BODY_CUT => {
+                cut |= live.count() > 0 || !group.deleted.is_empty();
+            }
+            // A column or a beam that changed: the slabs it passes through follow it.
+            archbuilder_model::types::COLUMN
+            | archbuilder_model::types::BEAM
+            | archbuilder_model::types::SECTION_TYPE => {
+                cut |= (live.count() > 0 || !group.deleted.is_empty())
+                    && archbuilder_model::bodies::bonded_kind(snapshot, FLOOR);
+            }
             _ => {}
         }
     }

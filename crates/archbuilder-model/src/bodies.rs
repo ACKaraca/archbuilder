@@ -351,11 +351,19 @@ pub fn prisms_of(snapshot: &Snapshot, object: &Object, core: bool) -> Option<Vec
             )
         }
         FLOOR => {
-            let derived = crate::floor::Derived::of(snapshot, object)?;
+            let derived = crate::floor::Derived::plain(snapshot, object)?;
             let outline = derived.boundary.loops.first()?.clone();
             Some(vec![Prism {
                 outline,
                 z: derived.z_range(),
+            }])
+        }
+        // A roof by the prism around it: enough to say what it touches.
+        ROOF => {
+            let surface = crate::roof::Derived::plain(snapshot, object).ok()?.surface;
+            Some(vec![Prism {
+                z: (surface.base - surface.drop, surface.top()),
+                outline: surface.outline,
             }])
         }
         _ => None,
@@ -400,7 +408,7 @@ pub fn spaces(snapshot: &Snapshot, object: &Object) -> Vec<Space> {
             .collect();
     }
     if kind.as_deref() == Some(FLOOR) {
-        return crate::floor::Derived::of(snapshot, object)
+        return crate::floor::Derived::plain(snapshot, object)
             .and_then(|d| Some((d.boundary.region().ok()?, d.z_range())))
             .map(|(region, z)| Space { region, z, rank: 0 })
             .into_iter()
@@ -459,9 +467,12 @@ fn shared_exactly(a: &[Space], b: &[Space]) -> (f64, Vec<Vec<P>>, (f64, f64)) {
 }
 
 /// Whether the element `object` can give space to another body: a wall that stands upright
-/// without a profile, and a column. The solids of the other kinds are not cut by a join or a cut.
-// shortcut: a beam, a floor, a roof, a leaning wall and a wall with a profile give nothing; the
-// commands refuse a join or a cut that would ask them to, until their solids can be cut.
+/// without a profile, a column, a beam that is a level prism (a rectangular section, not turned
+/// and not sloped), a level floor and a roof. The solids of the others are not cut by a join or
+/// a cut. A floor and a roof give way to some bodies only: see [`gives_way_to`].
+// shortcut: a leaning wall, a wall with a profile, a sloped floor and a beam whose body is not
+// a level prism give nothing; the commands refuse a join or a cut that would ask them to, until
+// solids get a general difference.
 #[must_use]
 pub fn gives_way(snapshot: &Snapshot, object: &Object) -> bool {
     match spatial::type_of(snapshot, object.id).as_deref() {
@@ -470,8 +481,36 @@ pub fn gives_way(snapshot: &Snapshot, object: &Object) -> bool {
                 && !crate::wall::Profile::of(&object.values)
                     .is_some_and(|p| p.fits(w.length(), w.height))
         }),
-        Some(COLUMN) => true,
+        Some(COLUMN | ROOF) => true,
+        Some(BEAM) => structural::plain_body(snapshot, object).is_some_and(|b| b.is_prism()),
+        Some(FLOOR) => crate::floor::Derived::plain(snapshot, object).is_some_and(|d| !d.sloped()),
         _ => false,
+    }
+}
+
+/// Whether `loser` can give space to `winner`. A floor and a roof are cut through in plan, as
+/// by a shaft, so they give way only to a column or a beam, and a floor only to one that
+/// passes through its whole thickness; the other kinds give way to every body
+/// ([`gives_way`]).
+#[must_use]
+pub fn gives_way_to(snapshot: &Snapshot, loser: &Object, winner: &Object) -> bool {
+    if !gives_way(snapshot, loser) {
+        return false;
+    }
+    let kind = |o: &Object| spatial::type_of(snapshot, o.id);
+    let member = matches!(kind(winner).as_deref(), Some(COLUMN | BEAM));
+    match kind(loser).as_deref() {
+        Some(ROOF) => member,
+        Some(FLOOR) => {
+            member
+                && crate::floor::Derived::plain(snapshot, loser)
+                    .map(|d| d.z_range())
+                    .zip(structural::plain_body(snapshot, winner))
+                    .is_some_and(|((low, high), body)| {
+                        body.z.0 <= low + OVERLAP_DEPTH && body.z.1 >= high - OVERLAP_DEPTH
+                    })
+        }
+        _ => true,
     }
 }
 
@@ -679,7 +718,7 @@ fn touches(snapshot: &Snapshot, join: &Join) -> bool {
         (&second, &first)
     };
     takes_space(snapshot, winner)
-        && gives_way(snapshot, loser)
+        && gives_way_to(snapshot, loser, winner)
         && together(snapshot, &first, &second)
         && prisms(snapshot, &first)
             .zip(prisms(snapshot, &second))
@@ -693,7 +732,7 @@ pub fn cut_applies(snapshot: &Snapshot, cut: &Cut) -> bool {
         .zip(spatial::get(snapshot, cut.target))
         .is_some_and(|(cutter, target)| {
             takes_space(snapshot, &cutter)
-                && gives_way(snapshot, &target)
+                && gives_way_to(snapshot, &target, &cutter)
                 && together(snapshot, &cutter, &target)
         })
 }
@@ -833,6 +872,46 @@ pub fn takers(snapshot: &Snapshot, id: ObjectId) -> Vec<Taker> {
         }
     }
     out
+}
+
+/// The plan outlines of the columns and beams that pass through the floor or the roof `id` by a
+/// cut or by a join in which they run through: the slab is cut by them as by a shaft. Read
+/// from the members' own bodies, so that nothing here asks for the slab again (a wall would:
+/// its layers stop at the slabs).
+#[must_use]
+pub fn passing(snapshot: &Snapshot, id: ObjectId) -> Vec<Vec<P>> {
+    let (joins, cuts) = (joins(snapshot), cuts(snapshot));
+    let mut by = Vec::new();
+    for cut in cuts.iter().filter(|c| c.target == id) {
+        if cut_applies(snapshot, cut) {
+            by.push(cut.cutter);
+        }
+    }
+    for join in &joins {
+        let Some(partner) = join.partner(id) else {
+            continue;
+        };
+        if !cuts.iter().any(|c| c.is_of(id, partner))
+            && runs_through(snapshot, join) == partner
+            && is_active(snapshot, join)
+        {
+            by.push(partner);
+        }
+    }
+    by.into_iter()
+        .filter_map(|member| spatial::get(snapshot, member))
+        .filter_map(|member| structural::plain_body(snapshot, &member))
+        .flat_map(|body| body.outlines)
+        .collect()
+}
+
+/// Whether a join or a cut names an element of the kind `kind`: such elements may follow a
+/// partner that changes.
+#[must_use]
+pub fn bonded_kind(snapshot: &Snapshot, kind: &str) -> bool {
+    let is = |id: ObjectId| spatial::type_of(snapshot, id).as_deref() == Some(kind);
+    joins(snapshot).iter().any(|j| is(j.first) || is(j.second))
+        || cuts(snapshot).iter().any(|c| is(c.target))
 }
 
 /// `region` divided by the plan of `taker`: the part inside it and the part outside, each `None`

@@ -45,6 +45,8 @@ pub(crate) struct Made {
     pub lists: Memo<String, Arc<Listed>>,
     pub clean_floors: OnceLock<Vec<Arc<CleanFloor>>>,
     pub floors: Memo<ObjectId, Option<Arc<floor::Derived>>>,
+    /// The floors before joins and cuts.
+    pub plain_floors: Memo<ObjectId, Option<Arc<floor::Derived>>>,
     pub layers: Memo<ObjectId, Arc<StoreyLayers>>,
     /// The solids of a wall, with its openings cut or not.
     pub pieces: Memo<(ObjectId, bool), Arc<Vec<Piece>>>,
@@ -72,6 +74,7 @@ impl Made {
                 lists: Mutex::default(),
                 clean_floors: OnceLock::new(),
                 floors: Mutex::default(),
+                plain_floors: Mutex::default(),
                 layers: Mutex::default(),
                 pieces: Mutex::default(),
                 surfaces: Mutex::default(),

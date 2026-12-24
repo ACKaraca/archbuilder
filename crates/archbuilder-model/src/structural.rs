@@ -675,6 +675,21 @@ pub fn member(
     })
 }
 
+impl Body {
+    /// Whether the body is the prism over its one plan outline between its lowest and its
+    /// highest elevation: an upright column, and a level beam of a rectangular section that
+    /// is not turned about its axis. Such a body gives way to others by its plan.
+    #[must_use]
+    pub fn is_prism(&self) -> bool {
+        let [outline] = self.outlines.as_slice() else {
+            return false;
+        };
+        let plan = crate::floor::signed_area(outline).abs();
+        let prism = plan * (self.z.1 - self.z.0);
+        self.solids.len() == 1 && (prism - self.volume).abs() <= 1.0e-6 * prism.max(1.0e-9)
+    }
+}
+
 /// The ends of a beam after the cuts against columns and the extensions, in model coordinates, on
 /// the storey at `level`.
 #[must_use]
@@ -717,9 +732,14 @@ pub fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
 
 /// `body` without the space its takers take.
 fn resolved(snapshot: &Snapshot, object: &Object, mut body: Body) -> Body {
-    // shortcut: of the structural kinds only a column gives way (a beam is cut back at its
-    // columns already); upgrade when solids get a general difference.
-    if spatial::type_of(snapshot, object.id).as_deref() != Some(COLUMN) {
+    // shortcut: of the structural kinds a column gives way, and a beam whose body is a level
+    // prism; upgrade when solids get a general difference.
+    let gives = match spatial::type_of(snapshot, object.id).as_deref() {
+        Some(COLUMN) => true,
+        Some(BEAM) => body.is_prism(),
+        _ => false,
+    };
+    if !gives {
         return body;
     }
     let takers: Vec<crate::bodies::Taker> = crate::bodies::takers(snapshot, object.id)

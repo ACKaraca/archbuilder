@@ -1217,7 +1217,23 @@ impl Derived {
         crate::made::once(&made.floors, object.id, make).map(|d| d.as_ref().clone())
     }
 
+    /// The floor as its record, its walls and its shafts alone make it, before joins and cuts:
+    /// what another body takes space from, and what says whether the floor can give any.
+    #[must_use]
+    pub fn plain(snapshot: &Snapshot, object: &arc_doc::Object) -> Option<Self> {
+        let made = crate::made::Made::of(snapshot);
+        if !made.owns(object) {
+            return Self::make_with(snapshot, object, false);
+        }
+        let make = || Self::make_with(snapshot, object, false).map(std::sync::Arc::new);
+        crate::made::once(&made.plain_floors, object.id, make).map(|d| d.as_ref().clone())
+    }
+
     fn make(snapshot: &Snapshot, object: &arc_doc::Object) -> Option<Self> {
+        Self::make_with(snapshot, object, true)
+    }
+
+    fn make_with(snapshot: &Snapshot, object: &arc_doc::Object, joined: bool) -> Option<Self> {
         let floor = Floor::from_values(&object.values)?;
         let level = object
             .header
@@ -1233,8 +1249,13 @@ impl Derived {
             object,
             (top - floor.thickness, top),
         ));
-        let (boundary, uncut) = floor.boundary_in(snapshot)?.with_openings(&openings);
         let arrow = Arrow::read(&object.values, floor::ARROW);
+        // A column or a beam the slab gives way to by a join or a cut passes through it like
+        // a shaft (see `bodies::gives_way_to`); a sloped slab gives way to none.
+        if joined && arrow.is_none() {
+            openings.extend(crate::bodies::passing(snapshot, object.id));
+        }
+        let (boundary, uncut) = floor.boundary_in(snapshot)?.with_openings(&openings);
         let plane = match arrow {
             Some(a) => {
                 let g = a.gradient(floor.top_offset);
