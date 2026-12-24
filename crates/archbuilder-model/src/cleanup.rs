@@ -143,10 +143,14 @@ pub(crate) fn lookup<T>(store: &Store<T>, id: ObjectId, extra: u64, deps: &Deps)
     })
 }
 
-/// Drops the results kept for `id` under another key than `extra`.
+/// Drops the results kept for `id` under another filter than the one of key `extra`. The
+/// unfiltered result (key 0), which sheets are drawn from, stays: drawing a sheet must not take
+/// away what an open view with a temporary hide shows, and is picked in.
 pub(crate) fn keep_only<T>(store: &Store<T>, id: ObjectId, extra: u64) {
-    if let Ok(mut c) = store.lock() {
-        c.retain(|e| e.id != id || e.extra == extra);
+    if extra != 0
+        && let Ok(mut c) = store.lock()
+    {
+        c.retain(|e| e.id != id || e.extra == 0 || e.extra == extra);
     }
 }
 
@@ -1416,6 +1420,26 @@ mod tests {
             arc_doc::Header::default(),
             Vec::new(),
         ))
+    }
+
+    #[test]
+    fn a_filtered_and_the_unfiltered_result_of_a_view_are_both_kept() {
+        let store: Store<u32> = Mutex::new(Vec::new());
+        let view = ObjectId::from_u128(9);
+        let deps = vec![object(3)];
+        // As a view is drawn under one filter, then on a sheet, then under another filter.
+        for key in [5, 0, 7] {
+            keep_only(&store, view, key);
+            cached(&store, view, key, deps.clone(), || 1);
+            if key == 0 {
+                assert!(
+                    lookup(&store, view, 5, &deps).is_some(),
+                    "a sheet drops nothing"
+                );
+            }
+        }
+        let kept = [5, 0, 7].map(|key| lookup(&store, view, key, &deps).is_some());
+        assert_eq!(kept, [false, true, true]);
     }
 
     #[test]

@@ -652,6 +652,30 @@ fn a_hidden_wall_attracts_nothing() {
 }
 
 #[test]
+fn a_sheet_drawn_under_a_temporary_hide_leaves_the_plan_pickable() {
+    let mut ui = Ui::new("held-drawing");
+    let hidden = wall(&mut ui, [0.0, 0.0], [4.0, 0.0]);
+    let other = wall(&mut ui, [0.0, 2.0], [4.0, 2.0]);
+    plan(&mut ui);
+    ui.select(&[hidden]);
+    ui.invoke(ui::HIDE, json!({}));
+    // Its drawing with the hide, as the window builds it, then the same plan as a sheet shows it:
+    // without the hide. Nothing is rebuilt after that.
+    let snapshot = ui.snapshot();
+    let view = archbuilder::plan_state::current_in(ui.app.active().unwrap(), &snapshot).unwrap();
+    let view = spatial::get(&snapshot, view).unwrap();
+    let cancel = arc_base::Cancel::new();
+    let hide = archbuilder::plan_state::filter(view.id);
+    assert!(!hide.is_empty());
+    archbuilder_model::plan::build(&snapshot, &view, &hide, &cancel).unwrap();
+    archbuilder_model::drawing::view_drawing(&snapshot, &view, &cancel).unwrap();
+    ui.select(&[]);
+    let at = ui.screen([2.0, 2.0, 0.0]);
+    click(&mut ui, at);
+    assert_eq!(ui.selection(), [other]);
+}
+
+#[test]
 fn f4_steps_the_snap_while_the_command_line_has_the_focus() {
     let mut ui = Ui::new("f4");
     room(&mut ui);
