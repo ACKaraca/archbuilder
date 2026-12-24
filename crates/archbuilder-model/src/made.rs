@@ -63,6 +63,8 @@ pub(crate) struct Made {
     pub overlaps: OnceLock<Arc<Vec<crate::bodies::Overlap>>>,
     /// Whether a join has an effect, by its record.
     pub active: Memo<ObjectId, bool>,
+    /// The exact body of an element before joins and cuts.
+    pub spaces: Memo<ObjectId, Arc<Vec<crate::bodies::Space>>>,
 }
 
 impl Made {
@@ -84,6 +86,7 @@ impl Made {
                 overlaps: OnceLock::new(),
                 marks: OnceLock::new(),
                 active: Mutex::default(),
+                spaces: Mutex::default(),
             })
         };
         let Ok(mut all) = MADE.lock() else {

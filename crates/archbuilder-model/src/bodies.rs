@@ -377,7 +377,7 @@ pub fn prisms(snapshot: &Snapshot, object: &Object) -> Option<Vec<Prism>> {
 }
 
 /// A part of the exact body of an element: a region of plan over a range of heights.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Space {
     /// The part in plan, with its holes.
     pub region: Region,
@@ -898,7 +898,7 @@ pub fn ring(snapshot: &Snapshot) -> Option<Vec<ObjectId>> {
 }
 
 /// Space that another body takes from an element.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Taker {
     /// The body that takes the space.
     pub by: ObjectId,
@@ -1149,11 +1149,11 @@ pub fn overlaps(snapshot: &Snapshot) -> Vec<Overlap> {
 #[must_use]
 pub fn overlaps_with(snapshot: &Snapshot, changed: &[ObjectId]) -> Vec<Overlap> {
     let changed: std::collections::BTreeSet<ObjectId> = changed.iter().copied().collect();
-    marks(snapshot)
+    let marks = marks(snapshot);
+    let near = marks
         .iter()
-        .filter(|o| !o.left && (changed.contains(&o.first) || changed.contains(&o.second)))
-        .filter_map(|mark| measured(snapshot, mark))
-        .collect()
+        .filter(|o| !o.left && (changed.contains(&o.first) || changed.contains(&o.second)));
+    measured_all(snapshot, near)
 }
 
 /// The pairs of [`unjoined`] that the element `id` is part of.
@@ -1198,8 +1198,14 @@ pub fn in_front(snapshot: &Snapshot, object: &Object) -> Vec<Taker> {
     let order = |id: ObjectId| spatial::type_of(snapshot, id).map_or(0, |k| plan_order(&k));
     let own = order(object.id);
     let mut out = Vec::new();
-    for overlap in unjoined(snapshot).iter() {
-        let Some(partner) = overlap.partner(object.id).filter(|p| order(*p) > own) else {
+    // Only the pairs of this element are measured: a drawing asks for the elements it draws,
+    // and the other pairs of the document are no business of it.
+    let marks = marks(snapshot);
+    let ahead = marks
+        .iter()
+        .filter(|mark| mark.partner(object.id).is_some_and(|p| order(p) > own));
+    for overlap in &measured_all(snapshot, ahead) {
+        let Some(partner) = overlap.partner(object.id) else {
             continue;
         };
         let Some(body) = spatial::get(snapshot, partner) else {
@@ -1229,6 +1235,57 @@ pub fn marks(snapshot: &Snapshot) -> std::sync::Arc<Vec<Overlap>> {
         made.marks
             .get_or_init(|| std::sync::Arc::new(find_marks(snapshot))),
     )
+}
+
+/// What the prisms of two bodies share, with the prisms it was found for.
+type Rough = (Vec<Prism>, Vec<Prism>, (f64, Vec<Vec<P>>, (f64, f64)));
+
+/// What the prisms of the pairs of bodies share, kept from one revision to the next as
+/// [`SHARED`] keeps what their exact bodies share.
+static ROUGH: std::sync::Mutex<Option<std::collections::HashMap<(ObjectId, ObjectId), Rough>>> =
+    std::sync::Mutex::new(None);
+
+/// What the prisms `parts_a` of the body `a` and `parts_b` of the body `b` share: the volume,
+/// the outlines in plan and the range of heights.
+fn shared_roughly(
+    (a, parts_a): (ObjectId, &[Prism]),
+    (b, parts_b): (ObjectId, &[Prism]),
+) -> (f64, Vec<Vec<P>>, (f64, f64)) {
+    let kept = ROUGH.lock().ok().and_then(|store| {
+        let (x, y, shared) = store.as_ref()?.get(&(a, b))?;
+        (x == parts_a && y == parts_b).then(|| shared.clone())
+    });
+    if let Some(shared) = kept {
+        return shared;
+    }
+    let (mut volume, mut plan, mut z) = (0.0, Vec::new(), (f64::MAX, f64::MIN));
+    for p in parts_a {
+        for q in parts_b {
+            let (low, high) = (p.z.0.max(q.z.0), p.z.1.min(q.z.1));
+            // More than 1 mm deep, in height and in plan alike.
+            let Some(both) = shared_region(&p.outline, &q.outline)
+                .filter(|r| high - low > OVERLAP_DEPTH && depth(r) > OVERLAP_DEPTH)
+            else {
+                continue;
+            };
+            volume += area(&both) * (high - low);
+            z = (z.0.min(low), z.1.max(high));
+            plan.extend(
+                crate::cleanup::flatten_parts(&both)
+                    .into_iter()
+                    .map(|(outer, _)| outer),
+            );
+        }
+    }
+    if let Ok(mut store) = ROUGH.lock() {
+        let store = store.get_or_insert_with(std::collections::HashMap::new);
+        if store.len() >= SHARED_PAIRS {
+            store.clear();
+        }
+        let shared = (volume, plan.clone(), z);
+        store.insert((a, b), (parts_a.to_vec(), parts_b.to_vec(), shared));
+    }
+    (volume, plan, z)
 }
 
 fn find_marks(snapshot: &Snapshot) -> Vec<Overlap> {
@@ -1277,25 +1334,7 @@ fn find_marks(snapshot: &Snapshot) -> Vec<Overlap> {
             if settled {
                 continue;
             }
-            let (mut volume, mut plan, mut z) = (0.0, Vec::new(), (f64::MAX, f64::MIN));
-            for p in parts_a {
-                for q in parts_b {
-                    let (low, high) = (p.z.0.max(q.z.0), p.z.1.min(q.z.1));
-                    // More than 1 mm deep, in height and in plan alike.
-                    let Some(both) = shared_region(&p.outline, &q.outline)
-                        .filter(|r| high - low > OVERLAP_DEPTH && depth(r) > OVERLAP_DEPTH)
-                    else {
-                        continue;
-                    };
-                    volume += area(&both) * (high - low);
-                    z = (z.0.min(low), z.1.max(high));
-                    plan.extend(
-                        crate::cleanup::flatten_parts(&both)
-                            .into_iter()
-                            .map(|(outer, _)| outer),
-                    );
-                }
-            }
+            let (volume, plan, z) = shared_roughly((*a, parts_a), (*b, parts_b));
             // A body that stands wholly in an opening of a wall shares nothing with the wall.
             let in_opening = [(*kind_a, *a), (*kind_b, *b)]
                 .iter()
@@ -1348,18 +1387,55 @@ fn opening_holds(snapshot: &Snapshot, wall: ObjectId, plan: &[Vec<P>], z: (f64, 
 }
 
 fn find_overlaps(snapshot: &Snapshot) -> Vec<Overlap> {
-    marks(snapshot)
-        .iter()
-        .filter_map(|mark| measured(snapshot, mark))
+    measured_all(snapshot, marks(snapshot).iter())
+}
+
+/// The pairs of `marks` that share space by their exact bodies, measured.
+fn measured_all<'a>(snapshot: &Snapshot, marks: impl Iterator<Item = &'a Overlap>) -> Vec<Overlap> {
+    // A body stands in several pairs, and several elements ask about it: its exact body is
+    // made once for the snapshot.
+    let made = crate::made::Made::of(snapshot);
+    let exact = |id: ObjectId| {
+        crate::made::once(&made.spaces, id, || {
+            let object = spatial::get(snapshot, id);
+            std::sync::Arc::new(object.map_or_else(Vec::new, |o| spaces(snapshot, &o)))
+        })
+    };
+    marks
+        .filter_map(|mark| measured(mark, &exact(mark.first), &exact(mark.second)))
         .collect()
 }
 
-/// `mark` measured by the exact bodies: the prisms ignore the openings of a wall and the holes of
-/// a slab. None when the bodies share nothing.
-fn measured(snapshot: &Snapshot, mark: &Overlap) -> Option<Overlap> {
-    let exact =
-        |id: ObjectId| spatial::get(snapshot, id).map_or_else(Vec::new, |o| spaces(snapshot, &o));
-    let (volume, plan, z) = shared_exactly(&exact(mark.first), &exact(mark.second));
+/// What two bodies share, with the exact bodies it was measured for.
+type Shared = (Vec<Space>, Vec<Space>, (f64, Vec<Vec<P>>, (f64, f64)));
+
+/// What the pairs of bodies share, kept from one revision to the next: a pair is measured
+/// again only when the exact body of one of the two is another than before. The overlaps of
+/// a document are asked for at every revision, and nearly all of its pairs are the same then.
+static SHARED: std::sync::Mutex<Option<std::collections::HashMap<(ObjectId, ObjectId), Shared>>> =
+    std::sync::Mutex::new(None);
+/// The most pairs kept; the store starts anew beyond.
+const SHARED_PAIRS: usize = 16_384;
+
+/// `mark` measured by the exact bodies `first` and `second` of its two: the prisms ignore the
+/// openings of a wall and the holes of a slab. None when the bodies share nothing.
+fn measured(mark: &Overlap, first: &[Space], second: &[Space]) -> Option<Overlap> {
+    let pair = (mark.first, mark.second);
+    let kept = SHARED.lock().ok().and_then(|store| {
+        let (a, b, shared) = store.as_ref()?.get(&pair)?;
+        (a == first && b == second).then(|| shared.clone())
+    });
+    let (volume, plan, z) = kept.unwrap_or_else(|| {
+        let shared = shared_exactly(first, second);
+        if let Ok(mut store) = SHARED.lock() {
+            let store = store.get_or_insert_with(std::collections::HashMap::new);
+            if store.len() >= SHARED_PAIRS {
+                store.clear();
+            }
+            store.insert(pair, (first.to_vec(), second.to_vec(), shared.clone()));
+        }
+        shared
+    });
     (volume > OVERLAP_VOLUME).then(|| Overlap {
         volume,
         plan,
