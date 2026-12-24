@@ -49,6 +49,9 @@ pub struct FloorTool {
     made: usize,
     /// Whether Undo asked for the last element back.
     undo_wanted: bool,
+    /// The answers there were when a type was picked and not yet used: a thickness among them
+    /// gives way to the type's.
+    retyped: Option<usize>,
 }
 
 /// What the tool is doing.
@@ -178,22 +181,40 @@ impl FloorTool {
     /// # Errors
     /// The errors of the command line.
     pub fn retype(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
-        let placed = !self.progress().1.is_empty();
-        if self.state.as_ref().is_none_or(|s| s.hole_in.is_some()) || placed {
+        if self.state.as_ref().is_none_or(|s| s.hole_in.is_some()) {
             return Ok(());
         }
-        let mut keep = kept(&self.answers());
-        // The type sets the thickness.
-        while let Some(at) = keep
-            .iter()
-            .position(|a| matches!(a, PromptInput::Keyword(k) if k == "thickness"))
-        {
-            keep.drain(at..(at + 2).min(keep.len()));
+        let mut keep = self.answers();
+        self.retyped = Some(keep.len());
+        if !self.progress().1.is_empty() {
+            return Ok(());
         }
+        let replayed = self.replayed - self.drop_retyped(&mut keep);
         self.line.cancel();
         self.next(env, run)?;
-        self.give_again(env, run, keep);
+        give(&mut self.line, env, run, keep);
+        self.replayed = replayed;
         Ok(())
+    }
+
+    /// Leaves out of `answers` the thickness given before a type was picked. Returns how many of
+    /// those left out the tool had given itself.
+    fn drop_retyped(&mut self, answers: &mut Vec<PromptInput>) -> usize {
+        let Some(mut upto) = self.retyped.take() else {
+            return 0;
+        };
+        let (mut at, mut own) = (0, 0);
+        while at < upto.min(answers.len()) {
+            if matches!(&answers[at], PromptInput::Keyword(k) if k == "thickness") {
+                let end = (at + 2).min(answers.len());
+                own += end.min(self.replayed).saturating_sub(at);
+                answers.drain(at..end);
+                upto = upto.saturating_sub(2);
+            } else {
+                at += 1;
+            }
+        }
+        own
     }
 
     fn give_again(&mut self, env: &Env<'_>, run: Runner<'_>, answers: Vec<PromptInput>) {
@@ -289,6 +310,7 @@ impl FloorTool {
 
     fn next(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
         self.replayed = 0;
+        self.retyped = None;
         let Some(state) = &self.state else {
             return Ok(());
         };
@@ -410,7 +432,7 @@ impl FloorTool {
     fn drive(&mut self, env: &Env<'_>, run: Runner<'_>, step: LineStep<'_>) -> Result<()> {
         self.band_off = false;
         self.remember_mode();
-        let before = self.answers();
+        let mut before = self.answers();
         let replayed = self.replayed;
         let localized = BTreeMap::new();
         let result = self.line.drive(&target(env, &localized), step, run);
@@ -422,6 +444,7 @@ impl FloorTool {
                     self.state = None;
                     return Ok(());
                 }
+                let replayed = replayed - self.drop_retyped(&mut before);
                 self.next(env, run)?;
                 for input in before {
                     let localized = BTreeMap::new();
@@ -434,6 +457,9 @@ impl FloorTool {
             }
             other => {
                 let made = matches!(other, Ok(Submitted::Ran(_)));
+                if made {
+                    self.drop_retyped(&mut before);
+                }
                 self.follow(env, run, other)?;
                 if made && self.running() {
                     self.made += 1;
@@ -575,6 +601,8 @@ impl FloorTool {
         let result = self
             .line
             .drive(&target(env, &localized), LineStep::Back, run);
+        let left = self.answers().len();
+        self.retyped = self.retyped.map(|n| n.min(left));
         self.follow(env, run, result)
     }
 
@@ -609,7 +637,9 @@ impl FloorTool {
     ) -> Result<()> {
         self.band_off = false;
         self.remember_mode();
-        let mut keep = kept(&self.answers());
+        let mut answers = self.answers();
+        self.drop_retyped(&mut answers);
+        let mut keep = kept(&answers);
         keep.retain(|a| keep_shape || !is_shape_word(a));
         self.line.cancel();
         self.next(env, run)?;

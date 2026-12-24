@@ -6,7 +6,7 @@ mod common;
 
 use arc_ui::egui;
 use archbuilder_model::spatial;
-use archbuilder_model::types::{CEILING, FLOOR, ROOF, SEPARATION};
+use archbuilder_model::types::{self, CEILING, FLOOR, ROOF, SEPARATION};
 use common::{Ui, click_at};
 
 fn open(name: &str) -> Ui {
@@ -316,4 +316,125 @@ fn a_picked_type_takes_the_next_floor_and_undo_takes_one_element_a_press() {
     ui.menu(arc_app::commands::EDIT_UNDO);
     assert_eq!(count(&ui, SEPARATION), 0);
     assert!(ui.prompt().contains("specify a corner"), "{}", ui.prompt());
+}
+
+fn ctrl_z(ui: &mut Ui) {
+    let press = |pressed| egui::Event::Key {
+        key: egui::Key::Z,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    ui.frame(vec![press(true), press(false)], Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+}
+
+/// The type names of the elements of `key`, sorted.
+fn type_names(ui: &Ui, key: &str, slot: usize) -> Vec<String> {
+    let snapshot = ui.snapshot();
+    let mut names: Vec<String> = spatial::objects(&snapshot, key)
+        .iter()
+        .map(|o| {
+            let id = o.values[slot]
+                .as_ref()
+                .and_then(|v| match v {
+                    arc_doc::Value::Reference(id) => Some(id),
+                    _ => None,
+                })
+                .unwrap();
+            let kind = spatial::get(&snapshot, *id).unwrap();
+            types::text(&kind.values, 0).unwrap().to_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_picked_type_keeps_the_mode_and_takes_the_element_after_the_one_begun() {
+    // Command, elements, the slot of the type, a type picked before the first point, one picked
+    // after it, the thickness typed and the type that thickness makes.
+    let table = [
+        (
+            "floor",
+            FLOOR,
+            types::floor::FLOOR_TYPE,
+            "Concrete slab with screed and finish",
+            "Generic 200",
+            Some(("0.35", "Generic 350")),
+        ),
+        (
+            "ceiling",
+            CEILING,
+            types::ceiling::CEILING_TYPE,
+            "Suspended grid 600 x 600",
+            "Generic ceiling 20",
+            Some(("0.035", "Ceiling 35")),
+        ),
+        (
+            "roof",
+            ROOF,
+            types::roof::ROOF_TYPE,
+            "Timber rafters with insulation and tiles",
+            "Generic roof 300",
+            None,
+        ),
+    ];
+    for (name, key, slot, before, after, typed) in table {
+        let mut ui = open(&format!("{name}-type-pick"));
+        ui.menu(&format!("archbuilder.{name}.create"));
+        let pick = |ui: &mut Ui, name: &str| {
+            ui.invoke("archbuilder.type.pick", serde_json::json!({"name": name}));
+        };
+        // Picked before the first point: the sketch mode stays.
+        ui.line("sketch");
+        pick(&mut ui, before);
+        for (x, y) in [(-20.0, 0.0), (-16.0, 0.0), (-16.0, 4.0), (-20.0, 4.0)] {
+            click_model(&mut ui, x, y);
+        }
+        ui.key(egui::Key::Enter);
+        assert_eq!(type_names(&ui, key, slot), [before], "{name}");
+
+        // Picked with one point given: the element begun is as it was, the next one has it.
+        ui.line("rectangle");
+        if let Some((thickness, _)) = typed {
+            ui.line("thickness");
+            ui.line(thickness);
+        }
+        click_model(&mut ui, -12.0, 0.0);
+        click_model(&mut ui, -8.0, 4.0);
+        click_model(&mut ui, -4.0, 0.0);
+        pick(&mut ui, after);
+        click_model(&mut ui, 0.0, 4.0);
+        click_model(&mut ui, 4.0, 0.0);
+        click_model(&mut ui, 8.0, 4.0);
+        let old = typed.map_or(before, |(_, made)| made);
+        let mut expected = [before, old, old, after];
+        expected.sort_unstable();
+        assert_eq!(type_names(&ui, key, slot), expected, "{name}");
+
+        // Ctrl+Z takes the last element, also after outlines of clicks and a change of shape.
+        ctrl_z(&mut ui);
+        assert_eq!(count(&ui, key), 3, "{name}");
+        ui.line("polygon");
+        ctrl_z(&mut ui);
+        ctrl_z(&mut ui);
+        assert_eq!(count(&ui, key), 2, "{name}");
+    }
+}
+
+#[test]
+fn ctrl_z_after_an_outline_drawn_with_lines_takes_the_floor() {
+    let mut ui = open("floor-lines-undo");
+    ui.menu("archbuilder.floor.create");
+    ui.line("sketch");
+    for (x, y) in [(-10.0, 0.0), (-6.0, 0.0), (-6.0, 4.0), (-10.0, 4.0)] {
+        click_model(&mut ui, x, y);
+    }
+    ui.key(egui::Key::Enter);
+    assert_eq!(count(&ui, FLOOR), 1);
+    ctrl_z(&mut ui);
+    assert_eq!(count(&ui, FLOOR), 0);
+    assert!(!ui.prompt().is_empty());
 }

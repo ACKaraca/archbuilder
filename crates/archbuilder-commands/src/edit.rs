@@ -443,6 +443,53 @@ fn middle(w: &Wall) -> f64 {
     f64::midpoint(low, high)
 }
 
+/// The arc `w` (`id`) again on the path of `arc`, whose position line is `location` in the path's
+/// direction; `ends` are where it started and ended on the first and the second wall.
+fn replaced(
+    snapshot: &Snapshot,
+    id: ObjectId,
+    w: Wall,
+    location: LocationLine,
+    arc: shape::Segment,
+    ends: [P; 2],
+) -> Wall {
+    // It keeps its own direction, and with it the side its doors open to.
+    let from = |p: P| dot(sub(w.start, p), sub(w.start, p));
+    let against = from(ends[0]) > from(ends[1]);
+    // A mirrored position line does not give the faces of an unequal core: such an arc is turned
+    // round instead, unless it has a door or window to keep in place.
+    // shortcut: with one it stays off the walls by the difference of the two sides.
+    let turned = against
+        && (w.core[0].to_bits() == w.core[1].to_bits() || !insert::hosted(snapshot, id).is_empty());
+    let (start_join, end_join) = if against && !turned {
+        (w.end_join, w.start_join)
+    } else {
+        (w.start_join, w.end_join)
+    };
+    let (start, end, bulge) = if turned {
+        (arc.end, arc.start, -arc.bulge)
+    } else {
+        (arc.start, arc.end, arc.bulge)
+    };
+    // The geometry follows the first wall's position line, seen from the arc's own direction.
+    let location = match location {
+        LocationLine::Exterior if turned => LocationLine::Interior,
+        LocationLine::Interior if turned => LocationLine::Exterior,
+        LocationLine::CoreExterior if turned => LocationLine::CoreInterior,
+        LocationLine::CoreInterior if turned => LocationLine::CoreExterior,
+        same => same,
+    };
+    Wall {
+        start,
+        end,
+        bulge,
+        location,
+        start_join,
+        end_join,
+        ..w
+    }
+}
+
 /// The corner of the walls at `picks`, rounded by `radius`; each pick is on the part of its wall
 /// that stays. The command and its preview both use this.
 ///
@@ -516,33 +563,11 @@ pub fn rounded_corner(
         arc.bulge = -arc.bulge;
     }
     if let Some((id, w)) = old {
-        // It keeps its own direction, and with it the side its doors open to.
         let (here, there) = if a_ends { (at_a, at_b) } else { (at_b, at_a) };
-        let from = |p: P| dot(sub(w.start, p), sub(w.start, p));
-        let turned = from(here) > from(there);
-        let (start, end, bulge) = if turned {
-            (arc.end, arc.start, -arc.bulge)
-        } else {
-            (arc.start, arc.end, arc.bulge)
-        };
-        // The geometry follows the first wall's position line, seen from the arc's own direction.
-        let location = match wa.location {
-            LocationLine::Exterior if turned => LocationLine::Interior,
-            LocationLine::Interior if turned => LocationLine::Exterior,
-            LocationLine::CoreExterior if turned => LocationLine::CoreInterior,
-            LocationLine::CoreInterior if turned => LocationLine::CoreExterior,
-            same => same,
-        };
         cuts.push((
             id,
             w,
-            Wall {
-                start,
-                end,
-                bulge,
-                location,
-                ..w
-            },
+            replaced(snapshot, id, w, wa.location, arc, [here, there]),
         ));
     }
     let changes = cuts

@@ -390,8 +390,14 @@ fn rounding_a_corner_again_replaces_its_arc() {
 
 #[test]
 fn rounding_again_with_the_walls_picked_the_other_way_replaces_the_arc() {
-    let lines = ["exterior", "interior"];
-    for (x, y) in lines.iter().flat_map(|x| lines.map(|y| (*x, y))) {
+    let thin = ["exterior", "interior"];
+    // A wall type whose core has unequal sides, on the lines of its core.
+    let core = ["core_exterior", "core_center", "core_interior"];
+    let cases = thin.iter().flat_map(|x| thin.map(|y| (None, *x, y))).chain(
+        core.iter()
+            .flat_map(|x| core.map(|y| (Some("Exterior masonry cavity"), *x, y))),
+    );
+    for (kind, x, y) in cases {
         for (toward_x, toward_y) in [(false, false), (false, true), (true, false), (true, true)] {
             let env = Env::new();
             for (end, line, toward) in [([5.0, 0.0], x, toward_x), ([0.0, 5.0], y, toward_y)] {
@@ -399,9 +405,12 @@ fn rounding_again_with_the_walls_picked_the_other_way_replaces_the_arc() {
                 if toward {
                     points.reverse();
                 }
-                env.draw(json!({"shape": "path", "points": points,
-                    "thickness": 0.2, "location_line": line}))
-                    .unwrap();
+                let mut wall = json!({"shape": "path", "points": points, "location_line": line});
+                match kind {
+                    Some(name) => wall["type"] = json!(name),
+                    None => wall["thickness"] = json!(0.2),
+                }
+                env.draw(wall).unwrap();
             }
             for points in [[[3.0, 0.0], [0.0, 3.0]], [[0.0, 3.0], [3.0, 0.0]]] {
                 env.draw(json!({"shape": "fillet", "points": points, "radius": 2.0}))
