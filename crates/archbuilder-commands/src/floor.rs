@@ -269,6 +269,14 @@ pub(crate) fn next_floor_name(snapshot: &Snapshot, storey: ObjectId, language: &
 
 pub(crate) type WallChain = Vec<(ObjectId, archbuilder_model::wall::Wall)>;
 
+/// The walls a boundary follows: the loop, the loops of the courtyards inside it, and the arc
+/// walls of the storey, of which a loop may hold single pieces.
+pub(crate) struct Picked {
+    pub(crate) walls: WallChain,
+    pub(crate) holes: Vec<WallChain>,
+    pub(crate) arcs: Vec<ObjectId>,
+}
+
 /// The walls a floor over `p` follows: explicit walls, picks (a loop around a single point, with
 /// the loops of the courtyards inside it as holes), or none for a sketch.
 pub(crate) fn picked_walls(
@@ -276,13 +284,14 @@ pub(crate) fn picked_walls(
     storey: ObjectId,
     p: &CreateFloor,
     rooms: bool,
-) -> Result<Option<(WallChain, Vec<WallChain>)>> {
+) -> Result<Option<Picked>> {
     // A ceiling is laid out like a room: the walls that bound rooms.
     let all = if rooms {
         floor::room_walls(ctx.snapshot(), storey)
     } else {
         floor::storey_walls(ctx.snapshot(), storey)
     };
+    let arcs = floor::arcs_of(&all);
     let by_id = |id: ObjectId| {
         all.iter()
             .find(|(w, _)| *w == id)
@@ -301,7 +310,13 @@ pub(crate) fn picked_walls(
             .iter()
             .map(|IdParam(id)| by_id(*id))
             .collect::<Result<Vec<_>>>()
-            .map(|chain| Some((chain, Vec::new())));
+            .map(|walls| {
+                Some(Picked {
+                    walls,
+                    holes: Vec::new(),
+                    arcs,
+                })
+            });
     }
     let Some(picks) = &p.picks else {
         return Ok(None);
@@ -311,29 +326,28 @@ pub(crate) fn picked_walls(
     }
     let hits: Vec<Option<ObjectId>> = picks.iter().map(|q| floor::wall_at(&all, *q)).collect();
     let no_loop = || Error::new(codes::FLOOR_NO_LOOP);
-    let (ids, holes): (Vec<ObjectId>, Vec<Vec<ObjectId>>) =
-        match (picks.as_slice(), hits.as_slice()) {
-            ([q], [None]) => {
-                let region = floor::region_around(&all, *q).ok_or_else(no_loop)?;
-                (
-                    floor::ids(&region.walls.ok_or_else(no_loop)?),
-                    region.holes.iter().map(|hole| floor::ids(hole)).collect(),
-                )
-            }
-            _ => {
-                let ids = hits
-                    .into_iter()
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or_else(no_loop)?;
-                if ids.iter().enumerate().any(|(k, a)| ids[..k].contains(a)) {
-                    return Err(no_loop());
-                }
-                (ids, Vec::new())
-            }
-        };
-    let chain = |ids: Vec<ObjectId>| ids.into_iter().map(by_id).collect::<Result<WallChain>>();
-    let holes = holes.into_iter().map(chain).collect::<Result<Vec<_>>>()?;
-    Ok(Some((chain(ids)?, holes)))
+    if let ([q], [None]) = (picks.as_slice(), hits.as_slice()) {
+        // A point in a region: its walls as the region has them, piece by piece, which is what
+        // a room at that point is bounded by.
+        let region = floor::region_around(&all, *q).ok_or_else(no_loop)?;
+        return Ok(Some(Picked {
+            walls: region.walls.ok_or_else(no_loop)?,
+            holes: region.holes,
+            arcs: region.arcs,
+        }));
+    }
+    let ids = hits
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(no_loop)?;
+    if ids.iter().enumerate().any(|(k, a)| ids[..k].contains(a)) {
+        return Err(no_loop());
+    }
+    Ok(Some(Picked {
+        walls: ids.into_iter().map(by_id).collect::<Result<WallChain>>()?,
+        holes: Vec::new(),
+        arcs,
+    }))
 }
 
 /// The vertices of the boundary `p` asks for: the loop of picked walls (with courtyards as holes)
@@ -343,19 +357,19 @@ pub(crate) fn picked_walls(
 /// `ab.cmd.floor_no_loop`, `ab.cmd.floor_walls_parallel`, `ab.cmd.floor_too_big` and
 /// `cmd.params_invalid` when neither or both of walls and points are given.
 pub(crate) fn boundary_vertices(
-    walls: &Option<(WallChain, Vec<WallChain>)>,
+    walls: &Option<Picked>,
     p: &CreateFloor,
     face: Face,
     edge_offset: f64,
 ) -> Result<Vec<Vertex>> {
     let vertices: Vec<Vertex> = match (walls, &p.points) {
-        (Some((walls, holes)), None) => {
+        (Some(Picked { walls, holes, arcs }), None) => {
             let refuse = |r| match r {
                 WallsRefusal::NoLoop => Error::new(codes::FLOOR_NO_LOOP),
                 WallsRefusal::Parallel => Error::new(codes::FLOOR_WALLS_PARALLEL),
             };
             let mut vertices =
-                floor::vertices_of_walls(walls, face, edge_offset).map_err(refuse)?;
+                floor::vertices_with(walls, edge_offset, &|_, _| face, arcs).map_err(refuse)?;
             // A courtyard's walls bound a hole on the side that looks away from them.
             let away = match face {
                 Face::Interior => Face::Exterior,
@@ -366,7 +380,7 @@ pub(crate) fn boundary_vertices(
             };
             for (k, hole) in (1_u32..).zip(holes) {
                 let mut loop_vertices =
-                    floor::vertices_of_walls(hole, away, edge_offset).map_err(refuse)?;
+                    floor::vertices_with(hole, edge_offset, &|_, _| away, arcs).map_err(refuse)?;
                 for v in &mut loop_vertices {
                     v.loop_index = k;
                 }
@@ -413,7 +427,7 @@ pub(crate) fn create_floor(ctx: &mut Context<'_>, p: CreateFloor) -> Result<Floo
         Some(name) => name.to_owned(),
         None => next_floor_name(ctx.snapshot(), storey, &language),
     };
-    let count = walls.as_ref().map_or(0, |(w, _)| w.len());
+    let count = walls.as_ref().map_or(0, |picked| picked.walls.len());
     let id = create(
         ctx,
         FLOOR,

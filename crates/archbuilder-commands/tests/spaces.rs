@@ -266,3 +266,81 @@ fn an_area_by_the_gross_rule_is_read_past_a_wall_too_short_for_an_edge() {
         6.2 * 4.2 - width * width / 2.0,
     );
 }
+
+/// A house of 6.8 by 4 m with a partition that ends on its top wall, which is an arc to the
+/// left of 2.98 m and straight from there: one piece of the arc lies in the room to the right.
+fn house_with_a_piece_of_an_arc() -> Env {
+    let env = Env::new();
+    let (w, h, x) = (6.8147, 4.0345, 2.9836);
+    for (start, end, thickness, bulge) in [
+        ([x, h], [0.0, h], 0.3, -0.0802),
+        ([x, h], [w, h], 0.2, 0.0),
+        ([w, h], [w, 0.0], 0.3, 0.0),
+        ([w, 0.0], [0.0, 0.0], 0.2, 0.0),
+        ([0.0, 0.0], [0.0, h], 0.3, 0.0),
+        ([2.6493, 0.0], [2.6493, 3.9867], 0.4, 0.0),
+    ] {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": start, "end": end, "thickness": thickness, "bulge": bulge}),
+        )
+        .unwrap();
+    }
+    env
+}
+
+#[test]
+fn a_gross_area_with_a_piece_of_an_arc_keeps_its_outline() {
+    // The outer faces of the room to the right cross by millimeters in the corner where the
+    // piece of the arc meets the straight wall. The outline lies along the center lines and
+    // is taken as it comes.
+    let env = house_with_a_piece_of_an_arc();
+    env.run(
+        "archbuilder.area_scheme.create",
+        json!({"name": "gross", "rule": "gross"}),
+    )
+    .unwrap();
+    let made = env
+        .run(
+            "archbuilder.area.create",
+            json!({"scheme": "gross", "points": [[5.0, 2.0]]}),
+        )
+        .unwrap()
+        .value;
+    let size = made["sizes"][0].as_f64().unwrap();
+    assert!((size - 18.273).abs() < 1.0e-3, "{size}");
+}
+
+#[test]
+fn a_room_its_floor_and_its_ceiling_are_one_area_where_arcs_bound_them() {
+    // A curved partition under a top wall that is an arc on one side: the room to the right is
+    // bounded by the pieces of the partition and by one piece of the arc of the top wall.
+    let env = Env::new();
+    for (start, end, thickness, bulge) in [
+        ([3.0, 0.0], [3.0, 3.4], 0.15, -0.1),
+        ([3.0, 3.4], [0.0, 3.4], 0.4, 0.01),
+        ([3.0, 3.4], [8.0, 3.4], 0.2, 0.0),
+        ([0.0, 0.0], [0.0, 3.4], 0.25, 0.0),
+        ([3.0, 0.0], [0.0, 0.0], 0.1, 0.0),
+        ([3.0, 0.0], [8.0, 0.0], 0.1, 0.0),
+        ([8.0, 0.0], [8.0, 3.4], 0.12, 0.0),
+    ] {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": start, "end": end, "thickness": thickness, "bulge": bulge}),
+        )
+        .unwrap();
+    }
+    let at = json!([[5.5, 1.7]]);
+    env.run("archbuilder.room.place", json!({"points": at}))
+        .unwrap();
+    let room = room_areas(&env)[0];
+    assert!((room - 16.196).abs() < 1.0e-3, "{room}");
+    let made = |command: &str| {
+        env.run(command, json!({"picks": at})).unwrap().value["area"]
+            .as_f64()
+            .unwrap()
+    };
+    close(made("archbuilder.floor.create"), room);
+    close(made("archbuilder.ceiling.create"), room);
+}

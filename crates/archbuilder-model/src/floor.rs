@@ -1597,7 +1597,12 @@ pub fn vertices_with(
         || points
             .iter()
             .all(|p| inside(&polygon, *p) || away(&polygon, *p) < 1.0e-6);
-    if sound(&plain) && right_way(&points, &polygon, inner) && kept {
+    // Faces that are not inner ones (the outline of a gross area) were taken as they came,
+    // with a crossing of millimeters in a corner: they stay, where they lie along the center
+    // line.
+    if sound(&plain) && right_way(&points, &polygon, inner) && kept
+        || !inner && near(&plain, &polygon, walls, offset, false)
+    {
         Ok(plain)
     } else {
         Err(WallsRefusal::NoLoop)

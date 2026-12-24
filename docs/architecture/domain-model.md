@@ -433,7 +433,10 @@ without a step is the last one tried, and is taken only when a loop of inner fac
 its center line. A chain for which no reading does is refused and bounds no room: a loop that
 runs out of its walls is worse than none. The regions of a storey name its arc walls
 (`WallRegion::arcs`), so one piece of an arc in a loop is known as one (`floor::vertices_with`;
-`floor::vertices_by` sees an arc by two of its pieces). The point must
+`floor::vertices_by` sees an arc by two of its pieces). A floor or a ceiling made by a point in a
+region takes the region's walls piece by piece and its arcs, so it has the boundary of the room
+there; an outline of faces that are not inner ones (a gross area) is kept as it comes where it
+lies along its center line. The point must
 also lie inside that boundary, not in a wall's thickness. Area, perimeter and volume (area times the
 height from base to top) are derived and never stored. States: *enclosed*; *unenclosed* (no closed
 loop around the point: warning, no area, perimeter or volume); *redundant* (another room's point is
