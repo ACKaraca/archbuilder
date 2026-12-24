@@ -19,6 +19,7 @@ are not restated here.
 | [0009](0009-parameters-expressions-and-family-documents.md) | Parameters, expressions and family documents | Accepted |
 | [0010](0010-model-groups.md) | Model groups: definitions, instances and generated elements | Accepted |
 | [0011](0011-generative-design.md) | Generative design: a rule-based planner for whole buildings | Proposed |
+| [0012](0012-message-box-for-start-errors.md) | A message box for start errors on Windows | Proposed |
 
 ## Template
 
