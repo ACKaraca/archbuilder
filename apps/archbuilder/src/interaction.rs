@@ -3288,7 +3288,7 @@ impl WallInteraction {
                     .map_or_else(|| error.code().to_owned(), |l| words(l, &error));
                 let reason = ProductOverlay::Label {
                     at: Point3::new(at[0], at[1], z),
-                    text,
+                    text: crate::direct::wrapped(&text),
                 };
                 [mark, reason]
                     .into_iter()
@@ -3541,26 +3541,49 @@ impl WallInteraction {
             unit,
             cx.decimal_separator(),
         );
-        // "Corner → On Wall 3": both sides of what the move snapped.
-        if let Some((grab, kind, at)) = self.direct.snapped()
-            && let Some(target) = self.snap_text(cx, kind, [at.x, at.y], Some(at.z))
-        {
-            let text = match grab.zip(self.localizer(cx.language())) {
-                Some((grab, l)) => {
-                    let part = l.format(grab.name().message_id, &[]).text;
-                    l.format(
-                        SNAP_PAIR.message_id,
-                        &[("part", part.into()), ("target", target.into())],
-                    )
-                    .text
+        self.drag_name(cx);
+        self.gesture_labels(cx);
+        self.direct_icon = self.direct.icon(cx.selection());
+    }
+
+    /// "Corner → On Wall 3": the part a move grabbed and what it snapped to. What the snap's
+    /// marker already says on its own gets no second label.
+    fn drag_name(&mut self, cx: &InteractionContext<'_>) {
+        let said = self
+            .direct
+            .snapped()
+            .map(|(grab, kind, at)| (grab, Some(kind), at))
+            .or_else(|| {
+                self.direct
+                    .held_part()
+                    .map(|(grab, at)| (Some(grab), None, at))
+            });
+        let Some((grab, kind, at)) = said else {
+            return;
+        };
+        let target = kind
+            .filter(|kind| grab.is_some() || !kind.said_by_marker())
+            .and_then(|kind| self.snap_text(cx, kind, [at.x, at.y], Some(at.z)));
+        let text = match self.localizer(cx.language()) {
+            Some(l) => {
+                let part = grab.map(|grab| l.format(grab.name().message_id, &[]).text);
+                match (part, target) {
+                    (Some(part), Some(target)) => Some(
+                        l.format(
+                            SNAP_PAIR.message_id,
+                            &[("part", part.into()), ("target", target.into())],
+                        )
+                        .text,
+                    ),
+                    (part, target) => part.or(target),
                 }
-                None => target,
-            };
+            }
+            None => target,
+        };
+        if let Some(text) = text {
             self.direct_overlays
                 .push(ProductOverlay::Label { at, text });
         }
-        self.gesture_labels(cx);
-        self.direct_icon = self.direct.icon(cx.selection());
     }
 
     /// Previews the move of a live drag that waits for its frame.

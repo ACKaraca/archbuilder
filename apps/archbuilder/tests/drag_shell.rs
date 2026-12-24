@@ -1145,6 +1145,13 @@ fn a34_a_split_shows_the_two_lengths_or_the_door_in_the_way_before_the_click() {
     };
     let shown = painted(&mut ui, 4.5);
     assert!(shown.iter().any(|l| l.contains(&door)), "{shown:?}");
+    // The reason is broken into lines, so that it stays in the view.
+    assert!(
+        shown
+            .iter()
+            .any(|l| l.contains('\n') && l.lines().all(|line| line.chars().count() <= 45)),
+        "{shown:?}"
+    );
     let shown = painted(&mut ui, 2.0);
     assert!(!shown.iter().any(|l| l.contains(&door)), "{shown:?}");
     assert!(
@@ -1302,10 +1309,40 @@ fn f4_names_the_next_snap_of_a_resting_drag() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    assert_eq!(named(&mut ui).first().map(String::as_str), Some("Nearest"));
+    let meets = |said: &[String]| said.iter().any(|t| t.starts_with("Meets"));
+    let before = named(&mut ui);
+    assert!(meets(&before), "{before:?}");
     ui.key(egui::Key::F4);
     let after = named(&mut ui);
-    assert!(!after.iter().any(|t| t == "Nearest"), "{after:?}");
+    assert!(!meets(&after), "{after:?}");
+}
+
+/// One name at a snapped point: the marker's, or the application's where that says more.
+#[test]
+fn a_snap_is_named_once_and_a_grabbed_part_by_its_own_name() {
+    let mut ui = Ui::new("one-name");
+    wall(&mut ui, [0.0, 0.0], [6.0, 0.0]);
+    let other = wall(&mut ui, [2.0, 3.0], [2.0, 1.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    let painted = |ui: &mut Ui| {
+        ui.frame(Vec::new(), Vec::new());
+        ui.painted.clone()
+    };
+    ui.line("wall");
+    let at = ui.screen([6.0, 0.0, 0.0]);
+    ui.point(at);
+    let said = painted(&mut ui);
+    assert!(said.iter().any(|l| l == "Endpoint"), "{said:?}");
+    assert!(!said.iter().any(|l| l == "End point"), "{said:?}");
+    ui.key(egui::Key::Escape);
+    ui.key(egui::Key::Escape);
+    ui.select(&[other]);
+    // Held by a face and moved where nothing is: the part's name, no marker's.
+    hold(&mut ui, [2.0, 2.0, 0.0], [4.5, 2.6, 0.0]);
+    let said = painted(&mut ui);
+    assert!(said.iter().any(|l| l == "Face"), "{said:?}");
+    assert!(!said.iter().any(|l| l == "Node"), "{said:?}");
 }
 
 #[test]
@@ -2103,7 +2140,7 @@ fn f4_names_the_next_snap_of_a_resting_wall_tool() {
             .collect::<Vec<_>>()
     };
     let before = named(&mut ui);
-    assert_eq!(before.first().map(String::as_str), Some("Nearest"));
+    assert!(before.iter().any(|t| t.starts_with("Meets")), "{before:?}");
     // Past the candidate without a name to the named one again, the pointer not moving.
     ui.key(egui::Key::F4);
     assert_eq!(named(&mut ui), Vec::<String>::new());

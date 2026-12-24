@@ -64,7 +64,7 @@ use arc_doc::Snapshot;
 use arc_ui::egui::CursorIcon;
 use arc_ui::{
     DynamicEvent, DynamicField, HAlign, LabelSize, Localize, OverlayColor, ProductOverlay,
-    QuantityField, SnapKind, VAlign,
+    QuantityField, VAlign,
 };
 use archbuilder_commands::insert::{INSERT_FLIP_FACING, INSERT_FLIP_HAND, INSERT_REHOST};
 use archbuilder_commands::meet::{FixedHint, Gesture, Plan, Request};
@@ -1010,6 +1010,38 @@ fn corner_mates(
         .copied()
         .filter(|id| *id != wall && meets(*id))
         .collect()
+}
+
+/// The marker of what a drag snapped to, where its name says all there is to say. Beside the
+/// grabbed part of a move the application's label names both.
+fn drag_marker(d: &Drag) -> Option<ProductOverlay> {
+    let (kind, at) = d
+        .out
+        .snap
+        .filter(|(kind, _)| d.out.grab.is_none() && kind.said_by_marker())?;
+    Some(ProductOverlay::Snap {
+        kind: kind.marker()?,
+        at: p3(at, d.z),
+    })
+}
+
+/// `text` in lines of about 45 characters, so that a reason at the pointer stays in the view.
+pub(crate) fn wrapped(text: &str) -> String {
+    let mut out = String::new();
+    let mut line = 0;
+    for word in text.split(' ') {
+        let n = word.chars().count();
+        if line > 0 && line + 1 + n > 45 {
+            out.push('\n');
+            line = 0;
+        } else if !out.is_empty() {
+            out.push(' ');
+            line += 1;
+        }
+        out.push_str(word);
+        line += n;
+    }
+    out
 }
 
 /// A drag of the end handle `end` of `wall`, with the other selected walls of its corner.
@@ -3127,6 +3159,16 @@ impl Direct {
         Some((d.out.grab.map(|(g, _)| g), kind, p3(at, d.z)))
     }
 
+    /// The grabbed part of a live move that snapped to nothing, and where the move puts it.
+    #[must_use]
+    pub fn held_part(&self) -> Option<(Grab, Point3)> {
+        let d = self
+            .drag
+            .as_ref()
+            .filter(|d| d.live && d.out.snap.is_none())?;
+        d.out.grab.map(|(grab, at)| (grab, p3(at, d.z)))
+    }
+
     /// The overlays: the preview of a drag, else the handles and the temporary dimensions of the
     /// selection.
     #[must_use]
@@ -3168,18 +3210,7 @@ impl Direct {
                     .colored(OverlayColor::Muted),
                 );
             }
-            // The snap's marker, else the grabbed part's.
-            let marker = d
-                .out
-                .snap
-                .and_then(|(kind, at)| Some((kind.marker()?, at)))
-                .or_else(|| d.out.grab.map(|(_, at)| (SnapKind::Node, at)));
-            if let Some((kind, at)) = marker {
-                out.push(ProductOverlay::Snap {
-                    kind,
-                    at: p3(at, d.z),
-                });
-            }
+            out.extend(drag_marker(d));
             // A curved wall says its values by the pointer and leaves this label empty.
             if let Some((at, text)) = &d.out.label
                 && (d.out.refused.is_some() || !text.is_empty())
@@ -3189,7 +3220,7 @@ impl Direct {
                     text: text.clone(),
                 };
                 out.push(match &d.out.refused {
-                    Some(reason) => label(reason).colored(OverlayColor::Warning),
+                    Some(reason) => label(&wrapped(reason)).colored(OverlayColor::Warning),
                     None => label(text),
                 });
             }
@@ -3207,13 +3238,8 @@ impl Direct {
                 o => o,
             }));
         }
-        if let Some(d) = self.drag.as_ref().filter(|d| d.live)
-            && let Some((kind, at)) = d.out.snap.and_then(|(k, at)| Some((k.marker()?, at)))
-        {
-            out.push(ProductOverlay::Snap {
-                kind,
-                at: p3(at, d.z),
-            });
+        if let Some(d) = self.drag.as_ref().filter(|d| d.live) {
+            out.extend(drag_marker(d));
         }
         let seen = shown(selection, &self.unseen);
         for h in handles(snapshot, &seen, frame) {

@@ -111,6 +111,22 @@ impl Kind {
         })
     }
 
+    /// Whether the marker writes all that [`Self::name`] says. The application then adds no
+    /// label of its own; for the other kinds its label stands in the marker's place, as two
+    /// names at one point cover each other.
+    #[must_use]
+    pub fn said_by_marker(self) -> bool {
+        matches!(
+            self,
+            Self::Endpoint
+                | Self::Midpoint
+                | Self::Center
+                | Self::Perpendicular
+                | Self::Tangent
+                | Self::Intersection
+        )
+    }
+
     /// The message of the short name shown at the marker; none for the kinds without one.
     #[must_use]
     pub fn name(self) -> Option<Name> {
