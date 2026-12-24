@@ -624,7 +624,11 @@ impl WallInteraction {
     pub(super) fn habit_key(&mut self, cx: &InteractionContext<'_>, input: &KeyInput) -> KeyReply {
         let command = input.modifiers.command && !input.modifiers.alt;
         match (input.key, input.text.as_deref()) {
-            (Some(Key::Tab), _) if !self.busy() => self.tab_step(cx),
+            // During a drag Tab and Space stay here: neither leaves the viewport nor ends
+            // anything on the command line.
+            (Some(Key::Tab), _) if self.direct.active() => KeyReply::Consumed,
+            (None, Some(" ")) if self.direct.active() || self.band.is_some() => KeyReply::Consumed,
+            (Some(Key::Tab), _) if !self.busy() => self.tab_step(cx, input.modifiers.shift),
             (Some(Key::C), _) if command => {
                 let r = self.copy_to_clipboard(cx);
                 self.note_result(cx, r);
@@ -765,12 +769,13 @@ impl WallInteraction {
         self.habits.names = Some((key, names));
     }
 
-    /// Tab: the hover and the next click move to the next candidate under the pointer.
-    fn tab_step(&mut self, cx: &InteractionContext<'_>) -> KeyReply {
+    /// Tab: the hover and the next click move to the next candidate under the pointer, Shift+Tab
+    /// to the previous one.
+    fn tab_step(&mut self, cx: &InteractionContext<'_>, back: bool) -> KeyReply {
         let Some(mut event) = self.habits.pointer else {
             return KeyReply::Pass;
         };
-        if !self.picker.step() {
+        if !self.picker.step(back) {
             return KeyReply::Pass;
         }
         event.kind = PointerKind::Move;
@@ -793,6 +798,9 @@ impl WallInteraction {
 
     /// The entries of the context menu for the state the tab is in.
     pub(super) fn habit_menu(&self, cx: &InteractionContext<'_>) -> Vec<ContextEntry> {
+        if self.no_menu {
+            return Vec::new();
+        }
         let running = self.tool_running() || self.modify.running();
         let snapshot = cx.document().ok().map(arc_doc::Document::snapshot);
         let kinds = snapshot
@@ -990,6 +998,13 @@ impl WallInteraction {
     /// Undo while a command runs steps back inside it, and cancels it at its first prompt; the
     /// document is undone only when nothing runs.
     pub(super) fn undo(&mut self, cx: &InteractionContext<'_>) -> Result<()> {
+        // During a drag or a box, undo ends that and nothing else.
+        if self.gesture_live() {
+            self.direct.cancel();
+            self.band = None;
+            self.refresh_direct(cx);
+            return Ok(());
+        }
         let running = self.tool_running() || self.modify.running();
         if !running {
             cx.ask(Intent::new(arc_app::commands::EDIT_UNDO));
@@ -1262,6 +1277,7 @@ impl WallInteraction {
                 });
                 Ok(())
             }
+            ui::NUDGE => self.nudge(cx, intent),
             ui::SNAP => {
                 let on = intent.params.get("on").and_then(serde_json::Value::as_bool);
                 self.toggle_snap(cx, on);

@@ -132,3 +132,35 @@ fn a_refused_modify_step_says_why_at_once() {
     let text = ui.labels();
     assert!(text.contains("is pinned"), "{text}");
 }
+
+#[test]
+fn arrow_keys_nudge_the_selection_and_nudges_in_a_row_are_one_undo_step() {
+    let mut ui = Ui::new("nudge");
+    ui.draw_walls();
+    let low = |ui: &Ui| {
+        let tab = ui.app.active().unwrap();
+        let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+        spatial::objects(&snapshot, WALL)
+            .iter()
+            .filter_map(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+            .map(|w| w.start[0].min(w.end[0]))
+            .fold(f64::MAX, f64::min)
+    };
+    let start = low(&ui);
+    ui.invoke(ui::SELECT_ALL, serde_json::json!({}));
+    // The pointer rests over the view.
+    ui.frame(
+        vec![egui::Event::PointerMoved(egui::pos2(300.0, 420.0))],
+        Vec::new(),
+    );
+    for _ in 0..3 {
+        ui.key(egui::Key::ArrowRight);
+    }
+    assert!(
+        (low(&ui) - start - 0.03).abs() < 1e-9,
+        "{}",
+        low(&ui) - start
+    );
+    ui.menu("app.edit.undo");
+    assert!((low(&ui) - start).abs() < 1e-9, "{}", low(&ui) - start);
+}
