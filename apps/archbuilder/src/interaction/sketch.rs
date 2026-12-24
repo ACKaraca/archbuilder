@@ -12,6 +12,7 @@ use arc_ui::{PointerEvent, PointerKind, ProductOverlay};
 use archbuilder_commands::floor::FLOOR_EDIT_BOUNDARY;
 use archbuilder_model::floor;
 use archbuilder_model::spatial;
+use archbuilder_model::units::length_text;
 use archbuilder_model::wall::Wall;
 
 use super::WallInteraction;
@@ -195,9 +196,21 @@ impl WallInteraction {
                 .map(|(_, w)| *w)
                 .or_else(|| spatial::get(&snapshot, id).and_then(|o| Wall::from_values(&o.values)))
         };
+        let unseen = self.unseen(cx);
+        let unit = spatial::unit_settings(&snapshot);
         let freed = match self.sketching.as_mut() {
             Some(s) => {
                 s.refresh(&of);
+                s.gaps = s.straight_edge().map_or_else(Vec::new, |(a, b)| {
+                    crate::direct::edge_gaps(&snapshot, s.floor, a, b, &unseen)
+                        .into_iter()
+                        .map(|[from, to]| {
+                            let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+                            let text = length_text(length, unit, cx.decimal_separator());
+                            ([from, to], text)
+                        })
+                        .collect()
+                });
                 self.sketch_valid = s.check(&of).is_ok();
                 s.take_freed()
             }

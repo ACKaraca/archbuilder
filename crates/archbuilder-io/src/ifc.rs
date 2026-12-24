@@ -1000,6 +1000,15 @@ impl Mapper<'_> {
                 self.lose(reasons::NOT_EXPORTED, "IFCOPENINGELEMENT", &cut);
                 continue;
             };
+            if archbuilder_model::floor::Floor::read(
+                &cut.values,
+                archbuilder_model::floor::VERTICAL_SLOTS,
+            )
+            .and_then(|f| f.boundary_in(self.snapshot))
+            .is_some_and(|b| b.has_arcs())
+            {
+                self.lose(reasons::ARC_FACETED, "IFCOPENINGELEMENT", &cut);
+            }
             self.opening_element(&cut, host, storey, level, z, &outline, 0);
         }
         for dormer in spatial::children(self.snapshot, archbuilder_model::types::DORMER, host.id) {
@@ -1391,6 +1400,9 @@ impl Mapper<'_> {
             Vector3::x(),
         );
         element.predefined_type = Some("FLOOR".to_owned());
+        if derived.boundary.has_arcs() {
+            self.lose(reasons::ARC_FACETED, "IFCSLAB", object);
+        }
         // The pitch is the angle of the top's steepest slope with the horizontal.
         let pitch = derived.plane.grad[0].hypot(derived.plane.grad[1]).atan();
         psets::attach(
@@ -1888,6 +1900,43 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     ] {
         for object in spatial::objects(snapshot, key) {
             mapper.lose(reasons::DATUM_NOT_WRITTEN, "IFCANNOTATION", &object);
+        }
+    }
+    // Joins and cuts: the bodies above are written as resolved; the relations are not written.
+    let joined = archbuilder_model::bodies::joins(snapshot)
+        .into_iter()
+        .filter(|j| archbuilder_model::bodies::is_active(snapshot, j))
+        .map(|j| j.first);
+    let cut = archbuilder_model::bodies::cuts(snapshot)
+        .into_iter()
+        .map(|c| c.target);
+    for body in joined
+        .chain(cut)
+        .filter_map(|id| spatial::get(snapshot, id))
+    {
+        mapper.lose(
+            reasons::BODY_RELATION_NOT_WRITTEN,
+            "IFCRELCONNECTSELEMENTS",
+            &body,
+        );
+    }
+    // The regions of faces are not written: one item per element that has some.
+    let mut hosts: std::collections::BTreeMap<arc_base::ObjectId, usize> =
+        std::collections::BTreeMap::new();
+    for region in spatial::objects(snapshot, archbuilder_model::types::FACE_REGION)
+        .iter()
+        .filter_map(|o| archbuilder_model::face_region::Region::of(o))
+    {
+        *hosts.entry(region.host).or_default() += 1;
+    }
+    for (host, count) in hosts {
+        if let Some(host) = spatial::get(snapshot, host) {
+            mapper.lose_n(
+                reasons::FACE_REGION_NOT_WRITTEN,
+                "IFCCOVERING",
+                &host,
+                count,
+            );
         }
     }
     // The annotations of a plan view are drawn from the model in that view: one item per view.

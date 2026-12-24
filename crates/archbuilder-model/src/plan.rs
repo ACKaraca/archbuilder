@@ -53,6 +53,8 @@ pub const AREA_KEY: u32 = 0xFFFF_0000;
 const MAX_SITE_LINES: usize = 20_000;
 /// The sub-key of the first tread line of a stair arriving from below.
 pub const TREAD_KEY: u32 = 1100;
+/// The first sub-key of the painted regions of a wall's faces in a section or elevation.
+pub const FACE_KEY: u32 = 2000;
 const CHORD: f64 = 0.01;
 /// The drawing category of the markers of sections and elevations, which no view hides.
 pub const MARKER_CATEGORY: &str = "view_marker";
@@ -735,11 +737,32 @@ impl PlanSource<'_> {
         Some(out)
     }
 
-    fn wall_object(&self, object: &Object, detail: Detail) -> Option<SourceObject> {
+    /// Whether `def` draws the element `id`: not hidden in the view, by its filter, by its
+    /// phase or with its category.
+    fn draws(&self, def: &ViewDef, id: ObjectId) -> bool {
+        let category = spatial::type_of(self.snapshot, id)
+            .and_then(|k| Category::of_key(&k))
+            .map_or("", Category::key);
+        def.overrides.of(id, category).visible != Some(false)
+    }
+
+    fn wall_object(&self, object: &Object, detail: Detail, def: &ViewDef) -> Option<SourceObject> {
         if let Some(curtain) = crate::curtain::Derived::of(self.snapshot, object) {
             return self.curtain_object(&curtain);
         }
-        let pieces = cleanup::wall_pieces(self.snapshot, object)?.ok()?;
+        // A column or a beam that the wall is not joined to and that this view cuts too stands
+        // in front of it: the lines of the wall stop at its outline. One that ends below the
+        // cut is seen below and hidden by the cut wall, and takes nothing; nor does one this
+        // view does not draw.
+        let over: Vec<crate::bodies::Taker> = crate::bodies::in_front(self.snapshot, object)
+            .into_iter()
+            .filter(|t| t.z.0 < self.cut && self.cut < t.z.1 && self.draws(def, t.by))
+            .collect();
+        let pieces = if over.is_empty() {
+            cleanup::wall_pieces(self.snapshot, object)?.ok()?
+        } else {
+            cleanup::wall_pieces_under(self.snapshot, object, &over)?.ok()?
+        };
         let stacks: Vec<Vec<String>> = (0..crate::cleanup::stack_ranges_of(self.snapshot, object)
             .len()
             .max(1))
@@ -1449,7 +1472,7 @@ impl PlanSource<'_> {
             _ => Detail::Fine,
         };
         match key.as_str() {
-            WALL => self.wall_object(&object, detail),
+            WALL => self.wall_object(&object, detail, def),
             FLOOR => self.floor_object(&object),
             ROOF => crate::roof::Derived::of(self.snapshot, &object)
                 .ok()
@@ -1480,7 +1503,7 @@ impl PlanSource<'_> {
             AREA => self.area_object(id),
             MODEL_VIEW => self.marker_object(&object),
             PLAN_VIEW => self.callout_object(&object),
-            k if crate::structural::KINDS.contains(&k) => self.structural_object(&object),
+            k if crate::structural::KINDS.contains(&k) => self.structural_object(&object, detail),
             _ => None,
         }
     }
@@ -1568,8 +1591,38 @@ impl PlanSource<'_> {
 
     /// A structural element: its solids, cut and projected like any body, its axis, and its
     /// outline so that a click inside picks it.
-    fn structural_object(&self, object: &Object) -> Option<SourceObject> {
+    /// The key that unites the cut region of a joined structural element with regions of the
+    /// same material; `None` for an element without an active join. At coarse detail walls are
+    /// one fill, so the element joins them when a wall it is joined to has a layer of its
+    /// material.
+    fn structural_join(&self, object: &Object, material: &str, detail: Detail) -> Option<u64> {
+        let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+        let partners: Vec<ObjectId> = crate::bodies::joins(self.snapshot)
+            .iter()
+            // The joins of this element first: whether one has an effect is the dear question.
+            .filter(|j| j.partner(object.id).is_some())
+            .filter(|j| crate::bodies::is_active(self.snapshot, j))
+            .filter_map(|j| j.partner(object.id))
+            .collect();
+        if partners.is_empty() {
+            return None;
+        }
+        let in_a_wall = detail == Detail::Coarse
+            && partners.iter().any(|id| {
+                spatial::get(self.snapshot, *id).is_some_and(|wall| {
+                    cleanup::layer_materials_in(self.snapshot, &wall, 0)
+                        .iter()
+                        .any(|m| same(m, material))
+                })
+            });
+        Some(join_key(if in_a_wall { "wall" } else { material }))
+    }
+
+    fn structural_object(&self, object: &Object, detail: Detail) -> Option<SourceObject> {
         let body = crate::structural::body(self.snapshot, object)?;
+        // A joined body reads as one with what it is joined to: no line inside one material,
+        // and no outline of its own over the cut.
+        let join = self.structural_join(object, &body.section.material, detail);
         let category = Category::of_key(&spatial::type_of(self.snapshot, object.id)?)?;
         let tone = match body.section.class {
             crate::profile::Material::Steel | crate::profile::Material::Aluminium => 0.45,
@@ -1580,10 +1633,12 @@ impl PlanSource<'_> {
         for (k, solid) in body.solids.into_iter().enumerate() {
             out = out.with_part(
                 Part::new(u32::try_from(k).unwrap_or(0), Geometry::Solid(solid))
-                    .with_fill(Some(CutFill::solid(gray(tone)))),
+                    .with_fill(Some(CutFill::solid(gray(tone))))
+                    .with_join(join),
             );
         }
-        for (k, outline) in body.outlines.iter().enumerate().take(600) {
+        let outlines = if join.is_some() { 0 } else { 600 };
+        for (k, outline) in body.outlines.iter().enumerate().take(outlines) {
             if let Some(c) = curve(outline, true) {
                 let key = AREA_KEY + u32::try_from(k).unwrap_or(0);
                 out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, key));
@@ -1770,6 +1825,10 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::REBAR,
             crate::types::CONNECTION,
             crate::types::SECTION_TYPE,
+            crate::types::BODY_JOIN,
+            crate::types::BODY_CUT,
+            // The painted regions of a wall's faces show in sections and elevations.
+            crate::types::FACE_REGION,
             SHAFT,
             ELEVATOR,
             SEPARATION,
@@ -2229,6 +2288,16 @@ impl ViewSource for VerticalSource<'_> {
                 }
                 if spatial::type_of(self.snapshot, id).as_deref() == Some(WALL) {
                     lap(&mut o.parts);
+                    // The painted regions of its faces stand a little proud of them, so an
+                    // elevation has their outlines.
+                    if let Some(wall) = spatial::get(self.snapshot, id) {
+                        let slabs = crate::face_region::slabs(self.snapshot, &wall);
+                        o.parts.extend(
+                            (FACE_KEY..)
+                                .zip(slabs)
+                                .map(|(key, slab)| Part::new(key, Geometry::Solid(slab.solid))),
+                        );
+                    }
                 }
                 (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
             }))

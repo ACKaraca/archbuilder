@@ -242,6 +242,7 @@ fn create_ceiling(ctx: &mut Context<'_>, p: CreateCeiling) -> Result<CeilingCrea
         storey: None,
         points: p.points,
         holes: p.holes,
+        arcs: None,
         walls: p.walls,
         picks: p.picks,
         face: p.face,

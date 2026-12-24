@@ -130,7 +130,7 @@ impl Footprint {
 /// valid boundary.
 fn boundary_of(region: &WallRegion) -> Option<Boundary> {
     let chain = |walls: &[(ObjectId, Wall)], face: Face| -> Option<Vec<[f64; 2]>> {
-        let vertices = floor::vertices_of_walls(walls, face, 0.0).ok()?;
+        let vertices = floor::vertices_with(walls, 0.0, &|_, _| face, &region.arcs).ok()?;
         Some(vertices.iter().map(|v| v.point).collect())
     };
     let mut loops = vec![chain(region.walls.as_ref()?, Face::Interior)?];
@@ -439,6 +439,9 @@ pub struct Room {
     pub upper_offset: f64,
     /// The base's offset from the level of the storey, in meters.
     pub base_offset: f64,
+    /// Where the label was put; `None` for the automatic place. A place outside the room is
+    /// kept and not used (see [`crate::room_labels`]).
+    pub label: Option<[f64; 2]>,
 }
 
 fn text(values: &[Option<Value>], at: usize) -> Option<String> {
@@ -472,6 +475,9 @@ impl Room {
             },
             upper_offset: types::meters(values, room::UPPER_OFFSET).unwrap_or(0.0),
             base_offset: types::meters(values, room::BASE_OFFSET).unwrap_or(0.0),
+            label: types::meters(values, room::LABEL_X)
+                .zip(types::meters(values, room::LABEL_Y))
+                .map(|(x, y)| [x, y]),
         })
     }
 }

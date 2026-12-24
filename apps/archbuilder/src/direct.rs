@@ -41,22 +41,37 @@
 //! - **Roof handles** of a selected roof: a square at each footprint point moves the point (the
 //!   two edges at it stop following walls), a diamond at the middle of each edge moves the edge
 //!   across itself (an edge that follows a wall keeps following it at a new offset).
-//! - **Temporary dimensions.** A selected wall shows the distance between its center line and the
-//!   center lines of the nearest parallel walls on either side; a selected door or window shows
-//!   the gaps between its edges and the ends of the wall's clear span. A click on a value opens
-//!   an input; the typed value moves the object so that the dimension has it.
+//! - **Temporary dimensions** ([`dims`]). One selected element shows its own: a wall its length
+//!   and the clear distances to the parallel walls beside it, a curved wall radius, angle, arc
+//!   length and the distances from its center, an opening the distances to the next opening or
+//!   wall face and its width, a column or furniture the nearest faces along its own axes, anything
+//!   else the nearest parallel reference on each side. A click on a value opens an input; an
+//!   untouched value changes nothing. An end dot steps through near face, center line and far
+//!   face on a click and is dragged to any other reference; the pin and arrow of a wall's length
+//!   say which end stays; the mark beside a value keeps the dimension in the plan view.
 
+mod dims;
+
+pub(crate) use dims::edge_gaps;
+pub use dims::{Dim, Measure};
+
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
-use arc_base::ObjectId;
 use arc_base::math::Point3;
+use arc_base::{Dimension, ObjectId, Quantity};
 use arc_doc::Snapshot;
 use arc_ui::egui::CursorIcon;
-use arc_ui::{DynamicEvent, DynamicField, OverlayColor, ProductOverlay, SnapKind};
+use arc_ui::{
+    DynamicEvent, DynamicField, HAlign, LabelSize, Localize, OverlayColor, ProductOverlay,
+    QuantityField, SnapKind, VAlign,
+};
 use archbuilder_commands::insert::{INSERT_FLIP_FACING, INSERT_FLIP_HAND, INSERT_REHOST};
+use archbuilder_commands::meet::{FixedHint, Gesture, Plan, Request};
 use archbuilder_commands::modify::{MODIFY_COPY, MODIFY_MOVE, MODIFY_ROTATE};
 use archbuilder_commands::structure::PROPERTY_SET;
 use archbuilder_commands::wall::WALL_MOVE_END;
+use archbuilder_commands::wall_shape::WALL_SET_ARC;
 use archbuilder_model::datum::{Grid, RefPlane};
 use archbuilder_model::floor::Floor;
 use archbuilder_model::insert::{self, Insert};
@@ -65,7 +80,7 @@ use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{
     self, CEILING, DOOR, FLOOR, RAILING, RAMP, ROOF, ROOM, STAIR, WALL, WINDOW,
 };
-use archbuilder_model::units::{LengthUnit, UnitSettings, length_text};
+use archbuilder_model::units::{UnitKind, UnitSettings, length_text};
 use archbuilder_model::wall::Wall;
 use serde_json::json;
 
@@ -83,11 +98,36 @@ pub const EDIT_PROMPT: Message = Message {
     message_id: "ab-dim-edit-prompt",
 };
 
-/// The label of the dimension input's field.
+// One name per measure for the dimension input's field.
 const EDIT_LABEL: Message = Message {
     message_id: "ab-dim-edit-label",
 };
+const EDIT_CLEAR_LABEL: Message = Message {
+    message_id: "ab-dim-edit-clear-label",
+};
+const EDIT_CENTER_LABEL: Message = Message {
+    message_id: "ab-dim-edit-center-label",
+};
+const EDIT_RADIUS_LABEL: Message = Message {
+    message_id: "ab-dim-edit-radius-label",
+};
+const EDIT_ARC_LABEL: Message = Message {
+    message_id: "ab-dim-edit-arc-label",
+};
+const EDIT_ANGLE_LABEL: Message = Message {
+    message_id: "ab-dim-edit-angle-label",
+};
+/// A typed value or change that would leave less than nothing.
+const EDIT_NEGATIVE: Message = Message {
+    message_id: "ab-dim-edit-negative",
+};
+/// How many wall corners the typed value opens.
+const EDIT_OPENS: Message = Message {
+    message_id: "ab-dim-edit-opens",
+};
 
+/// How far below the pointer the chip of a wall gesture stands, in logical points.
+const CHIP_PIXELS: f64 = 24.0;
 /// How near an end, corner or face a press takes hold of it, in logical points.
 const GRAB_PIXELS: f64 = 12.0;
 /// A pointer travel in pixels beyond which a press is a drag.
@@ -96,6 +136,8 @@ pub const DRAG_PIXELS: f64 = 6.0;
 pub const HIT_PIXELS: f64 = 7.0;
 /// Half the size of a handle on the screen, in pixels.
 const HANDLE_HALF: f64 = 4.5;
+/// How far right of a value's plate the mark that keeps its dimension stands.
+const KEEP_PIXELS: f64 = 10.0;
 /// How far the rotation handle stands from the center of the selection, in pixels.
 const ROTATE_ARM: f64 = 34.0;
 /// The steps of a dragged wall height, in meters.
@@ -113,6 +155,10 @@ const MAX_WALLS: usize = 20_000;
 const REHOST_METERS: f64 = 0.30;
 const REHOST_PIXELS: f64 = 20.0;
 const MAX_GHOSTS: usize = 2000;
+/// The most elements a drag draws one by one.
+const MAX_DRAWN: usize = 300;
+/// The most held walls a preview plans while the pointer moves.
+pub(crate) const PLAN_WALLS: usize = 100;
 /// The travel up to which the viewport itself reports a click after a press.
 const VIEWPORT_CLICK_PIXELS: f64 = arc_ui::gesture::DRAG_THRESHOLD;
 
@@ -170,6 +216,13 @@ impl Frame {
         1.0 / ppu.max(1.0e-9)
     }
 
+    /// Where `p` shows on the screen, in pixels from the middle of the view (x right, y down).
+    fn screen(&self, p: V3) -> V2 {
+        let w = sub3(p, self.eye.unwrap_or([0.0; 3]));
+        let k = 1.0 / self.px(p);
+        [dot3(w, self.right) * k, -dot3(w, self.up) * k]
+    }
+
     /// The screen offset in pixels (x right, y down) from `p` to where `ray` passes it.
     fn offset(&self, ray: &Ray, p: V3) -> V2 {
         let (o, d) = *ray;
@@ -205,6 +258,10 @@ pub enum HandleKind {
         /// The end.
         end: usize,
     },
+    /// The middle of a curved wall: its radius, both ends staying.
+    ArcMiddle(ObjectId),
+    /// The center of a curved wall: the whole wall.
+    ArcCenter(ObjectId),
     /// The top of a wall.
     Top {
         /// The wall.
@@ -252,62 +309,6 @@ pub struct Handle {
     pub kind: HandleKind,
     /// The model point.
     pub at: V3,
-}
-
-/// A temporary dimension: the distance between a point that stays and a point of the object that
-/// moves, which a typed value changes by moving the object along the line between them.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Dim {
-    /// The point that stays.
-    pub fixed: V2,
-    /// The point of the object.
-    pub moving: V2,
-    /// The elevation the dimension is drawn at.
-    pub z: f64,
-    /// The object that moves.
-    pub target: ObjectId,
-    /// Where the line of the dimension is drawn, as a distance from the fixed point toward the
-    /// moving point's side of the object (the offset of the drawn line from the measured points).
-    shift: V2,
-    /// Where along the line the value is written, from the fixed point (0) to the moving one (1).
-    label_at: f64,
-}
-
-impl Dim {
-    /// The distance in meters.
-    #[must_use]
-    pub fn value(&self) -> f64 {
-        dist2(self.fixed, self.moving)
-    }
-
-    fn direction(&self) -> V2 {
-        let v = self.value();
-        if v > 1.0e-9 {
-            [
-                (self.moving[0] - self.fixed[0]) / v,
-                (self.moving[1] - self.fixed[1]) / v,
-            ]
-        } else {
-            [1.0, 0.0]
-        }
-    }
-
-    fn a(&self) -> V2 {
-        [self.fixed[0] + self.shift[0], self.fixed[1] + self.shift[1]]
-    }
-
-    fn b(&self) -> V2 {
-        [
-            self.moving[0] + self.shift[0],
-            self.moving[1] + self.shift[1],
-        ]
-    }
-
-    fn anchor(&self) -> V3 {
-        let (a, b) = (self.a(), self.b());
-        let t = self.label_at;
-        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, self.z]
-    }
 }
 
 /// A command to run.
@@ -364,6 +365,10 @@ pub struct Input<'a> {
 enum Hit {
     Handle(HandleKind),
     Dim(usize),
+    /// The dot or mark at the fixed (0) or the moving (1) end of a dimension.
+    Dot(usize, usize),
+    /// The mark that makes a dimension permanent.
+    Keep(usize),
     Body(ObjectId),
 }
 
@@ -372,11 +377,24 @@ enum What {
     Move {
         objects: Vec<ObjectId>,
     },
-    /// A press on a selection of rooms only: claimed, so no box starts, but nothing moves.
-    Label,
+    /// A press on a selection of rooms only: claimed, so no box starts. In a plan view the drag
+    /// moves the pressed room's label, from the place it is drawn at.
+    Label(Option<(ObjectId, V2, String)>),
+    /// The end of a temporary dimension being put on another reference.
+    DimEnd {
+        slot: dims::Slot,
+        end: usize,
+        before: Option<dims::Pick>,
+    },
     End {
         wall: ObjectId,
         end: usize,
+        /// The other walls of the corner, held with it.
+        with: Vec<ObjectId>,
+    },
+    /// The middle handle of a curved wall.
+    Bulge {
+        wall: ObjectId,
     },
     Top {
         wall: ObjectId,
@@ -426,8 +444,29 @@ struct Out {
     origin: Vec<ProductOverlay>,
     /// The reason the command of the release refuses, shown instead of running it.
     refused: Option<String>,
+    /// Why the plan of a wall gesture cannot be made: the command refuses it for the same reason.
+    unplanned: Option<std::sync::Arc<arc_base::Error>>,
     /// The other wall a dragged door or window goes to, and its center's distance on it.
     rehost: Option<(ObjectId, f64)>,
+    /// What the gesture does to the walls around the held ones, for the chip at the pointer.
+    chip: Option<Chip>,
+    /// The radius, angle (radians) and arc length of a curved wall being shaped, in meters.
+    arc: Option<[f64; 3]>,
+}
+
+/// What the chip at the pointer says of a wall gesture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Chip {
+    /// Walls not held that follow.
+    pub follows: usize,
+    /// Corners that open.
+    pub opens: usize,
+    /// Whether it is an end drag; else a whole move.
+    pub end_drag: bool,
+    /// Whether Space switched the attachment.
+    pub toggled: bool,
+    /// Where the chip goes.
+    pub at: Point3,
 }
 
 #[derive(Debug, Clone)]
@@ -441,17 +480,46 @@ struct Drag {
     lock: Option<V2>,
     /// The part of the moved elements the press took hold of, which is what snaps.
     grab: Option<(Grab, V2)>,
+    /// The end dot the press is on over the element: a click there acts on the dot, a drag
+    /// moves the element under it.
+    dot: Option<(usize, usize)>,
+    /// Whether Space switched the attachment of walls: the corner taken along, neighbors left.
+    toggled: bool,
+    /// Whether the pointer rests: what is too slow for every frame is worked out then.
+    resting: bool,
     out: Out,
 }
 
 /// The input of a temporary dimension being edited.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Edit {
-    invalid: bool,
+    /// Why Enter could not read the text.
+    error: Option<arc_base::Error>,
+    /// The dimension as the document has it now.
     dim: Dim,
     text: String,
-    unit: UnitSettings,
+    /// The user has typed: Enter then takes the text, even the one the input opened with.
+    typed: bool,
+    field: QuantityField,
     at: V2,
+    /// What the typed value would leave, and how many corners it opens.
+    ghost: Vec<ProductOverlay>,
+    opens: usize,
+    /// The command last asked whether it would run, on which revision, and what it answered.
+    judged: Option<(serde_json::Value, u64)>,
+    refused: Option<String>,
+}
+
+impl Edit {
+    fn current(&self) -> Quantity {
+        Quantity::new(self.dim.value(), self.field.dimension)
+    }
+
+    /// The value the typed text reads as.
+    fn value(&self) -> Option<f64> {
+        let read = || self.field.read(&self.text, Some(self.current())).ok();
+        self.typed.then(read).flatten().map(|q| q.value())
+    }
 }
 
 /// The state of direct manipulation of one tab.
@@ -462,6 +530,22 @@ pub struct Direct {
     swallow: bool,
     edit: Option<Edit>,
     click: bool,
+    chosen: Chosen,
+    /// Where the last press off the selection was: the click that selected an element.
+    clicked: Option<V2>,
+    /// The plan view shown, and what the view hides (sorted), which is not measured.
+    view: Option<ObjectId>,
+    unseen: Vec<ObjectId>,
+}
+
+/// What the user chose on the temporary dimensions, kept while the selection stays.
+#[derive(Debug, Default)]
+struct Chosen {
+    selection: Vec<ObjectId>,
+    picks: BTreeMap<(dims::Slot, usize), dims::Pick>,
+    /// The end of a wall whose pin keeps it, and the end whose handle was last taken.
+    pin: Option<usize>,
+    handle: Option<usize>,
 }
 
 // -- Reading the document -------------------------------------------------------------------
@@ -585,7 +669,28 @@ fn picked_last(snapshot: &Snapshot, id: ObjectId) -> bool {
 /// The box around what is drawn of an element, for the view ray.
 fn drawn_box(snapshot: &Snapshot, id: ObjectId) -> Option<(V3, V3)> {
     let lines = archbuilder_model::pick::outline(snapshot, &[], id);
-    let mut points = lines.iter().flatten();
+    // The outline lies at the base: what stands above it is added.
+    let above = spatial::get(snapshot, id).map_or_else(Vec::new, |object| {
+        use archbuilder_model::{railing, ramp, roof, stair};
+        let raised = |top: f64| lines.iter().flatten().map(|p| [p[0], p[1], top]).collect();
+        match kind_of(snapshot, id).as_deref() {
+            // The rail's heights are above the level.
+            Some(RAILING) => railing::Derived::of(snapshot, &object).map_or_else(
+                |_| Vec::new(),
+                |d| d.rail.iter().map(|p| [p[0], p[1], d.base + p[2]]).collect(),
+            ),
+            Some(STAIR) => stair::Placed::of(snapshot, &object)
+                .and_then(|p| Some(raised(p.base + p.layout.ok()?.height)))
+                .unwrap_or_default(),
+            Some(RAMP) => ramp::Placed::of(snapshot, &object)
+                .and_then(|p| Some(raised(p.base + p.layout.ok()?.height)))
+                .unwrap_or_default(),
+            Some(ROOF) => roof::Derived::of(snapshot, &object)
+                .map_or_else(|_| Vec::new(), |d| raised(d.surface.top())),
+            _ => Vec::new(),
+        }
+    });
+    let mut points = lines.iter().flatten().chain(&above);
     let first = *points.next()?;
     Some(points.fold((first, first), |(mut lo, mut hi), p| {
         for k in 0..3 {
@@ -753,6 +858,18 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
                             at: [p[0], p[1], w.base],
                         });
                     }
+                    if let Some(arc) = w.wall.arc() {
+                        let m = w.wall.point_at(w.wall.length() / 2.0);
+                        for (kind, p) in [
+                            (HandleKind::ArcMiddle(*id), m),
+                            (HandleKind::ArcCenter(*id), arc.center),
+                        ] {
+                            out.push(Handle {
+                                kind,
+                                at: [p[0], p[1], w.base],
+                            });
+                        }
+                    }
                     if !frame.top {
                         let m = at_wall(&w.wall, w.wall.length() / 2.0, middle(&w.wall));
                         out.push(Handle {
@@ -829,6 +946,26 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
             }
             _ => {}
         }
+    } else if selection.len() <= PLAN_WALLS
+        && selection
+            .iter()
+            .all(|id| kind_of(snapshot, *id).as_deref() == Some(WALL))
+    {
+        // The end handles of every wall; walls that meet in a corner share its handle.
+        for (id, w) in selection
+            .iter()
+            .filter_map(|id| Some((*id, wall_of(snapshot, *id)?)))
+        {
+            for (end, p) in [w.wall.start, w.wall.end].into_iter().enumerate() {
+                let at = [p[0], p[1], w.base];
+                if !out.iter().any(|h| same_corner(h.at, at)) {
+                    out.push(Handle {
+                        kind: HandleKind::End { wall: id, end },
+                        at,
+                    });
+                }
+            }
+        }
     }
     if let Some((_, center, z)) = rotation_of(snapshot, selection) {
         let up = [frame.up[0], frame.up[1]];
@@ -847,117 +984,29 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
     out
 }
 
-/// The temporary dimensions of the selection: of a single wall or a single door or window.
-#[must_use]
-pub fn dims(snapshot: &Snapshot, selection: &[ObjectId]) -> Vec<Dim> {
-    let [id] = selection else {
-        return Vec::new();
-    };
-    match kind_of(snapshot, *id).as_deref() {
-        Some(WALL) => wall_dims(snapshot, *id),
-        Some(DOOR | WINDOW | types::WALL_OPENING) => insert_dims(snapshot, *id),
-        _ => Vec::new(),
-    }
+fn same_corner(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|k| (a[k] - b[k]).abs() < 1.0e-6)
 }
 
-fn wall_dims(snapshot: &Snapshot, id: ObjectId) -> Vec<Dim> {
-    let (Some(w), Some(owner)) = (
-        wall_of(snapshot, id),
-        spatial::get(snapshot, id).and_then(|o| o.header.owner),
-    ) else {
+/// The other selected walls with an end at the corner `end` of `wall`.
+fn corner_mates(
+    snapshot: &Snapshot,
+    selection: &[ObjectId],
+    wall: ObjectId,
+    end: usize,
+) -> Vec<ObjectId> {
+    let ends = |id: ObjectId| {
+        wall_of(snapshot, id).map(|w| [w.wall.start, w.wall.end].map(|p| [p[0], p[1], w.base]))
+    };
+    let Some(at) = ends(wall).map(|e| e[end.min(1)]) else {
         return Vec::new();
     };
-    let Some((u, n)) = axes(&w.wall) else {
-        return Vec::new();
-    };
-    let length = w.wall.length();
-    let center = |p: V2| (p[0] - w.wall.start[0]) * u[0] + (p[1] - w.wall.start[1]) * u[1];
-    let across = |p: V2| (p[0] - w.wall.start[0]) * n[0] + (p[1] - w.wall.start[1]) * n[1];
-    let mid = middle(&w.wall);
-    // The nearest parallel wall on the left (positive) and on the right (negative).
-    let mut best: [Option<(f64, f64, f64)>; 2] = [None, None];
-    for other in spatial::walls(snapshot, owner).iter().take(MAX_WALLS) {
-        if other.id == id {
-            continue;
-        }
-        let Some(v) = Wall::from_values(&other.values) else {
-            continue;
-        };
-        let Some((vu, _)) = axes(&v) else {
-            continue;
-        };
-        if (u[0] * vu[1] - u[1] * vu[0]).abs() > PARALLEL {
-            continue;
-        }
-        let (s, e) = (center(v.start), center(v.end));
-        let (from, to) = (s.min(e).max(0.0), s.max(e).min(length));
-        if to - from < MIN_OVERLAP {
-            continue;
-        }
-        let q = across(at_wall(&v, 0.0, middle(&v))) - mid;
-        if q.abs() < 1.0e-4 {
-            continue;
-        }
-        let side = usize::from(q < 0.0);
-        if best[side].is_none_or(|(d, _, _)| q.abs() < d) {
-            best[side] = Some((q.abs(), (from + to) / 2.0, q));
-        }
-    }
-    best.into_iter()
-        .flatten()
-        .map(|(_, along, q)| {
-            let moving = at_wall(&w.wall, along, mid);
-            let fixed = at_wall(&w.wall, along, mid + q);
-            Dim {
-                fixed,
-                moving,
-                z: w.base,
-                target: id,
-                shift: [0.0, 0.0],
-                // Off the middle of the room, where its tag usually stands.
-                label_at: 0.25,
-            }
-        })
+    let meets = |id| ends(id).is_some_and(|e| e.iter().any(|p| same_corner(*p, at)));
+    selection
+        .iter()
+        .copied()
+        .filter(|id| *id != wall && meets(*id))
         .collect()
-}
-
-fn insert_dims(snapshot: &Snapshot, id: ObjectId) -> Vec<Dim> {
-    let Some(object) = spatial::get(snapshot, id) else {
-        return Vec::new();
-    };
-    let Some(item) = Insert::of(snapshot, &object) else {
-        return Vec::new();
-    };
-    let Some(host) = object.header.owner.and_then(|h| spatial::get(snapshot, h)) else {
-        return Vec::new();
-    };
-    let (Some(w), Some((low, high))) = (
-        wall_of(snapshot, host.id),
-        insert::clear_span_of(snapshot, &host),
-    ) else {
-        return Vec::new();
-    };
-    let (from, to) = item.extent();
-    let (_, face) = w.wall.extent();
-    let across = face + 0.3;
-    let mut out = Vec::new();
-    for (fixed, moving) in [(low, from), (high, to)] {
-        if (moving - fixed).abs() > 1.0e-6 {
-            out.push(Dim {
-                fixed: at_wall(&w.wall, fixed, middle(&w.wall)),
-                moving: at_wall(&w.wall, moving, middle(&w.wall)),
-                z: w.base,
-                target: id,
-                label_at: 0.5,
-                shift: {
-                    let o = at_wall(&w.wall, 0.0, across);
-                    let c = at_wall(&w.wall, 0.0, middle(&w.wall));
-                    [o[0] - c[0], o[1] - c[1]]
-                },
-            });
-        }
-    }
-    out
 }
 
 /// The elements under the pointer, topmost first. In the 3D view walls, doors, windows, columns
@@ -967,17 +1016,56 @@ fn under(i: &Input<'_>) -> Vec<ObjectId> {
     let mut found = elements_under(i);
     // Datum lines are overlays or bare planes: neither the drawing nor the meshes meet them.
     for id in i.selection.iter().copied().take(MAX_WALLS) {
-        if datum_under(i, id) && !found.contains(&id) {
+        if (datum_under(i, id) || area_under(i, id)) && !found.contains(&id) {
             found.push(id);
         }
     }
     found
 }
 
+/// `selection` without what the view does not show (`unseen`, sorted): nothing of that is
+/// measured, has a handle or is grabbed there.
+fn shown(selection: &[ObjectId], unseen: &[ObjectId]) -> Vec<ObjectId> {
+    selection
+        .iter()
+        .copied()
+        .filter(|id| unseen.binary_search(id).is_err())
+        .collect()
+}
+
+/// The turn by the rotation handle of the `seen` part of `selection`: around that handle's center,
+/// of the whole selection.
+fn turning(snapshot: &Snapshot, selection: &[ObjectId], seen: &[ObjectId]) -> Option<What> {
+    let (_, center, _) = rotation_of(snapshot, seen)?;
+    let (objects, ..) = rotation_of(snapshot, selection)?;
+    Some(What::Rotate { objects, center })
+}
+
+/// Whether the pointer is inside the outline of the area element `id` in a plan view: its drawing
+/// may hold only the edges, or, for a ceiling over the cut plane, nothing.
+fn area_under(i: &Input<'_>, id: ObjectId) -> bool {
+    let Some(at) = i.at.filter(|_| i.plan.is_some() && i.ray.is_some()) else {
+        return false;
+    };
+    if !picked_last(i.snapshot, id) || kind_of(i.snapshot, id).as_deref() == Some(ROOM) {
+        return false;
+    }
+    let lines = archbuilder_model::pick::outline(i.snapshot, &[], id);
+    lines.iter().any(|ring| {
+        let points: Vec<V2> = ring.iter().map(|p| [p[0], p[1]]).collect();
+        ring.len() > 3
+            && ring.first() == ring.last()
+            && archbuilder_model::floor::Boundary::polygons(vec![points]).contains(at)
+    })
+}
+
 /// Whether the pointer is on the line of the datum `id`, or in a model view on the outline of its
 /// plane.
 fn datum_under(i: &Input<'_>, id: ObjectId) -> bool {
-    let Some(object) = spatial::get(i.snapshot, id) else {
+    let datum = |k: &str| k == types::GRID || k == types::REFERENCE_PLANE;
+    let Some(object) =
+        spatial::get(i.snapshot, id).filter(|_| kind_of(i.snapshot, id).is_some_and(|k| datum(&k)))
+    else {
         return false;
     };
     let line = Grid::from_values(&object.values)
@@ -1040,7 +1128,7 @@ fn elements_under(i: &Input<'_>) -> Vec<ObjectId> {
     };
     let (o, d) = ray;
     let aperture =
-        i.at.map_or(0.0, |a| HIT_PIXELS * i.frame.px([a[0], a[1], o[2]]));
+        i.at.map_or(0.0, |a| HIT_PIXELS * i.frame.px([a[0], a[1], 0.0]));
     let a = aperture.min(0.5);
     let mut hits: Vec<(f64, ObjectId)> = Vec::new();
     for object in spatial::objects(i.snapshot, WALL).iter().take(MAX_WALLS) {
@@ -1120,6 +1208,162 @@ pub fn grabbed(i: &Input<'_>) -> Option<ObjectId> {
         Some(top) => selected(top).then_some(*top),
         None => found.into_iter().find(selected),
     }
+}
+
+/// The preview of a dragged wall end: what the plan of the gesture leaves.
+fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, held: &[ObjectId], end: usize) -> Option<Out> {
+    let snapshot = i.snapshot;
+    let wall = *held.first()?;
+    let mut out = Out::default();
+    let w = wall_of(snapshot, wall)?;
+    let scene = level_scene(i, held, held, at);
+    let fixed = if end == 0 { w.wall.end } else { w.wall.start };
+    // Shift keeps the direction the preview has.
+    let keep = (i.shift && drag.out.valid).then_some(drag.out.to);
+    let hit = land(i, &scene, at, Some(fixed), keep, true);
+    let to = hit.as_ref().map_or(at, |h| h.point);
+    out.to = to;
+    out.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
+    out.snap = hit.as_ref().map(|h| (h.kind, h.point));
+    out.valid = dist2(to, fixed) > types::MIN_WALL_LENGTH;
+    let plan = archbuilder_commands::meet::plan(
+        snapshot,
+        &Request {
+            held,
+            gesture: Gesture::End { end, to },
+            toggled: drag.toggled,
+        },
+    );
+    let planned = plan
+        .as_ref()
+        .ok()
+        .and_then(|p| p.changes.iter().find(|c| c.wall == wall).map(|c| c.new));
+    // Where it cannot be done, the wall is still drawn where it was asked to be.
+    let moved = planned.unwrap_or_else(|| {
+        w.wall.end_slid(end, to).unwrap_or(if end == 0 {
+            Wall {
+                start: to,
+                ..w.wall
+            }
+        } else {
+            Wall { end: to, ..w.wall }
+        })
+    });
+    let mut walls = vec![moved];
+    if let Ok(plan) = &plan {
+        walls.extend(
+            plan.changes
+                .iter()
+                .filter(|c| c.wall != wall)
+                .map(|c| c.new),
+        );
+        let mut tinted = followers(plan);
+        tinted.extend_from_slice(held);
+        out.origin = originals(snapshot, &tinted, drag.z);
+        out.chip = chip(plan, true, drag.toggled, p3(at, drag.z), &i.frame);
+    }
+    out.ghost = walls
+        .iter()
+        .map(|wall| {
+            let f = wall.plain_outline();
+            ProductOverlay::Path {
+                points: f.iter().chain(f.first()).map(|p| p3(*p, w.base)).collect(),
+                dashed: true,
+            }
+        })
+        .collect();
+    if let Ok(plan) = &plan {
+        out.ghost.extend(corner_marks(plan, drag.z, &i.frame));
+    }
+    out.unplanned = plan.err().map(|e| std::sync::Arc::new(e.into()));
+    if let Some(arc) = moved.arc() {
+        out.arc = Some([arc.radius, arc.sweep.abs(), moved.length()]);
+        out.label = Some((p3(to, drag.z), String::new()));
+    } else {
+        let (dx, dy) = (to[0] - fixed[0], to[1] - fixed[1]);
+        out.label = Some((
+            p3(to, drag.z),
+            format!(
+                "{}  {}",
+                length_text(dist2(to, fixed), i.unit, i.separator),
+                i.unit.angle_text(dy.atan2(dx), i.separator)
+            ),
+        ));
+    }
+    Some(out)
+}
+
+/// The preview of a dragged middle handle: the arc through both ends and the pointer.
+fn drag_bulge(drag: &Drag, i: &Input<'_>, at: V2, wall: ObjectId) -> Option<Out> {
+    let snapshot = i.snapshot;
+    let mut out = Out::default();
+    let w = wall_of(snapshot, wall)?;
+    let scene = level_scene(i, &[wall], &[wall], at);
+    let hit = land(i, &scene, at, None, None, false);
+    let to = hit.as_ref().map_or(at, |h| h.point);
+    out.to = to;
+    out.snap = hit.as_ref().map(|h| (h.kind, h.point));
+    let bulge = archbuilder_model::sketch::bulge_through(w.wall.start, to, w.wall.end);
+    out.valid = bulge.is_some();
+    if let Some(bulge) = bulge {
+        let moved = Wall { bulge, ..w.wall };
+        let f = moved.plain_outline();
+        out.ghost = vec![ProductOverlay::Path {
+            points: f.iter().chain(f.first()).map(|p| p3(*p, w.base)).collect(),
+            dashed: true,
+        }];
+        out.arc = moved
+            .arc()
+            .map(|arc| [arc.radius, arc.sweep.abs(), moved.length()]);
+        out.label = Some((p3(to, drag.z), String::new()));
+    }
+    out.origin = originals(snapshot, &[wall], drag.z);
+    Some(out)
+}
+
+/// The walls a plan changes that are not held.
+fn followers(plan: &Plan) -> Vec<ObjectId> {
+    plan.changes
+        .iter()
+        .filter(|c| !c.held)
+        .map(|c| c.wall)
+        .collect()
+}
+
+/// A square at each corner the gesture opens (warning) or closes.
+fn corner_marks(plan: &Plan, z: f64, frame: &Frame) -> Vec<ProductOverlay> {
+    let r = HANDLE_HALF + 2.0;
+    plan.corners
+        .iter()
+        .map(|corner| {
+            let points = [[-r, -r], [r, -r], [r, r], [-r, r], [-r, -r]]
+                .iter()
+                .map(|[x, y]| frame.shifted([corner.at[0], corner.at[1], z], *x, *y))
+                .collect();
+            let color = if corner.opens {
+                OverlayColor::Warning
+            } else {
+                OverlayColor::Accent
+            };
+            ProductOverlay::Path {
+                points,
+                dashed: false,
+            }
+            .colored(color)
+        })
+        .collect()
+}
+
+/// The chip of a gesture: none while nothing is attached.
+fn chip(plan: &Plan, end_drag: bool, toggled: bool, at: Point3, frame: &Frame) -> Option<Chip> {
+    (toggled || plan.follows() > 0 || !plan.corners.is_empty()).then(|| Chip {
+        follows: plan.follows(),
+        opens: plan.opens(),
+        end_drag,
+        toggled,
+        // Below the pointer, clear of the distance beside it.
+        at: frame.shifted([at.x, at.y, at.z], 0.0, -CHIP_PIXELS),
+    })
 }
 
 /// The scene of the storey `objects` are on, without `exclude`, what is moved and what the view
@@ -1275,7 +1519,8 @@ fn ghost(
     objects: &[ObjectId],
     xf: &Xform,
     z: f64,
-    copy: bool,
+    // The walls as the command leaves them; none for a copy, whose walls only move.
+    planned: Option<&[Wall]>,
 ) -> Vec<ProductOverlay> {
     let dashed = |points: Vec<Point3>| ProductOverlay::Path {
         points,
@@ -1303,17 +1548,22 @@ fn ghost(
         )
     };
     let mut out = Vec::new();
-    if !copy {
-        for wall in archbuilder_commands::modify::preview(snapshot, objects, xf) {
-            out.push(closed(&wall.plain_outline()));
-        }
+    for wall in planned.unwrap_or_default().iter().take(MAX_DRAWN) {
+        out.push(closed(&wall.plain_outline()));
     }
-    for id in objects.iter().take(MAX_GHOSTS) {
+    // Dashes are costly to draw: past the cap, one box stands for the whole selection.
+    if objects.len() > MAX_DRAWN
+        && let Some((lo, hi)) = plan_box(snapshot, objects)
+    {
+        let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]].map(|p| xf.point(p));
+        out.push(closed(&corners));
+    }
+    for id in objects.iter().take(MAX_DRAWN) {
         let Some(object) = spatial::get(snapshot, *id) else {
             continue;
         };
         if let Some(wall) = Wall::from_values(&object.values) {
-            if copy {
+            if planned.is_none() {
                 let points: Vec<V2> = wall.plain_outline().iter().map(|p| xf.point(*p)).collect();
                 out.push(closed(&points));
             }
@@ -1337,7 +1587,7 @@ fn hosted_railing(snapshot: &Snapshot, object: &arc_doc::Object) -> bool {
 /// The present outlines of `objects`, tinted.
 fn originals(snapshot: &Snapshot, objects: &[ObjectId], z: f64) -> Vec<ProductOverlay> {
     let mut out = Vec::new();
-    for id in objects.iter().take(MAX_GHOSTS) {
+    for id in objects.iter().take(MAX_DRAWN) {
         let wall = spatial::get(snapshot, *id).and_then(|o| Wall::from_values(&o.values));
         let rings: Vec<Vec<Point3>> = match wall {
             Some(w) => vec![w.plain_outline().iter().map(|p| p3(*p, z)).collect()],
@@ -1611,32 +1861,19 @@ fn ids_of(objects: &[ObjectId]) -> Vec<String> {
     objects.iter().map(ToString::to_string).collect()
 }
 
-/// Reads a length typed in a field: a number with an optional unit suffix, in the project's unit
-/// without one; the decimal separator is a point or a comma.
-#[must_use]
-pub fn parse_length(text: &str, unit: LengthUnit) -> Option<f64> {
-    let text = text.trim().replace(',', ".");
-    let end = text
-        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')))
-        .unwrap_or(text.len());
-    let (number, suffix) = text.split_at(end);
-    let value: f64 = number.parse().ok().filter(|v: &f64| v.is_finite())?;
-    let factor = match suffix.trim().to_ascii_lowercase().as_str() {
-        "" => match unit {
-            LengthUnit::Meter => 1.0,
-            LengthUnit::Millimeter => 0.001,
-            LengthUnit::Centimeter => 0.01,
-            LengthUnit::Foot => 0.3048,
-            LengthUnit::Inch => 0.0254,
-        },
-        "m" => 1.0,
-        "mm" => 0.001,
-        "cm" => 0.01,
-        "ft" | "'" => 0.3048,
-        "in" | "\"" => 0.0254,
-        _ => return None,
+/// The reader of the value box for what `measure` is: the box holds the number only, in the
+/// project's unit; a leading sign changes the value.
+fn value_field(measure: Measure, units: UnitSettings, separator: char) -> QuantityField {
+    let (dimension, kind) = if measure == Measure::Angle {
+        (Dimension::ANGLE, UnitKind::Angle)
+    } else {
+        (Dimension::LENGTH, UnitKind::Length)
     };
-    Some(value * factor)
+    QuantityField {
+        decimal_separator: separator,
+        range: Some((0.0, f64::MAX)),
+        ..QuantityField::new(dimension, units.format(kind))
+    }
 }
 
 impl Direct {
@@ -1670,10 +1907,67 @@ impl Direct {
         std::mem::take(&mut self.swallow)
     }
 
+    /// Takes the plan view shown, if one is, and the elements the view hides.
+    pub fn set_references(&mut self, view: Option<ObjectId>, unseen: &[ObjectId]) {
+        self.view = view;
+        if self.unseen != unseen {
+            self.unseen = unseen.to_vec();
+        }
+    }
+
+    /// Forgets the choices on the dimensions when the selection is another.
+    pub(crate) fn note_selection(&mut self, selection: &[ObjectId]) {
+        if self.chosen.selection != selection {
+            self.chosen = Chosen {
+                selection: selection.to_vec(),
+                ..Chosen::default()
+            };
+        }
+    }
+
+    /// The temporary dimensions as drawn: with the chosen ends and clear of the handles.
+    #[must_use]
+    pub fn measured(
+        &self,
+        snapshot: &Snapshot,
+        selection: &[ObjectId],
+        frame: &Frame,
+        unit: UnitSettings,
+        separator: char,
+    ) -> Vec<Dim> {
+        let chosen = Some(&self.chosen).filter(|c| c.selection == selection);
+        let hint = FixedHint {
+            handle: chosen.and_then(|c| c.handle),
+            pin: chosen.and_then(|c| c.pin),
+            click: self.clicked,
+        };
+        let selection = &shown(selection, &self.unseen)[..];
+        let mut found = dims::dims_with(snapshot, selection, &hint, &self.unseen);
+        if let (Some(chosen), [id]) = (chosen.filter(|c| !c.picks.is_empty()), selection) {
+            let references = dims::references(snapshot, *id, &self.unseen);
+            for ((slot, end), pick) in &chosen.picks {
+                if let Some(dim) = found.iter_mut().find(|d| d.slot == *slot) {
+                    dim.stand(*end, *pick, &references);
+                }
+            }
+        }
+        dims::keep_clear(&mut found, snapshot, selection, frame, unit, separator);
+        found
+    }
+
     /// Ends a gesture or an input (Escape). Whether there was one.
     pub fn cancel(&mut self) -> bool {
         let had = self.drag.is_some() || self.edit.is_some();
-        self.drag = None;
+        if let Some(Drag {
+            what: What::DimEnd { slot, end, before },
+            ..
+        }) = self.drag.take()
+        {
+            match before {
+                Some(pick) => self.chosen.picks.insert((slot, end), pick),
+                None => self.chosen.picks.remove(&(slot, end)),
+            };
+        }
         self.edit = None;
         had
     }
@@ -1686,15 +1980,16 @@ impl Direct {
                 _ if d.out.refused.is_some() => CursorIcon::NotAllowed,
                 What::Top { .. } => CursorIcon::ResizeVertical,
                 What::Move { .. } if d.out.copy => CursorIcon::Copy,
-                What::Move { .. } => CursorIcon::Grabbing,
+                What::Move { .. } | What::Label(Some(_)) => CursorIcon::Grabbing,
                 _ => CursorIcon::Crosshair,
             });
         }
         match self.hover? {
             Hit::Handle(HandleKind::Top { .. }) => Some(CursorIcon::ResizeVertical),
-            Hit::Handle(HandleKind::FlipHand(_) | HandleKind::FlipFacing(_)) | Hit::Dim(_) => {
-                Some(CursorIcon::PointingHand)
-            }
+            Hit::Handle(HandleKind::FlipHand(_) | HandleKind::FlipFacing(_))
+            | Hit::Dim(_)
+            | Hit::Dot(..)
+            | Hit::Keep(_) => Some(CursorIcon::PointingHand),
             Hit::Handle(_) => Some(CursorIcon::Grab),
             Hit::Body(id) => selection.contains(&id).then_some(CursorIcon::Move),
         }
@@ -1705,30 +2000,63 @@ impl Direct {
         let Some(ray) = i.ray else {
             return grabbed(i).map(Hit::Body);
         };
-        for h in handles(i.snapshot, i.selection, &i.frame) {
+        let selection = shown(i.selection, &self.unseen);
+        for h in handles(i.snapshot, &selection, &i.frame) {
             let [x, y] = i.frame.offset(&ray, h.at);
             if x.hypot(y) <= HIT_PIXELS {
                 return Some(Hit::Handle(h.kind));
             }
         }
-        for (k, d) in dims(i.snapshot, i.selection).iter().enumerate() {
-            let [x, y] = i.frame.offset(&ray, d.anchor());
-            let text = length_text(d.value(), i.unit, i.separator);
-            // The label's plate sits up and to the right of its anchor.
-            #[allow(clippy::cast_precision_loss, reason = "a few characters")]
-            let width = 7.0 * text.chars().count() as f64;
-            if (4.0..=14.0 + width).contains(&x) && (-28.0..=-2.0).contains(&y) {
+        let found = self.measured(i.snapshot, i.selection, &i.frame, i.unit, i.separator);
+        let near = |at: V3, x: f64, y: f64| {
+            let [dx, dy] = i.frame.offset(&ray, at);
+            (dx - x).hypot(dy - y) <= HIT_PIXELS
+        };
+        for (k, d) in found.iter().enumerate() {
+            if let Some((a, b)) = d.marks(&i.frame) {
+                // The moving end first: it lies on the element the user works on.
+                for (end, p) in [(1, b), (0, a)] {
+                    if near([p[0], p[1], d.z], 0.0, 0.0) {
+                        return Some(Hit::Dot(k, end));
+                    }
+                }
+            }
+        }
+        for (k, d) in found.iter().enumerate() {
+            let anchor = d.anchor(&i.frame);
+            let (low, high) = d.plate(i.unit, i.separator);
+            if self.kept(i.snapshot, d, &i.frame).is_some()
+                && near(anchor, high[0] + KEEP_PIXELS, -15.0)
+            {
+                return Some(Hit::Keep(k));
+            }
+            let [x, y] = i.frame.offset(&ray, anchor);
+            if (low[0]..=high[0]).contains(&x) && (low[1]..=high[1]).contains(&y) {
                 return Some(Hit::Dim(k));
             }
         }
-        grabbed(i).map(Hit::Body)
+        grabbed(i)
+            .filter(|id| self.unseen.binary_search(id).is_err())
+            .map(Hit::Body)
     }
 
     /// The hover under the pointer, without a button. Whether the pointer is over a handle or a
     /// dimension, which the controller then takes the move for.
     pub fn hover(&mut self, i: &Input<'_>) -> bool {
         self.hover = self.hit(i);
-        matches!(self.hover, Some(Hit::Handle(_) | Hit::Dim(_)))
+        matches!(
+            self.hover,
+            Some(Hit::Handle(_) | Hit::Dim(_) | Hit::Dot(..) | Hit::Keep(_))
+        )
+    }
+
+    /// Whether the pointer was last over a handle, a value or a keep mark.
+    #[must_use]
+    pub fn on_control(&self) -> bool {
+        matches!(
+            self.hover,
+            Some(Hit::Handle(_) | Hit::Dim(_) | Hit::Dot(..) | Hit::Keep(_))
+        )
     }
 
     /// A press of the primary button. Whether the engine claims it.
@@ -1737,6 +2065,7 @@ impl Direct {
         self.edit = None;
         self.swallow = false;
         self.click = false;
+        self.note_selection(i.selection);
         if i.shift {
             return false;
         }
@@ -1744,12 +2073,34 @@ impl Direct {
             return false;
         };
         let Some(hit) = self.hit(i) else {
+            self.clicked = Some(at);
             return false;
         };
-        let z = storey_for(i.snapshot, i.selection).map_or(0.0, |(_, z)| z);
+        if let Hit::Handle(HandleKind::End { end, .. }) = hit {
+            self.chosen.handle = Some(end);
+        }
+        let seen = shown(i.selection, &self.unseen);
+        let z = storey_for(i.snapshot, &seen).map_or(0.0, |(_, z)| z);
+        // A dot over the selected element does not keep it from being dragged.
+        let mut dot = None;
+        let hit = match hit {
+            Hit::Dot(k, end) => grabbed(i).map_or(hit, |id| {
+                dot = Some((k, end));
+                Hit::Body(id)
+            }),
+            _ => hit,
+        };
         let what = match hit {
-            Hit::Handle(HandleKind::End { wall, end }) => What::End { wall, end },
+            Hit::Handle(HandleKind::End { wall, end }) => What::End {
+                wall,
+                end,
+                with: corner_mates(i.snapshot, i.selection, wall, end),
+            },
             Hit::Handle(HandleKind::Top { wall }) => What::Top { wall },
+            Hit::Handle(HandleKind::ArcMiddle(wall)) => What::Bulge { wall },
+            Hit::Handle(HandleKind::ArcCenter(wall)) => What::Move {
+                objects: vec![wall],
+            },
             Hit::Handle(HandleKind::RoofVertex { roof, vertex }) => {
                 What::RoofVertex { roof, vertex }
             }
@@ -1761,29 +2112,38 @@ impl Direct {
                 What::RailingPoint { railing, vertex }
             }
             Hit::Handle(HandleKind::Rotate) => {
-                let Some((objects, center, _)) = rotation_of(i.snapshot, i.selection) else {
+                let Some(what) = turning(i.snapshot, i.selection, &seen) else {
                     return false;
                 };
-                What::Rotate { objects, center }
+                what
             }
             Hit::Handle(kind) => What::Click(Hit::Handle(kind)),
             Hit::Dim(k) => What::Click(Hit::Dim(k)),
-            Hit::Body(_) => {
+            Hit::Keep(k) => What::Click(Hit::Keep(k)),
+            Hit::Dot(k, end) => self.dot_press(i, k, end),
+            Hit::Body(body) => {
                 if movable(i.snapshot, i.selection).is_empty() {
                     return false;
                 }
                 let objects = movers(i.snapshot, i.selection);
                 if objects.is_empty() {
-                    What::Label
+                    What::Label(self.label_of(i.snapshot, body))
                 } else {
                     What::Move { objects }
                 }
             }
         };
         let grab = match &what {
+            // A curved wall taken by its center snaps by its center.
+            What::Move { objects } if matches!(hit, Hit::Handle(HandleKind::ArcCenter(_))) => {
+                objects
+                    .first()
+                    .and_then(|id| wall_of(i.snapshot, *id)?.wall.arc())
+                    .map(|arc| (Grab::Center, arc.center))
+            }
             What::Move { objects } => Some(grabbed_part(
                 i.snapshot,
-                objects,
+                &shown(objects, &self.unseen),
                 at,
                 GRAB_PIXELS / i.frame.ppu.max(1.0e-6),
             )),
@@ -1797,9 +2157,20 @@ impl Direct {
             live: false,
             lock: None,
             grab,
+            dot,
+            toggled: false,
+            resting: false,
             out: Out::default(),
         });
         true
+    }
+
+    /// The label of `room` in the plan view shown: the room, the place it is drawn at, its name.
+    fn label_of(&self, snapshot: &Snapshot, room: ObjectId) -> Option<(ObjectId, V2, String)> {
+        archbuilder_model::room_labels::labels(snapshot, self.view?)
+            .into_iter()
+            .find(|l| l.room == room)
+            .map(|l| (l.room, l.at, l.name))
     }
 
     /// A move of the pointer. Whether the engine takes it.
@@ -1812,6 +2183,15 @@ impl Direct {
         }
         if drag.live {
             Self::update(&mut drag, i);
+            if let (What::DimEnd { slot, end, .. }, [id]) = (&drag.what, i.selection) {
+                let (slot, end) = (*slot, *end);
+                let found = self.measured(i.snapshot, i.selection, &i.frame, i.unit, i.separator);
+                if let Some(dim) = found.iter().find(|d| d.slot == slot) {
+                    let references = dims::references(i.snapshot, *id, &self.unseen);
+                    let pick = dim.pick_at(drag.out.to, &references);
+                    self.chosen.picks.insert((slot, end), pick);
+                }
+            }
         }
         self.drag = Some(drag);
         true
@@ -1913,66 +2293,79 @@ impl Direct {
                     }
                     out.delta = [to[0] - base[0], to[1] - base[1]];
                     out.valid = dist2(to, base) > 1.0e-9;
+                    // shortcut: a large selection gets plain outlines while it moves and its
+                    // plan when the pointer rests; lift this when a plan costs a few ms.
+                    let light = drag.resting || walls.len() <= PLAN_WALLS;
+                    let plan = (!i.ctrl && light).then(|| {
+                        archbuilder_commands::meet::plan(
+                            snapshot,
+                            &Request {
+                                held: objects,
+                                gesture: Gesture::Move(Xform::Translate(out.delta)),
+                                toggled: drag.toggled,
+                            },
+                        )
+                    });
+                    // A wall with neighbors is locked to its normal: what is drawn and measured
+                    // is the displacement the plan really makes.
+                    let real = plan
+                        .as_ref()
+                        .and_then(|p| p.as_ref().ok()?.offset)
+                        .unwrap_or(out.delta);
+                    let to = [base[0] + real[0], base[1] + real[1]];
                     out.grab = Some((grab, to));
-                    let xf = Xform::Translate(out.delta);
-                    out.ghost = ghost(snapshot, objects, &xf, drag.z, i.ctrl);
+                    let xf = Xform::Translate(real);
+                    out.ghost = match &plan {
+                        Some(Ok(plan)) => {
+                            let walls: Vec<Wall> = plan.changes.iter().map(|c| c.new).collect();
+                            ghost(snapshot, objects, &xf, drag.z, Some(&walls))
+                        }
+                        // A copy, or a move that cannot be: the held walls where they would be.
+                        _ => ghost(snapshot, objects, &xf, drag.z, None),
+                    };
+                    let reason = plan.as_ref().and_then(|p| p.as_ref().err());
+                    if reason.is_some() {
+                        out.unplanned = plan
+                            .and_then(Result::err)
+                            .map(|e| std::sync::Arc::new(e.into()));
+                    } else if let Some(Ok(plan)) = &plan {
+                        // Walls locked against the way they are pulled: nothing to run.
+                        out.valid &= !(plan.changes.is_empty() && walls.len() == objects.len());
+                        out.origin = originals(snapshot, &followers(plan), drag.z);
+                        out.ghost.extend(corner_marks(plan, drag.z, &i.frame));
+                        out.chip = chip(plan, false, drag.toggled, p3(at, drag.z), &i.frame)
+                            .filter(|_| !walls.is_empty());
+                    }
                     out.ghost.push(ProductOverlay::Line {
                         from: p3(base, drag.z),
                         to: p3(to, drag.z),
                     });
                     out.ghost
-                        .extend(live_distances(snapshot, objects, out.delta, drag.z, i));
+                        .extend(live_distances(snapshot, objects, real, drag.z, i));
                 }
                 out.copy = i.ctrl;
                 if !out.copy {
-                    out.origin = originals(snapshot, objects, drag.z);
+                    out.origin.extend(originals(snapshot, objects, drag.z));
                 }
-                let shown = length_text(out.delta[0].hypot(out.delta[1]), i.unit, i.separator);
+                let real = out.grab.map_or(out.delta, |(_, to)| {
+                    let (_, base) = drag.grab.unwrap_or((Grab::Center, drag.start_at));
+                    [to[0] - base[0], to[1] - base[1]]
+                });
+                let shown = length_text(real[0].hypot(real[1]), i.unit, i.separator);
                 out.label = Some((p3(at, drag.z), shown));
             }
-            What::End { wall, end } => {
-                let Some(w) = wall_of(snapshot, *wall) else {
+            What::End { wall, end, with } => {
+                let held = [&[*wall], with.as_slice()].concat();
+                let Some(dragged) = drag_wall_end(drag, i, at, &held, *end) else {
                     return;
                 };
-                let scene = level_scene(i, &[*wall], &[*wall], at);
-                let fixed = if *end == 0 { w.wall.end } else { w.wall.start };
-                // Shift keeps the direction the preview has.
-                let keep = (i.shift && drag.out.valid).then_some(drag.out.to);
-                let hit = land(i, &scene, at, Some(fixed), keep, true);
-                let to = hit.as_ref().map_or(at, |h| h.point);
-                out.to = to;
-                out.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
-                out.snap = hit.as_ref().map(|h| (h.kind, h.point));
-                let moved = if *end == 0 {
-                    Wall {
-                        start: to,
-                        ..w.wall
-                    }
-                } else {
-                    Wall { end: to, ..w.wall }
+                out = dragged;
+            }
+            What::Bulge { wall } => {
+                let Some(dragged) = drag_bulge(drag, i, at, *wall) else {
+                    return;
                 };
-                out.valid = dist2(to, fixed) > types::MIN_WALL_LENGTH;
-                let (dx, dy) = (to[0] - fixed[0], to[1] - fixed[1]);
-                let degrees = dy.atan2(dx).to_degrees();
-                out.label = Some((
-                    p3(to, drag.z),
-                    format!(
-                        "{}  {}",
-                        length_text(dist2(to, fixed), i.unit, i.separator),
-                        i.unit.angle_text(degrees.to_radians(), i.separator)
-                    ),
-                ));
-                let _ = moved;
-                out.ghost = archbuilder_commands::modify::preview_end(snapshot, *wall, *end, to)
-                    .iter()
-                    .map(|wall| {
-                        let f = wall.plain_outline();
-                        ProductOverlay::Path {
-                            points: f.iter().chain(f.first()).map(|p| p3(*p, w.base)).collect(),
-                            dashed: true,
-                        }
-                    })
-                    .collect();
+                out = dragged;
             }
             What::Top { wall } => {
                 let (Some(w), Some((o, d))) = (wall_of(snapshot, *wall), i.ray) else {
@@ -2026,7 +2419,9 @@ impl Direct {
                     base: *center,
                     angle: out.angle,
                 };
-                out.ghost = ghost(snapshot, objects, &xf, drag.z, false);
+                let walls = (objects.len() <= PLAN_WALLS)
+                    .then(|| archbuilder_commands::modify::preview(snapshot, objects, &xf));
+                out.ghost = ghost(snapshot, objects, &xf, drag.z, walls.as_deref());
                 out.ghost.push(ProductOverlay::Line {
                     from: p3(*center, drag.z),
                     to: p3(at, drag.z),
@@ -2156,9 +2551,76 @@ impl Direct {
                 }
                 out.ghost = vec![path_ghost(&moved, drag.z)];
             }
-            What::Click(_) | What::Label => {}
+            What::DimEnd { .. } => {
+                // Any face, axis, center or corner the snap knows.
+                // What is measured does not attract its own reference.
+                let scene = level_scene(i, i.selection, &[], at);
+                let hit = land(i, &scene, at, None, None, false);
+                out.to = hit.as_ref().map_or(at, |h| h.point);
+                out.snap = hit.as_ref().map(|h| (h.kind, h.point));
+            }
+            What::Label(Some((_, from, name))) => {
+                let to = [0, 1].map(|k| from[k] + at[k] - drag.start_at[k]);
+                out.to = to;
+                out.valid = dist2(*from, to) > 1.0e-3;
+                out.label = Some((p3(to, drag.z), name.clone()));
+            }
+            What::Click(_) | What::Label(None) => {}
         }
         drag.out = out;
+    }
+
+    /// A press on an end dot or mark: the fixed end of a distance is dragged to another
+    /// reference; the others act on a click.
+    fn dot_press(&self, i: &Input<'_>, k: usize, end: usize) -> What {
+        let found = self.measured(i.snapshot, i.selection, &i.frame, i.unit, i.separator);
+        match found.get(k) {
+            Some(d) if end == 0 && d.measure == Measure::Gap => What::DimEnd {
+                slot: d.slot,
+                end,
+                before: self.chosen.picks.get(&(d.slot, end)).copied(),
+            },
+            _ => What::Click(Hit::Dot(k, end)),
+        }
+    }
+
+    /// A click on an end dot or mark: the arrow of a wall's length or arc makes its end the one
+    /// that stays; a dot of a distance steps to the next of near face, center line and far face.
+    fn click_dot(&mut self, i: &Input<'_>, k: usize, end: usize) {
+        let found = self.measured(i.snapshot, i.selection, &i.frame, i.unit, i.separator);
+        let Some(dim) = found.get(k) else {
+            return;
+        };
+        match dim.stays() {
+            Some(fixed) if end == 1 => {
+                self.chosen.pin = Some(1 - fixed);
+                self.chosen.handle = None;
+            }
+            None if dim.measure == Measure::Gap => {
+                let before = self.chosen.picks.get(&(dim.slot, end)).copied();
+                self.step_dot(i, dim.slot, end, before);
+            }
+            _ => {}
+        }
+    }
+
+    /// Puts `end` of the dimension `slot` on the place after `before`.
+    fn step_dot(
+        &mut self,
+        i: &Input<'_>,
+        slot: dims::Slot,
+        end: usize,
+        before: Option<dims::Pick>,
+    ) {
+        let found = dims::dims_with(i.snapshot, i.selection, &FixedHint::default(), &self.unseen);
+        if let Some(dim) = found.iter().find(|d| d.slot == slot) {
+            self.chosen.picks.insert((slot, end), dim.step(end, before));
+        }
+    }
+
+    /// The command of the keep mark of `dim`, where it has one.
+    fn kept(&self, snapshot: &Snapshot, dim: &Dim, frame: &Frame) -> Option<Command> {
+        dim.keep(snapshot, self.view?, frame)
     }
 
     /// A release of the primary button: the commands the gesture ends in, if any.
@@ -2188,19 +2650,59 @@ impl Direct {
                 }
                 What::Click(Hit::Dim(k)) => {
                     self.swallow = true;
-                    if let Some(dim) = dims(i.snapshot, i.selection).into_iter().nth(k) {
-                        let text = length_text(dim.value(), i.unit, i.separator);
+                    let found =
+                        self.measured(i.snapshot, i.selection, &i.frame, i.unit, i.separator);
+                    if let Some(dim) = found
+                        .into_iter()
+                        .nth(k)
+                        .filter(|d| d.measure != Measure::Width)
+                    {
+                        let field = value_field(dim.measure, i.unit, i.separator);
+                        let text = field.number(Quantity::new(dim.value(), field.dimension));
                         self.edit = Some(Edit {
-                            invalid: false,
+                            error: None,
                             at: i.at.unwrap_or(dim.moving),
                             dim,
+                            typed: false,
                             text,
-                            unit: i.unit,
+                            field,
+                            ghost: Vec::new(),
+                            opens: 0,
+                            judged: None,
+                            refused: None,
                         });
                     }
                     None
                 }
-                What::Move { .. } | What::Label => {
+                What::Click(Hit::Keep(k)) => {
+                    self.swallow = true;
+                    let found =
+                        self.measured(i.snapshot, i.selection, &i.frame, i.unit, i.separator);
+                    found
+                        .get(k)
+                        .and_then(|dim| self.kept(i.snapshot, dim, &i.frame))
+                        .map(|command| Done {
+                            commands: vec![command],
+                        })
+                }
+                What::Click(Hit::Dot(k, end)) => {
+                    self.swallow = true;
+                    self.click_dot(i, k, end);
+                    None
+                }
+                What::DimEnd { slot, end, before } => {
+                    self.swallow = true;
+                    self.step_dot(i, slot, end, before);
+                    None
+                }
+                What::Move { .. } if drag.dot.is_some() => {
+                    self.swallow = true;
+                    if let Some((k, end)) = drag.dot {
+                        self.click_dot(i, k, end);
+                    }
+                    None
+                }
+                What::Move { .. } | What::Label(_) => {
                     self.click = dist2(i.pixel, drag.start_px) > VIEWPORT_CLICK_PIXELS;
                     None
                 }
@@ -2224,6 +2726,13 @@ impl Direct {
             d.out.refused = None;
             Self::command_of(&d)
         })
+    }
+
+    /// Says whether the pointer rests; the next move then works out everything.
+    pub fn at_rest(&mut self, resting: bool) {
+        if let Some(drag) = self.drag.as_mut() {
+            drag.resting = resting;
+        }
     }
 
     /// Takes the verdict of a dry run of [`Self::command`]: the reason it is refused, if it is.
@@ -2251,18 +2760,39 @@ impl Direct {
             What::Move { objects } => {
                 let name = if out.copy { MODIFY_COPY } else { MODIFY_MOVE };
                 // What was held, not what is selected by now.
-                Command {
-                    name,
-                    params: json!({"displacement": out.delta, "objects": ids_of(objects)}),
+                let mut params = json!({"displacement": out.delta, "objects": ids_of(objects)});
+                if drag.toggled
+                    && !out.copy
+                    && let Some(map) = params.as_object_mut()
+                {
+                    map.insert("leave_neighbors".to_owned(), json!(true));
                 }
+                Command { name, params }
             }
-            What::End { wall, end } => Command {
-                name: WALL_MOVE_END,
-                params: json!({
+            What::End { wall, end, with } => {
+                let mut params = json!({
                     "wall": wall.to_string(),
                     "end": if *end == 0 { "start" } else { "end" },
                     "to": out.to,
-                }),
+                });
+                if drag.toggled
+                    && let Some(map) = params.as_object_mut()
+                {
+                    map.insert("take_corner".to_owned(), json!(true));
+                }
+                if !with.is_empty()
+                    && let Some(map) = params.as_object_mut()
+                {
+                    map.insert("with".to_owned(), json!(ids_of(with)));
+                }
+                Command {
+                    name: WALL_MOVE_END,
+                    params,
+                }
+            }
+            What::Bulge { wall } => Command {
+                name: WALL_SET_ARC,
+                params: json!({"walls": [wall.to_string()], "through": out.to}),
             },
             What::Top { wall } => Command {
                 name: PROPERTY_SET,
@@ -2301,40 +2831,44 @@ impl Direct {
                 name: archbuilder_commands::roof::ROOF_MOVE_EDGE,
                 params: json!({"roof": roof.to_string(), "edge": edge, "distance": out.height}),
             },
-            What::Click(_) | What::Label => return None,
+            What::Label(Some((room, ..))) => Command {
+                name: archbuilder_commands::room::ROOM_MOVE_LABEL,
+                params: json!({"room": room.to_string(), "to": out.to}),
+            },
+            What::Click(_) | What::Label(None) | What::DimEnd { .. } => return None,
         })
     }
 
     /// An edit of the dimension input. A line committed with Enter gives the move that makes the
-    /// dimension the typed value.
+    /// dimension the typed value; a refused one stays in the box.
     pub fn edited(&mut self, event: &DynamicEvent) -> Option<Done> {
         let edit = self.edit.as_mut()?;
         match event {
             DynamicEvent::Edited { text, .. } => {
                 edit.text.clone_from(text);
+                edit.typed = true;
+                edit.error = None;
                 None
             }
             DynamicEvent::Enter { .. } => {
-                let Some(value) = parse_length(&edit.text, edit.unit.length).filter(|v| *v >= 0.0)
-                else {
-                    // The input stays open; the controller says the value is not a length.
-                    edit.invalid = true;
-                    return None;
-                };
-                let edit = self.edit.take()?;
-                let delta = value - edit.dim.value();
-                if delta.abs() < 1.0e-9 {
+                if !edit.typed {
+                    self.edit = None;
                     return None;
                 }
-                let dir = edit.dim.direction();
-                Some(Done {
-                    commands: vec![Command {
-                        name: MODIFY_MOVE,
-                        params: json!({
-                            "objects": [edit.dim.target.to_string()],
-                            "displacement": [dir[0] * delta, dir[1] * delta],
-                        }),
-                    }],
+                let value = match edit.field.read(&edit.text, Some(edit.current())) {
+                    Ok(q) => q.value(),
+                    // The box stays open and says why.
+                    Err(error) => {
+                        edit.error = Some(error);
+                        return None;
+                    }
+                };
+                if edit.refused.is_some() {
+                    return None;
+                }
+                let edit = self.edit.take()?;
+                edit.dim.command(value).map(|command| Done {
+                    commands: vec![command],
                 })
             }
             DynamicEvent::Cancel { .. } => {
@@ -2345,22 +2879,117 @@ impl Direct {
         }
     }
 
-    /// Whether the last entry of the dimension input was not a length; taken once.
-    pub fn take_invalid(&mut self) -> bool {
-        self.edit
-            .as_mut()
-            .is_some_and(|e| std::mem::take(&mut e.invalid))
+    /// Takes the dimension of the input from the document as it is now, so that a change while
+    /// the box is open does not change what a typed value means, and previews the typed value.
+    /// The box closes when its dimension is gone.
+    pub fn refresh_input(
+        &mut self,
+        snapshot: &Snapshot,
+        selection: &[ObjectId],
+        frame: &Frame,
+        unit: UnitSettings,
+        separator: char,
+    ) {
+        let Some((slot, target)) = self.edit.as_ref().map(|e| (e.dim.slot, e.dim.target)) else {
+            return;
+        };
+        let found = self
+            .measured(snapshot, selection, frame, unit, separator)
+            .into_iter()
+            .find(|d| d.slot == slot && d.target == target);
+        let Some(dim) = found else {
+            self.edit = None;
+            return;
+        };
+        let Some(edit) = self.edit.as_mut() else {
+            return;
+        };
+        edit.dim = dim;
+        if !edit.typed {
+            edit.text = edit.field.number(edit.current());
+        }
+        let (ghost, opens) = edit
+            .value()
+            .map_or_else(Default::default, |v| edit.dim.preview(snapshot, v, frame));
+        (edit.ghost, edit.opens) = (ghost, opens);
+    }
+
+    /// The command of the typed value, when it has not been asked yet on this revision whether
+    /// it would run; [`Self::judge_input`] takes the answer.
+    pub fn unjudged_input(&mut self, revision: u64) -> Option<Command> {
+        let edit = self.edit.as_mut()?;
+        let Some(command) = edit.value().and_then(|v| edit.dim.command(v)) else {
+            (edit.judged, edit.refused) = (None, None);
+            return None;
+        };
+        let asked = Some((command.params.clone(), revision));
+        if edit.judged == asked {
+            return None;
+        }
+        edit.judged = asked;
+        Some(command)
+    }
+
+    /// Why the command of the typed value would not run, if it would not.
+    pub fn judge_input(&mut self, refused: Option<String>) {
+        if let Some(edit) = self.edit.as_mut() {
+            edit.refused = refused;
+        }
+    }
+
+    /// The line under the value box: what the text reads as, or why it would be refused.
+    pub fn explain(&self, field: &mut DynamicField, localize: &dyn Localize) {
+        let Some(e) = self.edit.as_ref().filter(|e| e.typed) else {
+            return;
+        };
+        let unread = e.field.read(&e.text, Some(e.current())).err();
+        // Every text is read against zero and up; a longer bound would not help anyone.
+        let negative = unread
+            .as_ref()
+            .is_some_and(|u| u.code() == "ui.quantity.out_of_range");
+        if negative {
+            field.note = arc_ui::resolve(localize, EDIT_NEGATIVE.message_id, &[]);
+            field.warning = true;
+        } else if let Some(error) = &e.error {
+            field.note = e.field.error_message(error, "", localize);
+            field.warning = true;
+        } else if let Some(reason) = &e.refused {
+            field.note.clone_from(reason);
+            field.warning = true;
+        } else if let Some(echo) = e.field.echo(&e.text, Some(e.current()), localize) {
+            field.note = echo.text;
+            field.warning = echo.warning;
+            if e.opens > 0 {
+                let count = i64::try_from(e.opens).unwrap_or(i64::MAX);
+                let opens = arc_ui::resolve(
+                    localize,
+                    EDIT_OPENS.message_id,
+                    &[("count", arc_base::error::Value::Int(count))],
+                );
+                field.note = format!("{} · {opens}", field.note);
+                field.warning = true;
+            }
+        }
     }
 
     /// The input panel of a dimension being edited: its position and its field.
     #[must_use]
     pub fn input(&self) -> Option<(V2, DynamicField)> {
         self.edit.as_ref().map(|e| {
+            let label = match e.dim.measure {
+                Measure::Gap if e.dim.is_from_center() => EDIT_CENTER_LABEL,
+                Measure::Gap => EDIT_CLEAR_LABEL,
+                Measure::Radius => EDIT_RADIUS_LABEL,
+                Measure::Angle => EDIT_ANGLE_LABEL,
+                Measure::ArcLength => EDIT_ARC_LABEL,
+                Measure::Length { .. } | Measure::Width => EDIT_LABEL,
+            };
             (
                 e.at,
                 DynamicField {
-                    label: EDIT_LABEL.message_id.to_owned(),
+                    label: label.message_id.to_owned(),
                     text: e.text.clone(),
+                    unit: e.field.unit_symbol().to_owned(),
                     locked: true,
                     focused: true,
                     select_all: true,
@@ -2369,6 +2998,64 @@ impl Direct {
                 },
             )
         })
+    }
+
+    /// Space: switches the attachment of the walls of the live drag. Whether the drag has one.
+    pub fn toggle(&mut self) -> bool {
+        let Some(drag) = self.drag.as_mut().filter(|d| d.live) else {
+            return false;
+        };
+        let walls = matches!(drag.what, What::End { .. } | What::Move { .. }) && !drag.out.copy;
+        drag.toggled ^= walls;
+        walls
+    }
+
+    /// Why a release of the live drag would do nothing.
+    #[must_use]
+    pub fn refused(&self) -> Option<String> {
+        self.drag.as_ref().filter(|d| d.live)?.out.refused.clone()
+    }
+
+    /// What keeps the plan of the live gesture from being made, when something does.
+    #[must_use]
+    pub fn plan_error(&self) -> Option<std::sync::Arc<arc_base::Error>> {
+        self.drag.as_ref().filter(|d| d.live)?.out.unplanned.clone()
+    }
+
+    /// Whether something the live drag holds is no longer in `snapshot`.
+    #[must_use]
+    pub fn held_gone(&self, snapshot: &Snapshot) -> bool {
+        let held: &[ObjectId] = match self.drag.as_ref().map(|d| &d.what) {
+            Some(What::Move { objects } | What::Rotate { objects, .. }) => objects,
+            Some(
+                What::End { wall, .. }
+                | What::Bulge { wall }
+                | What::Top { wall }
+                | What::RoofVertex { roof: wall, .. }
+                | What::RoofEdge { roof: wall, .. }
+                | What::RampEnd { ramp: wall, .. }
+                | What::RampWidth { ramp: wall }
+                | What::RailingPoint { railing: wall, .. },
+            ) => std::slice::from_ref(wall),
+            _ => &[],
+        };
+        held.iter().any(|id| spatial::get(snapshot, *id).is_none())
+    }
+
+    /// The chip of the live wall gesture.
+    #[must_use]
+    pub fn chip(&self) -> Option<Chip> {
+        self.drag.as_ref().filter(|d| d.live)?.out.chip
+    }
+
+    /// The radius, angle and arc length of the curved wall being shaped, and where to say them.
+    #[must_use]
+    pub fn arc_readout(&self) -> Option<([f64; 3], Point3)> {
+        let d = self
+            .drag
+            .as_ref()
+            .filter(|d| d.live && d.out.refused.is_none())?;
+        Some((d.out.arc?, d.out.label.as_ref()?.0))
     }
 
     /// What the live drag snapped to: the grabbed part of a move, the kind and the place.
@@ -2395,7 +3082,11 @@ impl Direct {
         separator: char,
     ) -> Vec<ProductOverlay> {
         let mut out = Vec::new();
-        if let Some(d) = self.drag.as_ref().filter(|d| d.live) {
+        if let Some(d) = self
+            .drag
+            .as_ref()
+            .filter(|d| d.live && !matches!(d.what, What::DimEnd { .. }))
+        {
             out.extend(d.out.origin.iter().cloned());
             if d.out.refused.is_some() {
                 out.extend(
@@ -2428,7 +3119,10 @@ impl Direct {
                     at: p3(at, d.z),
                 });
             }
-            if let Some((at, text)) = &d.out.label {
+            // A curved wall says its values by the pointer and leaves this label empty.
+            if let Some((at, text)) = &d.out.label
+                && (d.out.refused.is_some() || !text.is_empty())
+            {
                 let label = |text: &String| ProductOverlay::Label {
                     at: *at,
                     text: text.clone(),
@@ -2440,48 +3134,28 @@ impl Direct {
             }
             return out;
         }
-        for dim in dims(snapshot, selection) {
-            let (a, b) = (dim.a(), dim.b());
-            let z = dim.z;
-            let dir = dim.direction();
-            let side = [-dir[1], dir[0]];
-            let tick = 6.0 * frame.px(dim.anchor());
-            out.push(
-                ProductOverlay::Path {
-                    points: vec![p3(a, z), p3(b, z)],
-                    dashed: false,
-                }
-                .colored(OverlayColor::Muted),
-            );
-            for end in [a, b] {
-                out.push(
-                    ProductOverlay::Line {
-                        from: p3([end[0] + side[0] * tick, end[1] + side[1] * tick], z),
-                        to: p3([end[0] - side[0] * tick, end[1] - side[1] * tick], z),
-                    }
-                    .colored(OverlayColor::Muted),
-                );
-            }
-            for (from, to) in [(dim.fixed, a), (dim.moving, b)] {
-                if dist2(from, to) > 1.0e-9 {
-                    out.push(
-                        ProductOverlay::Line {
-                            from: p3(from, z),
-                            to: p3(to, z),
-                        }
-                        .colored(OverlayColor::Muted),
-                    );
-                }
-            }
-            out.push(
-                ProductOverlay::Label {
-                    at: Point3::new(dim.anchor()[0], dim.anchor()[1], z),
-                    text: length_text(dim.value(), unit, separator),
-                }
-                .colored(OverlayColor::Accent),
-            );
+        for dim in self.measured(snapshot, selection, frame, unit, separator) {
+            let keep = self.kept(snapshot, &dim, frame).is_some();
+            draw_dim(&mut out, &dim, frame, unit, separator, keep);
         }
-        for h in handles(snapshot, selection, frame) {
+        if let Some(edit) = &self.edit {
+            let refused = edit.refused.is_some();
+            out.extend(edit.ghost.iter().cloned().map(|o| match o {
+                ProductOverlay::Styled { .. } => o,
+                o if refused => o.colored(OverlayColor::Warning),
+                o => o,
+            }));
+        }
+        if let Some(d) = self.drag.as_ref().filter(|d| d.live)
+            && let Some((kind, at)) = d.out.snap.and_then(|(k, at)| Some((k.marker()?, at)))
+        {
+            out.push(ProductOverlay::Snap {
+                kind,
+                at: p3(at, d.z),
+            });
+        }
+        let seen = shown(selection, &self.unseen);
+        for h in handles(snapshot, &seen, frame) {
             let hovered = self.hover == Some(Hit::Handle(h.kind));
             let color = if hovered {
                 OverlayColor::Warning
@@ -2490,7 +3164,7 @@ impl Direct {
             };
             let ring = shape(frame, &h);
             if let HandleKind::Rotate = h.kind
-                && let Some((_, center, z)) = rotation_of(snapshot, selection)
+                && let Some((_, center, z)) = rotation_of(snapshot, &seen)
             {
                 out.push(
                     ProductOverlay::Line {
@@ -2520,11 +3194,117 @@ impl Direct {
     }
 }
 
+/// One temporary dimension: its lines, value, end dots or fixed-end marks and the keep mark.
+fn draw_dim(
+    out: &mut Vec<ProductOverlay>,
+    dim: &Dim,
+    frame: &Frame,
+    unit: UnitSettings,
+    separator: char,
+    keep: bool,
+) {
+    let z = dim.z;
+    let muted = |from: V2, to: V2| {
+        ProductOverlay::Line {
+            from: p3(from, z),
+            to: p3(to, z),
+        }
+        .colored(OverlayColor::Muted)
+    };
+    let (a, b) = dim.drawn(frame);
+    let anchor = dim.anchor(frame);
+    let px = frame.px(anchor);
+    if dim.has_line() {
+        let path = dim.path(frame);
+        out.extend(path.windows(2).map(|w| muted(w[0], w[1])));
+        let ticks = [
+            path.first().zip(path.get(1)),
+            path.last().zip(path.iter().rev().nth(1)),
+        ];
+        for (end, next) in ticks.into_iter().flatten() {
+            let along = [next[0] - end[0], next[1] - end[1]];
+            let t = 6.0 * px / along[0].hypot(along[1]).max(1.0e-9);
+            out.push(muted(
+                [end[0] - along[1] * t, end[1] + along[0] * t],
+                [end[0] + along[1] * t, end[1] - along[0] * t],
+            ));
+        }
+        for (from, to) in [(dim.fixed, a), (dim.moving, b)] {
+            if dist2(from, to) > 1.0e-9 {
+                out.push(muted(from, to));
+            }
+        }
+    }
+    out.extend(dim.extra().iter().map(|[from, to]| muted(*from, *to)));
+    let mut mark = |at: V3, offsets: &[[f64; 2]]| {
+        let ring: Vec<Point3> = offsets
+            .iter()
+            .map(|[x, y]| frame.shifted(at, *x, *y))
+            .collect();
+        out.push(ProductOverlay::Fill { rings: vec![ring] }.colored(OverlayColor::Accent));
+    };
+    let square = |r: f64| [[-r, -r], [r, -r], [r, r], [-r, r]];
+    if dim.measure == Measure::Gap {
+        for end in [a, b] {
+            mark([end[0], end[1], z], &square(3.0));
+        }
+    } else if let (Some(_), Some((a, b))) = (dim.stays(), dim.marks(frame)) {
+        // A pin on the end that stays, an arrow on the one that moves.
+        mark([a[0], a[1], z], &square(4.5));
+        let [from, to] = [a, b].map(|p| frame.screen([p[0], p[1], z]));
+        let n = (to[0] - from[0]).hypot(to[1] - from[1]).max(1.0e-9);
+        let (x, y) = ((to[0] - from[0]) / n, (from[1] - to[1]) / n);
+        mark(
+            [b[0], b[1], z],
+            &[
+                [x * 8.0, y * 8.0],
+                [-y * 5.0 - x * 2.0, x * 5.0 - y * 2.0],
+                [y * 5.0 - x * 2.0, -x * 5.0 - y * 2.0],
+            ],
+        );
+    }
+    // Placed exactly where it is clicked: `keep_clear` has already set the labels apart.
+    let label = ProductOverlay::AnchoredLabel {
+        at: frame.shifted(anchor, 8.0, 8.0),
+        text: dim.text(unit, separator),
+        horizontal: HAlign::Left,
+        vertical: VAlign::Bottom,
+        rotation: frame.right[1].atan2(frame.right[0]),
+        size: LabelSize::Points(13.0),
+        plate: true,
+    };
+    out.push(label.colored(if dim.measure == Measure::Width {
+        OverlayColor::Muted
+    } else {
+        OverlayColor::Accent
+    }));
+    if keep {
+        let (_, high) = dim.plate(unit, separator);
+        let (x, y) = (high[0] + KEEP_PIXELS, 15.0);
+        for (from, to) in [([-4.0, 0.0], [4.0, 0.0]), ([0.0, -4.0], [0.0, 4.0])] {
+            out.push(
+                ProductOverlay::Line {
+                    from: frame.shifted(anchor, x + from[0], y + from[1]),
+                    to: frame.shifted(anchor, x + to[0], y + to[1]),
+                }
+                .colored(OverlayColor::Accent),
+            );
+        }
+    }
+}
+
 /// The outline of a handle on the screen.
 fn shape(frame: &Frame, h: &Handle) -> Vec<Point3> {
     let r = HANDLE_HALF;
     let offsets: Vec<[f64; 2]> = match h.kind {
         HandleKind::End { .. } => vec![[-r, -r], [r, -r], [r, r], [-r, r]],
+        HandleKind::ArcMiddle(_) => vec![
+            [0.0, -r - 1.0],
+            [r + 1.0, 0.0],
+            [0.0, r + 1.0],
+            [-r - 1.0, 0.0],
+        ],
+        HandleKind::ArcCenter(_) => vec![[-r, 0.0], [0.0, r], [r, 0.0], [0.0, -r]],
         HandleKind::Top { .. } => vec![
             [0.0, -r - 2.0],
             [r + 2.0, 0.0],

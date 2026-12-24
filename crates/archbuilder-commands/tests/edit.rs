@@ -198,6 +198,14 @@ fn trim_to_corner_keeps_the_picked_parts_and_meets_at_the_corner() {
     .unwrap();
     assert_eq!((env.get(a).start, env.get(a).end), ([0.0, 0.0], [4.0, 0.0]));
     assert_eq!((env.get(b).start, env.get(b).end), ([4.0, 0.0], [4.0, 5.0]));
+    let third = env.wall([0.0, 8.0], [6.0, 8.0]);
+    let refused = env
+        .run(
+            "archbuilder.modify.trim",
+            json!({"first": [1.0, 0.0], "other": [4.0, 3.0], "fixed": third}),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code(), "ab.cmd.fixed_elsewhere");
 }
 
 #[test]

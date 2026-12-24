@@ -10,7 +10,8 @@
 //! made the tool asks for the next one, in the same mode. Escape steps out one level at a time:
 //! the first one cancels only the segment that follows the pointer and keeps the points placed
 //! (they stay editable, `undo` still removes the last), the second discards the sketch or the
-//! picks and asks again, the third ends the tool. A hole is a sketch of its own, in the selected
+//! picks and asks again, the third ends the tool. The shape and the values given for it stay for
+//! the next element; [`OutlineBox`] is the value box of a shape's second point. A hole is a sketch of its own, in the selected
 //! floor.
 //!
 //! The same tool runs `archbuilder.roof.create` ([`FloorTool::begin_roof`]): the picks, the sketch
@@ -21,14 +22,17 @@ use std::collections::BTreeMap;
 use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{Accept, Point, PromptInput};
 use arc_command::{CommandLine, LineStep, Submitted, Target};
+use arc_ui::{OptionControl, PromptControls};
 use archbuilder_commands::ceiling::CEILING_CREATE;
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::opening::{SHAFT_CREATE, VERTICAL_OPENING_CREATE};
+use archbuilder_commands::outline;
 use archbuilder_commands::roof::ROOF_CREATE;
 use archbuilder_model::floor;
+use archbuilder_model::units::UnitSettings;
 use serde_json::{Map, Value};
 
-use crate::wall_tool::{Env, Runner};
+use crate::wall_tool::{Env, Measure, Runner, Typed, ValueBox};
 
 /// The state of the floor tool of one tab.
 #[derive(Debug, Default)]
@@ -39,6 +43,15 @@ pub struct FloorTool {
     /// The first Escape cancelled the segment that follows the pointer; the next answer brings
     /// it back.
     band_off: bool,
+    /// How many answers of the prompt in progress the tool gave again itself.
+    replayed: usize,
+    /// The elements this run of the tool made and Undo has not taken back.
+    made: usize,
+    /// Whether Undo asked for the last element back.
+    undo_wanted: bool,
+    /// The answers there were when a type was picked and not yet used: a thickness among them
+    /// gives way to the type's.
+    retyped: Option<usize>,
 }
 
 /// What the tool is doing.
@@ -77,6 +90,12 @@ impl FloorTool {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The sketched shape being given: its keyword, the sides of a polygon and its first point.
+    #[must_use]
+    pub fn shape(&self) -> Option<(&str, u32, Option<[f64; 2]>)> {
+        outline::given(self.line.active()?.answers().iter().map(|a| &a.input))
     }
 
     /// The command line, for the prompt and the options it shows.
@@ -138,18 +157,69 @@ impl FloorTool {
         (sketch, points)
     }
 
-    /// A type was picked in the type selector: the prompt starts again with it while nothing of
-    /// the floor was answered yet; otherwise the next floor takes it.
+    /// How many answers of the prompt in progress the tool gave again itself.
+    #[must_use]
+    pub fn replayed(&self) -> usize {
+        self.replayed
+    }
+
+    /// The elements Undo can still take back one by one while the tool runs.
+    #[must_use]
+    pub fn made(&self) -> usize {
+        self.made
+    }
+
+    /// Whether an element was taken back since the last call, so the host must undo its
+    /// transaction; taken once.
+    pub fn take_undo(&mut self) -> bool {
+        std::mem::take(&mut self.undo_wanted)
+    }
+
+    /// A type was picked in the type selector: the prompt starts again with it while no point of
+    /// the floor was given yet; otherwise the next floor takes it.
     ///
     /// # Errors
     /// The errors of the command line.
     pub fn retype(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
-        let answered = self.line.active().is_some_and(|s| !s.answers().is_empty());
-        if self.state.as_ref().is_none_or(|s| s.hole_in.is_some()) || answered {
+        if self.state.as_ref().is_none_or(|s| s.hole_in.is_some()) {
             return Ok(());
         }
+        let mut keep = self.answers();
+        self.retyped = Some(keep.len());
+        if !self.progress().1.is_empty() {
+            return Ok(());
+        }
+        let replayed = self.replayed - self.drop_retyped(&mut keep);
         self.line.cancel();
-        self.next(env, run)
+        self.next(env, run)?;
+        give(&mut self.line, env, run, keep);
+        self.replayed = replayed;
+        Ok(())
+    }
+
+    /// Leaves out of `answers` the thickness given before a type was picked. Returns how many of
+    /// those left out the tool had given itself.
+    fn drop_retyped(&mut self, answers: &mut Vec<PromptInput>) -> usize {
+        let Some(mut upto) = self.retyped.take() else {
+            return 0;
+        };
+        let (mut at, mut own) = (0, 0);
+        while at < upto.min(answers.len()) {
+            if matches!(&answers[at], PromptInput::Keyword(k) if k == "thickness") {
+                let end = (at + 2).min(answers.len());
+                own += end.min(self.replayed).saturating_sub(at);
+                answers.drain(at..end);
+                upto = upto.saturating_sub(2);
+            } else {
+                at += 1;
+            }
+        }
+        own
+    }
+
+    fn give_again(&mut self, env: &Env<'_>, run: Runner<'_>, answers: Vec<PromptInput>) {
+        give(&mut self.line, env, run, answers);
+        self.replayed = self.answers().len();
     }
 
     /// Starts the tool on the storey of the selection (else the lowest); with `hole_in`, the
@@ -165,6 +235,7 @@ impl FloorTool {
     ) -> Result<()> {
         self.line.cancel();
         self.state = None;
+        self.made = 0;
         let (storey, elevation) = env
             .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
@@ -195,6 +266,7 @@ impl FloorTool {
     ) -> Result<()> {
         self.line.cancel();
         self.state = None;
+        self.made = 0;
         let (storey, elevation) = env
             .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
@@ -219,6 +291,7 @@ impl FloorTool {
     pub fn begin_roof(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
         self.line.cancel();
         self.state = None;
+        self.made = 0;
         let (storey, elevation) = env
             .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
@@ -236,6 +309,8 @@ impl FloorTool {
     }
 
     fn next(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
+        self.replayed = 0;
+        self.retyped = None;
         let Some(state) = &self.state else {
             return Ok(());
         };
@@ -357,7 +432,8 @@ impl FloorTool {
     fn drive(&mut self, env: &Env<'_>, run: Runner<'_>, step: LineStep<'_>) -> Result<()> {
         self.band_off = false;
         self.remember_mode();
-        let before = self.answers();
+        let mut before = self.answers();
+        let replayed = self.replayed;
         let localized = BTreeMap::new();
         let result = self.line.drive(&target(env, &localized), step, run);
         match result {
@@ -368,6 +444,7 @@ impl FloorTool {
                     self.state = None;
                     return Ok(());
                 }
+                let replayed = replayed - self.drop_retyped(&mut before);
                 self.next(env, run)?;
                 for input in before {
                     let localized = BTreeMap::new();
@@ -375,9 +452,21 @@ impl FloorTool {
                         .line
                         .drive(&target(env, &localized), LineStep::Answer(input), run);
                 }
+                self.replayed = replayed;
                 Ok(())
             }
-            other => self.follow(env, run, other),
+            other => {
+                let made = matches!(other, Ok(Submitted::Ran(_)));
+                if made {
+                    self.drop_retyped(&mut before);
+                }
+                self.follow(env, run, other)?;
+                if made && self.running() {
+                    self.made += 1;
+                    self.give_again(env, run, kept(&before));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -475,6 +564,10 @@ impl FloorTool {
             .and_then(|s| s.prompt())
             .is_some_and(|p| p.accepts.iter().any(|a| matches!(a, Accept::Point { .. })));
         if text.is_empty() && takes_point {
+            // Enter with half a shape placed keeps it: the prompt says what is missing.
+            if self.shape().is_some_and(|s| s.2.is_some()) {
+                return Ok(());
+            }
             let (sketch, points) = self.progress();
             return match (sketch, points.len()) {
                 (true, n) if n >= 3 => self.answer(env, run, PromptInput::Keyword("close".into())),
@@ -497,10 +590,19 @@ impl FloorTool {
             return Ok(());
         }
         self.band_off = false;
+        // Nothing given for the next element: take back the last one. The host undoes its
+        // transaction ([`Self::take_undo`]).
+        if self.made > 0 && self.answers().len() <= self.replayed {
+            self.made -= 1;
+            self.undo_wanted = true;
+            return Ok(());
+        }
         let localized = BTreeMap::new();
         let result = self
             .line
             .drive(&target(env, &localized), LineStep::Back, run);
+        let left = self.answers().len();
+        self.retyped = self.retyped.map(|n| n.min(left));
         self.follow(env, run, result)
     }
 
@@ -519,10 +621,30 @@ impl FloorTool {
             self.band_off = true;
             return Ok(());
         }
+        self.restart(env, run, true)
+    }
+
+    /// Drops what was begun and not placed, and asks again with the values given, and with the
+    /// shape when `keep_shape`.
+    ///
+    /// # Errors
+    /// The errors of the command line.
+    pub(crate) fn restart(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        keep_shape: bool,
+    ) -> Result<()> {
         self.band_off = false;
         self.remember_mode();
+        let mut answers = self.answers();
+        self.drop_retyped(&mut answers);
+        let mut keep = kept(&answers);
+        keep.retain(|a| keep_shape || !is_shape_word(a));
         self.line.cancel();
-        self.next(env, run)
+        self.next(env, run)?;
+        self.give_again(env, run, keep);
+        Ok(())
     }
 
     /// Ends the tool. A floor already made stays.
@@ -530,7 +652,208 @@ impl FloorTool {
         self.line.cancel();
         self.state = None;
         self.band_off = false;
+        self.made = 0;
     }
+}
+
+/// The answers that hold for the next element: the shape and the values given for it.
+pub(crate) fn kept(answers: &[PromptInput]) -> Vec<PromptInput> {
+    let mut out = Vec::new();
+    let mut answers = answers.iter();
+    while let Some(answer) = answers.next() {
+        let PromptInput::Keyword(word) = answer else {
+            continue;
+        };
+        if outline::is_shape(word) {
+            out.push(answer.clone());
+        } else if matches!(
+            word.as_str(),
+            "sides" | "thickness" | "offset" | "slope" | "overhang" | "base" | "top"
+        ) && let Some(value) = answers.next()
+        {
+            out.extend([answer.clone(), value.clone()]);
+        }
+    }
+    out
+}
+
+pub(crate) fn is_shape_word(answer: &PromptInput) -> bool {
+    matches!(answer, PromptInput::Keyword(k) if outline::is_shape(k))
+}
+
+/// Gives `answers` to the prompts of the command that just started.
+pub(crate) fn give(
+    line: &mut CommandLine,
+    env: &Env<'_>,
+    run: Runner<'_>,
+    answers: Vec<PromptInput>,
+) {
+    for input in answers {
+        if line.active().is_none() {
+            return;
+        }
+        let localized = BTreeMap::new();
+        // An answer the new prompts do not take is left out.
+        let _ = line.drive(&target(env, &localized), LineStep::Answer(input), run);
+    }
+}
+
+/// The value box of the second point of a rectangle, polygon or circle: the wall tool's, for the
+/// shapes of the floor, ceiling, roof, shaft, opening and separation tools.
+#[derive(Debug, Default)]
+pub(crate) struct OutlineBox {
+    typed: Option<Typed>,
+    units: Option<(UnitSettings, char)>,
+    /// Where the pointer is, which gives a typed size its direction.
+    pointer: Option<[f64; 2]>,
+    /// The shape whose second point is asked for, and its first point.
+    shape: Option<(&'static str, [f64; 2])>,
+}
+
+impl OutlineBox {
+    /// Takes the project's units; called once a frame.
+    pub(crate) fn frame(&mut self, units: UnitSettings, separator: char) {
+        self.units = Some((units, separator));
+        if let Some(typed) = &mut self.typed {
+            typed.fresh = false;
+        }
+    }
+
+    /// Follows the running line; what was typed goes with the shape it was for.
+    pub(crate) fn follow(&mut self, line: Option<&CommandLine>, pointer: Option<[f64; 2]>) {
+        let shape = line.and_then(CommandLine::active).and_then(|session| {
+            let (word, _, first) = outline::given(session.answers().iter().map(|a| &a.input))?;
+            session
+                .prompt()
+                .filter(|p| p.accepts.iter().any(|a| matches!(a, Accept::Point { .. })))?;
+            let word = ["rectangle", "polygon", "circle"]
+                .into_iter()
+                .find(|w| *w == word)?;
+            Some((word, first?))
+        });
+        if shape != self.shape {
+            self.typed = None;
+            self.shape = shape;
+        }
+        self.pointer = pointer;
+    }
+}
+
+impl ValueBox for OutlineBox {
+    fn units(&self) -> Option<(UnitSettings, char)> {
+        self.units
+    }
+
+    fn typed(&self) -> Option<&Typed> {
+        self.typed.as_ref()
+    }
+
+    fn typed_mut(&mut self) -> &mut Option<Typed> {
+        &mut self.typed
+    }
+
+    fn measures(&self) -> &'static [Measure] {
+        match self.shape {
+            None => &[],
+            Some(("rectangle", _)) => &[Measure::Width, Measure::Depth],
+            Some(_) => &[Measure::Radius],
+        }
+    }
+
+    fn measured(&self, to: [f64; 2]) -> Vec<Option<f64>> {
+        let Some((_, from)) = self.shape else {
+            return Vec::new();
+        };
+        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+        self.measures()
+            .iter()
+            .map(|m| {
+                Some(match m {
+                    Measure::Width => dx.abs(),
+                    Measure::Depth => dy.abs(),
+                    _ => dx.hypot(dy),
+                })
+            })
+            .collect()
+    }
+
+    fn typed_point(&self) -> Result<Option<[f64; 2]>> {
+        let (Some(_), Some((word, from))) = (&self.typed, self.shape) else {
+            return Ok(None);
+        };
+        if let Some(point) = self.typed_as_point() {
+            return Ok(Some(point));
+        }
+        let toward = self.pointer.unwrap_or([from[0] + 1.0, from[1] + 1.0]);
+        self.sized(from, toward, word == "rectangle").map(Some)
+    }
+}
+
+/// A message of the catalog, named by identifier.
+struct Msg {
+    message_id: &'static str,
+}
+
+const fn msg(of: Msg) -> &'static str {
+    of.message_id
+}
+
+/// The shape buttons of the options strip for an outline: the word a click submits, the button's
+/// name and what it does, as in the wall tool.
+const SHAPES: [(&str, &str, &str); 4] = [
+    (
+        "line",
+        msg(Msg {
+            message_id: "ab-wall-shape-line",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-outline-line",
+        }),
+    ),
+    (
+        "rectangle",
+        msg(Msg {
+            message_id: "ab-wall-shape-rectangle",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-outline-rectangle",
+        }),
+    ),
+    (
+        "polygon",
+        msg(Msg {
+            message_id: "ab-wall-shape-polygon",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-outline-polygon",
+        }),
+    ),
+    (
+        "circle",
+        msg(Msg {
+            message_id: "ab-wall-shape-circle",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-outline-circle",
+        }),
+    ),
+];
+
+/// Puts the shape buttons first in the strip, the one in use pressed, in place of the shape
+/// keywords of the prompt. The circle is left out where the edges cannot be arcs.
+pub(crate) fn shape_buttons(controls: &mut PromptControls, chosen: Option<&str>, circle: bool) {
+    controls.options.retain(|o| !outline::is_shape(&o.id));
+    let buttons = SHAPES
+        .into_iter()
+        .filter(|(word, ..)| circle || *word != "circle")
+        .map(|(word, label, tip)| OptionControl {
+            id: word.to_owned(),
+            label: label.to_owned(),
+            shortcut: None,
+            tooltip: Some(tip.to_owned()),
+            selected: chosen == Some(word),
+        });
+    controls.options.splice(0..0, buttons.collect::<Vec<_>>());
 }
 
 /// Whether `text` names the floor command: its identifier or the word `floor` or `doseme`.

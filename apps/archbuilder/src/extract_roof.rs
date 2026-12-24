@@ -76,6 +76,15 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
             && group.deleted.is_empty());
         match key.as_str() {
             WALL | STOREY | LEVEL | SHAFT | VERTICAL_OPENING | ROOF_TYPE => roofs |= any,
+            // A join or a cut may let a column or a beam pass through a roof.
+            archbuilder_model::types::BODY_JOIN | archbuilder_model::types::BODY_CUT => {
+                roofs |= any;
+            }
+            archbuilder_model::types::COLUMN
+            | archbuilder_model::types::BEAM
+            | archbuilder_model::types::SECTION_TYPE => {
+                roofs |= any && archbuilder_model::bodies::bonded_kind(snapshot, ROOF);
+            }
             ROOF | FLOOR => walls |= any,
             _ => {}
         }

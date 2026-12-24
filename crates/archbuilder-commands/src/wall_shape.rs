@@ -101,6 +101,9 @@ fn walls_of(ctx: &Context<'_>, named: Option<Vec<IdParam>>) -> Result<BTreeSet<O
 pub struct Shaped {
     /// The walls changed.
     pub walls: usize,
+    /// The walls whose corner with a changed wall is now open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unjoined: Vec<String>,
 }
 
 /// Parameters of `archbuilder.wall.set_arc`.
@@ -118,26 +121,151 @@ pub struct SetArc {
     /// end points and this one.
     #[serde(default)]
     pub through: Option<[f64; 2]>,
+    /// The radius of the baseline of walls that are curved, in meters: both ends stay and the
+    /// arc keeps its side.
+    #[serde(default)]
+    pub radius: Option<QuantityParam>,
+    /// The angle of the arc of one curved wall: a JSON number is radians, a text is in the
+    /// project's angle unit or says its own. The center, the radius and one end stay.
+    #[serde(default)]
+    pub angle: Option<QuantityParam>,
+    /// The length along the arc of one curved wall, in meters. The center, the radius and one
+    /// end stay.
+    #[serde(default)]
+    pub length: Option<QuantityParam>,
+    /// For `angle` and `length`: the end that stays; chosen as for
+    /// `archbuilder.wall.set_length` when absent.
+    #[serde(default)]
+    pub fixed: Option<crate::wall::BaselineEnd>,
+}
+
+/// The names of the walls that stood on one of the walls `ids` in `before` and do not reach its
+/// line in `after`: a bulge that takes an arc away from them leaves them behind.
+fn left_behind(
+    before: &arc_doc::Snapshot,
+    after: &arc_doc::Snapshot,
+    ids: &BTreeSet<ObjectId>,
+) -> Vec<String> {
+    let mut unjoined = Vec::new();
+    for id in ids {
+        let lines =
+            |s: &arc_doc::Snapshot| spatial::get(s, *id).and_then(|o| Wall::from_values(&o.values));
+        let (Some(old), Some(new), Some(storey)) = (
+            lines(before),
+            lines(after),
+            spatial::get(before, *id).and_then(|o| o.header.owner),
+        ) else {
+            continue;
+        };
+        let on = |w: &Wall, p: [f64; 2]| {
+            archbuilder_model::join::baseline_distance(w, p)
+                <= archbuilder_model::join::JOIN_TOLERANCE
+        };
+        for other in spatial::walls(before, storey) {
+            let left = Wall::from_values(&other.values).is_some_and(|w| {
+                [w.start, w.end]
+                    .iter()
+                    .any(|p| on(&old, *p) && !on(&new, *p))
+            });
+            let name = types::text(&other.values, 0).unwrap_or_default().to_owned();
+            if other.id != *id && left && !unjoined.contains(&name) {
+                unjoined.push(name);
+            }
+        }
+    }
+    unjoined
+}
+
+/// The grid rows `arc_radius`, `arc_angle` and `arc_length` of a curved wall: the value of that
+/// name of [`WALL_SET_ARC`].
+pub(crate) fn set_arc_value(
+    ctx: &mut Context<'_>,
+    wall: ObjectId,
+    field: &str,
+    value: serde_json::Value,
+) -> Result<()> {
+    let value: QuantityParam =
+        serde_json::from_value(value).map_err(|_| Error::new(codes::VALUE_INVALID))?;
+    let mut p = SetArc {
+        walls: Some(vec![IdParam(wall)]),
+        ..SetArc::default()
+    };
+    match field {
+        "arc_radius" => p.radius = Some(value),
+        "arc_angle" => p.angle = Some(value),
+        _ => p.length = Some(value),
+    }
+    set_arc(ctx, p)?;
+    Ok(())
 }
 
 fn set_arc(ctx: &mut Context<'_>, p: SetArc) -> Result<Shaped> {
     let ids = walls_of(ctx, p.walls)?;
-    if p.through.is_some() && ids.len() != 1 {
+    let given = usize::from(p.bulge.is_some())
+        + usize::from(p.through.is_some())
+        + usize::from(p.radius.is_some())
+        + usize::from(p.angle.is_some())
+        + usize::from(p.length.is_some());
+    let one = p.through.is_some() || p.angle.is_some() || p.length.is_some();
+    if given != 1 || (one && ids.len() != 1) {
         return Err(invalid());
+    }
+    let snapshot = ctx.snapshot().clone();
+    // The angle and the arc length are a length typed along the circle: the center, the radius
+    // and one end stay, and the walls that met the other end stay where they are.
+    if let (Some(id), true) = (ids.first(), p.angle.is_some() || p.length.is_some()) {
+        let radius = spatial::get(&snapshot, *id)
+            .and_then(|o| Wall::from_values(&o.values))
+            .and_then(|w| w.arc())
+            .ok_or_else(|| Error::new(codes::NOT_AN_ARC))?
+            .radius;
+        let length = match (&p.angle, &p.length) {
+            (Some(angle), _) => crate::angle(ctx, angle)?.abs() * radius,
+            (None, Some(length)) => crate::length(ctx, length)?.value(),
+            (None, None) => return Err(invalid()),
+        };
+        let hint = crate::meet::FixedHint {
+            pin: p.fixed.map(crate::wall::BaselineEnd::index),
+            ..crate::meet::FixedHint::default()
+        };
+        let fixed = crate::meet::fixed_end(&snapshot, *id, &hint)
+            .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+        let gesture = crate::meet::Gesture::Length { fixed, length };
+        let made = crate::modify::run_gesture(ctx, &[*id], gesture, false)?;
+        return Ok(Shaped {
+            walls: 1,
+            unjoined: made.unjoined,
+        });
+    }
+    // The radius keeps both ends: the walls standing on the arc follow or their corner opens,
+    // and the doors keep their place, as the plan has it.
+    if let Some(radius) = &p.radius {
+        let radius = crate::length(ctx, radius)?.value();
+        let mut unjoined = Vec::new();
+        for id in &ids {
+            let gesture = crate::meet::Gesture::Radius(radius);
+            for name in crate::modify::run_gesture(ctx, &[*id], gesture, false)?.unjoined {
+                if !unjoined.contains(&name) {
+                    unjoined.push(name);
+                }
+            }
+        }
+        return Ok(Shaped {
+            walls: ids.len(),
+            unjoined,
+        });
     }
     let bulge_for = |w: &Wall| -> Result<f64> {
         match (p.bulge, p.through) {
-            (Some(_), Some(_)) | (None, None) => Err(invalid()),
-            (Some(b), None) if b.is_finite() && b.abs() <= archbuilder_model::floor::MAX_BULGE => {
+            (Some(b), _) if b.is_finite() && b.abs() <= archbuilder_model::floor::MAX_BULGE => {
                 Ok(b)
             }
-            (Some(_), None) => Err(invalid()),
             (None, Some(via)) => {
                 archbuilder_model::sketch::bulge_through(w.start, via, w.end).ok_or_else(invalid)
             }
+            _ => Err(invalid()),
         }
     };
-    let snapshot = ctx.snapshot().clone();
     for id in &ids {
         let object =
             spatial::get(&snapshot, *id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
@@ -163,8 +291,12 @@ fn set_arc(ctx: &mut Context<'_>, p: SetArc) -> Result<Shaped> {
             )?;
         }
     }
+    let unjoined = left_behind(&snapshot, ctx.snapshot(), &ids);
     ensure_valid(ctx)?;
-    Ok(Shaped { walls: ids.len() })
+    Ok(Shaped {
+        walls: ids.len(),
+        unjoined,
+    })
 }
 
 /// Parameters of `archbuilder.wall.set_lean`.
@@ -207,7 +339,10 @@ fn set_lean(ctx: &mut Context<'_>, p: SetLean) -> Result<Shaped> {
         }
     }
     ensure_valid(ctx)?;
-    Ok(Shaped { walls: ids.len() })
+    Ok(Shaped {
+        walls: ids.len(),
+        ..Shaped::default()
+    })
 }
 
 /// Parameters of `archbuilder.wall.set_profile`.
@@ -242,7 +377,10 @@ fn set_profile(ctx: &mut Context<'_>, p: SetProfile) -> Result<Shaped> {
     };
     ctx.txn()?.modify(id, FieldPath::new("profile"), value)?;
     ensure_valid(ctx)?;
-    Ok(Shaped { walls: 1 })
+    Ok(Shaped {
+        walls: 1,
+        ..Shaped::default()
+    })
 }
 
 /// The side of a wall a band is on.
@@ -314,7 +452,10 @@ fn set_bands(ctx: &mut Context<'_>, p: SetBands) -> Result<Shaped> {
             .modify(*id, FieldPath::new("bands"), value.clone())?;
     }
     ensure_valid(ctx)?;
-    Ok(Shaped { walls: ids.len() })
+    Ok(Shaped {
+        walls: ids.len(),
+        ..Shaped::default()
+    })
 }
 
 /// One segment of a stacked wall type.

@@ -143,10 +143,14 @@ pub(crate) fn lookup<T>(store: &Store<T>, id: ObjectId, extra: u64, deps: &Deps)
     })
 }
 
-/// Drops the results kept for `id` under another key than `extra`.
+/// Drops the results kept for `id` under another filter than the one of key `extra`. The
+/// unfiltered result (key 0), which sheets are drawn from, stays: drawing a sheet must not take
+/// away what an open view with a temporary hide shows, and is picked in.
 pub(crate) fn keep_only<T>(store: &Store<T>, id: ObjectId, extra: u64) {
-    if let Ok(mut c) = store.lock() {
-        c.retain(|e| e.id != id || e.extra == extra);
+    if extra != 0
+        && let Ok(mut c) = store.lock()
+    {
+        c.retain(|e| e.id != id || e.extra == 0 || e.extra == extra);
     }
 }
 
@@ -925,20 +929,72 @@ fn pieces_in(
     Some(pieces)
 }
 
+/// A layer of a wall over a band of heights, after the corners, the openings and the slabs and
+/// before joins and cuts.
+#[derive(Debug, Clone)]
+pub(crate) struct Part {
+    class: PieceClass,
+    layer: usize,
+    segment: usize,
+    band: usize,
+    /// The polygon of the band the part is of.
+    poly: usize,
+    /// The priority of the layer's function: 0 is structure, lower is stronger.
+    pub(crate) rank: u8,
+    /// The layer in plan.
+    pub(crate) region: Region,
+    /// The lowest and the highest elevation; under a roof the highest is the one of the wall's
+    /// height, which the roof replaces.
+    pub(crate) z: (f64, f64),
+    /// The solid of the top band of a wall attached to a roof, which follows the roof.
+    roofed: Option<Polyhedron>,
+}
+
+impl Part {
+    /// The piece of the part with the solid `solid`, the `count`-th of its polygon.
+    fn piece(&self, solid: Polyhedron, count: usize) -> Piece {
+        Piece {
+            class: self.class,
+            solid,
+            layer: self.layer,
+            segment: self.segment,
+            key: piece_key(self.band, self.layer, count),
+        }
+    }
+}
+
+/// The layers of the wall record `object` in bands of heights: the cleaned layer polygons of its
+/// storey, cut at openings (when `openings`) and wrapped, in bands where the openings change, and
+/// cut by the slabs it meets. `None` for a record that is not a readable wall with layers, and
+/// for a wall with a profile, whose layers are extruded from the profile.
+pub(crate) fn layer_parts(
+    snapshot: &Snapshot,
+    object: &Object,
+    openings: bool,
+) -> Option<Arc<Vec<Part>>> {
+    // The wall itself and every body it is joined to ask for them.
+    let made = Made::of(snapshot);
+    if !made.owns(object) {
+        return make_parts(snapshot, object, openings).map(Arc::new);
+    }
+    once(&made.parts, (object.id, openings), || {
+        make_parts(snapshot, object, openings).map(Arc::new)
+    })
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "one pass over the bands of heights: layers, stacks, shapes, bands"
 )]
-fn make_pieces(
-    snapshot: &Snapshot,
-    object: &Object,
-    openings: bool,
-) -> Option<arc_base::Result<Vec<Piece>>> {
+fn make_parts(snapshot: &Snapshot, object: &Object, openings: bool) -> Option<Vec<Part>> {
     let storey = object.header.owner?;
     let wall = Wall::of(snapshot, object)?;
     let (base, height) = wall_range(snapshot, object)?;
     let layers = storey_layers(snapshot, storey);
     if layers.indexes(object.id).is_empty() {
+        return None;
+    }
+    if Profile::of(&object.values).is_some_and(|p| p.fits(wall.length(), wall.height)) {
         return None;
     }
     let inserts = if openings {
@@ -947,16 +1003,6 @@ fn make_pieces(
         Vec::new()
     };
     let level = base - wall.base_offset;
-    // A wall with a profile is its layers extruded from the profile, ends square.
-    if let Some(profile) = Profile::of(&object.values)
-        && profile.fits(wall.length(), wall.height)
-        && let Some(spec) = layers.specs.get(layers.indexes(object.id)[0])
-    {
-        return Some(
-            wall_shape::profile_solids(&wall, &profile, level, spec, &inserts, openings)
-                .map(|shaped| shaped.into_iter().map(piece_of).collect()),
-        );
-    }
     // Bands apply to a plain vertical straight wall.
     let bands: Vec<Band> = if wall.is_arc() || wall.leans() {
         Vec::new()
@@ -991,7 +1037,6 @@ fn make_pieces(
     let made = Made::of(snapshot);
     let cleaned = made.clean_floors.get_or_init(|| floors(snapshot));
     let mut out = Vec::new();
-    let tolerance = Tolerance::DEFAULT;
     for (band_at, band) in marks.windows(2).enumerate() {
         let (Some(&a), Some(&b)) = (band.first(), band.get(1)) else {
             continue;
@@ -1030,7 +1075,7 @@ fn make_pieces(
             let Some(layer) = layer else { continue };
             polys = layered::unite_into(polys, layer, rect);
         }
-        for p in polys {
+        for (poly, p) in polys.into_iter().enumerate() {
             let Some(region) = poly_region(&p.points) else {
                 continue;
             };
@@ -1041,17 +1086,22 @@ fn make_pieces(
             } else {
                 PieceClass::Other
             };
+            let rank = if p.core { 0 } else { layered::rank(p.function) };
             // The top band follows the roof the wall is attached to.
             if reaches_top
                 && let Some(surface) = &roof
                 && let Some(solid) = clipped(&wall, &region, level, a, surface)
             {
-                out.push(Piece {
+                out.push(Part {
                     class,
-                    solid,
                     layer: p.layer,
                     segment,
-                    key: piece_key(band_at, p.layer, 0),
+                    band: band_at,
+                    poly,
+                    rank,
+                    region,
+                    z: (base + a, base + b),
+                    roofed: Some(solid),
                 });
                 continue;
             }
@@ -1064,37 +1114,206 @@ fn make_pieces(
                     .flat_map(|(r, z0, z1)| split_by_floor(r, z0, z1, f, own, p.core))
                     .collect();
             }
-            for (part_at, (region, z0, z1)) in parts.into_iter().enumerate() {
-                if z1 - z0 < 1.0e-6 {
-                    continue;
-                }
-                let solid = if wall.leans() {
-                    // A leaning layer is its polygon moved sideways by height.
-                    flatten_region(&region).first().map_or_else(
-                        || {
-                            Err(arc_base::Error::new(
-                                crate::error::codes::WALL_SHAPE_INVALID,
-                            ))
-                        },
-                        |pts| wall_shape::leaning_prism(&wall, pts, z0, z1, base),
-                    )
-                } else {
-                    prism(&region, z0, z1 - z0, CHORD, &tolerance, &Limits::DEFAULT)
-                };
-                match solid {
-                    Ok(solid) => out.push(Piece {
-                        class,
-                        solid,
-                        layer: p.layer,
-                        segment,
-                        key: piece_key(band_at, p.layer, part_at),
-                    }),
-                    Err(e) => return Some(Err(e)),
-                }
+            out.extend(parts.into_iter().map(|(region, z0, z1)| Part {
+                class,
+                layer: p.layer,
+                segment,
+                band: band_at,
+                poly,
+                rank,
+                region,
+                z: (z0, z1),
+                roofed: None,
+            }));
+        }
+    }
+    Some(out)
+}
+
+fn make_pieces(
+    snapshot: &Snapshot,
+    object: &Object,
+    openings: bool,
+) -> Option<arc_base::Result<Vec<Piece>>> {
+    make_pieces_under(snapshot, object, openings, &[])
+}
+
+/// [`wall_pieces`] for a drawing in which the bodies `over` stand in front of the wall without
+/// being joined to it: their space is taken from the wall too, so that its lines stop at them.
+/// This is no body of the model: quantities and the 3D view read [`wall_pieces`].
+#[must_use]
+pub fn wall_pieces_under(
+    snapshot: &Snapshot,
+    object: &Object,
+    over: &[crate::bodies::Taker],
+) -> Option<arc_base::Result<Vec<Piece>>> {
+    make_pieces_under(snapshot, object, true, over)
+}
+
+fn make_pieces_under(
+    snapshot: &Snapshot,
+    object: &Object,
+    openings: bool,
+    over: &[crate::bodies::Taker],
+) -> Option<arc_base::Result<Vec<Piece>>> {
+    let storey = object.header.owner?;
+    let wall = Wall::of(snapshot, object)?;
+    let (base, _) = wall_range(snapshot, object)?;
+    let layers = storey_layers(snapshot, storey);
+    if layers.indexes(object.id).is_empty() {
+        return None;
+    }
+    let level = base - wall.base_offset;
+    // A wall with a profile is its layers extruded from the profile, ends square.
+    if let Some(profile) = Profile::of(&object.values)
+        && profile.fits(wall.length(), wall.height)
+        && let Some(spec) = layers.specs.get(layers.indexes(object.id)[0])
+    {
+        let inserts = if openings {
+            insert::openings_of(snapshot, object.id)
+        } else {
+            Vec::new()
+        };
+        return Some(
+            wall_shape::profile_solids(&wall, &profile, level, spec, &inserts, openings)
+                .map(|shaped| shaped.into_iter().map(piece_of).collect()),
+        );
+    }
+    // What joined bodies and cutters take from the wall (see `crate::bodies`): joins and cuts
+    // come after the corners and the slabs. A layer gives way to a taker of a stronger function,
+    // and to one of its own function that runs through. A leaning wall gives nothing: its joins
+    // sleep.
+    let mut takers = if crate::bodies::gives_way(snapshot, object) {
+        crate::bodies::takers(snapshot, object.id)
+    } else {
+        Vec::new()
+    };
+    if crate::bodies::gives_way(snapshot, object) {
+        takers.extend(over.iter().cloned());
+    }
+    let roof = insert::attached_roof(snapshot, object).map(|(_, s)| s);
+    let tolerance = Tolerance::DEFAULT;
+    let mut out = Vec::new();
+    // The polygon of the part before, and the number of pieces made of it: the key counts them.
+    let (mut before, mut count) = (None, 0);
+    for part in layer_parts(snapshot, object, openings)?.iter() {
+        let (z0, z1) = part.z;
+        let taken: Vec<&crate::bodies::Taker> = takers
+            .iter()
+            .filter(|t| t.takes_from(part.rank))
+            // shortcut: under a roof a taker takes from the base of the band up to its own top;
+            // one that starts above the base is left, until the roof clips from below as well.
+            .filter(|t| part.roofed.is_none() || (t.z.0 <= z0 + 1.0e-9 && t.z.1 > z0 + 1.0e-9))
+            .collect();
+        if before != Some((part.band, part.poly)) {
+            (before, count) = (Some((part.band, part.poly)), 0);
+        }
+        if let (Some(solid), true) = (&part.roofed, taken.is_empty()) {
+            out.push(part.piece(solid.clone(), 0));
+            continue;
+        }
+        // Under a roof the layer is clipped from the base of each part that is left.
+        if let (Some(_), Some(surface)) = (&part.roofed, &roof) {
+            let heights = (z0, z1, base, level);
+            for solid in roofed_solids(&wall, part.region.clone(), heights, &taken, surface) {
+                out.push(part.piece(solid, count));
+                count += 1;
             }
+            continue;
+        }
+        let mut rest: Vec<(Region, f64, f64)> = vec![(part.region.clone(), z0, z1)];
+        for taker in taken {
+            rest = rest
+                .into_iter()
+                .flat_map(|(r, a, b)| crate::bodies::without(r, a, b, taker))
+                .collect();
+        }
+        for (region, z0, z1) in rest {
+            if z1 - z0 < 1.0e-6 {
+                count += 1;
+                continue;
+            }
+            let solid = if wall.leans() {
+                // A leaning layer is its polygon moved sideways by height.
+                flatten_region(&region).first().map_or_else(
+                    || {
+                        Err(arc_base::Error::new(
+                            crate::error::codes::WALL_SHAPE_INVALID,
+                        ))
+                    },
+                    |pts| wall_shape::leaning_prism(&wall, pts, z0, z1, base),
+                )
+            } else {
+                prism(&region, z0, z1 - z0, CHORD, &tolerance, &Limits::DEFAULT)
+            };
+            match solid {
+                Ok(solid) => out.push(part.piece(solid, count)),
+                Err(e) => return Some(Err(e)),
+            }
+            count += 1;
         }
     }
     Some(Ok(out))
+}
+
+/// The solids of the layer `region` of the top band of a wall attached to a roof, without what
+/// `takers` take: outside the plan of a taker the layer rises from the base of the band
+/// (`heights.0`) under the roof, inside it from the top of the taker. `heights` is the band's
+/// base and its top by the wall's height, the wall's base and the level of its storey.
+fn roofed_solids(
+    wall: &Wall,
+    region: Region,
+    heights: (f64, f64, f64, f64),
+    takers: &[&crate::bodies::Taker],
+    surface: &crate::roof::Surface,
+) -> Vec<Polyhedron> {
+    let (z0, z1, base, level) = heights;
+    // The parts that are left, each with the elevation it rises from and whether it is the layer
+    // as it was there (a part above a taker may be nothing under a low roof).
+    let mut rest: Vec<(Region, f64, bool)> = vec![(region, z0, true)];
+    for taker in takers {
+        rest = rest
+            .into_iter()
+            .flat_map(|(r, from, whole)| {
+                if taker.z.0 > from + 1.0e-9 || taker.z.1 <= from + 1.0e-9 {
+                    return vec![(r, from, whole)];
+                }
+                let (Some(inside), outside) = crate::bodies::divided(&r, taker) else {
+                    return vec![(r, from, whole)];
+                };
+                outside
+                    .map(|o| (o, from, whole))
+                    .into_iter()
+                    .chain([(inside, taker.z.1, false)])
+                    .collect()
+            })
+            .collect();
+    }
+    let mut out = Vec::new();
+    for (region, from, whole) in rest {
+        for one in flatten_parts(&region) {
+            let Some(part) = faceted_region(std::slice::from_ref(&one)) else {
+                continue;
+            };
+            match clipped(wall, &part, level, from - base, surface) {
+                Some(solid) => out.push(solid),
+                // The roof could not clip it: the layer to the wall's own height.
+                None if whole && z1 - from > 1.0e-6 => out.extend(
+                    prism(
+                        &part,
+                        from,
+                        z1 - from,
+                        CHORD,
+                        &Tolerance::DEFAULT,
+                        &Limits::DEFAULT,
+                    )
+                    .ok(),
+                ),
+                None => {}
+            }
+        }
+    }
+    out
 }
 
 /// The piece of a shaped solid.
@@ -1225,6 +1444,26 @@ mod tests {
             arc_doc::Header::default(),
             Vec::new(),
         ))
+    }
+
+    #[test]
+    fn a_filtered_and_the_unfiltered_result_of_a_view_are_both_kept() {
+        let store: Store<u32> = Mutex::new(Vec::new());
+        let view = ObjectId::from_u128(9);
+        let deps = vec![object(3)];
+        // As a view is drawn under one filter, then on a sheet, then under another filter.
+        for key in [5, 0, 7] {
+            keep_only(&store, view, key);
+            cached(&store, view, key, deps.clone(), || 1);
+            if key == 0 {
+                assert!(
+                    lookup(&store, view, 5, &deps).is_some(),
+                    "a sheet drops nothing"
+                );
+            }
+        }
+        let kept = [5, 0, 7].map(|key| lookup(&store, view, key, &deps).is_some());
+        assert_eq!(kept, [false, true, true]);
     }
 
     #[test]

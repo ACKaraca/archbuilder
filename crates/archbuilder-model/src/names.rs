@@ -22,6 +22,19 @@ pub fn fold(name: &str) -> String {
     out
 }
 
+/// Whether `name` folds to the key `folded` of [`fold`], without building its own key: the
+/// comparison of one name with the many of a storey stops at the first letter that differs.
+#[must_use]
+pub fn folds_to(name: &str, folded: &str) -> bool {
+    let mut rest = folded.chars();
+    name.trim().chars().all(|c| match c {
+        'i' | 'ı' | 'İ' | 'I' => rest.next() == Some('i'),
+        'ß' | 'ẞ' => rest.next() == Some('s') && rest.next() == Some('s'),
+        'ς' => rest.next() == Some('σ'),
+        _ => c.to_lowercase().all(|l| rest.next() == Some(l)),
+    }) && rest.next().is_none()
+}
+
 /// Whether two names are the same name.
 #[must_use]
 pub fn same(a: &str, b: &str) -> bool {
@@ -31,6 +44,19 @@ pub fn same(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_folds_to_a_key_exactly_when_its_own_key_is_that_key() {
+        let names = [
+            "", "Wall 1", " wall 1 ", "WALL 10", "Wall", "Işık", "ISIK", "ışık", "Straße",
+            "STRASSE", "strasse ", "ΟΔΟΣ", "οδος", "οδοσ", "İ", "i̇", "ss", "ß", "s",
+        ];
+        for a in names {
+            for b in names {
+                assert_eq!(folds_to(a, &fold(b)), fold(a) == fold(b), "{a:?} {b:?}");
+            }
+        }
+    }
 
     #[test]
     fn the_four_i_letters_are_one_letter_in_every_language() {

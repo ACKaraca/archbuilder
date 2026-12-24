@@ -47,6 +47,7 @@ pub mod circ_types;
 pub mod clipboard;
 pub mod color_legend;
 pub mod component_picker;
+pub mod corner_tool;
 pub mod datum_tool;
 pub mod datum_view;
 pub mod direct;
@@ -73,6 +74,7 @@ pub mod extract_wall;
 pub mod family_editor;
 pub mod floor_sketch;
 pub mod floor_tool;
+pub mod geometry_tools;
 pub mod graphics_panel;
 pub mod insert_tool;
 pub mod interaction;
@@ -83,6 +85,7 @@ pub mod menu;
 pub mod modify_tool;
 pub mod opening_view;
 pub mod outliner;
+pub mod overlap_view;
 pub mod phase_panel;
 pub mod picker;
 pub mod plan_state;
@@ -1328,6 +1331,8 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         start_items: chrome::start_items(),
         toolbar: Vec::new(),
         command_tabs: chrome::command_tabs(),
+        // A selection offers its commands; the tab in use stays (editing behavior 9.4).
+        offer_contextual_tabs: true,
         quick_access: chrome::quick_access(),
         icons: chrome::icons(),
         status: chrome::status(),

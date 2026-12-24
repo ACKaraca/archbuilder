@@ -35,21 +35,24 @@ use arc_command::prompt::{
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::floor::{Floor, Vertex, signed_area};
-use archbuilder_model::insert;
+use archbuilder_model::insert::{self, Insert};
+use archbuilder_model::shape::{self, Segment};
 use archbuilder_model::spatial;
 use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{self, FLOOR, STOREY, WALL};
-use archbuilder_model::wall::{JoinStyle, Wall};
+use archbuilder_model::wall::{JoinStyle, LocationLine, Wall};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
+use crate::meet::{Change, Hosted};
 use crate::modify::{
     MAX_OBJECTS, Modified, Set, copy_insert, copy_set, ensure_valid_lenient, gather, invalid,
     set_length, shifted_inserts, start_shift, transform_in_place,
 };
 use crate::structure::{create, language};
+use crate::wall_draw;
 
 /// The identifier of the align command.
 pub const MODIFY_ALIGN: &str = "archbuilder.modify.align";
@@ -172,10 +175,22 @@ fn wall_at(
     p: P,
     radius: f64,
 ) -> Result<(ObjectId, Wall)> {
+    wall_beside(snapshot, storey, p, radius, &[])
+}
+
+/// [`wall_at`] passing over the walls of `except`.
+fn wall_beside(
+    snapshot: &Snapshot,
+    storey: Option<ObjectId>,
+    p: P,
+    radius: f64,
+    except: &[ObjectId],
+) -> Result<(ObjectId, Wall)> {
     storeys(snapshot, storey)
         .into_iter()
         .flat_map(|s| spatial::walls(snapshot, s))
         .take(MAX_OBJECTS)
+        .filter(|o| !except.contains(&o.id))
         .filter_map(|o| Wall::from_values(&o.values).map(|w| (o.id, w)))
         .map(|(id, w)| (wall_distance(&w, p), id, w))
         .filter(|(d, _, _)| *d <= radius)
@@ -289,7 +304,7 @@ fn name_of(snapshot: &Snapshot, id: ObjectId) -> String {
 
 /// Writes the baseline and the join styles of wall `id` as `new`; its doors and windows keep their
 /// place in the plan (a door the wall no longer reaches is refused by the model's rules).
-fn reshape(ctx: &mut Context<'_>, id: ObjectId, new: &Wall) -> Result<()> {
+pub(crate) fn reshape(ctx: &mut Context<'_>, id: ObjectId, new: &Wall) -> Result<()> {
     let snapshot = ctx.txn()?.snapshot().clone();
     let old = spatial::get(&snapshot, id)
         .and_then(|o| Wall::from_values(&o.values))
@@ -315,17 +330,266 @@ fn reshape(ctx: &mut Context<'_>, id: ObjectId, new: &Wall) -> Result<()> {
     for (item, distance, _) in hosted {
         set_length(ctx, item, "distance", distance)?;
     }
+    // The regions of its faces keep their place too.
+    crate::face::keep_place(ctx.txn()?, id, start_shift(&old, new), None)?;
     Ok(())
+}
+
+/// Whether `w`, cut at the point `x` of its line, ends there: `pick`, on the part that stays, is
+/// not beyond it.
+fn ends_at(w: &Wall, x: P, pick: P) -> bool {
+    let u = direction(w).unwrap_or([1.0, 0.0]);
+    dot(sub(pick, w.start), u) <= dot(sub(x, w.start), u)
 }
 
 /// `w` trimmed or extended to the point `x` of its line, keeping the part on the side of `pick`.
 fn keep_side(w: &Wall, x: P, pick: P) -> Wall {
-    let u = direction(w).unwrap_or([1.0, 0.0]);
-    if dot(sub(pick, w.start), u) > dot(sub(x, w.start), u) {
-        Wall { start: x, ..*w }
-    } else {
+    if ends_at(w, x, pick) {
         Wall { end: x, ..*w }
+    } else {
+        Wall { start: x, ..*w }
     }
+}
+
+/// The point of the baseline of the straight wall at `at` that is nearest to it, looking past
+/// the walls of `except`.
+///
+/// # Errors
+/// No wall there, or a curved one.
+pub fn axis_near(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    at: P,
+    reach: f64,
+    except: &[ObjectId],
+) -> Result<P> {
+    let (_, w) = wall_beside(snapshot, Some(storey), at, reach, except)?;
+    let u = direction(&w).ok_or_else(|| Error::new(codes::NO_WALL_AT))?;
+    Ok(add(
+        w.start,
+        scale(u, dot(sub(at, w.start), u).clamp(0.0, w.length())),
+    ))
+}
+
+/// Two straight walls rounded off where their lines cross.
+#[derive(Debug)]
+pub struct Rounded {
+    /// The walls as they stand and cut back to where the arc starts, and the arc already between
+    /// them, reshaped.
+    pub changes: Vec<Change>,
+    /// The first wall picked: the arc is like it.
+    pub like: ObjectId,
+    /// The baseline of the arc wall between them, turned like the first wall.
+    pub arc: Segment,
+    /// The arc wall that already joins the two, which this one replaces.
+    pub replaces: Option<ObjectId>,
+}
+
+/// The arc wall between the ends `at` of the walls `of`: the corner rounded before.
+fn arc_between(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    of: [ObjectId; 2],
+    at: [P; 2],
+) -> Option<(ObjectId, Wall)> {
+    let [p, q] = at;
+    spatial::walls(snapshot, storey)
+        .iter()
+        .take(MAX_OBJECTS)
+        .filter(|o| !of.contains(&o.id))
+        .filter_map(|o| Wall::from_values(&o.values).map(|w| (o.id, w)))
+        .find(|(_, w)| {
+            let joins = |p: P, q: P| wall_draw::near(w.start, p) && wall_draw::near(w.end, q);
+            w.is_arc() && (joins(p, q) || joins(q, p))
+        })
+}
+
+/// The wall `id` going from `old` to `new`, with its doors and windows: they keep their place on
+/// a straight wall, and their share of the length on an arc.
+fn corner_change(snapshot: &Snapshot, id: ObjectId, old: Wall, new: Wall) -> Result<Change> {
+    let shift = if old.is_arc() {
+        0.0
+    } else {
+        start_shift(&old, &new)
+    };
+    let inserts = if old.is_arc() {
+        let share = new.length() / old.length();
+        insert::hosted(snapshot, id)
+            .into_iter()
+            .map(|(o, i)| {
+                let at = i.distance * share;
+                (
+                    o.id,
+                    Insert::stored_distance(snapshot, &o, at),
+                    i.hand.code(),
+                )
+            })
+            .collect()
+    } else {
+        shifted_inserts(snapshot, id, &new, shift, None)?
+    };
+    Ok(Change {
+        wall: id,
+        held: true,
+        old,
+        new,
+        hosted: inserts
+            .into_iter()
+            .map(|(insert, distance, _)| Hosted {
+                insert,
+                distance,
+                hand: None,
+            })
+            .collect(),
+        shift,
+        reversed: false,
+    })
+}
+
+/// The distance from the baseline of `w` to its middle, toward its left.
+fn middle(w: &Wall) -> f64 {
+    let (low, high) = w.extent();
+    f64::midpoint(low, high)
+}
+
+/// The arc `w` (`id`) again on the path of `arc`, whose position line is `location` in the path's
+/// direction; `ends` are where it started and ended on the first and the second wall.
+fn replaced(
+    snapshot: &Snapshot,
+    id: ObjectId,
+    w: Wall,
+    location: LocationLine,
+    arc: shape::Segment,
+    ends: [P; 2],
+) -> Wall {
+    // It keeps its own direction, and with it the side its doors open to.
+    let from = |p: P| dot(sub(w.start, p), sub(w.start, p));
+    let against = from(ends[0]) > from(ends[1]);
+    // A mirrored position line does not give the faces of an unequal core: such an arc is turned
+    // round instead, unless it has a door or window to keep in place.
+    // shortcut: with one it stays off the walls by the difference of the two sides.
+    let turned = against
+        && (w.core[0].to_bits() == w.core[1].to_bits() || !insert::hosted(snapshot, id).is_empty());
+    let (start_join, end_join) = if against && !turned {
+        (w.end_join, w.start_join)
+    } else {
+        (w.start_join, w.end_join)
+    };
+    let (start, end, bulge) = if turned {
+        (arc.end, arc.start, -arc.bulge)
+    } else {
+        (arc.start, arc.end, arc.bulge)
+    };
+    // The geometry follows the first wall's position line, seen from the arc's own direction.
+    let location = match location {
+        LocationLine::Exterior if turned => LocationLine::Interior,
+        LocationLine::Interior if turned => LocationLine::Exterior,
+        LocationLine::CoreExterior if turned => LocationLine::CoreInterior,
+        LocationLine::CoreInterior if turned => LocationLine::CoreExterior,
+        same => same,
+    };
+    Wall {
+        start,
+        end,
+        bulge,
+        location,
+        start_join,
+        end_join,
+        ..w
+    }
+}
+
+/// The corner of the walls at `picks`, rounded by `radius`; each pick is on the part of its wall
+/// that stays. The command and its preview both use this.
+///
+/// # Errors
+/// No wall at a point, the same wall twice, parallel walls, walls too short for the radius, and
+/// what refuses the change: a pinned wall, a door or window in the part cut off.
+pub fn rounded_corner(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    picks: [P; 2],
+    radius: f64,
+    reach: f64,
+    except: &[ObjectId],
+) -> Result<Rounded> {
+    finite(&picks)?;
+    let [first, other] = picks;
+    let (a, wa) = wall_beside(snapshot, Some(storey), first, reach, except)?;
+    let (b, wb) = wall_beside(snapshot, Some(storey), other, reach, except)?;
+    if a == b {
+        return Err(Error::new(codes::SAME_WALL));
+    }
+    let (Some(ua), Some(ub)) = (direction(&wa), direction(&wb)) else {
+        return Err(Error::new(codes::NO_WALL_AT));
+    };
+    let crossing = meet(wa.start, ua, wb.start, ub).ok_or_else(|| Error::new(codes::PARALLEL))?;
+    let (a_ends, b_ends) = (ends_at(&wa, crossing, first), ends_at(&wb, crossing, other));
+    // The arc runs on the line of the second wall that continues the first's: the same line of the
+    // wall, seen along the path through the corner, whatever way the second wall was drawn.
+    let turned = if a_ends == b_ends { -1.0 } else { 1.0 };
+    let like = Wall {
+        location: wa.location,
+        ..wb
+    };
+    let shift = scale(left(ub), middle(&wb) - turned * middle(&like));
+    let corner =
+        meet(wa.start, ua, add(wb.start, shift), ub).ok_or_else(|| Error::new(codes::PARALLEL))?;
+    let far = |w: &Wall, ends: bool| if ends { w.start } else { w.end };
+    let path = [far(&wa, a_ends), corner, add(far(&wb, b_ends), shift)];
+    let segments =
+        shape::polyline(&path, false).and_then(|path| shape::fillet(&path, radius, false));
+    let Some(&[_, mut arc, _]) = segments.as_deref() else {
+        return Err(Error::new(codes::WALL_SHAPE));
+    };
+    // The arc between the ends the two walls have now is one rounded before.
+    let end = |w: &Wall, ends: bool| if ends { w.end } else { w.start };
+    let (at_a, at_b) = (end(&wa, a_ends), add(end(&wb, b_ends), shift));
+    // Picked the other way round, the second wall's position line set the arc: the walls were
+    // shifted on the first one's side then.
+    let back = Wall {
+        location: wb.location,
+        ..wa
+    };
+    let back = scale(left(ua), middle(&wa) - turned * middle(&back));
+    let old = arc_between(snapshot, storey, [a, b], [at_a, at_b]).or_else(|| {
+        let ends = [add(end(&wa, a_ends), back), end(&wb, b_ends)];
+        arc_between(snapshot, storey, [a, b], ends)
+    });
+    let cut = |w: Wall, ends: bool, at: P| {
+        if ends {
+            Wall { end: at, ..w }
+        } else {
+            Wall { start: at, ..w }
+        }
+    };
+    let mut cuts = vec![
+        (a, wa, cut(wa, a_ends, arc.start)),
+        (b, wb, cut(wb, b_ends, sub(arc.end, shift))),
+    ];
+    if !a_ends {
+        std::mem::swap(&mut arc.start, &mut arc.end);
+        arc.bulge = -arc.bulge;
+    }
+    if let Some((id, w)) = old {
+        let (here, there) = if a_ends { (at_a, at_b) } else { (at_b, at_a) };
+        cuts.push((
+            id,
+            w,
+            replaced(snapshot, id, w, wa.location, arc, [here, there]),
+        ));
+    }
+    let changes = cuts
+        .into_iter()
+        .map(|(id, old, new)| corner_change(snapshot, id, old, new))
+        .collect::<Result<Vec<_>>>()?;
+    crate::meet::rules(snapshot, &changes)?;
+    Ok(Rounded {
+        changes,
+        like: a,
+        arc,
+        replaces: old.map(|(id, _)| id),
+    })
 }
 
 /// What the editing commands return: what a modify command returns, and what the next run of a
@@ -407,7 +671,7 @@ fn align(ctx: &mut Context<'_>, p: Align) -> Result<Edited> {
 
 fn turn_or_move(ctx: &mut Context<'_>, objects: &[ObjectId], xf: &Xform) -> Result<Modified> {
     let set = gather(ctx, Some(objects.iter().copied().map(IdParam).collect()))?;
-    transform_in_place(ctx, &set, xf)
+    transform_in_place(ctx, &set, xf, false)
 }
 
 /// Parameters of `archbuilder.modify.offset`.
@@ -796,6 +1060,10 @@ fn offset(ctx: &mut Context<'_>, p: Offset) -> Result<Edited> {
                         &tongue,
                     )?);
                 }
+                // The regions of its faces likewise.
+                let copy = |host: ObjectId| (host == *id).then_some(wall);
+                crate::face::copy_regions(ctx, &snapshot, &copy, false, None)?;
+                crate::face::keep_place(ctx.txn()?, wall, shift, None)?;
             } else if chain.len() == 1 && !closed {
                 // A wall alone moves as a move does: its neighbors keep their joins.
                 let moved = transform_in_place(
@@ -805,6 +1073,7 @@ fn offset(ctx: &mut Context<'_>, p: Offset) -> Result<Edited> {
                         ..Set::default()
                     },
                     &Xform::Translate(sub(new.start, old.start)),
+                    false,
                 )?;
                 out.unjoined.extend(moved.unjoined);
                 out.reconnected = moved.reconnected.or(out.reconnected);
@@ -872,6 +1141,26 @@ pub struct TrimCorner {
     /// The pick radius in meters; 0.3 when absent.
     #[serde(default)]
     pub radius: Option<f64>,
+    /// The first wall, for a caller that knows it: the point then only says which part stays.
+    #[serde(default)]
+    pub first_wall: Option<IdParam>,
+    /// The second wall, likewise.
+    #[serde(default)]
+    pub other_wall: Option<IdParam>,
+    /// One of the two walls that stays as it is: only the other one moves to the corner.
+    #[serde(default)]
+    pub fixed: Option<IdParam>,
+}
+
+/// The straight wall `id`.
+fn straight_wall(snapshot: &Snapshot, id: ObjectId) -> Result<(ObjectId, Wall)> {
+    let wall = spatial::get(snapshot, id)
+        .and_then(|o| Wall::from_values(&o.values))
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    if wall.is_arc() {
+        return Err(Error::new(codes::ARC_WALL_UNSUPPORTED).with_arg("name", name_of(snapshot, id)));
+    }
+    Ok((id, wall))
 }
 
 fn trim_corner(ctx: &mut Context<'_>, p: TrimCorner) -> Result<Edited> {
@@ -879,21 +1168,40 @@ fn trim_corner(ctx: &mut Context<'_>, p: TrimCorner) -> Result<Edited> {
     let radius = radius_of(p.radius)?;
     let storey = p.storey.map(|IdParam(id)| id);
     let snapshot = ctx.snapshot().clone();
-    let (a, wa) = wall_at(&snapshot, storey, p.first, radius)?;
-    let (b, wb) = wall_at(&snapshot, storey, p.other, radius)?;
+    let pick = |given: Option<IdParam>, at| match given {
+        Some(IdParam(id)) => straight_wall(&snapshot, id),
+        None => wall_at(&snapshot, storey, at, radius),
+    };
+    let (a, wa) = pick(p.first_wall, p.first)?;
+    let (b, wb) = pick(p.other_wall, p.other)?;
     if a == b {
         return Err(Error::new(codes::SAME_WALL));
+    }
+    let fixed = p.fixed.map(|IdParam(id)| id);
+    if fixed.is_some_and(|id| id != a && id != b) {
+        return Err(Error::new(codes::FIXED_ELSEWHERE));
     }
     let (Some(ua), Some(ub)) = (direction(&wa), direction(&wb)) else {
         return Err(Error::new(codes::NO_WALL_AT));
     };
     let corner = meet(wa.start, ua, wb.start, ub).ok_or_else(|| Error::new(codes::PARALLEL))?;
-    reshape(ctx, a, &keep_side(&wa, corner, p.first))?;
-    reshape(ctx, b, &keep_side(&wb, corner, p.other))?;
-    let meets = ensure_valid_lenient(ctx)?;
+    // A wall that already ends there is not written, so that nothing to do is no step.
+    let mut objects = 0;
+    for (id, old, pick) in [(a, wa, p.first), (b, wb, p.other)] {
+        let new = keep_side(&old, corner, pick);
+        if fixed != Some(id) && new != old {
+            reshape(ctx, id, &new)?;
+            objects += 1;
+        }
+    }
+    let meets = if objects == 0 {
+        Vec::new()
+    } else {
+        ensure_valid_lenient(ctx)?
+    };
     Ok(Edited {
         modified: Modified {
-            objects: 2,
+            objects,
             meets,
             ..Modified::default()
         },
@@ -1004,26 +1312,18 @@ fn split(ctx: &mut Context<'_>, p: Split) -> Result<Edited> {
         None => picked.clamp(0.0, length),
     };
     let (cut_low, cut_high) = (at - gap / 2.0, at + gap / 2.0);
-    if cut_low < types::MIN_WALL_LENGTH || length - cut_high < types::MIN_WALL_LENGTH {
-        return Err(Error::new(codes::SPLIT_END).with_arg("name", name_of(&snapshot, id)));
-    }
+    // The marker on the canvas asks the same before the click.
+    crate::meet::split_plan(&snapshot, id, at, gap).map_err(|reason| match reason {
+        crate::meet::Impossible::TooShort { name, .. } => {
+            Error::new(codes::SPLIT_END).with_arg("name", name)
+        }
+        // An opening across the cut cannot go to either piece.
+        crate::meet::Impossible::Cut { name, wall, .. } => Error::new(codes::SPLIT_INSERT)
+            .with_arg("name", name)
+            .with_arg("wall", wall),
+        other => other.into(),
+    })?;
     let hosted = insert::hosted(&snapshot, id);
-    // An opening across the cut cannot go to either piece.
-    // The same room an opening needs at a wall's end (the fit rule's side clearance).
-    let clear = insert::SIDE_CLEARANCE;
-    if let Some((object, _)) = hosted.iter().find(|(_, item)| {
-        let (low, high) = item.extent();
-        high + clear > cut_low && low - clear < cut_high
-    }) {
-        return Err(Error::new(codes::SPLIT_INSERT)
-            .with_arg(
-                "name",
-                types::text(&object.values, 0)
-                    .unwrap_or_default()
-                    .to_owned(),
-            )
-            .with_arg("wall", name_of(&snapshot, id)));
-    }
     let point = |s: f64| add(w.start, scale(u, s));
     let first = Wall {
         end: point(cut_low),
@@ -1059,6 +1359,8 @@ fn split(ctx: &mut Context<'_>, p: Split) -> Result<Edited> {
         }
     }
     reshape(ctx, id, &first)?;
+    // The regions of the faces divide with the wall: each piece has them in its coordinates.
+    crate::face::divide(ctx, &snapshot, id, second, cut_high)?;
     // A curtain wall's grid edits and panel overrides go to the piece they belong to.
     let mut unkept = Vec::new();
     if let Some(([one, two], lost)) = crate::curtain::split_carry(&snapshot, id, cut_low, cut_high)
@@ -1089,6 +1391,8 @@ fn split(ctx: &mut Context<'_>, p: Split) -> Result<Edited> {
             crate::floor::set_vertices(ctx, floor.id, &vertices)?;
         }
     }
+    // The joins and cuts of the wall hold for both pieces.
+    crate::bodies::copy_records(ctx, &snapshot, id, second)?;
     let meets = ensure_valid_lenient(ctx)?;
     ctx.set_selection_after(vec![id, second]);
     Ok(kept(
@@ -1346,8 +1650,17 @@ fn merge(ctx: &mut Context<'_>, p: Merge) -> Result<Edited> {
     for (item, _, _) in &moved {
         ctx.txn()?.relink(*item, Some(ia))?;
     }
+    // The joins and cuts of b go to the merged wall.
+    crate::bodies::repoint_records(ctx, &snapshot, ib, ia)?;
     // A's own openings keep their place: its start moves only when b comes before it.
     reshape(ctx, ia, &merged)?;
+    // The regions of b's faces go to the merged wall, each wall keeping the stretch it had.
+    let spans = if ea == 1 {
+        [(0.0, la), (la, la + lb)]
+    } else {
+        [(lb, lb + la), (0.0, lb)]
+    };
+    crate::face::merge(ctx, &snapshot, (ia, ib), &place, !same, spans)?;
     // The grid edits and panel overrides of curtain walls go to the merged wall.
     let mut unkept = Vec::new();
     if let Some((carried, lost)) =

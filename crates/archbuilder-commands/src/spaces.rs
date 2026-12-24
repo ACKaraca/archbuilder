@@ -404,6 +404,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             .message_id,
             least: 2,
             keep: &["storey"],
+            shapes: true,
         })),
     )?;
     registry.register(CommandSpec::new(
@@ -442,6 +443,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             .message_id,
             least: 1,
             keep: &["storey", "scheme"],
+            shapes: false,
         })),
     )?;
     registry.register(CommandSpec::new(

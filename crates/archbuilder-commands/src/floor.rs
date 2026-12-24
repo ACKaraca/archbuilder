@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
+use crate::outline;
 use crate::structure::{
     LANGUAGE_SETTING, create, ensure_valid, expect, language, named, refuse_identical,
 };
@@ -96,6 +97,10 @@ pub struct CreateFloor {
     /// Holes for a sketched floor: each a list of points.
     #[serde(default)]
     pub holes: Option<Vec<Vec<[f64; 2]>>>,
+    /// Arc edges of the boundary: pairs of the number of the vertex the edge starts at and its
+    /// bulge (the tangent of a quarter of the arc's angle, positive counterclockwise).
+    #[serde(default)]
+    pub arcs: Option<Vec<[f64; 2]>>,
     /// Walls of the storey in order around the area, each meeting the next.
     #[serde(default)]
     pub walls: Option<Vec<IdParam>>,
@@ -269,6 +274,14 @@ pub(crate) fn next_floor_name(snapshot: &Snapshot, storey: ObjectId, language: &
 
 pub(crate) type WallChain = Vec<(ObjectId, archbuilder_model::wall::Wall)>;
 
+/// The walls a boundary follows: the loop, the loops of the courtyards inside it, and the arc
+/// walls of the storey, of which a loop may hold single pieces.
+pub(crate) struct Picked {
+    pub(crate) walls: WallChain,
+    pub(crate) holes: Vec<WallChain>,
+    pub(crate) arcs: Vec<ObjectId>,
+}
+
 /// The walls a floor over `p` follows: explicit walls, picks (a loop around a single point, with
 /// the loops of the courtyards inside it as holes), or none for a sketch.
 pub(crate) fn picked_walls(
@@ -276,13 +289,14 @@ pub(crate) fn picked_walls(
     storey: ObjectId,
     p: &CreateFloor,
     rooms: bool,
-) -> Result<Option<(WallChain, Vec<WallChain>)>> {
+) -> Result<Option<Picked>> {
     // A ceiling is laid out like a room: the walls that bound rooms.
     let all = if rooms {
         floor::room_walls(ctx.snapshot(), storey)
     } else {
         floor::storey_walls(ctx.snapshot(), storey)
     };
+    let arcs = floor::arcs_of(&all);
     let by_id = |id: ObjectId| {
         all.iter()
             .find(|(w, _)| *w == id)
@@ -301,7 +315,13 @@ pub(crate) fn picked_walls(
             .iter()
             .map(|IdParam(id)| by_id(*id))
             .collect::<Result<Vec<_>>>()
-            .map(|chain| Some((chain, Vec::new())));
+            .map(|walls| {
+                Some(Picked {
+                    walls,
+                    holes: Vec::new(),
+                    arcs,
+                })
+            });
     }
     let Some(picks) = &p.picks else {
         return Ok(None);
@@ -311,29 +331,28 @@ pub(crate) fn picked_walls(
     }
     let hits: Vec<Option<ObjectId>> = picks.iter().map(|q| floor::wall_at(&all, *q)).collect();
     let no_loop = || Error::new(codes::FLOOR_NO_LOOP);
-    let (ids, holes): (Vec<ObjectId>, Vec<Vec<ObjectId>>) =
-        match (picks.as_slice(), hits.as_slice()) {
-            ([q], [None]) => {
-                let region = floor::region_around(&all, *q).ok_or_else(no_loop)?;
-                (
-                    floor::ids(&region.walls.ok_or_else(no_loop)?),
-                    region.holes.iter().map(|hole| floor::ids(hole)).collect(),
-                )
-            }
-            _ => {
-                let ids = hits
-                    .into_iter()
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or_else(no_loop)?;
-                if ids.iter().enumerate().any(|(k, a)| ids[..k].contains(a)) {
-                    return Err(no_loop());
-                }
-                (ids, Vec::new())
-            }
-        };
-    let chain = |ids: Vec<ObjectId>| ids.into_iter().map(by_id).collect::<Result<WallChain>>();
-    let holes = holes.into_iter().map(chain).collect::<Result<Vec<_>>>()?;
-    Ok(Some((chain(ids)?, holes)))
+    if let ([q], [None]) = (picks.as_slice(), hits.as_slice()) {
+        // A point in a region: its walls as the region has them, piece by piece, which is what
+        // a room at that point is bounded by.
+        let region = floor::region_around(&all, *q).ok_or_else(no_loop)?;
+        return Ok(Some(Picked {
+            walls: region.walls.ok_or_else(no_loop)?,
+            holes: region.holes,
+            arcs: region.arcs,
+        }));
+    }
+    let ids = hits
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(no_loop)?;
+    if ids.iter().enumerate().any(|(k, a)| ids[..k].contains(a)) {
+        return Err(no_loop());
+    }
+    Ok(Some(Picked {
+        walls: ids.into_iter().map(by_id).collect::<Result<WallChain>>()?,
+        holes: Vec::new(),
+        arcs,
+    }))
 }
 
 /// The vertices of the boundary `p` asks for: the loop of picked walls (with courtyards as holes)
@@ -343,19 +362,19 @@ pub(crate) fn picked_walls(
 /// `ab.cmd.floor_no_loop`, `ab.cmd.floor_walls_parallel`, `ab.cmd.floor_too_big` and
 /// `cmd.params_invalid` when neither or both of walls and points are given.
 pub(crate) fn boundary_vertices(
-    walls: &Option<(WallChain, Vec<WallChain>)>,
+    walls: &Option<Picked>,
     p: &CreateFloor,
     face: Face,
     edge_offset: f64,
 ) -> Result<Vec<Vertex>> {
     let vertices: Vec<Vertex> = match (walls, &p.points) {
-        (Some((walls, holes)), None) => {
+        (Some(Picked { walls, holes, arcs }), None) => {
             let refuse = |r| match r {
                 WallsRefusal::NoLoop => Error::new(codes::FLOOR_NO_LOOP),
                 WallsRefusal::Parallel => Error::new(codes::FLOOR_WALLS_PARALLEL),
             };
             let mut vertices =
-                floor::vertices_of_walls(walls, face, edge_offset).map_err(refuse)?;
+                floor::vertices_with(walls, edge_offset, &|_, _| face, arcs).map_err(refuse)?;
             // A courtyard's walls bound a hole on the side that looks away from them.
             let away = match face {
                 Face::Interior => Face::Exterior,
@@ -366,7 +385,7 @@ pub(crate) fn boundary_vertices(
             };
             for (k, hole) in (1_u32..).zip(holes) {
                 let mut loop_vertices =
-                    floor::vertices_of_walls(hole, away, edge_offset).map_err(refuse)?;
+                    floor::vertices_with(hole, edge_offset, &|_, _| away, arcs).map_err(refuse)?;
                 for v in &mut loop_vertices {
                     v.loop_index = k;
                 }
@@ -407,13 +426,16 @@ pub(crate) fn create_floor(ctx: &mut Context<'_>, p: CreateFloor) -> Result<Floo
     let edge_offset = meters(ctx, &p.edge_offset, 0.0)?;
     let face = p.face.map_or(Face::Interior, Into::into);
     let walls = picked_walls(ctx, storey, &p, false)?;
-    let vertices = boundary_vertices(&walls, &p, face, edge_offset)?;
+    let vertices = crate::opening::with_arcs(
+        boundary_vertices(&walls, &p, face, edge_offset)?,
+        p.arcs.as_deref(),
+    );
     let language = language(ctx);
     let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
         Some(name) => name.to_owned(),
         None => next_floor_name(ctx.snapshot(), storey, &language),
     };
-    let count = walls.as_ref().map_or(0, |(w, _)| w.len());
+    let count = walls.as_ref().map_or(0, |picked| picked.walls.len());
     let id = create(
         ctx,
         FLOOR,
@@ -426,6 +448,9 @@ pub(crate) fn create_floor(ctx: &mut Context<'_>, p: CreateFloor) -> Result<Floo
             None,
         ],
     )?;
+    if p.arcs.is_some() {
+        set_vertices(ctx, id, &vertices)?;
+    }
     crate::element_type::assign(ctx, id, TypeKind::Floor, floor_type)?;
     crate::datum::store_work_plane(ctx, id, p.work_plane)?;
     refuse_identical(ctx, id)?;
@@ -805,6 +830,124 @@ impl FloorPrompts {
         }
     }
 
+    /// Reads the value that follows the keyword `word`: a shaft's levels and top offset, or the
+    /// thickness and offset. Other words are not values.
+    fn value(
+        &self,
+        word: &str,
+        state: &PromptState<'_>,
+        scan: &mut Scan,
+        at: &mut usize,
+    ) -> std::result::Result<(), Box<Prompt>> {
+        let language = state
+            .setting(LANGUAGE_SETTING)
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let unit = spatial::unit_settings(state.snapshot);
+        let text = |m| length_text(m, unit, decimal_separator(&language));
+        match word {
+            "base" | "top" => {
+                let prompt = Prompt::new(
+                    format!("value-{at}"),
+                    if word == "base" {
+                        PROMPT_SHAFT_BASE.message_id
+                    } else {
+                        PROMPT_SHAFT_TOP.message_id
+                    },
+                    Accept::Text {
+                        min_chars: 1,
+                        max_chars: Some(64),
+                    },
+                );
+                let Some(value) = state.answers.get(*at) else {
+                    return Err(Box::new(prompt));
+                };
+                *at += 1;
+                if let PromptInput::Text(t) = &value.input {
+                    if word == "base" {
+                        scan.base = Some(t.clone());
+                    } else {
+                        scan.top = Some(t.clone());
+                    }
+                }
+            }
+            "offset" if self.subject == Subject::Shaft => {
+                let prompt = Prompt::new(
+                    format!("value-{at}"),
+                    PROMPT_SHAFT_OFFSET.message_id,
+                    Accept::Distance {
+                        min: Some(BASE_OFFSET_RANGE.0),
+                        max: Some(BASE_OFFSET_RANGE.1),
+                    },
+                )
+                .with_default(PromptInput::Distance(scan.top_offset));
+                let Some(value) = state.answers.get(*at) else {
+                    return Err(Box::new(prompt));
+                };
+                *at += 1;
+                if let PromptInput::Distance(d) = value.input {
+                    scan.top_offset = d;
+                }
+            }
+            "thickness" | "offset" => {
+                let (message, range, now) = if word == "thickness" {
+                    (&PROMPT_THICKNESS, FLOOR_THICKNESS_RANGE, scan.thickness)
+                } else if self.subject == Subject::Ceiling {
+                    (&PROMPT_HEIGHT, BASE_OFFSET_RANGE, scan.offset)
+                } else {
+                    (&PROMPT_OFFSET, BASE_OFFSET_RANGE, scan.offset)
+                };
+                let prompt = Prompt::new(
+                    format!("value-{at}"),
+                    message.message_id,
+                    Accept::Distance {
+                        min: Some(range.0),
+                        max: Some(range.1),
+                    },
+                )
+                .with_default(PromptInput::Distance(now))
+                .with_arg("thickness", text(scan.thickness))
+                .with_arg("offset", text(scan.offset));
+                let Some(value) = state.answers.get(*at) else {
+                    return Err(Box::new(prompt));
+                };
+                *at += 1;
+                if let PromptInput::Distance(d) = value.input {
+                    if word == "thickness" {
+                        scan.thickness = d;
+                        scan.thickness_given = true;
+                    } else {
+                        scan.offset = d;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The options that give a value: they stay while a shape is being given.
+    fn value_options(&self, turkish: bool) -> Vec<KeywordOption> {
+        let words: &[(&str, &Msg, (char, char))] = match self.subject {
+            Subject::Shaft => &[
+                ("base", &KEY_SHAFT_BASE, ('b', 'b')),
+                ("top", &KEY_SHAFT_TOP, ('t', 't')),
+                ("offset", &KEY_SHAFT_OFFSET, ('o', 'o')),
+            ],
+            _ if self.sketch_only() => &[],
+            _ => &[
+                ("thickness", &KEY_THICKNESS, ('t', 'k')),
+                ("offset", &KEY_OFFSET, ('o', 'o')),
+            ],
+        };
+        words
+            .iter()
+            .map(|(word, key, (en, tr))| {
+                KeywordOption::new(*word, key.message_id).with_shortcut(shortcut(turkish, *en, *tr))
+            })
+            .collect()
+    }
+
     #[allow(
         clippy::too_many_lines,
         clippy::cognitive_complexity,
@@ -894,34 +1037,16 @@ impl FloorPrompts {
                     (_, _, true, 0) => &PROMPT_START,
                     (_, _, true, _) => &PROMPT_NEXT,
                 };
-                let mut options = Vec::new();
-                if !self.sketch_only() {
-                    options.push(
-                        KeywordOption::new("thickness", KEY_THICKNESS.message_id)
-                            .with_shortcut(shortcut(turkish, 't', 'k')),
-                    );
-                    options.push(
-                        KeywordOption::new("offset", KEY_OFFSET.message_id)
-                            .with_shortcut(shortcut(turkish, 'o', 'o')),
-                    );
-                }
-                if scan.sketch && self.subject != Subject::Floor && count > 0 {
+                let mut options = self.value_options(turkish);
+                if scan.sketch && !self.hole && count > 0 {
                     options.push(
                         KeywordOption::new("arc", KEY_ARC.message_id)
                             .with_shortcut(shortcut(turkish, 'a', 'y')),
                     );
                 }
-                if self.subject == Subject::Shaft {
-                    for (word, key, short) in [
-                        ("base", &KEY_SHAFT_BASE, ('b', 'b')),
-                        ("top", &KEY_SHAFT_TOP, ('t', 't')),
-                        ("offset", &KEY_SHAFT_OFFSET, ('o', 'o')),
-                    ] {
-                        options.push(
-                            KeywordOption::new(word, key.message_id)
-                                .with_shortcut(shortcut(turkish, short.0, short.1)),
-                        );
-                    }
+                if scan.sketch && count == 0 {
+                    // A hole in a floor takes no arcs.
+                    options.extend(outline::keywords(turkish, !self.hole));
                 }
                 if scan.sketch {
                     options.push(
@@ -1003,6 +1128,20 @@ impl FloorPrompts {
                             scan.picks.pop();
                         }
                     }
+                    word if scan.sketch && scan.points.is_empty() && outline::is_shape(word) => {
+                        let options = self.value_options(turkish);
+                        let value = |k: &str, at: &mut usize| self.value(k, state, &mut scan, at);
+                        match outline::walk(word, state, &mut at, &options, turkish, value) {
+                            Err(prompt) => return (scan, Step::Ask(*prompt)),
+                            Ok(Some((points, arcs))) => {
+                                scan.points = points;
+                                scan.arcs = arcs;
+                                break;
+                            }
+                            // Refused by the check before it got here.
+                            Ok(None) => {}
+                        }
+                    }
                     "close" if scan.points.len() >= 3 => break,
                     "done" if !scan.picks.is_empty() => break,
                     "arc" if scan.sketch && !scan.points.is_empty() => {
@@ -1032,82 +1171,11 @@ impl FloorPrompts {
                             scan.points.push(*end);
                         }
                     }
-                    "base" | "top" => {
-                        let prompt = Prompt::new(
-                            format!("value-{at}"),
-                            if k == "base" {
-                                PROMPT_SHAFT_BASE.message_id
-                            } else {
-                                PROMPT_SHAFT_TOP.message_id
-                            },
-                            Accept::Text {
-                                min_chars: 1,
-                                max_chars: Some(64),
-                            },
-                        );
-                        let Some(value) = state.answers.get(at) else {
-                            return (scan, Step::Ask(prompt));
-                        };
-                        at += 1;
-                        if let PromptInput::Text(t) = &value.input {
-                            if k == "base" {
-                                scan.base = Some(t.clone());
-                            } else {
-                                scan.top = Some(t.clone());
-                            }
+                    word => {
+                        if let Err(prompt) = self.value(word, state, &mut scan, &mut at) {
+                            return (scan, Step::Ask(*prompt));
                         }
                     }
-                    "offset" if self.subject == Subject::Shaft => {
-                        let prompt = Prompt::new(
-                            format!("value-{at}"),
-                            PROMPT_SHAFT_OFFSET.message_id,
-                            Accept::Distance {
-                                min: Some(BASE_OFFSET_RANGE.0),
-                                max: Some(BASE_OFFSET_RANGE.1),
-                            },
-                        )
-                        .with_default(PromptInput::Distance(scan.top_offset));
-                        let Some(value) = state.answers.get(at) else {
-                            return (scan, Step::Ask(prompt));
-                        };
-                        at += 1;
-                        if let PromptInput::Distance(d) = value.input {
-                            scan.top_offset = d;
-                        }
-                    }
-                    "thickness" | "offset" => {
-                        let (message, range, now) = if k == "thickness" {
-                            (&PROMPT_THICKNESS, FLOOR_THICKNESS_RANGE, scan.thickness)
-                        } else if self.subject == Subject::Ceiling {
-                            (&PROMPT_HEIGHT, BASE_OFFSET_RANGE, scan.offset)
-                        } else {
-                            (&PROMPT_OFFSET, BASE_OFFSET_RANGE, scan.offset)
-                        };
-                        let prompt = Prompt::new(
-                            format!("value-{at}"),
-                            message.message_id,
-                            Accept::Distance {
-                                min: Some(range.0),
-                                max: Some(range.1),
-                            },
-                        )
-                        .with_default(PromptInput::Distance(now))
-                        .with_arg("thickness", text(scan.thickness))
-                        .with_arg("offset", text(scan.offset));
-                        let Some(value) = state.answers.get(at) else {
-                            return (scan, Step::Ask(prompt));
-                        };
-                        at += 1;
-                        if let PromptInput::Distance(d) = value.input {
-                            if k == "thickness" {
-                                scan.thickness = d;
-                                scan.thickness_given = true;
-                            } else {
-                                scan.offset = d;
-                            }
-                        }
-                    }
-                    _ => {}
                 },
                 _ => {}
             }
@@ -1154,7 +1222,8 @@ impl PromptMachine for FloorPrompts {
         Ok(self.scan(state).1)
     }
 
-    fn check(&self, state: &PromptState<'_>, _: &Prompt, input: &PromptInput) -> Result<()> {
+    fn check(&self, state: &PromptState<'_>, prompt: &Prompt, input: &PromptInput) -> Result<()> {
+        outline::check(state, prompt, input)?;
         // A point that repeats the last one of a sketch makes an edge of no length.
         if let (PromptInput::Point(Point { x, y, .. }), (scan, _)) = (input, self.scan(state))
             && scan.sketch

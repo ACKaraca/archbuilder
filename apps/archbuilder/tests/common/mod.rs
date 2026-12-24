@@ -21,11 +21,30 @@ use arc_ui::egui::{self, accesskit};
 use archbuilder_model::spatial;
 use archbuilder_model::types::WALL;
 
+fn texts(shape: &egui::Shape, found: &mut Vec<(String, egui::Rect)>) {
+    match shape {
+        egui::Shape::Text(t) => found.push((
+            t.galley.text().to_owned(),
+            egui::Rect::from_min_size(t.pos, t.galley.size()),
+        )),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, found)),
+        _ => {}
+    }
+}
+
 pub struct Ui {
     pub app: Application,
     shell: Shell,
     ctx: egui::Context,
     pub localizer: arc_app::locale::Localizer,
+    /// The texts of the last frame, the labels on the canvas among them.
+    pub painted: Vec<String>,
+    /// The same texts with where each stands, when it is not turned.
+    pub placed: Vec<(String, egui::Rect)>,
+    /// What the last frame painted: the drawing's overlays are not in the accessibility tree.
+    pub shapes: Vec<egui::epaint::ClippedShape>,
+    /// The pointer shape the last frame asked for.
+    pub cursor: egui::CursorIcon,
     /// Whether another window has the focus.
     pub unfocused: bool,
     /// The interface language the frames are drawn in.
@@ -66,14 +85,18 @@ impl Ui {
             Arc::new(std::sync::Mutex::new(notices)),
         )
         .unwrap();
-        let mut next = 90;
+        // Ids of their own for each test: temporary hides are kept by view id for the whole
+        // process, and tests run beside each other.
+        let mut next = name
+            .bytes()
+            .fold(90_u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
         let mut app = Application::new(
             product,
             AppConfig {
                 data_dir: dir.clone(),
                 limits: Limits::DEFAULT,
                 id_generators: Box::new(move || {
-                    next += 1;
+                    next = next.wrapping_add(1);
                     IdGenerator::seeded(next)
                 }),
                 recent: RecentFiles::new(4),
@@ -89,7 +112,11 @@ impl Ui {
             shell,
             ctx,
             localizer,
+            shapes: Vec::new(),
             unfocused: false,
+            cursor: egui::CursorIcon::Default,
+            painted: Vec::new(),
+            placed: Vec::new(),
             language: "en",
             requests: Vec::new(),
             _dir: TempDir(dir),
@@ -124,6 +151,13 @@ impl Ui {
         );
         out.full.textures_delta.clear();
         self.requests.append(&mut out.requests);
+        self.cursor = out.full.platform_output.cursor_icon;
+        self.placed.clear();
+        for clipped in &out.full.shapes {
+            texts(&clipped.shape, &mut self.placed);
+        }
+        self.painted = self.placed.iter().map(|(text, _)| text.clone()).collect();
+        self.shapes = std::mem::take(&mut out.full.shapes);
         out.full
             .platform_output
             .accesskit_update

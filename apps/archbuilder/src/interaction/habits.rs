@@ -725,7 +725,18 @@ impl WallInteraction {
             // During a drag Tab and Space stay here: neither leaves the viewport nor ends
             // anything on the command line.
             (Some(Key::Tab), _) if self.direct.active() => KeyReply::Consumed,
-            (None, Some(" ")) if self.direct.active() || self.band.is_some() => KeyReply::Consumed,
+            // A held Space acted already: it repeats until it is let go.
+            (None, Some(" ")) if super::SPACE_USED.get() => KeyReply::Consumed,
+            // Space during a drag of walls: the corner is taken along, or the neighbors are left.
+            (None, Some(" ")) if self.direct.toggle() => {
+                super::SPACE_USED.set(true);
+                self.redo_drag(cx);
+                KeyReply::Consumed
+            }
+            (None, Some(" ")) if self.direct.active() || self.band.is_some() => {
+                super::SPACE_USED.set(true);
+                KeyReply::Consumed
+            }
             (Some(Key::Tab), _) if !self.busy() => self.tab_step(cx, input.modifiers.shift),
             (Some(Key::C), _) if command => {
                 let r = self.copy_to_clipboard(cx);
@@ -905,11 +916,7 @@ impl WallInteraction {
             .as_ref()
             .map(|s| visibility::kinds_of(s, cx.selection()))
             .unwrap_or_default();
-        let can_back = self
-            .current_line()
-            .active()
-            .is_some_and(|s| !s.answers().is_empty())
-            || self.tool.chain().is_some_and(|c| c.walls > 0);
+        let can_back = self.steps_back() > 0;
         menu::entries(&menu::State {
             running,
             can_back,
@@ -1093,6 +1100,24 @@ impl WallInteraction {
         self.intent(cx, &Intent::new(archbuilder_commands::wall::OBJECT_DELETE))
     }
 
+    /// What Back can take back: the answers the user gave to the prompt in progress, the walls
+    /// of the chain and the elements the running tool made. Answers a tool gave again itself are
+    /// not the user's to step back through.
+    pub(super) fn steps_back(&self) -> usize {
+        let (replayed, made) = if self.floors.running() {
+            (self.floors.replayed(), self.floors.made())
+        } else if self.stairs.running() {
+            (self.stairs.replayed(), self.stairs.made())
+        } else {
+            (0, 0)
+        };
+        let answers = self
+            .current_line()
+            .active()
+            .map_or(0, |s| s.answers().len());
+        answers.saturating_sub(replayed) + made + self.tool.chain().map_or(0, |c| c.walls)
+    }
+
     /// Undo while a command runs steps back inside it, and cancels it at its first prompt; the
     /// document is undone only when nothing runs.
     pub(super) fn undo(&mut self, cx: &InteractionContext<'_>) -> Result<()> {
@@ -1108,12 +1133,7 @@ impl WallInteraction {
             cx.ask(Intent::new(arc_app::commands::EDIT_UNDO));
             return Ok(());
         }
-        let answered = self
-            .current_line()
-            .active()
-            .is_some_and(|s| !s.answers().is_empty())
-            || self.tool.chain().is_some_and(|c| c.walls > 0);
-        if answered {
+        if self.steps_back() > 0 {
             self.line(cx, LineAction::Back)
         } else {
             self.line(cx, LineAction::Cancel)

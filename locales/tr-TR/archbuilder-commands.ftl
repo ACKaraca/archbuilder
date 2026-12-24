@@ -4,6 +4,7 @@ ab-cmd-export-over-project = “{ $file }” bir ArchBuilder projesi. Dışa akt
 ab-cmd-document-not-empty = Zaten projesi olan bir belgede yeni proje oluşturulamaz.
 ab-cmd-kind-mismatch = Bu komut, bu türdeki bir nesne üzerinde çalışmaz.
 ab-cmd-no-building = Belgede kat eklenecek bir bina yok.
+ab-cmd-delete-unfits = "{ $deleted }" silinemez: "{ $name }", ucu onsuz değişen "{ $wall }" duvarına artık sığmaz (boşluk o zaman duvar boyunca { $from } m ile { $to } m arasında olmalıdır). Önce "{ $name }" öğesini taşıyın ya da silin.
 ab-cmd-nothing-selected = Önce nesneleri seçin.
 ab-cmd-field-unknown = "{ $field }" alanı değiştirilemez.
 ab-cmd-value-invalid = Değer bu alana uygun değil.
@@ -44,7 +45,7 @@ ab-cmd-wall-delete-description = Duvarları siler; duvar belirtilmezse seçili o
 ab-cmd-wall-flip-label = Duvarı Çevir
 ab-cmd-wall-flip-description = Duvarları çevirir: eksen çizgisi ters çevrilir, dış taraf yer değiştirir; konum çizgisi aynı kalır.
 ab-cmd-wall-set-arc-label = Yay Duvar
-ab-cmd-wall-set-arc-description = Duvarları bir bombe değeriyle ya da yay üzerindeki bir noktayla yay yapar veya yeniden düzleştirir. Kapı ve pencereler duvar boyunca yerlerini korur.
+ab-cmd-wall-set-arc-description = Duvarları bir bombe değeriyle ya da yay üzerindeki bir noktayla yay yapar veya yeniden düzleştirir; eğri bir duvarın yarıçapını, açısını ya da yay uzunluğunu ayarlar: yarıçap iki ucu da korur, açı ve yay uzunluğu merkezi ve bir ucu korur. Kapı ve pencereler duvar boyunca yerlerini korur.
 ab-cmd-wall-set-lean-label = Eğim ve Daralma
 ab-cmd-wall-set-lean-description = Duvar yüzlerini düşeyden eğer: eğimli duvar için bir açı, daralan duvar için iki açı.
 ab-cmd-wall-set-profile-label = Duvar Profilini Düzenle
@@ -54,25 +55,45 @@ ab-cmd-wall-set-bands-description = Duvar yüzlerindeki çıkıntılı veya giri
 ab-cmd-wall-stack-type-label = Katmanlı Duvar Tipi
 ab-cmd-wall-stack-type-description = Tabandan yukarı sabit yüksekliklerde ve tek değişken bölümle üst üste konan temel duvar tiplerinden bir duvar tipi oluşturur. Başka duvar tipleri gibi duvarlara atanır.
 ab-cmd-wall-move-end-label = Duvar Ucunu Taşı
-ab-cmd-wall-move-end-description = Bir duvarın bir ucunu bir noktaya taşır; öbür uç yerinde kalır, kapı ve pencereler duvar boyunca yerlerini korur, korumazsa taşıma onları adlandırarak reddedilir.
+ab-cmd-wall-move-end-description = Bir duvarın bir ucunu bir noktaya taşır; öbür uç yerinde kalır, kapı ve pencereler duvar boyunca yerlerini korur, korumazsa taşıma onları adlandırarak reddedilir. Köşe birlikte taşınmadıkça o uca değen duvarlar yerinde kalır ve köşe açılır.
+ab-cmd-wall-set-length-label = Duvar Uzunluğunu Ayarla
+ab-cmd-wall-set-length-description = Bir duvarın uzunluğunu ayarlar: bir uç yerinde kalır, öbürü duvarın doğrusu boyunca, eğri duvarda çemberi boyunca gider. Yalnızca bu duvar değişir.
 ab-cmd-object-delete-label = Sil
 ab-cmd-object-delete-description = Seçili duvarları siler; duvar seçili değilse seçili katı siler.
 
-ab-prompt-wall-start = { $storey } üzerinde duvar: başlangıç noktasını belirtin (kalınlık { $thickness }, yükseklik { $height }, çizgi { $location ->
+ab-prompt-wall-start = { $storey } üzerinde duvar: başlangıç noktasını belirtin (kalınlık { $thickness }, { $bound ->
+        [level] üst kot { $top }
+       *[free] yükseklik { $height }
+    }, çizgi { $location ->
         [exterior] dış yüz
         [interior] iç yüz
         [core_center] çekirdek ekseni
         [core_exterior] çekirdek dış yüzü
         [core_interior] çekirdek iç yüzü
        *[other] eksen
+    }{ $join ->
+        [false] , köşeler ayrık
+       *[other] { "" }
+    }{ $flip ->
+        [true] , çevrilmiş
+       *[other] { "" }
     })
-ab-prompt-wall-end = { $storey } üzerinde duvar: sonraki noktayı belirtin ya da bitirmek için Enter'a basın (kalınlık { $thickness }, yükseklik { $height }, çizgi { $location ->
+ab-prompt-wall-end = { $storey } üzerinde duvar: sonraki noktayı belirtin ya da bitirmek için Enter'a basın (kalınlık { $thickness }, { $bound ->
+        [level] üst kot { $top }
+       *[free] yükseklik { $height }
+    }, çizgi { $location ->
         [exterior] dış yüz
         [interior] iç yüz
         [core_center] çekirdek ekseni
         [core_exterior] çekirdek dış yüzü
         [core_interior] çekirdek iç yüzü
        *[other] eksen
+    }{ $join ->
+        [false] , köşeler ayrık
+       *[other] { "" }
+    }{ $flip ->
+        [true] , çevrilmiş
+       *[other] { "" }
     })
 ab-prompt-wall-thickness = Duvar kalınlığı (şimdi { $thickness })
 ab-prompt-wall-height = Duvar yüksekliği (şimdi { $height })
@@ -83,6 +104,8 @@ ab-keyword-wall-location = Konum çizgisi
 ab-keyword-wall-flip = Çevir
 ab-keyword-wall-arc = Yay
 ab-prompt-wall-through = Yay üzerinde bir nokta seçin
+ab-keyword-wall-top = Üst kot
+ab-keyword-wall-done = Bitir
 ab-keyword-wall-close = Kapat
 ab-keyword-wall-center = Eksen
 ab-keyword-wall-exterior = Dış yüz
@@ -181,6 +204,9 @@ ab-cmd-room-none-missing = Bu katta kapalı her bölgede zaten bir mahal var.
 ab-cmd-room-region-unresolved = Duvarlarla çevrili { $count } bölgenin sınırı çözülemedi, bu yüzden mahalleri yok. Çevrelerindeki duvarları kontrol edin.
 ab-cmd-room-region-sliver = Bu bölge { $area } m², en küçük mahal alanı olan { $least } m² değerinden küçük: duvarlar arasında kalan dar bir şerit, mahal almaz.
 ab-cmd-room-only-slivers = Mahalli olmayan her bölge en küçük mahal alanı olan { $least } m² değerinden küçük ({ $count } dar şerit): mahal yerleştirilmedi.
+ab-cmd-room-label-far = "{ $name }" mahalinin etiketi mahalden katın genişliğinden daha uzağa düşüyor. Daha yakına koyun.
+ab-cmd-room-move-label-label = Mahal Etiketini Taşı
+ab-cmd-room-move-label-description = Bir mahalin etiketini mahalin içindeki ya da yanındaki bir noktaya (yanındaysa mahale bir kılavuz çizgisiyle) ya da yeniden otomatik yerine koyar. Mahalin kendisi, sınırı ve alanı değişmez.
 ab-cmd-room-place-label = Mahal
 ab-cmd-room-place-description = Bir katta, duvarlarla kapanan bir bölgenin içindeki noktaya mahal yerleştirir. Sınır, alan, çevre ve hacim duvarları izler; mahal katın sıradaki numarasını alır.
 ab-cmd-room-place-all-label = Tüm mahalleri yerleştir
@@ -337,8 +363,60 @@ ab-prompt-array-angle = Öğelerin kapladığı açıyı yazın veya bir yön se
 ab-cmd-no-wall-at = O noktada duvar yok. Bir duvarın üzerinden seçin.
 ab-cmd-arc-wall-unsupported = Bu düzenleme yalnızca düz duvarlarda çalışır; "{ $name }" duvarı bir yaydır. Önce düzleştirin ya da taşıyın, döndürün, yansıtın veya kopyalayın.
 ab-cmd-no-line-at = O noktada duvar yüzü, duvar eksen çizgisi veya döşeme kenarı yok. Birine daha yakın seçin.
+ab-cmd-nothing-to-pick = O noktada seçilecek bir şey yok. { $faces ->
+    [yes] Bir duvar yüzüne, döşeme kenarına, kütleye veya kolona
+   *[no] Bir duvara, döşeme kenarına, aksa, referans düzlemine veya oda ayırma çizgisine
+} daha yakın seçin.
+ab-cmd-wall-there = Orada zaten bir duvar var.
 ab-cmd-parallel = İki çizgi paralel, hiç kesişmiyor.
 ab-cmd-same-wall = Aynı duvar iki kez seçildi. Başka bir duvar seçin.
+ab-cmd-fixed-elsewhere = Olduğu gibi kalacak duvar, iki duvardan biri olmalı.
+ab-cmd-body-join-label = Gövdeleri Birleştir
+ab-cmd-body-join-description = Birbirine değen iki gövdeyi (duvar, kolon, kiriş, döşeme) birleştirir: tek gövde gibi okunur ve sayılır, önceliği olan öbürünün içinden geçer.
+ab-cmd-body-separate-label = Gövdeleri Ayır
+ab-cmd-body-separate-description = Birleştirilmiş iki gövdeyi ayırır. Çift ayrı bırakılmış olarak hatırlanır, çakışması yeniden sorulmaz.
+ab-cmd-body-leave-label = Çakışmayı Bırak
+ab-cmd-body-leave-description = Çakışan iki gövdeyi olduğu gibi bırakır ve bu çifti yeniden sormaz.
+ab-cmd-body-swap-priority-label = Birleşim Önceliğini Değiştir
+ab-cmd-body-swap-priority-description = Birleştirilmiş iki gövdeden hangisinin öbürünün içinden geçtiğini değiştirir.
+ab-cmd-body-cut-label = Gövdeyi Kes
+ab-cmd-body-cut-description = İkinci gövdenin hacmini birinciden her görünümde, metrajlarda ve aktarım dosyalarında çıkarır.
+ab-cmd-body-remove-cut-label = Kesmeyi Kaldır
+ab-cmd-body-remove-cut-description = Birinci gövdenin ikinciyle kesilmesini kaldırır; gövde yeniden bütün olur.
+ab-cmd-body-list-label = Birleşimleri ve Çakışmaları Listele
+ab-cmd-body-list-description = Birleşimleri (etkin olmayanlar ve ayrı bırakılan çiftler dahil), kesmeleri ve birleşim olmadan çakışan gövdeleri listeler.
+ab-cmd-body-pair = İki farklı duvar, kolon, kiriş, döşeme ya da çatı adlandırın veya bunlardan tam ikisini seçin.
+ab-cmd-bodies-apart = "{ $name }" ile "{ $other }" birbirine değmiyor; bu yüzden biri diğeriyle birleştirilemez ve diğeri tarafından kesilemez.
+ab-cmd-body-fixed = "{ $name }", "{ $other }" için yer açamaz: eğik duvar, profilli duvar, eğimli döşeme ve eğimli, döndürülmüş ya da dikdörtgen olmayan kiriş yer açamaz; döşeme ve çatı yalnızca içlerinden geçen bir kolona ya da kirişe yer açar; çatı ise yer almaz.
+ab-cmd-body-ring = "{ $name }" ile "{ $other }", birbirinden yer alan gövdelerin halkasını kapatırdı. Önce halkadaki bir çifti ayırın ya da önceliğini değiştirin.
+ab-cmd-body-divides = "{ $other }", içinden zaten geçen gövdelerle birlikte "{ $name }" döşemesini iki parçaya ayırır: bir döşeme tek parça kalır. "{ $other }" öğesini kısaltın ya da iki döşeme çizin.
+ab-cmd-not-joined = Bu iki gövdenin böyle bir birleşimi ya da kesmesi yok.
+ab-cmd-wall-corner-label = Duvar Köşesi
+ab-cmd-wall-corner-description = Uçları bir noktada buluşan duvarların orada nasıl birleşeceğini ayarlar: düzenleme listesindeki sırasıyla ya da bir sonrakine veya öncekine geçerek. Yalnızca o köşedeki uçlar değişir.
+ab-cmd-wall-corner-list-label = Köşe Düzenlemelerini Listele
+ab-cmd-wall-corner-list-description = Bir köşedeki duvarların birleşebileceği biçimleri (gönyeli, biri öbüründe duran, biri dışarıda bırakılan, birleşmeyen) yinelemesiz listeler ve köşenin hangisinde olduğunu söyler.
+ab-cmd-no-corner-at = Orada iki duvar ucu buluşmuyor. Duvarların buluştuğu noktayı seçin.
+ab-cmd-face-region-label = Yüzey Bölgesi
+ab-cmd-face-region-description = Bir duvarın ya da döşemenin bir yüzeyinde bölge oluşturur: yüzeyin koordinatlarında kapalı bir çevre ya da yüzeyin tümü, malzemeli ya da malzemesiz. Öğe ve tipi değişmez.
+ab-cmd-face-split-label = Yüzeyi Böl
+ab-cmd-face-split-description = Bir yüzeyi, tüm genişliği boyunca (bir yükseklikte) ya da tüm yüksekliği boyunca (bir uzaklıkta) bir çizgiyle iki bölgeye ayırır.
+ab-cmd-face-paint-label = Yüzeyi Boya
+ab-cmd-face-paint-description = Bir yüzey bölgesine ya da yüzeyin tümüne kendi malzemesini verir. Boşluklar boyanmaz; boyanan alan o malzemeye sayılır.
+ab-cmd-face-clear-label = Yüzey Malzemesini Kaldır
+ab-cmd-face-clear-description = Bir bölgenin malzemesini kaldırır. Bölge yüzeyi bölmeye devam eder.
+ab-cmd-face-set-outline-label = Bölge Çevresini Düzenle
+ab-cmd-face-set-outline-description = Bir yüzey bölgesinin çevresini değiştirir; çevre verilmezse bölge yüzeyin tümüdür.
+ab-cmd-face-remove-label = Yüzey Bölgesini Kaldır
+ab-cmd-face-remove-description = Bir yüzey bölgesini kaldırır.
+ab-cmd-face-takeoff-label = Yüzey Alanları
+ab-cmd-face-takeoff-description = Bir öğenin yüzeylerini net alanları, her bölgenin alanı, boyanan alan ve kaplamadan kalanla listeler; şu anda görünmeyen bölge gizli olarak listelenir.
+ab-cmd-face-outline = Bir bölgenin çevresi, kendini kesmeyen kapalı bir biçim oluşturan en az üç nokta ister.
+ab-cmd-would-cut = "{ $name }" kesilirdi.
+ab-cmd-would-overlap = "{ $name }", "{ $other }" duvarının içine girerdi.
+ab-cmd-corner-apart = "{ $name }" ile "{ $other }" köşelerini koruyamaz: her eğri duvarın ucu kendi çemberinde kalır. Birini tek başına sürükleyin.
+ab-cmd-arc-sweep = Eğri bir duvarın açısı 1° ile 337° arasında kalır.
+ab-cmd-arc-radius = Yarıçap, duvarın uçları arasındaki uzaklığın en az yarısı olmalıdır.
+ab-cmd-not-an-arc = Bu duvar düz. Önce ona bir yay verin.
 ab-cmd-split-end = "{ $name }" duvarını orada bölmek çok kısa bir parça bırakır. Uçlarından daha uzakta seçin.
 ab-cmd-split-insert = "{ $name }", "{ $wall }" duvarının bölme noktasının üzerinde. Yanından bölün ya da önce onu taşıyın.
 ab-cmd-merge-refused = "{ $name }" ile "{ $other }" birleşemez: aynı doğrultuda olmalı, uç uca değmeli ve tipleri, yükseklikleri, tabanları, üstleri ve konum çizgileri aynı olmalı.
@@ -664,6 +742,7 @@ ab-cmd-group-delete-description = Örneği olmayan bir grup tanımını siler.
 ab-cmd-group-kind-unsupported = Bir grup { $kind } içeremez. Açıklıkları olan duvarlar, aile bileşenleri ve mahaller gruplanabilir.
 ab-cmd-group-in-use = Grubun örnekleri var. Önce onları ayırın ya da silin.
 ab-cmd-group-edited = "{ $name }" grup örneğinin ürettiği bir öğe doğrudan değiştirildi. Grubu düzenleyin, öğeyi örnekten çıkarın ya da örneği ayırın.
+ab-cmd-group-piece = "{ $name }" grubunun bir duvarı bölündü ve "{ $wall }" parçası grubun öğesi değil: bu düzenleme alınırsa diğer bütün örneklerde yalnızca kısa duvar kalır. Parçaları yeniden birleştirin ya da örneği ayırın.
 ab-cmd-group-level-mapped = Bir grup örneği bu katı eşliyor. Katı kaldırmadan önce örneği ayırın.
 ab-prompt-group = Grup adı ya da kimliği
 ab-prompt-group-origin = Grubun başvuru noktasını seçin
@@ -1035,3 +1114,84 @@ ab-prompt-annotation-replace-find = Aranacak metni girin
 ab-prompt-annotation-replace-with = Yeni metni girin
 ab-cmd-view-color-rooms-label = Odaları renklendir
 ab-cmd-view-color-rooms-description = Bir plan görünümündeki odaları ada veya bölüme göre renklendirir, lejantıyla birlikte.
+ab-cmd-wall-shape = Bu noktalar ve değerlerden duvar çıkmıyor: bir kenar duvardan kısa kalırdı.
+ab-cmd-outline-shape = Bu değerler bir şekil vermiyor: bir kenar çok kısa kalır ya da çokgen 3 ile 64 arasında kenar alır.
+ab-cmd-wall-tight = Yay bu duvar için çok dar: yay duvarın iç yüzünde yarıçap en az 5 cm olmalı. Daha büyük bir yarıçap ya da daha ince bir duvar kullanın.
+ab-cmd-wall-draw-label = Duvar Şekli
+ab-cmd-wall-draw-description = Öteleme, köşe yarıçapı ve duvar değerleriyle bir şekil biçiminde (dikdörtgen, çokgen, daire veya merkezli yay) duvarları tek adımda yerleştirir.
+ab-keyword-wall-offset = Öteleme
+ab-keyword-wall-radius = Köşe yarıçapı
+ab-keyword-wall-join = Birleştir
+ab-keyword-wall-sides = Kenar sayısı
+ab-prompt-wall-offset = Çizilen şekilden öteleme
+ab-prompt-wall-radius = Köşe yarıçapı
+ab-prompt-wall-sides = Kenar sayısı
+ab-prompt-draw = { $storey } üzerinde duvarlar: { $step ->
+        [corner] bir köşe belirtin
+        [opposite] karşı köşeyi belirtin ya da genişlik ve derinlik yazın
+        [center] merkezi belirtin
+        [vertex] bir köşe belirtin ya da yarıçapı yazın
+        [side] bir kenarın ortasını belirtin ya da yarıçapı yazın
+        [rim] daire üzerinde bir nokta belirtin ya da yarıçapı yazın
+        [arc_start] yayın başlangıcını belirtin
+        [arc_far] yayın diğer ucunu belirtin
+        [arc_through] yay üzerinde bir nokta belirtin ya da yarıçapı yazın
+        [tail] yayın çıktığı yönün gerisinde bir nokta belirtin
+        [fillet_first] ilk duvarın kalacak kısmına tıklayın
+        [fillet_other] diğer duvarın kalacak kısmına tıklayın
+        [pick_line] bir çizginin yanına tıklayın: duvar çizgi boyunca, iç yüzü tıklanan tarafta olur
+        [pick_face] bir yüzün yanına tıklayın: duvar tıklanan tarafta yüze dayanır
+        [path_start] ilk noktayı belirtin
+        [path_next] sonraki noktayı belirtin
+        [path_more] sonraki noktayı belirtin ya da bitirmek için Enter'a basın
+       *[arc_end] yayın bitişini belirtin
+    } { $shape ->
+        [fillet] (köşe yarıçapı { $radius })
+       *[other] (kalınlık { $thickness }, { $bound ->
+        [level] üst kot { $top }
+       *[free] yükseklik { $height }
+    }, öteleme { $offset }{ $location ->
+        [face] { "" }
+        [exterior] , çizgi dış yüz
+        [interior] , çizgi iç yüz
+        [core_center] , çizgi çekirdek ekseni
+        [core_exterior] , çizgi çekirdek dış yüzü
+        [core_interior] , çizgi çekirdek iç yüzü
+       *[other] , çizgi eksen
+    }{ $join ->
+        [false] , köşeler ayrık
+       *[other] { "" }
+    }{ $rounded ->
+        [yes] , köşe yarıçapı { $radius }
+       *[other] { "" }
+    }{ $shape ->
+        [polygon] , { $sides } kenar
+        [polygon_outside] , { $sides } kenar
+       *[other] { "" }
+    }{ $location ->
+        [face] { "" }
+       *[other] { $flip ->
+            [true] , çevrilmiş
+           *[other] { "" }
+        }
+    })
+    }
+ab-keyword-outline-rectangle = Dikdörtgen
+ab-keyword-outline-polygon = Çokgen
+ab-keyword-outline-circle = Daire
+ab-keyword-outline-sides = Kenar sayısı
+ab-prompt-outline-sides = Çokgenin kenar sayısı
+ab-prompt-outline-point = { $shape ->
+    [polygon] { $step ->
+        [first] { $sides } kenarlı çokgen: merkezi belirtin
+       *[second] { $sides } kenarlı çokgen: bir köşeyi belirtin
+    }
+    [circle] { $step ->
+        [first] Daire: merkezi belirtin
+       *[second] Daire: üzerinde bir nokta belirtin
+    }
+   *[rectangle] { $step ->
+        [first] Dikdörtgen: bir köşeyi belirtin
+       *[second] Dikdörtgen: karşı köşeyi belirtin
+    }
+}

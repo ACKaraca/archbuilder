@@ -41,6 +41,90 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-annotation-tag-target",
     };
+    /// The angle of a curved wall would leave the range its end can be slid or typed to.
+    pub const ARC_SWEEP: ErrorCode = ErrorCode {
+        code: "ab.cmd.arc_sweep",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-arc-sweep",
+    };
+    /// A radius is smaller than half the distance between the ends of the wall.
+    pub const ARC_RADIUS: ErrorCode = ErrorCode {
+        code: "ab.cmd.arc_radius",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-arc-radius",
+    };
+    /// The command edits the arc of a wall that is straight.
+    pub const NOT_AN_ARC: ErrorCode = ErrorCode {
+        code: "ab.cmd.not_an_arc",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-not-an-arc",
+    };
+    /// A wall would come to lie on the wall that ran on in its line.
+    pub const WOULD_OVERLAP: ErrorCode = ErrorCode {
+        code: "ab.cmd.would_overlap",
+        category: Category::Conflict,
+        message_id: "ab-cmd-would-overlap",
+    };
+    /// Two held curved walls cannot keep the corner they share: their ends stay on two circles.
+    pub const CORNER_APART: ErrorCode = ErrorCode {
+        code: "ab.cmd.corner_apart",
+        category: Category::Conflict,
+        message_id: "ab-cmd-corner-apart",
+    };
+    /// A change of a wall would cut one of its doors, windows or openings.
+    pub const WOULD_CUT: ErrorCode = ErrorCode {
+        code: "ab.cmd.would_cut",
+        category: Category::Conflict,
+        message_id: "ab-cmd-would-cut",
+    };
+    /// The outline of a face region is no closed polygon of three points or more.
+    pub const FACE_OUTLINE: ErrorCode = ErrorCode {
+        code: "ab.cmd.face_outline",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-face-outline",
+    };
+    /// No two wall ends meet at the point a corner command names.
+    pub const NO_CORNER_AT: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_corner_at",
+        category: Category::NotFound,
+        message_id: "ab-cmd-no-corner-at",
+    };
+    /// A join or a cut does not name two different walls, columns, beams, floors or roofs.
+    pub const BODY_PAIR: ErrorCode = ErrorCode {
+        code: "ab.cmd.body_pair",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-body-pair",
+    };
+    /// Two bodies that do not touch are joined.
+    pub const BODIES_APART: ErrorCode = ErrorCode {
+        code: "ab.cmd.bodies_apart",
+        category: Category::Conflict,
+        message_id: "ab-cmd-bodies-apart",
+    };
+    /// A join or a cut would take space from a body that cannot give any.
+    pub const BODY_FIXED: ErrorCode = ErrorCode {
+        code: "ab.cmd.body_fixed",
+        category: Category::Conflict,
+        message_id: "ab-cmd-body-fixed",
+    };
+    /// A member through a floor would leave the floor in two pieces.
+    pub const BODY_DIVIDES: ErrorCode = ErrorCode {
+        code: "ab.cmd.body_divides",
+        category: Category::Conflict,
+        message_id: "ab-cmd-body-divides",
+    };
+    /// A join, a swap or a cut would close a ring of bodies that take space from each other.
+    pub const BODY_RING: ErrorCode = ErrorCode {
+        code: "ab.cmd.body_ring",
+        category: Category::Conflict,
+        message_id: "ab-cmd-body-ring",
+    };
+    /// A command works on a join or a cut that the pair does not have.
+    pub const NOT_JOINED: ErrorCode = ErrorCode {
+        code: "ab.cmd.not_joined",
+        category: Category::Conflict,
+        message_id: "ab-cmd-not-joined",
+    };
     /// An export names a project file as its target.
     pub const EXPORT_OVER_PROJECT: ErrorCode = ErrorCode {
         code: "ab.cmd.export_over_project",
@@ -83,6 +167,12 @@ pub mod codes {
         category: Category::NotFound,
         message_id: "ab-cmd-no-building",
     };
+    /// Without the deleted wall a door or window of another wall would no longer fit.
+    pub const DELETE_UNFITS: ErrorCode = ErrorCode {
+        code: "ab.cmd.delete_unfits",
+        category: Category::Conflict,
+        message_id: "ab-cmd-delete-unfits",
+    };
     /// The command names no object and the selection holds none it can use.
     pub const NOTHING_SELECTED: ErrorCode = ErrorCode {
         code: "ab.cmd.nothing_selected",
@@ -115,6 +205,12 @@ pub mod codes {
         message_id: "ab-cmd-group-in-use",
     };
     /// A generated element of an instance was changed directly; a regeneration would overwrite it.
+    /// A wall of an instance was split and its other piece is no element of the instance.
+    pub const GROUP_PIECE: ErrorCode = ErrorCode {
+        code: "ab.cmd.group_piece",
+        category: Category::Conflict,
+        message_id: "ab-cmd-group-piece",
+    };
     /// Edit the group instead, or separate the instance.
     pub const GROUP_EDITED: ErrorCode = ErrorCode {
         code: "ab.cmd.group_edited",
@@ -174,6 +270,24 @@ pub mod codes {
         code: "ab.cmd.wall_end_same",
         category: Category::InvalidInput,
         message_id: "ab-cmd-wall-end-same",
+    };
+    /// The points and values of a shape give no walls.
+    pub const WALL_SHAPE: ErrorCode = ErrorCode {
+        code: "ab.cmd.wall_shape",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-wall-shape",
+    };
+    /// The points and values of a sketched shape give no outline.
+    pub const OUTLINE_SHAPE: ErrorCode = ErrorCode {
+        code: "ab.cmd.outline_shape",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-outline-shape",
+    };
+    /// An arc of a shape is tighter than a wall of this thickness can be built.
+    pub const WALL_TIGHT: ErrorCode = ErrorCode {
+        code: "ab.cmd.wall_tight",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-wall-tight",
     };
     /// A door or window is placed and no wall is named, picked or selected.
     pub const NO_WALL_SELECTED: ErrorCode = ErrorCode {
@@ -387,6 +501,18 @@ pub mod codes {
         category: Category::NotFound,
         message_id: "ab-cmd-no-line-at",
     };
+    /// A wall is picked into place and nothing that can be picked lies at the point.
+    pub const NOTHING_TO_PICK: ErrorCode = ErrorCode {
+        code: "ab.cmd.nothing_to_pick",
+        category: Category::NotFound,
+        message_id: "ab-cmd-nothing-to-pick",
+    };
+    /// A wall already has the baseline the new one would get.
+    pub const WALL_THERE: ErrorCode = ErrorCode {
+        code: "ab.cmd.wall_there",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-wall-there",
+    };
     /// The two lines are parallel and never meet.
     pub const PARALLEL: ErrorCode = ErrorCode {
         code: "ab.cmd.parallel",
@@ -398,6 +524,12 @@ pub mod codes {
         code: "ab.cmd.same_wall",
         category: Category::InvalidInput,
         message_id: "ab-cmd-same-wall",
+    };
+    /// The wall to keep as it is is neither of the two picked.
+    pub const FIXED_ELSEWHERE: ErrorCode = ErrorCode {
+        code: "ab.cmd.fixed_elsewhere",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-fixed-elsewhere",
     };
     /// A split would leave a piece shorter than the shortest wall.
     pub const SPLIT_END: ErrorCode = ErrorCode {
@@ -524,6 +656,12 @@ pub mod codes {
         code: "ab.cmd.view_crop",
         category: Category::InvalidInput,
         message_id: "ab-error-view-crop",
+    };
+    /// The label of a room is put at a point the room does not hold.
+    pub const ROOM_LABEL_FAR: ErrorCode = ErrorCode {
+        code: "ab.cmd.room_label_far",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-room-label-far",
     };
     /// Interior elevations need an enclosed room.
     pub const ROOM_NOT_ENCLOSED: ErrorCode = ErrorCode {
