@@ -51,7 +51,7 @@ pub const OPEN_CORNER: f64 = 0.5;
 /// The most walls [`open_corners`] compares.
 const MAX_COMPARED: usize = 2000;
 /// A corner must stay this share of the wall's length from the other end.
-const MAX_REACH: f64 = 0.45;
+pub(crate) const MAX_REACH: f64 = 0.45;
 /// That share for a wall whose other end is free: no corner comes from there to meet it.
 const FREE_REACH: f64 = 0.95;
 /// Two unit directions whose cross product is smaller are parallel.

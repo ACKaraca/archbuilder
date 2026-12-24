@@ -416,12 +416,17 @@ do not bound.
 
 The boundary is the smallest closed loop of walls around the point (the floor's loop finding: walls
 are split where an end lies on another wall and where two walls cross; an end inside the body of another wall, as when the pointer snapped to its face, counts as lying on its baseline; so a wall that runs past
-another still bounds on both sides, and a stub beyond a crossing is ignored), taken at the interior wall faces. Where two walls that follow each other run nearly in one line
-(within 7.5 degrees: a facet of an arc and the wall the arc runs into) and their faces do not, as
-with walls of two thicknesses, the boundary makes a step where the walls meet, as it does for
-walls in one line; and a wall shorter than it is thick whose edge on its face would run against
-it (a rest of a few millimeters between two rounded corners) has no edge of its own, the faces of
-its neighbors meeting without it (`floor::vertices_by`). The point must
+another still bounds on both sides, and a stub beyond a crossing is ignored), taken at the interior wall faces, each run to where it meets the next. Where that gives a
+sound loop it is the boundary, so a plan of straight walls that closes this way is read in no
+other. One step is made before that: where an arc ends on a wall whose face is out of line with
+its own (another thickness) and the drawn walls do not join in a corner (it would reach more than
+`join::MITER_LIMIT` thicknesses past the end, or more than `join::MAX_REACH` of a wall's length
+into it), the boundary steps from one face to the other where the walls meet, as it does for
+walls in one line. A chain that gives no sound loop is read again with that step between any two
+walls that go on within 7.5 degrees, and without the walls shorter than they are thick whose edge
+on their face would run against them (a rest of a few millimeters between two rounded corners);
+the result is taken when it is a sound loop along the center lines, else the first reading stays
+(`floor::vertices_by`). The point must
 also lie inside that boundary, not in a wall's thickness. Area, perimeter and volume (area times the
 height from base to top) are derived and never stored. States: *enclosed*; *unenclosed* (no closed
 loop around the point: warning, no area, perimeter or volume); *redundant* (another room's point is

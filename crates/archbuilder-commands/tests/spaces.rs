@@ -221,3 +221,48 @@ fn an_area_bounded_by_curved_walls_is_enclosed() {
         "{size}"
     );
 }
+
+#[test]
+fn an_area_by_the_gross_rule_is_read_past_a_wall_too_short_for_an_edge() {
+    // A room of 6 by 4 m with a bump into it whose top is 0.1 m long: on the outer faces, which
+    // the gross rule follows, the sides of the bump meet before they reach the top.
+    let env = Env::new();
+    let c = [
+        [0.0, 0.0],
+        [2.5, 0.0],
+        [3.0, 1.0],
+        [3.1, 1.0],
+        [3.6, 0.0],
+        [6.0, 0.0],
+        [6.0, 4.0],
+        [0.0, 4.0],
+    ];
+    for k in 0..c.len() {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": c[k], "end": c[(k + 1) % c.len()], "thickness": 0.2}),
+        )
+        .unwrap();
+    }
+    env.run(
+        "archbuilder.area_scheme.create",
+        json!({"name": "gross", "rule": "gross"}),
+    )
+    .unwrap();
+    let made = env
+        .run(
+            "archbuilder.area.create",
+            json!({"scheme": "gross", "points": [[1.0, 2.0]]}),
+        )
+        .unwrap()
+        .value;
+    // 6.2 by 4.2 m, less the triangle the outer faces of the bump's sides leave of it: they
+    // meet 0.9764 m above the outer face of the wall the bump stands on, and are as far apart
+    // there.
+    let side = 0.1 * 1.25_f64.sqrt();
+    let width = 1.1 + 2.0 * 0.05 - 2.0 * side;
+    close(
+        made["sizes"][0].as_f64().unwrap(),
+        6.2 * 4.2 - width * width / 2.0,
+    );
+}

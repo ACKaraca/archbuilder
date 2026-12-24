@@ -1002,3 +1002,54 @@ fn a_straight_rest_of_millimeters_between_two_rounded_corners_encloses_its_room(
     let corner = inner * inner * (1.0 - std::f64::consts::PI / 4.0);
     env.curved_rooms(&[[3.0, 1.5]], &[5.8 * 2.8 - 2.0 * corner]);
 }
+
+#[test]
+fn plans_of_straight_walls_that_closed_before_close_as_they_did() {
+    let straight = |points: &[[f64; 2]], thickness: &[f64]| {
+        let env = Env::new();
+        for k in 0..points.len() {
+            env.thick(
+                points[k],
+                points[(k + 1) % points.len()],
+                thickness[k % thickness.len()],
+                0.0,
+            );
+        }
+        env
+    };
+    let only = |env: &Env, at: [f64; 2]| {
+        env.run("archbuilder.room.place", json!({"points": [at]}))
+            .unwrap();
+        let rooms = env.rooms();
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(rooms[0].state(), State::Enclosed);
+        rooms[0].area().unwrap()
+    };
+    // A triangle 12 m long with 4 degrees at its tip: the walls fold back there, and their
+    // faces meet 2.9 m before the tip. The room is the triangle 0.1 m inside the center lines.
+    let half = 2.0_f64.to_radians().tan() * 12.0;
+    let env = straight(&[[0.0, 0.0], [12.0, -half], [12.0, half]], &[0.2]);
+    let leg = 12.0_f64.hypot(half);
+    let (area, around) = (12.0 * half, 2.0 * leg + 2.0 * half);
+    let inradius = 2.0 * area / around;
+    assert!(close(
+        only(&env, [11.0, 0.0]),
+        area * ((inradius - 0.1) / inradius).powi(2)
+    ));
+    // A jog of 0.05 m between walls of two thicknesses: the faces on both sides of the jog
+    // run past it.
+    let env = straight(
+        &[
+            [0.0, 0.0],
+            [4.0, 0.0],
+            [4.0, 0.05],
+            [5.0, 0.05],
+            [5.0, 4.0],
+            [0.0, 4.0],
+        ],
+        &[0.4, 0.3, 0.1, 0.4, 0.4, 0.4],
+    );
+    // Between the inner faces 4.6 by 3.6 m, and the strip of 0.95 by 0.1 m beside the jog, where
+    // the thin wall leaves more room than the thick one before it.
+    assert!(close(only(&env, [2.0, 2.0]), 4.6 * 3.6 + 0.95 * 0.1));
+}
