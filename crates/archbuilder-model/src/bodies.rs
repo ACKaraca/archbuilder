@@ -532,6 +532,27 @@ fn area(region: &Region) -> f64 {
     region.measure(&Tolerance::DEFAULT).map_or(0.0, |m| m.area)
 }
 
+/// How deep a region of plan is where it is narrowest, nearly enough: twice its area over the
+/// length of its outlines, which is the width of a long strip. 0 for no region.
+fn depth(region: &Region) -> f64 {
+    let around: f64 = crate::cleanup::flatten_parts(region)
+        .iter()
+        .flat_map(|(outer, holes)| std::iter::once(outer).chain(holes))
+        .map(|ring| {
+            (0..ring.len())
+                .map(|k| {
+                    let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                    (b[0] - a[0]).hypot(b[1] - a[1])
+                })
+                .sum::<f64>()
+        })
+        .sum();
+    if around <= 0.0 {
+        return 0.0;
+    }
+    2.0 * area(region) / around
+}
+
 /// The part of plan two outlines share.
 fn shared_region(a: &[P], b: &[P]) -> Option<Region> {
     let (lo_a, hi_a) = bounds(a);
@@ -997,12 +1018,11 @@ impl Overlap {
 }
 
 /// Whether two kinds are compared for overlaps. Walls with walls and floors are cleaned by the
-/// wall joins and the slab cleanup, a beam is cut back at its columns, and slabs lie on slabs.
+/// wall joins and the slab cleanup, and slabs lie on slabs. A beam and a column are compared:
+/// the body of a beam is cut back already where it ends at a column, so only a column the beam
+/// runs through shares space with it.
 fn compared(a: &str, b: &str) -> bool {
-    !matches!(
-        (a, b),
-        (WALL, WALL | FLOOR) | (FLOOR, WALL | FLOOR) | (BEAM, COLUMN) | (COLUMN, BEAM)
-    )
+    !matches!((a, b), (WALL, WALL | FLOOR) | (FLOOR, WALL | FLOOR))
 }
 
 /// The box of a body: the lowest and the highest corner in plan, and its heights.
@@ -1147,6 +1167,14 @@ fn find_marks(snapshot: &Snapshot) -> Vec<Overlap> {
             if apart || !compared(kind_a, kind_b) {
                 continue;
             }
+            // Bodies that never stand in the model together share nothing: one demolished
+            // before the other is built, or one in a design option that is not shown.
+            let stand = spatial::get(snapshot, *a)
+                .zip(spatial::get(snapshot, *b))
+                .is_some_and(|(x, y)| together(snapshot, &x, &y));
+            if !stand {
+                continue;
+            }
             // A record without an effect (a body that cannot give way) hides nothing.
             let join = joins.iter().find(|j| j.is_of(*a, *b));
             let settled = match cuts.iter().find(|c| c.is_of(*a, *b)) {
@@ -1160,8 +1188,9 @@ fn find_marks(snapshot: &Snapshot) -> Vec<Overlap> {
             for p in parts_a {
                 for q in parts_b {
                     let (low, high) = (p.z.0.max(q.z.0), p.z.1.min(q.z.1));
+                    // More than 1 mm deep, in height and in plan alike.
                     let Some(both) = shared_region(&p.outline, &q.outline)
-                        .filter(|r| high - low > OVERLAP_DEPTH && area(r) > 0.0)
+                        .filter(|r| high - low > OVERLAP_DEPTH && depth(r) > OVERLAP_DEPTH)
                     else {
                         continue;
                     };

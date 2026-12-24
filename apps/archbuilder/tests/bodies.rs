@@ -164,29 +164,25 @@ fn a_join_a_cut_and_a_changed_partner_extract_the_bodies_that_give_way_again() {
 #[test]
 fn an_overlap_is_hatched_on_screen_until_it_is_joined_or_left() {
     use archbuilder::geometry_tools::GeometryTools;
-    use archbuilder::overlap_view::hatch;
+    use archbuilder::overlap_view::{hatches, shown};
     let rig = Rig::new();
     let wall = rig.made(
         "archbuilder.wall.create",
         json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2, "height": 3.0}),
         "wall",
     );
-    assert!(hatch(&rig.document.snapshot(), None).is_empty());
+    assert!(hatches(&rig.document.snapshot()).is_empty());
     let column = rig.made(
         "archbuilder.column.create",
         json!({"at": [2.5, 0.0], "section": "40x40", "height": 3.0}),
         "member",
     );
-    // The outline of the shared space, 0.4 by 0.2, and the lines across it.
-    let drawn = hatch(&rig.document.snapshot(), None);
-    // A plan of the storey of the two has the hatch, a plan of another storey has none.
-    let s = rig.document.snapshot();
-    let storey = archbuilder_model::spatial::get(&s, wall)
-        .unwrap()
-        .header
-        .owner;
-    assert_eq!(hatch(&s, storey).len(), drawn.len());
-    assert!(hatch(&s, Some(column)).is_empty());
+    // One hatch for the pair: the outline of the shared space, 0.4 by 0.2, and the lines
+    // across it.
+    let made = hatches(&rig.document.snapshot());
+    assert_eq!(made.len(), 1);
+    assert!(made[0].bodies.contains(&wall) && made[0].bodies.contains(&column));
+    let drawn = shown(&made, &|_| true);
     assert!(drawn.len() > 5, "{}", drawn.len());
     for overlay in &drawn {
         let arc_ui::ProductOverlay::Path { points, dashed } = overlay else {
@@ -198,16 +194,29 @@ fn an_overlap_is_hatched_on_screen_until_it_is_joined_or_left() {
             assert!((-0.1 - 1e-9..=0.1 + 1e-9).contains(&p.y), "{p:?}");
         }
     }
-    // The tools keep the hatch of the revision they saw last.
+    // A view that does not show one of the two bodies has no hatch of the pair.
+    assert!(shown(&made, &|id| id != column).is_empty());
+    assert!(shown(&made, &|id| id != wall).is_empty());
+    // The tools keep the hatch of the revision and of what the view shows: hidden for the
+    // moment it goes, shown again it is back, without a move of the pointer.
     let mut tools = GeometryTools::new();
-    tools.see(&rig.document.snapshot(), None);
+    let s = rig.document.snapshot();
+    tools.see(&s, &|_| true);
     assert_eq!(tools.hatch().len(), drawn.len());
+    tools.see(&s, &|id| id != column);
+    assert!(tools.hatch().is_empty());
+    tools.see(&s, &|_| true);
+    assert_eq!(tools.hatch().len(), drawn.len());
+    // Left apart or joined, the pair has no hatch; after an undo it has one again.
     let pair = json!({"first": wall, "second": column});
     rig.run("archbuilder.body.leave", pair.clone());
-    tools.see(&rig.document.snapshot(), None);
+    tools.see(&rig.document.snapshot(), &|_| true);
     assert!(tools.hatch().is_empty());
+    rig.document.undo().wait().unwrap();
+    tools.see(&rig.document.snapshot(), &|_| true);
+    assert_eq!(tools.hatch().len(), drawn.len());
     rig.run("archbuilder.body.join", pair);
-    assert!(hatch(&rig.document.snapshot(), None).is_empty());
+    assert!(hatches(&rig.document.snapshot()).is_empty());
 }
 
 #[test]

@@ -322,6 +322,23 @@ fn the_rooms_of_a_plan_are_text_entities_with_their_name_number_and_area() {
         );
         assert!(on_layer >= 2);
     }
+    // A label put beside its room has its leader in the file: one line more, on the layer of
+    // the rooms, in a plan and on a sheet.
+    let lines = |target| {
+        back(&publish(&env, target).bytes)
+            .entities
+            .iter()
+            .filter(|e| e.props.layer == "A-ROOM" && matches!(e.kind, EntityKind::Line(_)))
+            .count()
+    };
+    let before = [Target::Plan(view), Target::Sheet(sheet_id)].map(lines);
+    let room = spatial::objects(&env.document.snapshot(), archbuilder_model::types::ROOM)[0].id;
+    env.run(
+        "archbuilder.room.move_label",
+        json!({"room": room.to_string(), "to": [-3.0, 3.0]}),
+    );
+    let after = [Target::Plan(view), Target::Sheet(sheet_id)].map(lines);
+    assert_eq!(after, before.map(|n| n + 1));
 }
 
 #[test]

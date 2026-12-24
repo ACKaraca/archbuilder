@@ -743,6 +743,21 @@ fn what_was_picked_is_looked_at_again_when_the_document_or_the_view_changes() {
 }
 
 #[test]
+fn after_an_undo_the_prompt_names_no_body_that_is_gone_while_the_pointer_rests() {
+    let (mut ui, plan) = plan("geometry-undo-prompt");
+    wall_and_column(&mut ui, &plan);
+    ui.menu("archbuilder.body.join");
+    // The column is picked first: the prompt names it and asks for the second body.
+    click(&mut ui, 550.0, 450.0);
+    assert!(ui.prompt().contains("goes with"), "{}", ui.prompt());
+    // The column is undone away, and the pointer does not move: the tool asks for the first
+    // body again.
+    undo(&mut ui);
+    assert_eq!(ui.count(COLUMN), 0);
+    assert!(ui.prompt().contains("first body"), "{}", ui.prompt());
+}
+
+#[test]
 fn a_right_click_steps_back_without_a_menu_and_a_note_keeps_the_words_of_the_tools() {
     let (mut ui, plan) = plan("geometry-right-click");
     let (_, _) = wall_and_column(&mut ui, &plan);
@@ -802,4 +817,41 @@ fn a_right_click_steps_back_without_a_menu_and_a_note_keeps_the_words_of_the_too
         ui.prompt()
     );
     assert!(!ui.prompt().contains("corner"), "{}", ui.prompt());
+}
+
+#[test]
+fn the_hatch_of_an_overlap_shows_where_the_drawn_plan_has_both_bodies() {
+    use archbuilder::geometry_tools::GeometryTools;
+    use archbuilder_model::plan::{self, Filter};
+    let (mut ui, plan_at) = plan("geometry-hatch");
+    let (wall, column) = wall_and_column(&mut ui, &plan_at);
+    let tab = ui.app.active().unwrap();
+    let s = snapshot(&ui);
+    let view = archbuilder::plan_state::current_in(tab, &s)
+        .and_then(|v| spatial::get(&s, v))
+        .unwrap();
+    let cancel = arc_base::Cancel::new();
+    let mut tools = GeometryTools::new();
+    let hatch = |tools: &mut GeometryTools, filter: &Filter| {
+        let built = plan::build(&s, &view, filter, &cancel);
+        let drawn = tools.drawn(built.as_ref());
+        tools.see(&s, &|id| drawn.contains(&id));
+        tools.hatch().len()
+    };
+    // The plan draws the wall and the column: the pair is hatched.
+    let all = hatch(&mut tools, &Filter::default());
+    assert!(all > 5, "{all}");
+    // The column hidden in the view: the plan does not draw it, and the hatch is gone; so
+    // with the wall hidden.
+    for hidden in [column, wall] {
+        let filter = Filter {
+            hidden: [hidden].into(),
+            ..Filter::default()
+        };
+        assert_eq!(hatch(&mut tools, &filter), 0);
+    }
+    assert_eq!(hatch(&mut tools, &Filter::default()), all);
+    // A drawing that is not built yet draws nothing.
+    let none = tools.drawn(None);
+    assert!(none.is_empty());
 }
