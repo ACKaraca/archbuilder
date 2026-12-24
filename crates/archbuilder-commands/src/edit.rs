@@ -40,7 +40,7 @@ use archbuilder_model::shape::{self, Segment};
 use archbuilder_model::spatial;
 use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{self, FLOOR, STOREY, WALL};
-use archbuilder_model::wall::{JoinStyle, Wall};
+use archbuilder_model::wall::{JoinStyle, LocationLine, Wall};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
@@ -525,6 +525,14 @@ pub fn rounded_corner(
         } else {
             (arc.start, arc.end, arc.bulge)
         };
+        // The geometry follows the first wall's position line, seen from the arc's own direction.
+        let location = match wa.location {
+            LocationLine::Exterior if turned => LocationLine::Interior,
+            LocationLine::Interior if turned => LocationLine::Exterior,
+            LocationLine::CoreExterior if turned => LocationLine::CoreInterior,
+            LocationLine::CoreInterior if turned => LocationLine::CoreExterior,
+            same => same,
+        };
         cuts.push((
             id,
             w,
@@ -532,6 +540,7 @@ pub fn rounded_corner(
                 start,
                 end,
                 bulge,
+                location,
                 ..w
             },
         ));

@@ -1000,6 +1000,15 @@ impl Mapper<'_> {
                 self.lose(reasons::NOT_EXPORTED, "IFCOPENINGELEMENT", &cut);
                 continue;
             };
+            if archbuilder_model::floor::Floor::read(
+                &cut.values,
+                archbuilder_model::floor::VERTICAL_SLOTS,
+            )
+            .and_then(|f| f.boundary_in(self.snapshot))
+            .is_some_and(|b| b.has_arcs())
+            {
+                self.lose(reasons::ARC_FACETED, "IFCOPENINGELEMENT", &cut);
+            }
             self.opening_element(&cut, host, storey, level, z, &outline, 0);
         }
         for dormer in spatial::children(self.snapshot, archbuilder_model::types::DORMER, host.id) {

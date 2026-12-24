@@ -50,6 +50,12 @@ pub struct StairTool {
     similar: Option<(&'static str, String)>,
     /// The first Escape hid the shape that follows the pointer; the next answer brings it back.
     band_off: bool,
+    /// How many answers of the prompt in progress the tool gave again itself.
+    replayed: usize,
+    /// The separation outlines this run of the tool made and Undo has not taken back.
+    made: usize,
+    /// Whether Undo asked for the last one back.
+    undo_wanted: bool,
 }
 
 /// The outline and the walking line of the ramp from the foot `start` to the end of the run `to`,
@@ -243,6 +249,7 @@ impl StairTool {
     ) -> Result<()> {
         self.command = command;
         self.once = once;
+        self.made = 0;
         self.line.cancel();
         let storey = env
             .storey()
@@ -253,6 +260,7 @@ impl StairTool {
     }
 
     fn next(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
+        self.replayed = 0;
         let Some((storey, _)) = self.storey else {
             return Ok(());
         };
@@ -306,7 +314,8 @@ impl StairTool {
                 self.next(env, run)?;
                 // A separation shape stays for the next one.
                 if self.command == SEPARATION_CREATE {
-                    give(&mut self.line, env, run, kept(&before));
+                    self.made += 1;
+                    self.give_again(env, run, kept(&before));
                 }
                 Ok(())
             }
@@ -394,7 +403,35 @@ impl StairTool {
     /// # Errors
     /// The errors of the command line.
     pub fn back(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
+        // Nothing given for the next separation outline: take back the last one.
+        if self.made > 0 && self.answers().len() <= self.replayed {
+            self.made -= 1;
+            self.undo_wanted = true;
+            return Ok(());
+        }
         self.step(env, run, LineStep::Back)
+    }
+
+    /// How many answers of the prompt in progress the tool gave again itself.
+    #[must_use]
+    pub fn replayed(&self) -> usize {
+        self.replayed
+    }
+
+    /// The separation outlines Undo can still take back one by one while the tool runs.
+    #[must_use]
+    pub fn made(&self) -> usize {
+        self.made
+    }
+
+    /// Whether one was taken back since the last call; taken once.
+    pub fn take_undo(&mut self) -> bool {
+        std::mem::take(&mut self.undo_wanted)
+    }
+
+    fn give_again(&mut self, env: &Env<'_>, run: Runner<'_>, answers: Vec<PromptInput>) {
+        give(&mut self.line, env, run, answers);
+        self.replayed = self.answers().len();
     }
 
     /// The inputs answered so far in the prompt in progress.
@@ -445,13 +482,14 @@ impl StairTool {
         keep.retain(|a| keep_shape || !is_shape_word(a));
         self.line.cancel();
         self.next(env, run)?;
-        give(&mut self.line, env, run, keep);
+        self.give_again(env, run, keep);
         Ok(())
     }
 
     /// Ends the tool. Stairs already made stay.
     pub fn stop(&mut self) {
         self.band_off = false;
+        self.made = 0;
         self.line.cancel();
         self.storey = None;
     }

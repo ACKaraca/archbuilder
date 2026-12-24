@@ -2549,7 +2549,7 @@ impl Interaction for WallInteraction {
             self.clear_modify_overlays();
         }
         self.note_last();
-        if self.tool.take_undo() {
+        if self.tool.take_undo() || self.floors.take_undo() || self.stairs.take_undo() {
             // The wall taken back is undone with the document's own undo.
             cx.ask(Intent::new(arc_app::commands::EDIT_UNDO));
         }

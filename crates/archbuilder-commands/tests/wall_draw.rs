@@ -408,6 +408,22 @@ fn rounding_again_with_the_walls_picked_the_other_way_replaces_the_arc() {
                     .unwrap();
                 let case = (x, y, toward_x, toward_y, points);
                 assert_eq!(env.walls().len(), 3, "{case:?}");
+                // Both faces of the arc meet a face of each wall at its two ends.
+                let snapshot = env.document.snapshot();
+                let storey = spatial::lowest_storey(&snapshot).unwrap();
+                let (curved, straight): (Vec<Wall>, Vec<Wall>) =
+                    spatial::walls(&snapshot, storey.id)
+                        .iter()
+                        .filter_map(|w| Wall::from_values(&w.values))
+                        .partition(Wall::is_arc);
+                let ends: Vec<[f64; 2]> = straight.iter().flat_map(Wall::plain_footprint).collect();
+                for corner in curved[0].plain_footprint() {
+                    assert!(
+                        ends.iter()
+                            .any(|p| (p[0] - corner[0]).hypot(p[1] - corner[1]) < 1.0e-9),
+                        "{case:?}: {corner:?} of the arc, {ends:?}"
+                    );
+                }
             }
         }
     }

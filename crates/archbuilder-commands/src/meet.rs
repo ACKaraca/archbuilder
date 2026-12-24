@@ -1061,6 +1061,13 @@ pub fn write(txn: &mut Txn, changes: &[Change]) -> arc_base::Result<()> {
                 Some(Value::F64(new.bulge)),
             )?;
         }
+        if old.location != new.location {
+            txn.modify(
+                change.wall,
+                FieldPath::new("location_line"),
+                Some(Value::Enum(new.location.code())),
+            )?;
+        }
         for (field, before, after) in [
             ("start_join", old.start_join, new.start_join),
             ("end_join", old.end_join, new.end_join),
