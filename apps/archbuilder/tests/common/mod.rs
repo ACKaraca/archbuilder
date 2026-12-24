@@ -83,14 +83,18 @@ impl Ui {
             Arc::new(std::sync::Mutex::new(notices)),
         )
         .unwrap();
-        let mut next = 90;
+        // Ids of their own for each test: temporary hides are kept by view id for the whole
+        // process, and tests run beside each other.
+        let mut next = name
+            .bytes()
+            .fold(90_u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
         let mut app = Application::new(
             product,
             AppConfig {
                 data_dir: dir.clone(),
                 limits: Limits::DEFAULT,
                 id_generators: Box::new(move || {
-                    next += 1;
+                    next = next.wrapping_add(1);
                     IdGenerator::seeded(next)
                 }),
                 recent: RecentFiles::new(4),
