@@ -2371,3 +2371,47 @@ fn an_element_of_another_storey_is_not_grabbed_while_the_plan_is_not_drawn() {
     drag(&mut ui, [2.0, 0.0, 0.0], [2.0, 1.0, 0.0]);
     assert_eq!(values(&ui, element), before);
 }
+
+#[test]
+fn a_selected_element_of_another_storey_is_not_taken_at_its_place_in_a_plan() {
+    let square = json!([[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]);
+    let table = [
+        ("wall", json!({"start": [0.0, 0.0], "end": [4.0, 0.0]})),
+        ("beam", json!({"start": [0.0, 0.0], "end": [4.0, 0.0]})),
+        ("floor", json!({"points": square})),
+        ("roof", json!({"points": square})),
+    ];
+    let mut failed = Vec::new();
+    for (kind, mut params) in table {
+        let mut ui = Ui::new(&format!("other-storey-{kind}"));
+        let upper = ui.run("archbuilder.storey.add", json!({"elevation": 9.0}));
+        params["storey"] = upper["storey"].clone();
+        ui.run(&format!("archbuilder.{kind}.create"), params);
+        plan(&mut ui);
+        let element = only(&ui, &format!("archbuilder.{kind}"));
+        ui.select(&[element]);
+        ui.frame(Vec::new(), Vec::new());
+        let before = values(&ui, element);
+        // At the middle of its edge and at its end, where a handle would be.
+        for x in [2.0, 4.0] {
+            drag(&mut ui, [x, 0.0, 0.0], [x, 1.0, 0.0]);
+        }
+        if values(&ui, element) != before {
+            failed.push(kind);
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn a_dimension_end_dragged_back_to_its_place_keeps_the_selection() {
+    let mut ui = Ui::new("dimension-back");
+    let [.., dimension] = dimensioned(&mut ui);
+    let end = ui.screen([4.0, 0.0, 0.0]);
+    let away = ui.screen([6.0, 0.0, 0.0]);
+    ui.drag(end, away);
+    ui.point(end);
+    ui.drop_at(end);
+    ui.frame(Vec::new(), Vec::new());
+    assert_eq!(ui.selection(), [dimension]);
+}

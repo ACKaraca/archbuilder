@@ -1023,6 +1023,24 @@ fn under(i: &Input<'_>) -> Vec<ObjectId> {
     found
 }
 
+/// `selection` without what the view does not show (`unseen`, sorted): nothing of that is
+/// measured, has a handle or is grabbed there.
+fn shown(selection: &[ObjectId], unseen: &[ObjectId]) -> Vec<ObjectId> {
+    selection
+        .iter()
+        .copied()
+        .filter(|id| unseen.binary_search(id).is_err())
+        .collect()
+}
+
+/// The turn by the rotation handle of the `seen` part of `selection`: around that handle's center,
+/// of the whole selection.
+fn turning(snapshot: &Snapshot, selection: &[ObjectId], seen: &[ObjectId]) -> Option<What> {
+    let (_, center, _) = rotation_of(snapshot, seen)?;
+    let (objects, ..) = rotation_of(snapshot, selection)?;
+    Some(What::Rotate { objects, center })
+}
+
 /// Whether the pointer is inside the outline of the area element `id` in a plan view: its drawing
 /// may hold only the edges, or, for a ceiling over the cut plane, nothing.
 fn area_under(i: &Input<'_>, id: ObjectId) -> bool {
@@ -1044,7 +1062,10 @@ fn area_under(i: &Input<'_>, id: ObjectId) -> bool {
 /// Whether the pointer is on the line of the datum `id`, or in a model view on the outline of its
 /// plane.
 fn datum_under(i: &Input<'_>, id: ObjectId) -> bool {
-    let Some(object) = spatial::get(i.snapshot, id) else {
+    let datum = |k: &str| k == types::GRID || k == types::REFERENCE_PLANE;
+    let Some(object) =
+        spatial::get(i.snapshot, id).filter(|_| kind_of(i.snapshot, id).is_some_and(|k| datum(&k)))
+    else {
         return false;
     };
     let line = Grid::from_values(&object.values)
@@ -1920,6 +1941,7 @@ impl Direct {
             pin: chosen.and_then(|c| c.pin),
             click: self.clicked,
         };
+        let selection = &shown(selection, &self.unseen)[..];
         let mut found = dims::dims_with(snapshot, selection, &hint, &self.unseen);
         if let (Some(chosen), [id]) = (chosen.filter(|c| !c.picks.is_empty()), selection) {
             let references = dims::references(snapshot, *id, &self.unseen);
@@ -1978,7 +2000,8 @@ impl Direct {
         let Some(ray) = i.ray else {
             return grabbed(i).map(Hit::Body);
         };
-        for h in handles(i.snapshot, i.selection, &i.frame) {
+        let selection = shown(i.selection, &self.unseen);
+        for h in handles(i.snapshot, &selection, &i.frame) {
             let [x, y] = i.frame.offset(&ray, h.at);
             if x.hypot(y) <= HIT_PIXELS {
                 return Some(Hit::Handle(h.kind));
@@ -2012,7 +2035,9 @@ impl Direct {
                 return Some(Hit::Dim(k));
             }
         }
-        grabbed(i).map(Hit::Body)
+        grabbed(i)
+            .filter(|id| self.unseen.binary_search(id).is_err())
+            .map(Hit::Body)
     }
 
     /// The hover under the pointer, without a button. Whether the pointer is over a handle or a
@@ -2054,7 +2079,8 @@ impl Direct {
         if let Hit::Handle(HandleKind::End { end, .. }) = hit {
             self.chosen.handle = Some(end);
         }
-        let z = storey_for(i.snapshot, i.selection).map_or(0.0, |(_, z)| z);
+        let seen = shown(i.selection, &self.unseen);
+        let z = storey_for(i.snapshot, &seen).map_or(0.0, |(_, z)| z);
         // A dot over the selected element does not keep it from being dragged.
         let mut dot = None;
         let hit = match hit {
@@ -2086,10 +2112,10 @@ impl Direct {
                 What::RailingPoint { railing, vertex }
             }
             Hit::Handle(HandleKind::Rotate) => {
-                let Some((objects, center, _)) = rotation_of(i.snapshot, i.selection) else {
+                let Some(what) = turning(i.snapshot, i.selection, &seen) else {
                     return false;
                 };
-                What::Rotate { objects, center }
+                what
             }
             Hit::Handle(kind) => What::Click(Hit::Handle(kind)),
             Hit::Dim(k) => What::Click(Hit::Dim(k)),
@@ -2117,7 +2143,7 @@ impl Direct {
             }
             What::Move { objects } => Some(grabbed_part(
                 i.snapshot,
-                objects,
+                &shown(objects, &self.unseen),
                 at,
                 GRAB_PIXELS / i.frame.ppu.max(1.0e-6),
             )),
@@ -3128,7 +3154,8 @@ impl Direct {
                 at: p3(at, d.z),
             });
         }
-        for h in handles(snapshot, selection, frame) {
+        let seen = shown(selection, &self.unseen);
+        for h in handles(snapshot, &seen, frame) {
             let hovered = self.hover == Some(Hit::Handle(h.kind));
             let color = if hovered {
                 OverlayColor::Warning
@@ -3137,7 +3164,7 @@ impl Direct {
             };
             let ring = shape(frame, &h);
             if let HandleKind::Rotate = h.kind
-                && let Some((_, center, z)) = rotation_of(snapshot, selection)
+                && let Some((_, center, z)) = rotation_of(snapshot, &seen)
             {
                 out.push(
                     ProductOverlay::Line {

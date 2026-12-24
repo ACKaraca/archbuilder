@@ -903,7 +903,7 @@ pub struct WallInteraction {
     annotate_drag: Option<(ObjectId, [f64; 2], Option<[f64; 2]>)>,
     /// The end of the dragged dimension that goes to another reference; none moves the whole.
     annotate_end: Option<usize>,
-    /// An end was clicked without a drag: the click that follows keeps the selection.
+    /// An end was taken: a click that follows keeps the selection.
     annotate_clicked: bool,
     /// The stair tool: stairs from a start and a direction.
     stairs: StairTool,
@@ -5039,12 +5039,23 @@ impl WallInteraction {
                 }
         };
         use archbuilder_model::types::{COLUMN, DOOR, FLOOR, ROOF, WALL, WINDOW as PANE};
-        let mut unseen: Vec<ObjectId> = [WALL, COLUMN, FLOOR, ROOF, DOOR, PANE]
+        let listed = [WALL, COLUMN, FLOOR, ROOF, DOOR, PANE];
+        let mut unseen: Vec<ObjectId> = listed
             .into_iter()
             .flat_map(|key| spatial::objects(&snapshot, key))
             .map(|o| o.id)
             .filter(|id| !seen(*id))
             .collect();
+        // A selected element of another kind that an open plan neither draws nor would, such as
+        // one of another storey: it has no place to be taken at.
+        if let Some(plan) = &plan {
+            unseen.extend(cx.selection().iter().copied().filter(|id| {
+                spatial::type_of(&snapshot, *id).is_some_and(|k| {
+                    archbuilder_model::types::is_element(&k) && !listed.contains(&k.as_str())
+                }) && !drawn.as_ref().is_some_and(|d| d.contains(id))
+                    && !plan(*id)
+            }));
+        }
         unseen.sort_unstable();
         unseen
     }
@@ -5851,7 +5862,8 @@ impl WallInteraction {
                 // A click with a slight movement moves nothing (editing behavior 3.3).
                 let moved = press.is_none_or(|press| beyond_click(press, event.pixel));
                 if let Some(index) = self.annotate_end.take() {
-                    self.annotate_clicked = !moved;
+                    // A drag back to the pixel of the press is followed by a click too.
+                    self.annotate_clicked = true;
                     if moved && let Some((_, params)) = self.end_hit(cx, id, index, at) {
                         let mut invocation = Invocation::new(REATTACH, params);
                         invocation.seed = self.next_seed();
