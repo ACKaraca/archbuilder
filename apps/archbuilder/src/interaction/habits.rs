@@ -921,6 +921,12 @@ impl WallInteraction {
             running,
             can_back,
             selected: cx.selection().len(),
+            two_bodies: cx.selection().len() == 2
+                && snapshot.as_ref().is_some_and(|s| {
+                    cx.selection()
+                        .iter()
+                        .all(|id| archbuilder_model::bodies::is_body(s, *id))
+                }),
             kinds,
             clipboard: crate::clipboard::get().is_some(),
             has_last: self.habits.last.is_some(),

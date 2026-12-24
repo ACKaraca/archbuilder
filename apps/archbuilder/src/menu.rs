@@ -8,14 +8,20 @@
 //! - Idle, nothing selected: Repeat last command, Paste (with something on the clipboard), New
 //!   stair, Align, Trim to corner, Split wall, Select all, Zoom extents, Unhide all.
 //! - Idle with a selection: Delete, Move, Copy, Rotate, Mirror, Offset, Array, Pin (when an
-//!   element is not pinned), Unpin (when one is); Copy to clipboard; Hide, Isolate,
+//!   element is not pinned), Unpin (when one is); for one wall Corner, Join, Cut and Paint face,
+//!   for two bodies Join, Separate, Swap priority, Cut and Remove cut; Copy to clipboard; Hide, Isolate,
 //!   Hide kind, Isolate kind, Unhide all (while something is hidden); Select all of this kind, and
 //!   when the selection holds several kinds one Keep only entry per kind; Create similar, Match
 //!   type and Edit type when it holds walls, floors, doors or windows; Properties.
 
 use arc_app::shell::ContextEntry;
 use arc_ui::{Intent, LineAction};
+use archbuilder_commands::bodies::{
+    BODY_CUT_COMMAND, BODY_JOIN_COMMAND, BODY_REMOVE_CUT, BODY_SEPARATE, BODY_SWAP_PRIORITY,
+};
+use archbuilder_commands::corner::WALL_CORNER;
 use archbuilder_commands::edit;
+use archbuilder_commands::face::FACE_PAINT;
 use archbuilder_commands::modify::{
     CLIPBOARD_PASTE, MODIFY_COPY, MODIFY_MIRROR, MODIFY_MOVE, MODIFY_ROTATE,
 };
@@ -37,6 +43,8 @@ pub struct State {
     pub selected: usize,
     /// The kinds in the selection, in the order of [`crate::visibility::KINDS`].
     pub kinds: Vec<&'static str>,
+    /// The selection is two bodies: walls, columns, beams, floors or roofs.
+    pub two_bodies: bool,
     /// The clipboard holds something.
     pub clipboard: bool,
     /// There is a command to repeat.
@@ -304,6 +312,31 @@ pub fn entries(state: &State) -> Vec<ContextEntry> {
             archbuilder_commands::roof::WALL_DETACH_TOP,
         ));
     }
+    // The tools of one wall, or of two bodies: the buttons' words.
+    let wall = state.selected == 1 && state.kinds.contains(&WALL);
+    let tools: &[(&str, &str)] = if wall {
+        &[
+            ("ab-tool-wall-corner", WALL_CORNER),
+            ("ab-tool-body-join", BODY_JOIN_COMMAND),
+            ("ab-tool-body-cut", BODY_CUT_COMMAND),
+            ("ab-tool-paint-face", FACE_PAINT),
+        ]
+    } else if state.two_bodies {
+        &[
+            ("ab-tool-body-join", BODY_JOIN_COMMAND),
+            ("ab-tool-body-separate", BODY_SEPARATE),
+            ("ab-tool-body-swap", BODY_SWAP_PRIORITY),
+            ("ab-tool-body-cut", BODY_CUT_COMMAND),
+            ("ab-tool-body-uncut", BODY_REMOVE_CUT),
+        ]
+    } else {
+        &[]
+    };
+    out.extend(
+        tools
+            .iter()
+            .map(|(label, command)| ContextEntry::command(*label, command)),
+    );
     out.extend([
         ContextEntry::separator(),
         ContextEntry::command(COPY_CLIPBOARD.message_id, ui::COPY),
@@ -521,5 +554,43 @@ mod tests {
             keep[1].action,
             LineAction::Invoke(Intent::new(ui::SELECT_ONLY).with("kind", DOOR))
         );
+    }
+
+    #[test]
+    fn one_wall_and_two_bodies_offer_their_tools() {
+        let offered = |selected, kinds: &[&'static str], two_bodies| -> Vec<String> {
+            entries(&State {
+                selected,
+                kinds: kinds.to_vec(),
+                two_bodies,
+                ..State::default()
+            })
+            .into_iter()
+            .map(|e| e.label)
+            .filter(|l| l.starts_with("ab-tool-"))
+            .collect()
+        };
+        assert_eq!(
+            offered(1, &[WALL], false),
+            [
+                "ab-tool-wall-corner",
+                "ab-tool-body-join",
+                "ab-tool-body-cut",
+                "ab-tool-paint-face"
+            ]
+        );
+        // Two walls, or a floor and a column, are two bodies.
+        assert_eq!(
+            offered(2, &[WALL], true),
+            [
+                "ab-tool-body-join",
+                "ab-tool-body-separate",
+                "ab-tool-body-swap",
+                "ab-tool-body-cut",
+                "ab-tool-body-uncut"
+            ]
+        );
+        assert!(offered(3, &[WALL], false).is_empty());
+        assert!(offered(2, &[DOOR], false).is_empty());
     }
 }

@@ -194,8 +194,79 @@ pub(crate) fn quick_commands(picked: Picked) -> Vec<(String, String, Option<Stri
         .collect()
 }
 
+/// The tools of joins, cuts, corners and paint: each button submits what the typed word does.
+fn bodies_group() -> CommandGroup {
+    use archbuilder_commands::bodies::{
+        BODY_CUT_COMMAND, BODY_JOIN_COMMAND, BODY_REMOVE_CUT, BODY_SEPARATE, BODY_SWAP_PRIORITY,
+    };
+    let button = |label: &'static str, hint: &'static str, line: &str, icon: &str| {
+        icon_button(
+            Message { message_id: label },
+            Some(Message { message_id: hint }),
+            line,
+            icon,
+            ButtonSize::Small,
+        )
+    };
+    group(
+        Message {
+            message_id: "ab-group-bodies",
+        },
+        vec![
+            button(
+                "ab-tool-body-join",
+                "ab-tool-body-join-hint",
+                BODY_JOIN_COMMAND,
+                "link",
+            ),
+            button(
+                "ab-tool-body-separate",
+                "ab-tool-body-separate-hint",
+                BODY_SEPARATE,
+                "group-separate",
+            ),
+            button(
+                "ab-tool-body-swap",
+                "ab-tool-body-swap-hint",
+                BODY_SWAP_PRIORITY,
+                "compare",
+            ),
+            button(
+                "ab-tool-body-cut",
+                "ab-tool-body-cut-hint",
+                BODY_CUT_COMMAND,
+                "opening-vertical",
+            ),
+            button(
+                "ab-tool-body-uncut",
+                "ab-tool-body-uncut-hint",
+                BODY_REMOVE_CUT,
+                "opening-wall",
+            ),
+            button(
+                "ab-tool-wall-corner",
+                "ab-tool-wall-corner-hint",
+                archbuilder_commands::corner::WALL_CORNER,
+                "dimension-angle",
+            ),
+            button(
+                "ab-tool-paint-face",
+                "ab-tool-paint-face-hint",
+                archbuilder_commands::face::FACE_PAINT,
+                "materials",
+            ),
+        ],
+    )
+}
+
 /// The contextual tabs, one for each kind of selection: the commands of `all` that work on it.
 fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
+    use archbuilder_commands::bodies::{
+        BODY_CUT_COMMAND, BODY_JOIN_COMMAND, BODY_REMOVE_CUT, BODY_SEPARATE, BODY_SWAP_PRIORITY,
+    };
+    use archbuilder_commands::corner::WALL_CORNER;
+    use archbuilder_commands::face::FACE_PAINT;
+
     let tab = |picked: Picked, label: Message, without: &[&str]| {
         let groups = all
             .groups
@@ -252,6 +323,13 @@ fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
             WALL_ATTACH_TOP,
             WALL_DETACH_TOP,
             FLOOR_EDIT_BOUNDARY,
+            BODY_JOIN_COMMAND,
+            BODY_SEPARATE,
+            BODY_SWAP_PRIORITY,
+            BODY_CUT_COMMAND,
+            BODY_REMOVE_CUT,
+            WALL_CORNER,
+            FACE_PAINT,
         ],
     );
     let floors = tab(
@@ -267,6 +345,8 @@ fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
             INSERT_FLIP_FACING,
             WALL_ATTACH_TOP,
             WALL_DETACH_TOP,
+            WALL_CORNER,
+            FACE_PAINT,
         ],
     );
     let other = tab(
@@ -274,7 +354,7 @@ fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
         Message {
             message_id: "ab-tab-selection",
         },
-        &[FLOOR_EDIT_BOUNDARY],
+        &[FLOOR_EDIT_BOUNDARY, WALL_CORNER, FACE_PAINT],
     );
     [walls, openings, floors, other]
 }
@@ -1388,6 +1468,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                     ],
                 ),
+                bodies_group(),
                 group(
                     Message {
                         message_id: "ab-group-arrays",
@@ -2729,6 +2810,7 @@ fn selection_tab() -> CommandTab {
                     ),
                 ],
             ),
+            bodies_group(),
             group(
                 Message {
                     message_id: "ab-group-arrays",

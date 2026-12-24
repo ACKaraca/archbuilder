@@ -333,6 +333,63 @@ fn paint_face_takes_the_side_under_the_pointer_a_height_and_a_material() {
 }
 
 #[test]
+fn the_clear_option_of_paint_face_takes_the_paint_on_top_away() {
+    let (mut ui, plan) = plan("geometry-clear-paint");
+    ui.invoke(
+        "archbuilder.wall.create",
+        json!({"start": plan.model(350.0, 450.0), "end": plan.model(750.0, 450.0),
+               "thickness": 0.2, "height": 3.0}),
+    );
+    let wall = spatial::objects(&snapshot(&ui), WALL)[0].id;
+    for material in ["Plaster", "Tile"] {
+        ui.invoke(
+            "archbuilder.face.paint",
+            json!({"host": wall.to_string(), "material": material}),
+        );
+    }
+    let materials = |ui: &Ui| -> Vec<String> {
+        face_region::of_host(&snapshot(ui), wall)
+            .iter()
+            .map(|r| r.material.clone())
+            .collect()
+    };
+    let clear = |ui: &mut Ui| {
+        ui.menu("archbuilder.face.paint");
+        let nodes = ui.frame(Vec::new(), Vec::new());
+        let option = nodes
+            .iter()
+            .find(|n| n.label().is_some_and(|l| l.starts_with("Clear paint")))
+            .unwrap_or_else(|| panic!("no option: {}", ui.labels()));
+        ui.frame(common::click_at(common::center(option)), Vec::new());
+        ui.frame(Vec::new(), Vec::new());
+        assert!(ui.prompt().contains("painted side"), "{}", ui.prompt());
+    };
+    // One click, one region, one undo step: the one made last first.
+    clear(&mut ui);
+    click(&mut ui, 500.0, 448.0);
+    assert_eq!(materials(&ui), ["Plaster", ""]);
+    clear(&mut ui);
+    click(&mut ui, 500.0, 448.0);
+    assert_eq!(materials(&ui), ["", ""]);
+    undo(&mut ui);
+    assert_eq!(materials(&ui), ["Plaster", ""]);
+    // The other side has no paint: the tool says so and goes on; Escape is back to painting.
+    clear(&mut ui);
+    click(&mut ui, 500.0, 452.0);
+    assert!(
+        ui.labels().contains("Nothing is painted"),
+        "{}",
+        ui.labels()
+    );
+    ui.key(egui::Key::Escape);
+    assert!(
+        ui.prompt().contains("click a side of a wall"),
+        "{}",
+        ui.prompt()
+    );
+}
+
+#[test]
 fn the_tools_show_what_the_next_click_takes_before_the_click() {
     use arc_ui::ProductOverlay;
     use archbuilder::geometry_tools::{GeometryTools, Scene};

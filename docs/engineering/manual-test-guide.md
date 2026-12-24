@@ -503,6 +503,9 @@ the room, it stays where it was and a line says why.
 
 ### 5.15a Joins, cuts, corners and face regions
 
+The seven tools below also have buttons in Modify > Join and paint, in the tabs of a selection
+and, for one wall or two selected bodies, in the context menu.
+
 Put a column into a wall. Type `join`: the status line asks for the first body; move over the
 wall and the column. **Expect:** the body under the pointer is outlined; after the wall is
 clicked, the wall is dashed and the column solid while the pointer is on the column (the column
@@ -517,7 +520,9 @@ ghost changes; `A` or Enter applies in one undo step; Escape lets the corner go.
 
 Type `paintface` and click a wall slightly to one side of its middle. **Expect:** the line of
 that side is marked before the click; then the height of the band is asked (Enter takes the whole
-side) and the material. `archbuilder.face.takeoff host=<wall>` lists the painted area.
+side) and the material. `archbuilder.face.takeoff host=<wall>` lists the painted area. Start it
+again, choose **Clear paint** in the options strip and click the painted side. **Expect:** the
+material made last on that side is gone, in one undo step.
 
 ### 5.16 Element types and the type editor
 
