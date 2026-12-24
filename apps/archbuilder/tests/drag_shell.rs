@@ -1193,7 +1193,8 @@ fn in_3d_a_selected_element_is_dragged_by_its_higher_part_on_an_upper_floor() {
         ui.run("archbuilder.storey.add", json!({"elevation": above}));
         ui.run(&format!("archbuilder.{command}"), params);
         let base = if kind == "roof" { grab[2] } else { 0.0 };
-        look(&mut ui, [2.0, -14.0, 11.0], [2.0, 0.0, 10.0]);
+        // Above every grab point: a level view ray never meets the plane of the drag.
+        look(&mut ui, [2.0, -14.0, 14.0], [2.0, 0.0, 10.0]);
         let element = only(&ui, &format!("archbuilder.{kind}"));
         ui.select(&[element]);
         let before = values(&ui, element);
