@@ -863,7 +863,24 @@ impl Scene {
                 locked = true;
             }
         }
-        for h in self.held.clone() {
+        // A held wall that rests on a wall that does not lead settles last: the wall it rests on
+        // may follow another held wall first, and the foot slides along it as it then is. So
+        // the result does not depend on the order in which the walls were selected.
+        let rests = |h: &usize| {
+            let own = &self.items[*h];
+            (0..2).any(|e| {
+                joins(&own.old, e)
+                    && self.items.iter().enumerate().any(|(j, other)| {
+                        j != *h
+                            && !other.led
+                            && own.akin(other)
+                            && on_body(&other.old, end_of(&own.old, e))
+                    })
+            })
+        };
+        let mut order = self.held.clone();
+        order.sort_by_key(rests);
+        for h in order {
             let old = self.items[h].old;
             let rigid = moved_wall(&old, &xf);
             if leave {
@@ -1234,9 +1251,10 @@ pub(crate) fn plan_with(
     // A wall that would follow and come out turned end for end, or without a length, stays as
     // it is. A leading wall must then not have gone to a corner with it either, so the plan is
     // made again without that wall as a follower, until a round names no wall that is new (a
-    // wall left out may still change by another way, and is then put back at the end).
+    // wall left out may still change by another way, and is then put back at the end). Each
+    // round but the last adds a wall to the set, so there are no more rounds than walls.
     let mut left_out: BTreeSet<ObjectId> = BTreeSet::new();
-    for _ in 0..ROUNDS {
+    loop {
         let (scene, rest) = moved(snapshot, request, others, &left_out)?;
         let before = left_out.len();
         left_out.extend(scene.items.iter().filter(|i| i.spoiled()).map(|i| i.id));
@@ -1244,12 +1262,7 @@ pub(crate) fn plan_with(
             return rest.finish(scene, snapshot, checked);
         }
     }
-    let (scene, rest) = moved(snapshot, request, others, &left_out)?;
-    rest.finish(scene, snapshot, checked)
 }
-
-/// How often a plan is made again because a follower came out turned or without a length.
-const ROUNDS: usize = 8;
 
 /// What a gesture leaves beside the scene.
 #[derive(Default)]
