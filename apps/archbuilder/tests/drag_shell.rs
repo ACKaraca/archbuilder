@@ -520,6 +520,28 @@ fn a_slab_edge_in_the_selection_does_not_block_the_move_of_the_rest() {
 }
 
 #[test]
+fn a19_a_nudge_that_takes_the_space_from_under_a_room_says_it_was_reseated() {
+    let mut ui = Ui::new("room-reseat");
+    let c = [[0.0, 0.0], [5.0, 0.0], [5.0, 4.0], [0.0, 4.0]];
+    for k in 0..4 {
+        wall(&mut ui, c[k], c[(k + 1) % 4]);
+    }
+    let partition = wall(&mut ui, [3.0, 0.0], [3.0, 4.0]);
+    // The point is just inside the face of the partition, 0.1 m from its center line.
+    for point in [[2.895, 2.0], [4.0, 2.0]] {
+        ui.invoke("archbuilder.room.place", json!({"points": [point]}));
+    }
+    plan(&mut ui);
+    ui.select(&[partition]);
+    // The arrow keys act on the view the pointer rests over.
+    let over = ui.screen([1.0, 1.0, 0.0]);
+    ui.point(over);
+    ui.key(egui::Key::ArrowLeft);
+    let said = ui.labels();
+    assert!(said.contains("Room 101 re-seated"), "{said}");
+}
+
+#[test]
 fn arrow_keys_leave_a_room_alone_without_its_walls() {
     let mut ui = Ui::new("room-nudge");
     room(&mut ui);

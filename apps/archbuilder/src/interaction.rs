@@ -280,6 +280,12 @@ const ELEMENTS: Message = Message {
 const FOLLOW: Message = Message {
     message_id: "ab-notice-follow",
 };
+const ROOM_SEATED: Message = Message {
+    message_id: "ab-notice-room-seated",
+};
+const ROOM_LEFT: Message = Message {
+    message_id: "ab-notice-room-left",
+};
 const UNDONE: Message = Message {
     message_id: "ab-notice-undone",
 };
@@ -3706,10 +3712,23 @@ impl WallInteraction {
                 object,
             ))
         };
-        let followers = arc_doc::undo::differences(before, &after)
-            .into_iter()
-            .filter(|id| !held.contains(id) && wall(&after, *id).is_some())
+        let changed = arc_doc::undo::differences(before, &after);
+        let followers = changed
+            .iter()
+            .filter(|id| !held.contains(id) && wall(&after, **id).is_some())
             .count();
+        // The rooms whose space a wall took from under their point; one the user moved is theirs.
+        let (mut seated, left) = archbuilder_model::room::seating(before, &after, &changed);
+        seated.retain(|id| !held.contains(id));
+        let numbers = |ids: &[ObjectId]| {
+            let number = |id: &ObjectId| {
+                let object = spatial::get(&after, *id)?;
+                archbuilder_model::room::Room::from_values(&object.values)
+                    .map(|r| r.number.unwrap_or(r.name))
+            };
+            ids.iter().filter_map(number).collect::<Vec<_>>().join(", ")
+        };
+        let rooms = [(ROOM_SEATED, numbers(&seated)), (ROOM_LEFT, numbers(&left))];
         let one = held.first().copied().filter(|_| held.len() == 1);
         // The first field of an element is its name.
         let name = one.and_then(|id| {
@@ -3754,6 +3773,12 @@ impl WallInteraction {
         if followers > 0 {
             let follow = l.format(FOLLOW.message_id, &[("count", count(followers).into())]);
             text = format!("{text} · {}", follow.text);
+        }
+        for (message, names) in rooms {
+            if !names.is_empty() {
+                let said = l.format(message.message_id, &[("name", names.into())]);
+                text = format!("{text} · {}", said.text);
+            }
         }
         self.outcomes.note(txn, text.clone());
         self.push_notice(text);

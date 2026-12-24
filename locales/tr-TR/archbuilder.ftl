@@ -1956,6 +1956,8 @@ ab-notice-follow = { $count ->
     [one] 1 duvar izledi
    *[other] { $count } duvar izledi
 }
+ab-notice-room-seated = Oda { $name } yeniden yerleştirildi
+ab-notice-room-left = Oda { $name } alanının dışında kaldı
 ab-notice-undone = Geri alındı: { $what }
 ab-notice-redone = Yinelendi: { $what }
 ab-offer-join = Birleştir

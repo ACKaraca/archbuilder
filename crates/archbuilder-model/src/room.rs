@@ -631,16 +631,20 @@ pub fn seating(
 }
 
 /// The rooms whose space left their point between `before` and `after`, on the storeys of the
-/// walls and separation lines among `changed` that are in both and differ. A room that was
-/// enclosed has the walls of its region; the region that three in five of them or more still
-/// bound is its space afterwards (the one with the most of them, and the one around its point
-/// when two have as many). A room whose point is in that region is not listed. Rooms are asked
-/// in the order of their identifiers, and a room given a seat counts as sitting there for the
-/// ones after it.
+/// walls and separation lines among `changed` that are in both and differ. Only an enclosed room
+/// with such a wall around it is looked at. It has the walls of its region; the region that
+/// three in five of them or more still bound is its space afterwards (the one with the most of
+/// them, and the one around its point when two have as many). A room whose point is in that
+/// region is not listed. Rooms are asked in the order of the storey's list, and a room given a
+/// seat counts as sitting there for the ones after it. A pinned room gets no seat.
 #[must_use]
 pub fn displaced(before: &Snapshot, after: &Snapshot, changed: &[ObjectId]) -> Vec<Displaced> {
     let mut out = Vec::new();
     for storey in rebounded(before, after, changed) {
+        // Most storeys a wall is edited on have no room: nothing is derived for them.
+        if spatial::children(before, ROOM, storey).is_empty() {
+            continue;
+        }
         // The rooms that were enclosed and were not moved themselves.
         let rooms: Vec<(ObjectId, [f64; 2])> = of_storey(before, storey)
             .into_iter()
@@ -654,7 +658,6 @@ pub fn displaced(before: &Snapshot, after: &Snapshot, changed: &[ObjectId]) -> V
             continue;
         }
         let was = floor::regions(&separation::room_bounds(before, storey)).unwrap_or_default();
-        let now = floor::regions(&separation::room_bounds(after, storey)).unwrap_or_default();
         let walls_of = |region: &WallRegion| -> std::collections::BTreeSet<ObjectId> {
             region.walls.iter().flatten().map(|(id, _)| *id).collect()
         };
@@ -665,12 +668,26 @@ pub fn displaced(before: &Snapshot, after: &Snapshot, changed: &[ObjectId]) -> V
                     .is_some_and(|r| footprint_in(r, p).is_some())
             })
         };
-        let mut points: Vec<[f64; 2]> = rooms.iter().map(|(_, p)| *p).collect();
-        for k in 0..rooms.len() {
-            let p = points[k];
-            let Some(walls) = around(&was, p).and_then(|at| was.get(at)).map(walls_of) else {
-                continue;
-            };
+        let bounded: Vec<_> = rooms
+            .iter()
+            .filter_map(|&(id, p)| {
+                let walls = was.get(around(&was, p)?).map(walls_of)?;
+                changed
+                    .iter()
+                    .any(|wall| walls.contains(wall))
+                    .then_some((id, p, walls))
+            })
+            .collect();
+        if bounded.is_empty() {
+            continue;
+        }
+        let now = floor::regions(&separation::room_bounds(after, storey)).unwrap_or_default();
+        // Every room takes its region, a redundant or a moved one too.
+        let mut points: Vec<(ObjectId, [f64; 2])> = spatial::children(after, ROOM, storey)
+            .iter()
+            .filter_map(|o| Some((o.id, Room::from_values(&o.values)?.point)))
+            .collect();
+        for (id, p, walls) in bounded {
             let here = around(&now, p);
             let best = now
                 .iter()
@@ -680,23 +697,32 @@ pub fn displaced(before: &Snapshot, after: &Snapshot, changed: &[ObjectId]) -> V
                 .filter(|(shared, _)| 5 * shared >= 3 * walls.len())
                 .max_by_key(|(shared, at)| (*shared, Some(*at) == here))
                 .map(|(_, at)| at);
-            if best == here {
+            // A space that is gone, with the point in no region either, is named too.
+            if best.is_some() && best == here {
                 continue;
             }
             let taken = |at: usize| {
-                (0..rooms.len()).any(|other| other != k && around(&now, points[other]) == Some(at))
+                points
+                    .iter()
+                    .any(|&(other, q)| other != id && around(&now, q) == Some(at))
             };
-            let seat = best
-                .filter(|at| !taken(*at))
-                .and_then(|at| boundary_of(&now[at]))
-                .and_then(|boundary| pole_of(&boundary.loops));
-            if let Some(seat) = seat {
-                points[k] = seat;
-            }
-            out.push(Displaced {
-                room: rooms[k].0,
-                seat,
+            let pinned = spatial::get(after, id).is_some_and(|o| {
+                matches!(
+                    o.values.get(types::room::PINNED),
+                    Some(Some(Value::Bool(true)))
+                )
             });
+            let seat = best
+                .filter(|at| !pinned && !taken(*at))
+                .and_then(|at| now.get(at))
+                .and_then(boundary_of)
+                .and_then(|boundary| pole_of(&boundary.loops));
+            if let Some(seat) = seat
+                && let Some(point) = points.iter_mut().find(|(other, _)| *other == id)
+            {
+                point.1 = seat;
+            }
+            out.push(Displaced { room: id, seat });
         }
     }
     out

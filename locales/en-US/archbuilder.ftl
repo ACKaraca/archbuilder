@@ -1919,6 +1919,8 @@ ab-notice-follow = { $count ->
     [one] 1 wall follows
    *[other] { $count } walls follow
 }
+ab-notice-room-seated = Room { $name } re-seated
+ab-notice-room-left = Room { $name } is left outside its space
 ab-notice-undone = Undone: { $what }
 ab-notice-redone = Redone: { $what }
 ab-offer-join = Join
