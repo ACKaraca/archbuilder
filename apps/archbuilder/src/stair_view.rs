@@ -90,7 +90,7 @@ fn overlays_with(snapshot: &Snapshot, language: &str, lines: bool) -> Vec<Produc
     let (Some(storey), Some(frame)) = (view.active(), view.view()) else {
         return Vec::new();
     };
-    let localizer = crate::localizer(&[language.to_owned()]).ok();
+    let localizer = crate::messages(language);
     let say = |m: &Msg, fallback: &str| {
         localizer
             .as_ref()

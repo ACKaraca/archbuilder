@@ -22,6 +22,7 @@ use archbuilder_commands::room::ROOM_PLACE;
 use archbuilder_commands::structure::{OBJECT_SELECT, PROPERTY_SET, STOREY_DELETE};
 use archbuilder_commands::wall::WALL_CREATE;
 use archbuilder_io::command::{EXPORT_SHORTCUTS, IMPORT_SHORTCUTS};
+use archbuilder_model::model_view::VisualStyle;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{FLOOR, LEVEL, ROOM, STOREY, WALL};
 
@@ -119,9 +120,9 @@ pub(super) struct Habits {
     /// The plan or model view the last frame showed, to notice when it is gone.
     pub(super) shown_plan: Option<ObjectId>,
     /// The visual style of the default 3D view (a session setting; a saved view keeps its own).
-    pub(super) style_3d: archbuilder_model::model_view::VisualStyle,
-    /// The shading the viewport draws with this frame; `None` for the default.
-    pub(super) shading: Option<arc_gpu::ShadingMode>,
+    pub(super) style_3d: VisualStyle,
+    /// The style of the 3D view shown in this frame; `None` for a drawing.
+    pub(super) style: Option<VisualStyle>,
     /// The section box of the open 3D view.
     pub(super) section: Option<arc_gpu::display::Section>,
     /// The temporary lists alone (without what a plan view or a top view adds): the banner counts
@@ -168,8 +169,8 @@ impl Default for Habits {
             camera_3d: None,
             cameras: std::collections::BTreeMap::new(),
             shown_plan: None,
-            style_3d: archbuilder_model::model_view::VisualStyle::ShadedEdges,
-            shading: None,
+            style_3d: VisualStyle::ShadedEdges,
+            style: None,
             section: None,
             temporary: Lists::default(),
             reveal: false,
@@ -481,7 +482,7 @@ impl WallInteraction {
         // view shows only its own drawing, which the temporary state filters instead.
         self.habits.plan = crate::plan_state::current_in(cx.tab(), &snapshot);
         self.habits.model = crate::plan_state::model_in(cx.tab(), &snapshot);
-        self.habits.shading = None;
+        self.habits.style = None;
         self.habits.section = None;
         if self.habits.plan.is_none()
             && let Some(view) = self.habits.model
@@ -529,7 +530,7 @@ impl WallInteraction {
                     .hidden
                     .extend(super::views::drawings(&snapshot));
                 self.hide_datums(cx, &snapshot);
-                self.habits.shading = Some(super::views::shading(self.habits.style_3d));
+                self.habits.style = Some(self.habits.style_3d);
             }
         }
         self.habits.banner = self.banner(cx);

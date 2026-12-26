@@ -7,6 +7,7 @@
 //! coordinates, the floor tool ([`floor_tool`]) makes floors from picked walls or a sketch, and the insert tool ([`insert_tool`]) places doors and windows in walls. The binary builds this product and starts the event loop; tests drive the same
 //! product headless.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
@@ -104,6 +105,7 @@ pub mod shortcuts;
 pub mod snap;
 pub mod stair_tool;
 pub mod stair_view;
+mod style_menu;
 pub mod tool_type;
 pub mod type_panel;
 pub mod view_tint;
@@ -1470,6 +1472,23 @@ pub fn localizer(requested: &[String]) -> Result<arc_app::locale::Localizer> {
     arc_app::locale::Localizer::new(catalogs, requested)
 }
 
+thread_local! {
+    static MESSAGES: std::cell::RefCell<Option<(String, Rc<arc_app::locale::Localizer>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The messages of `language` for what is drawn in every frame: the catalogs are parsed once, not
+/// again for each frame (the latest language of the thread is kept).
+pub(crate) fn messages(language: &str) -> Option<Rc<arc_app::locale::Localizer>> {
+    MESSAGES.with_borrow_mut(|kept| {
+        if kept.as_ref().is_none_or(|(l, _)| l != language) {
+            let localizer = Rc::new(localizer(&[language.to_owned()]).ok()?);
+            *kept = Some((language.to_owned(), localizer));
+        }
+        kept.as_ref().map(|(_, l)| Rc::clone(l))
+    })
+}
+
 /// Loads the user settings file into `app` and returns the language of the interface it asks
 /// for (`system` and a missing setting follow `os_locales`), so the first document is named in
 /// the saved language and not the operating system's. The shell reads the same file again when
@@ -1533,5 +1552,19 @@ pub fn describe(error: &Error, localizer: Option<&arc_app::locale::Localizer>) -
     match localizer {
         Some(l) => format!("{}: {}", error.code(), l.format_error(error).text),
         None => error.code().to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod message_tests {
+    use std::rc::Rc;
+
+    #[test]
+    fn the_messages_of_a_language_are_parsed_once_for_all_frames() {
+        let get = |language| super::messages(language).ok_or(language);
+        assert!(Rc::ptr_eq(&get("en").unwrap(), &get("en").unwrap()));
+        let state = "ab-room-tag-unenclosed";
+        let turkish = get("tr").unwrap().format(state, &[]).text;
+        assert_ne!(turkish, get("en").unwrap().format(state, &[]).text);
     }
 }

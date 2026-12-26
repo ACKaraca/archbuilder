@@ -49,6 +49,7 @@ ab-tool-style-hidden-line = Gizli çizgi
 ab-tool-style-shaded = Gölgeli
 ab-tool-style-shaded-with-edges = Kenarlı gölgeli
 ab-tool-style-consistent-colors = Tutarlı renkler
+ab-style-menu-hint = Açık 3B görünümün nasıl gösterileceği
 
 ab-prop-empty = Özelliklerini görmek ve değiştirmek için görünümde ya da proje tarayıcısında bir öğe seçin.
 ab-prop-empty-title = Seçim yok

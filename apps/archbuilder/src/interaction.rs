@@ -59,6 +59,7 @@ use archbuilder_commands::structure::LANGUAGE_SETTING;
 use archbuilder_commands::wall::{OBJECT_DELETE, WALL_CREATE, WALL_DELETE};
 use archbuilder_io::command::EXPORT_IFC;
 use archbuilder_model::floor::flatten_edge;
+use archbuilder_model::model_view::VisualStyle;
 use archbuilder_model::spatial;
 use archbuilder_model::wall::LocationLine;
 use std::path::{Path, PathBuf};
@@ -2145,8 +2146,15 @@ struct Nudged {
 }
 
 thread_local! {
+    /// The style of the 3D view shown in the last frame; `None` for a drawing.
+    static STYLE: std::cell::Cell<Option<VisualStyle>> = const { std::cell::Cell::new(None) };
     /// Whether the arrow keys have a selection to nudge, as of the last frame.
     static NUDGEABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The visual style of the 3D view the viewport shows; `None` for a plan, section or elevation.
+pub(crate) fn shown_style() -> Option<VisualStyle> {
+    STYLE.get()
 }
 
 /// Whether the arrow keys belong to the selection rather than to the view.
@@ -2335,6 +2343,7 @@ impl Interaction for WallInteraction {
             cx.ask_panel(crate::COMMAND_LINE);
         }
         self.habit_frame(cx);
+        STYLE.set(self.habits.style);
         self.type_frame(cx);
         self.say_stair_warnings(cx);
         self.refresh_highlight(cx);
@@ -2969,7 +2978,7 @@ impl Interaction for WallInteraction {
             banner: self.habits.banner.clone(),
             hidden: self.habits.lists.hidden.clone(),
             isolated: self.habits.lists.isolated.clone(),
-            shading: self.habits.shading,
+            shading: self.habits.style.map(views::shading),
             section: self.habits.section.clone(),
             history: self.notices.clone(),
             history_first: self.notices_first,
