@@ -789,7 +789,11 @@ after the release, and the door stays where it was; one undo restores all.
 **T-5.30.5 Panel at an edge.** Drag the tab of a panel to the left edge of the window. **Expect:** it
 takes about a quarter of the window.
 
-**T-5.30.6 Turkish messages.** Set **Language** to `tr-TR` and place a door at the end of a wall.
+**T-5.30.6 Hidden command line.** Click the **Warnings** tab beside the command line, start the wall
+tool from the ribbon, draw a wall and press `Esc`, then `Ctrl+Z`. **Expect:** the tool ends and the
+wall is undone while the Warnings panel stays. Type `WA`: the command line comes forward with it.
+
+**T-5.30.7 Turkish messages.** Set **Language** to `tr-TR` and place a door at the end of a wall.
 **Expect:** the refusal says the allowed range with a comma, such as `0,55`.
 
 ## 6. The CLI
