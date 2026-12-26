@@ -183,7 +183,7 @@ ab-tool-rotate-hint = Seçili nesneleri bir taban noktası çevresinde döndür 
 ab-tool-mirror = Aynala
 ab-tool-mirror-hint = Seçili nesneleri bir çizgiye göre aynala (MI)
 ab-prop-objects = { $count } nesne
-ab-notice-modify-unjoined = { $names } taşınan duvara yeniden bağlanamadı ve açık kaldı.
+ab-notice-modify-unjoined = Taşınan duvarla köşesi açıldı: { $names }.
 ab-notice-modify-meets = "{ $name }" artık "{ $other }" duvarının içine açılıyor.
 ab-notice-picked-point = Nokta: { $x }, { $y }
 
@@ -263,7 +263,8 @@ ab-snap-crossing = Kesişim
 ab-snap-face = Yüz üzerinde
 ab-snap-line = Çizgi üzerinde
 ab-snap-on = { $name } üzerinde
-ab-gesture-chip = { $follows } takip ediyor · { $opens } açılıyor · Boşluk: { $action }
+ab-gesture-chip = { $follows } izliyor · { $opens } açılıyor · Boşluk: { $action }
+ab-gesture-pinned = sabitlenmiş duvar yerinde kalır
 ab-gesture-take-corner = köşeyi de götür
 ab-gesture-leave-corner = köşeyi bırak
 ab-gesture-leave-neighbors = komşuları bırak
@@ -277,6 +278,7 @@ ab-setting-shortcuts = Yazılan komut kısayolları: ; ile ayrılmış XX=komut 
 ab-setting-snap-enabled = Çizerken noktalara yakala
 ab-setting-snap-grid = Yakalama ızgara adımı (milimetre)
 ab-panel-settings = Ayarlar
+ab-notice-nothing-to-repeat = Henüz yinelenecek bir komut yok.
 ab-notice-copied = { $count } nesne panoya kopyalandı.
 ab-notice-pasted-storey = Kata yapıştırıldı.
 ab-notice-shortcuts-exported = Kısayollar { $path } dosyasına yazıldı.

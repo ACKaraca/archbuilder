@@ -34,6 +34,15 @@ jobs:
           mkdir -p dist
           cp target/release/archbuilder.exe target/release/archbuilder-cli.exe dist/
           cp LICENSE NOTICE dist/
+      - name: Start the application again after each way to end it
+        shell: pwsh
+        run: .github/scripts/start_again.ps1 "$PWD\dist\archbuilder.exe" "$PWD\starts"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: starts-${{ github.sha }}
+          path: starts
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: archbuilder-windows-${{ github.sha }}

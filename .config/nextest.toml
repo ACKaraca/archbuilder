@@ -1,4 +1,10 @@
 # A test that hangs is reported by name and ended, instead of holding a CI runner until the job
-# limit. The slowest test of the default run takes about ten seconds.
+# limit. One run names every failure, because a run on Windows takes long.
 [profile.default]
+fail-fast = false
 slow-timeout = { period = "60s", terminate-after = 3 }
+
+# These design whole buildings: the slowest takes 100 s alone and more beside others on a CI runner.
+[[profile.default.overrides]]
+filter = "package(archbuilder-assist) | package(archbuilder)"
+slow-timeout = { period = "60s", terminate-after = 10 }

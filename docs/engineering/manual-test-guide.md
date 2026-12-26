@@ -135,7 +135,7 @@ folder to test a first start, and delete that folder to start again.
   select all, `SK` select all of a kind, `SP` select previous, `HD` hide, `IS` isolate, `HK` hide
   kind, `IK` isolate kind, `RV` reset visibility, `ZE` zoom extents, `SN` snap, `CS` create
   similar, `MT` match type, `UD` undo). The full table is in `apps/archbuilder/src/shortcuts.rs`.
-- **Keys.** `Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+W`, `Ctrl+Q`, `Ctrl+Z`, `Ctrl+Y`,
+- **Keys.** `Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+W`, `Ctrl+Q`, `F11` (full screen), `Ctrl+Z`, `Ctrl+Y`,
   `Ctrl+C`, `Ctrl+X`, `Ctrl+V` (`Ctrl+Shift+V` pastes into the working storey), `Ctrl+A`,
   `Delete`, `Tab`, `Space`, `F3`, `Escape`, `Enter`.
 
@@ -757,8 +757,8 @@ can be reached, and no label is cut in half.
 icon that can be told apart and a tooltip; the menu of one wall offers Corner, Join, Cut and Paint
 face, and that of two bodies the five tools of joins and cuts.
 
-**T-5.29.10 Large window (A25).** On a 3840 x 2160 display, maximize the window (the application has
-no full-screen command). Then, with two monitors, size the window about 5000 px wide across both.
+**T-5.29.10 Large window (A25).** On a 3840 x 2160 display, maximize the window, then
+press `F11` twice. Then, with two monitors, size the window about 5000 px wide across both.
 **Expect:** the views keep drawing and `logs/` has no line that says a size was rejected. If the
 graphics device cannot draw a size, one notice appears and the last good size stays; the picture
 does not freeze.
@@ -766,6 +766,39 @@ does not freeze.
 **T-5.29.11 Turkish keyboard (A28).** Set **Language** to `tr-TR`. Select a wall and type `ıs`; type
 `3,5` into a length field; hold `AltGr` while dragging an element. **Expect:** `ıs` isolates the
 selection, the length is 3.500, and `AltGr` neither copies the element nor switches snapping off.
+
+### 5.30 Release 0.2.1: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.1.
+
+**T-5.30.0 Starting again.** Start the program, open a project, close it, and start it again; then
+again after a restart of the computer. **Expect:** the window opens each time. If it does not, start
+it once more and keep `start.log` and `start-previous.log` from `%APPDATA%\archbuilder\logs`.
+
+**T-5.30.1 Panning.** Open fixture B, then fixture A, in a plan with dimensions and grids. Pan with
+the middle button in quick strokes and zoom with the wheel. **Expect:** no lag behind the pointer,
+and walls, grid lines, dimensions and marks move as one picture.
+
+**T-5.30.2 Style button.** In a 3D view click the button at the lower left and choose each style.
+**Expect:** the view changes at once and the button shows the style. Plans have no such button.
+
+**T-5.30.3 Full screen.** Press `F11`, work in a view, press `F11` again; then the same from **View >
+Full Screen**. Close the program in full screen and start it. **Expect:** the frame comes back where
+it was, also after the restart.
+
+**T-5.30.4 Curved wall.** Draw a curved wall with a door and a straight wall that ends on the arc.
+Drag the middle handle. **Expect:** the straight wall follows along its own line in the preview and
+after the release, and the door stays where it was; one undo restores all.
+
+**T-5.30.5 Panel at an edge.** Drag the tab of a panel to the left edge of the window. **Expect:** it
+takes about a quarter of the window.
+
+**T-5.30.6 Hidden command line.** Click the **Warnings** tab beside the command line, start the wall
+tool from the ribbon, draw a wall and press `Esc`, then `Ctrl+Z`. **Expect:** the tool ends and the
+wall is undone while the Warnings panel stays. Type `WA`: the command line comes forward with it.
+
+**T-5.30.7 Turkish messages.** Set **Language** to `tr-TR` and place a door at the end of a wall.
+**Expect:** the refusal says the allowed range with a comma, such as `0,55`.
 
 ## 6. The CLI
 

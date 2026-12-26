@@ -303,8 +303,8 @@ pub fn circulation_warnings(candidate: &Snapshot, object: &Object) -> Vec<Error>
                     out.push(
                         Error::new(codes::RAMP_SLOPE)
                             .with_arg("name", name.clone())
-                            .with_arg("slope", format!("{:.1}", layout.slope() * 100.0))
-                            .with_arg("max", format!("{:.1}", layout.max_slope * 100.0))
+                            .with_arg("slope", crate::insert::rounded(layout.slope() * 100.0, 1))
+                            .with_arg("max", crate::insert::rounded(layout.max_slope * 100.0, 1))
                             .with_arg(OBJECT, object.id.to_string()),
                     );
                 }
@@ -409,9 +409,9 @@ pub fn stair_warnings(candidate: &Snapshot, object: &Object) -> Vec<Error> {
         out.push(
             Error::new(codes::STAIR_STRIDE)
                 .with_arg("name", display_name(object))
-                .with_arg("stride", format!("{:.3}", layout.stride()))
-                .with_arg("low", format!("{low:.2}"))
-                .with_arg("high", format!("{high:.2}")),
+                .with_arg("stride", crate::insert::rounded(layout.stride(), 3))
+                .with_arg("low", crate::insert::rounded(low, 2))
+                .with_arg("high", crate::insert::rounded(high, 2)),
         );
     }
     if let Some(found) = crate::headroom::minimum(candidate, &placed) {
@@ -421,10 +421,10 @@ pub fn stair_warnings(candidate: &Snapshot, object: &Object) -> Vec<Error> {
             out.push(
                 Error::new(codes::STAIR_HEADROOM)
                     .with_arg("name", display_name(object))
-                    .with_arg("clear", format!("{:.2}", found.clear))
-                    .with_arg("least", format!("{least:.2}"))
-                    .with_arg("x", format!("{:.2}", found.at[0]))
-                    .with_arg("y", format!("{:.2}", found.at[1]))
+                    .with_arg("clear", crate::insert::rounded(found.clear, 2))
+                    .with_arg("least", crate::insert::rounded(least, 2))
+                    .with_arg("x", crate::insert::rounded(found.at[0], 2))
+                    .with_arg("y", crate::insert::rounded(found.at[1], 2))
                     .with_arg(
                         "by",
                         by.as_ref().map(|o| display_name(o)).unwrap_or_default(),

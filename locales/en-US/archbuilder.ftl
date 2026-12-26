@@ -193,7 +193,7 @@ ab-tool-rotate-hint = Rotate the selected objects about a base point (RO)
 ab-tool-mirror = Mirror
 ab-tool-mirror-hint = Mirror the selected objects across a line (MI)
 ab-prop-objects = { $count } objects
-ab-notice-modify-unjoined = { $names } could not be reconnected to the moved wall and stay open.
+ab-notice-modify-unjoined = Now open, not joined to the moved wall: { $names }.
 ab-notice-modify-meets = "{ $name }" now opens into the wall "{ $other }".
 ab-notice-picked-point = Point: { $x }, { $y }
 
@@ -283,6 +283,7 @@ ab-gesture-chip = { $follows ->
     [one] 1 opens
    *[other] { $opens } open
 } · Space: { $action }
+ab-gesture-pinned = a pinned wall stays
 ab-gesture-take-corner = take the corner along
 ab-gesture-leave-corner = leave the corner
 ab-gesture-leave-neighbors = leave the neighbors
@@ -296,6 +297,7 @@ ab-setting-shortcuts = Typed command shortcuts: XX=command pairs separated by ;
 ab-setting-snap-enabled = Snap to points while drawing
 ab-setting-snap-grid = Snap grid step in millimeters
 ab-panel-settings = Settings
+ab-notice-nothing-to-repeat = There is no command to repeat yet.
 ab-notice-copied = { $count ->
     [one] Copied 1 object to the clipboard.
    *[other] Copied { $count } objects to the clipboard.

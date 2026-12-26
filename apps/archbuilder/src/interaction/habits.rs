@@ -59,6 +59,9 @@ const BANNER_REVEAL: Message = Message {
 const BANNER_RESET: Message = Message {
     message_id: "ab-banner-reset",
 };
+const NOTHING_TO_REPEAT: Message = Message {
+    message_id: "ab-notice-nothing-to-repeat",
+};
 const COPIED: Message = Message {
     message_id: "ab-notice-copied",
 };
@@ -1018,13 +1021,12 @@ impl WallInteraction {
 
     // ----- commands that are not documents' -------------------------------------------------------
 
-    /// Repeats the last command (the wall tool when there is none).
+    /// Repeats the last command, or says that there is none.
     pub(super) fn repeat(&mut self, cx: &InteractionContext<'_>) -> Result<()> {
-        let command = self
-            .habits
-            .last
-            .clone()
-            .unwrap_or_else(|| WALL_CREATE.to_owned());
+        let Some(command) = self.habits.last.clone() else {
+            self.say(cx, NOTHING_TO_REPEAT.message_id, &[]);
+            return Ok(());
+        };
         self.intent(cx, &Intent::new(command))
     }
 

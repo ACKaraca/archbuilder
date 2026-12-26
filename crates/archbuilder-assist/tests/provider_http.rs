@@ -498,11 +498,10 @@ fn errors_and_broken_answers_have_their_codes() {
         .unwrap()
         .local_addr()
         .unwrap();
-    let error = send(
-        &client(config(Kind::Chat, &format!("http://{free}"), true)),
-        &request(),
-    )
-    .unwrap_err();
+    // The usual time limits: Windows takes about two seconds to refuse a connection.
+    let config = config(Kind::Chat, &format!("http://{free}"), true);
+    let client = Client::new(config, Http::default()).unwrap();
+    let error = send(&client, &request()).unwrap_err();
     assert_eq!(error.code(), "ab.assist.unreachable");
 }
 

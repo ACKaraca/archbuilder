@@ -255,23 +255,29 @@ fn set_arc(ctx: &mut Context<'_>, p: SetArc) -> Result<Shaped> {
             unjoined,
         });
     }
-    let bulge_for = |w: &Wall| -> Result<f64> {
-        match (p.bulge, p.through) {
-            (Some(b), _) if b.is_finite() && b.abs() <= archbuilder_model::floor::MAX_BULGE => {
-                Ok(b)
-            }
-            (None, Some(via)) => {
-                archbuilder_model::sketch::bulge_through(w.start, via, w.end).ok_or_else(invalid)
-            }
-            _ => Err(invalid()),
-        }
-    };
+    // A point on the arc is what the middle handle drags: as for the radius, both ends stay.
+    if let (Some(via), Some(id)) = (p.through, ids.first()) {
+        let bulge = spatial::get(&snapshot, *id)
+            .and_then(|o| Wall::from_values(&o.values))
+            .ok_or_else(|| Error::new(codes::KIND_MISMATCH))
+            .map(|w| archbuilder_model::sketch::bulge_through(w.start, via, w.end))?
+            .ok_or_else(invalid)?;
+        let gesture = crate::meet::Gesture::Bulge(bulge);
+        let made = crate::modify::run_gesture(ctx, &[*id], gesture, false)?;
+        return Ok(Shaped {
+            walls: 1,
+            unjoined: made.unjoined,
+        });
+    }
+    let bulge = p
+        .bulge
+        .filter(|b| b.is_finite() && b.abs() <= archbuilder_model::floor::MAX_BULGE)
+        .ok_or_else(invalid)?;
     for id in &ids {
         let object =
             spatial::get(&snapshot, *id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         let wall =
             Wall::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-        let bulge = bulge_for(&wall)?;
         let new = Wall { bulge, ..wall };
         // The doors and windows keep their place along the wall: distances follow the length.
         let scale = if wall.length() > 0.0 {
