@@ -1307,6 +1307,28 @@ impl Rest {
     }
 }
 
+/// The wall `own` with the radius or the bulge of `gesture`, between the same ends.
+fn curved(own: Wall, gesture: Gesture) -> Result<Wall, Impossible> {
+    Ok(match gesture {
+        Gesture::Bulge(bulge) if !bulge.is_finite() => {
+            return Err(Impossible::Rule(crate::modify::invalid()));
+        }
+        Gesture::Bulge(bulge) if bulge.abs() < archbuilder_model::floor::MIN_BULGE => {
+            Wall { bulge: 0.0, ..own }
+        }
+        Gesture::Bulge(bulge) => Wall { bulge, ..own },
+        Gesture::Radius(_) if own.arc().is_none() => {
+            return Err(Impossible::Rule(Error::new(codes::NOT_AN_ARC)));
+        }
+        // A radius so large that the wall would be stored straight is refused, too.
+        Gesture::Radius(radius) => own
+            .with_radius(radius)
+            .filter(|w| w.is_arc())
+            .ok_or_else(|| Impossible::Rule(Error::new(codes::ARC_RADIUS)))?,
+        _ => own,
+    })
+}
+
 /// The scene of `request` after its gesture, with the walls `left_out` not following.
 fn moved(
     snapshot: &Snapshot,
@@ -1363,24 +1385,7 @@ fn moved(
         }
         Gesture::Radius(_) | Gesture::Bulge(_) => {
             let own = first(&scene)?;
-            let curved = match request.gesture {
-                Gesture::Bulge(bulge) if !bulge.is_finite() => {
-                    return Err(Impossible::Rule(crate::modify::invalid()));
-                }
-                Gesture::Bulge(bulge) if bulge.abs() < archbuilder_model::floor::MIN_BULGE => {
-                    Wall { bulge: 0.0, ..own }
-                }
-                Gesture::Bulge(bulge) => Wall { bulge, ..own },
-                Gesture::Radius(_) if own.arc().is_none() => {
-                    return Err(Impossible::Rule(Error::new(codes::NOT_AN_ARC)));
-                }
-                // A radius so large that the wall would be stored straight is refused, too.
-                Gesture::Radius(radius) => own
-                    .with_radius(radius)
-                    .filter(|w| w.is_arc())
-                    .ok_or_else(|| Impossible::Rule(Error::new(codes::ARC_RADIUS)))?,
-                _ => own,
-            };
+            let curved = curved(own, request.gesture)?;
             if curved.sweep().abs() > archbuilder_model::wall::SWEEP_RANGE.1 {
                 return Err(Impossible::Sweep);
             }
