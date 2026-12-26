@@ -1095,6 +1095,34 @@ fn mirroring_a_joined_wall_names_no_corner_that_stays_closed() {
 }
 
 #[test]
+fn a_point_the_arc_goes_through_takes_the_plan_of_a_typed_radius() {
+    let env = Env::new();
+    let arc = half_circle(&env);
+    let rider = wall_at(&env, [2.0, -2.0], [2.0, -5.0]);
+    let door = json!({"wall": arc, "distance": std::f64::consts::PI, "width": 0.9});
+    env.run("archbuilder.door.place", door).unwrap();
+    let through = |y: f64| {
+        let to = json!({"walls": [arc], "through": [2.0, y]});
+        env.run("archbuilder.wall.set_arc", to).unwrap().value
+    };
+    let made = through(-1.0);
+    near(wall(&env, rider).start, [2.0, -1.0]);
+    assert!(made.get("unjoined").is_none(), "{made}");
+    let at = hosted(&env.snapshot(), arc)[0].1.distance;
+    assert!((at - wall(&env, arc).length() / 2.0).abs() < 1e-9);
+    // On the chord the wall is straight, and the wall standing on it is still joined.
+    through(0.0);
+    assert!(!wall(&env, arc).is_arc());
+    near(wall(&env, rider).start, [2.0, 0.0]);
+    // A wall the new arc does not meet: its corner opens and it is named.
+    undo(&env);
+    undo(&env);
+    let low = -std::f64::consts::SQRT_2;
+    wall_at(&env, [0.585_786_437_626_905, low], [-3.0, low]);
+    assert_eq!(through(-1.0)["unjoined"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn a_typed_radius_goes_through_the_plan() {
     let env = Env::new();
     let arc = half_circle(&env);

@@ -2559,3 +2559,12 @@ fn the_flash_after_a_change_leaves_the_wall_layers_to_the_workers() {
     let object = spatial::get(&snapshot, moved).unwrap();
     assert!(archbuilder_model::cleanup::wall_net_volume_ready(&snapshot, &object).is_none());
 }
+
+#[test]
+fn space_with_nothing_to_repeat_starts_no_tool() {
+    let mut ui = Ui::new("space-nothing");
+    let idle = ui.prompt();
+    space(&mut ui, false);
+    ui.frame(Vec::new(), Vec::new());
+    assert_eq!(ui.prompt(), idle);
+}

@@ -545,6 +545,32 @@ fn a13_a_selected_column_drags_with_its_distances_to_the_nearest_faces() {
 }
 
 #[test]
+fn a18_a_diagonal_drag_moves_both_axes_by_whole_grid_steps() {
+    let rig = Rig::new();
+    rig.run(
+        "archbuilder.column.create",
+        json!({"at": [2.0, 2.0], "section": "40x40"}),
+    )
+    .unwrap();
+    let snapshot = rig.document.snapshot();
+    let column = spatial::objects(&snapshot, "archbuilder.column")[0].id;
+    let (drawn, selection) = ([column], [column]);
+    let pointer = Pointer::plan(&selection);
+    let at = |p: [f64; 2]| Input {
+        plan: Some(&drawn),
+        ..pointer.at(&rig, &snapshot, p, 0.0)
+    };
+    let mut direct = Direct::new();
+    assert!(direct.press(&at([2.0, 2.0])));
+    assert!(direct.moved(&at([2.993, 3.001])));
+    let done = direct.release(&at([2.993, 3.001])).unwrap();
+    let by = &done.commands[0].params["displacement"];
+    for k in 0..2 {
+        assert!((by[k].as_f64().unwrap() - 1.0).abs() < 1.0e-9, "{by}");
+    }
+}
+
+#[test]
 fn a32_the_modifier_alone_turns_the_preview_into_a_copy() {
     let rig = Rig::new();
     let room = rig.room();
@@ -1099,7 +1125,7 @@ fn a_refused_end_move_tells_the_range_after_the_move() {
         .get("to")
         .map(|v| format!("{v:?}"))
         .unwrap_or_default();
-    assert!(to.contains("5.00"), "{to}");
+    assert!(to.contains("5.0"), "{to}");
 }
 
 #[test]

@@ -566,6 +566,14 @@ pub fn problems(snapshot: &Snapshot, object: &Object) -> Vec<Error> {
     problems_of(snapshot, object, item)
 }
 
+/// `value` with at most `digits` decimals, as a message says it: the message writes the decimal
+/// separator of its language.
+#[must_use]
+pub fn rounded(value: f64, digits: i32) -> f64 {
+    let scale = 10.0_f64.powi(digits);
+    (value * scale).round() / scale
+}
+
 /// [`problems`] for `object` with the insert `item` it stands for: a hosted family instance
 /// passes the opening its host-cutting void makes.
 #[must_use]
@@ -617,8 +625,8 @@ pub fn problems_of(snapshot: &Snapshot, object: &Object, item: Insert) -> Vec<Er
                 Error::new(codes::INSERT_OUTSIDE)
                     .with_arg("name", name.clone())
                     .with_arg("wall", host.clone())
-                    .with_arg("from", format!("{from:.2}"))
-                    .with_arg("to", format!("{to:.2}")),
+                    .with_arg("from", rounded(from, 2))
+                    .with_arg("to", rounded(to, 2)),
             );
         }
     }
@@ -629,8 +637,8 @@ pub fn problems_of(snapshot: &Snapshot, object: &Object, item: Insert) -> Vec<Er
                 Error::new(codes::INSERT_OUTSIDE)
                     .with_arg("name", name.clone())
                     .with_arg("wall", host.clone())
-                    .with_arg("from", format!("{:.2}", low + SIDE_CLEARANCE))
-                    .with_arg("to", format!("{:.2}", high - SIDE_CLEARANCE)),
+                    .with_arg("from", rounded(low + SIDE_CLEARANCE, 2))
+                    .with_arg("to", rounded(high - SIDE_CLEARANCE, 2)),
             );
         }
     }
@@ -639,7 +647,7 @@ pub fn problems_of(snapshot: &Snapshot, object: &Object, item: Insert) -> Vec<Er
             Error::new(codes::INSERT_TOO_TALL)
                 .with_arg("name", name.clone())
                 .with_arg("wall", host)
-                .with_arg("top", format!("{:.2}", wall.height - HEAD_CLEARANCE)),
+                .with_arg("top", rounded(wall.height - HEAD_CLEARANCE, 2)),
         );
     }
     out.extend(

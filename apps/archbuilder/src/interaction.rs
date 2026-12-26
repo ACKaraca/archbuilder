@@ -316,6 +316,9 @@ const DRAG_GONE: Message = Message {
 const CHIP: Message = Message {
     message_id: "ab-gesture-chip",
 };
+const CHIP_PINNED: Message = Message {
+    message_id: "ab-gesture-pinned",
+};
 const CHIP_TAKE_CORNER: Message = Message {
     message_id: "ab-gesture-take-corner",
 };
@@ -3980,7 +3983,7 @@ impl WallInteraction {
             };
             let action = l.format(action.message_id, &[]).text;
             let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
-            let text = l
+            let mut text = l
                 .format(
                     CHIP.message_id,
                     &[
@@ -3990,6 +3993,10 @@ impl WallInteraction {
                     ],
                 )
                 .text;
+            if chip.pinned {
+                text.push_str(" · ");
+                text.push_str(&l.format(CHIP_PINNED.message_id, &[]).text);
+            }
             labels.push(ProductOverlay::Label { at: chip.at, text });
         }
         if let Some(([radius, sweep, length], at)) = arc {

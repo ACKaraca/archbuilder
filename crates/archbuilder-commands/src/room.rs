@@ -214,7 +214,10 @@ fn place(ctx: &mut Context<'_>, p: PlaceRoom) -> Result<RoomsPlaced> {
         }
         if print.area().is_some_and(|a| a < model::MIN_ROOM_AREA) {
             return Err(Error::new(codes::ROOM_REGION_SLIVER)
-                .with_arg("area", format!("{:.2}", print.area().unwrap_or(0.0)))
+                .with_arg(
+                    "area",
+                    archbuilder_model::insert::rounded(print.area().unwrap_or(0.0), 2),
+                )
                 .with_arg("least", format!("{:.2}", model::MIN_ROOM_AREA)));
         }
         ids.push(add(
@@ -259,7 +262,10 @@ fn place_all(ctx: &mut Context<'_>, p: PlaceAll) -> Result<RoomsPlaced> {
         } else if slivers > 0 {
             Error::new(codes::ROOM_ONLY_SLIVERS)
                 .with_arg("count", slivers.to_string())
-                .with_arg("least", format!("{:.2}", model::MIN_ROOM_AREA))
+                .with_arg(
+                    "least",
+                    archbuilder_model::insert::rounded(model::MIN_ROOM_AREA, 2),
+                )
         } else {
             Error::new(codes::ROOM_NONE_MISSING)
         });

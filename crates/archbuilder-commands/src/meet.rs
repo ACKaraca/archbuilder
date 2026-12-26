@@ -77,6 +77,9 @@ pub enum Gesture {
     /// its side. The walls standing on it follow along their own lines, or their corner opens;
     /// its doors and windows keep their place (the nearest point of the new arc).
     Radius(f64),
+    /// The bulge of the first held wall is set (0 makes it straight), as [`Gesture::Radius`] sets
+    /// a radius.
+    Bulge(f64),
 }
 
 /// The input of [`plan`].
@@ -1161,7 +1164,7 @@ pub fn write(txn: &mut Txn, changes: &[Change]) -> arc_base::Result<()> {
             txn.modify(
                 change.wall,
                 FieldPath::new("bulge"),
-                Some(Value::F64(new.bulge)),
+                (new.bulge != 0.0).then_some(Value::F64(new.bulge)),
             )?;
         }
         if old.location != new.location {
@@ -1358,16 +1361,26 @@ fn moved(
             let to = end_of(&exact, 1 - fixed);
             scene.drag_end(snapshot, 1 - fixed, to, Some(exact), false)?;
         }
-        Gesture::Radius(radius) => {
+        Gesture::Radius(_) | Gesture::Bulge(_) => {
             let own = first(&scene)?;
-            if own.arc().is_none() {
-                return Err(Impossible::Rule(Error::new(codes::NOT_AN_ARC)));
-            }
-            // A radius so large that the wall would be stored straight is refused, too.
-            let curved = own
-                .with_radius(radius)
-                .filter(|w| w.is_arc())
-                .ok_or_else(|| Impossible::Rule(Error::new(codes::ARC_RADIUS)))?;
+            let curved = match request.gesture {
+                Gesture::Bulge(bulge) if !bulge.is_finite() => {
+                    return Err(Impossible::Rule(crate::modify::invalid()));
+                }
+                Gesture::Bulge(bulge) if bulge.abs() < archbuilder_model::floor::MIN_BULGE => {
+                    Wall { bulge: 0.0, ..own }
+                }
+                Gesture::Bulge(bulge) => Wall { bulge, ..own },
+                Gesture::Radius(_) if own.arc().is_none() => {
+                    return Err(Impossible::Rule(Error::new(codes::NOT_AN_ARC)));
+                }
+                // A radius so large that the wall would be stored straight is refused, too.
+                Gesture::Radius(radius) => own
+                    .with_radius(radius)
+                    .filter(|w| w.is_arc())
+                    .ok_or_else(|| Impossible::Rule(Error::new(codes::ARC_RADIUS)))?,
+                _ => own,
+            };
             if curved.sweep().abs() > archbuilder_model::wall::SWEEP_RANGE.1 {
                 return Err(Impossible::Sweep);
             }

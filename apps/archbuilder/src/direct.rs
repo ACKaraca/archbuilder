@@ -464,6 +464,8 @@ pub struct Chip {
     pub follows: usize,
     /// Corners that open.
     pub opens: usize,
+    /// Whether a corner opens because its other wall is pinned.
+    pub pinned: bool,
     /// Whether it is an end drag; else a whole move.
     pub end_drag: bool,
     /// Whether Space switched the attachment.
@@ -1384,21 +1386,46 @@ fn drag_bulge(drag: &Drag, i: &Input<'_>, at: V2, wall: ObjectId) -> Option<Out>
     let to = hit.as_ref().map_or(at, |h| h.point);
     out.to = to;
     out.snap = hit.as_ref().map(|h| (h.kind, h.point));
+    let mut tinted = vec![wall];
     let bulge = archbuilder_model::sketch::bulge_through(w.wall.start, to, w.wall.end);
     out.valid = bulge.is_some();
     if let Some(bulge) = bulge {
         let moved = Wall { bulge, ..w.wall };
-        let f = moved.plain_outline();
-        out.ghost = vec![ProductOverlay::Path {
-            points: f.iter().chain(f.first()).map(|p| p3(*p, w.base)).collect(),
-            dashed: true,
-        }];
+        let plan = archbuilder_commands::meet::plan(
+            snapshot,
+            &Request {
+                held: &[wall],
+                gesture: Gesture::Bulge(bulge),
+                toggled: false,
+            },
+        );
+        // Where it cannot be done, the wall is still drawn where it was asked to be.
+        let mut walls = vec![moved];
+        if let Ok(plan) = &plan {
+            let follow = plan.changes.iter().filter(|c| c.wall != wall);
+            walls.extend(follow.map(|c| c.new));
+            tinted.extend(followers(plan));
+        }
+        out.ghost = walls
+            .iter()
+            .map(|wall| {
+                let f = wall.plain_outline();
+                ProductOverlay::Path {
+                    points: f.iter().chain(f.first()).map(|p| p3(*p, w.base)).collect(),
+                    dashed: true,
+                }
+            })
+            .collect();
+        if let Ok(plan) = &plan {
+            out.ghost.extend(corner_marks(plan, drag.z, &i.frame));
+        }
+        out.unplanned = plan.err().map(|e| std::sync::Arc::new(e.into()));
         out.arc = moved
             .arc()
             .map(|arc| [arc.radius, arc.sweep.abs(), moved.length()]);
         out.label = Some((p3(to, drag.z), String::new()));
     }
-    out.origin = originals(snapshot, &[wall], drag.z);
+    out.origin = originals(snapshot, &tinted, drag.z);
     Some(out)
 }
 
@@ -1440,6 +1467,10 @@ fn chip(plan: &Plan, end_drag: bool, toggled: bool, at: Point3, frame: &Frame) -
     (toggled || plan.follows() > 0 || !plan.corners.is_empty()).then(|| Chip {
         follows: plan.follows(),
         opens: plan.opens(),
+        pinned: plan
+            .corners
+            .iter()
+            .any(|c| c.kept == Some(archbuilder_commands::meet::Kept::Pinned)),
         end_drag,
         toggled,
         // Below the pointer, clear of the distance beside it.
@@ -1767,10 +1798,12 @@ fn roof_ghost(points: &[V2], z: f64) -> ProductOverlay {
     }
 }
 
-/// The distances from what is dragged, at its new place, to the nearest wall faces.
+/// The distances from what is dragged, at its new place, to the nearest faces of the walls that
+/// do not follow it.
 fn live_distances(
     snapshot: &Snapshot,
     objects: &[ObjectId],
+    follow: &[ObjectId],
     delta: V2,
     z: f64,
     i: &Input<'_>,
@@ -1784,7 +1817,7 @@ fn live_distances(
     let walls: Vec<Vec<V2>> = spatial::walls(snapshot, storey)
         .iter()
         .take(MAX_WALLS)
-        .filter(|o| !objects.contains(&o.id))
+        .filter(|o| !objects.contains(&o.id) && !follow.contains(&o.id))
         .filter_map(|o| Wall::from_values(&o.values))
         .map(|w| w.plain_outline())
         .collect();
@@ -2364,6 +2397,16 @@ impl Direct {
                             }
                         });
                     }
+                    // On a diagonal both axes move by the same number of steps.
+                    if hit
+                        .as_ref()
+                        .is_some_and(|h| h.degrees.is_some_and(|d| d % 90 == 45))
+                    {
+                        let grid = i.session.grid.max(1.0e-4);
+                        let by = [to[0] - base[0], to[1] - base[1]];
+                        let step = ((by[0].abs() + by[1].abs()) / 2.0 / grid).round() * grid;
+                        to = [0, 1].map(|k| base[k] + step.copysign(by[k]));
+                    }
                     out.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
                     out.snap = hit.as_ref().map(|h| (h.kind, h.point));
                     // Shift keeps the direction the move has when it is pressed.
@@ -2395,6 +2438,11 @@ impl Direct {
                             },
                         )
                     });
+                    // Walls that follow are where they were in the document, not where they go.
+                    let follow = match &plan {
+                        Some(Ok(plan)) => followers(plan),
+                        _ => Vec::new(),
+                    };
                     // A wall with neighbors is locked to its normal: what is drawn and measured
                     // is the displacement the plan really makes.
                     let real = plan
@@ -2430,7 +2478,7 @@ impl Direct {
                         to: p3(to, drag.z),
                     });
                     out.ghost
-                        .extend(live_distances(snapshot, objects, real, drag.z, i));
+                        .extend(live_distances(snapshot, objects, &follow, real, drag.z, i));
                 }
                 out.copy = i.ctrl;
                 if !out.copy {

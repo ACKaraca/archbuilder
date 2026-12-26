@@ -628,8 +628,8 @@ pub(crate) fn shifted_inserts(
                         .to_owned(),
                 )
                 .with_arg("wall", host)
-                .with_arg("from", "0.00")
-                .with_arg("to", format!("{:.2}", wall.length())));
+                .with_arg("from", 0.0)
+                .with_arg("to", archbuilder_model::insert::rounded(wall.length(), 2)));
         }
         out.push((
             object.id,
