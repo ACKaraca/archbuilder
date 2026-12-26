@@ -286,7 +286,7 @@ impl WallInteraction {
             }
         }
         self.habits.lists.hidden.extend(hidden);
-        self.habits.shading = Some(shading(settings.style));
+        self.habits.style = Some(settings.style);
         self.habits.section = settings
             .section_box
             .then(|| settings.corners.or_else(|| mv::bounds(snapshot, None)))

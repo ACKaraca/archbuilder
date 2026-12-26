@@ -75,7 +75,7 @@ impl Ui {
     }
 
     fn frame(&mut self, menu: Vec<Intent>) {
-        let textures = BTreeMap::new();
+        let images = BTreeMap::new();
         let mut out = self.shell.frame(
             &mut self.app,
             &self.ctx,
@@ -90,7 +90,7 @@ impl Ui {
                 time: 1.0,
                 localize: &self.localizer,
                 language: "en",
-                textures: &textures,
+                images: &images,
                 menu_intents: menu,
                 native_menu: false,
             },

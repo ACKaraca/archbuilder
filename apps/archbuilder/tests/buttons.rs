@@ -157,6 +157,36 @@ fn the_section_button_takes_its_points_from_clicks_in_the_plan() {
     );
 }
 
+/// The view says how it is displayed and changes it in place; a plan has no visual style.
+#[test]
+fn the_style_button_of_a_3d_view_opens_the_styles_and_sets_the_one_clicked() {
+    let mut ui = Ui::new("style-menu");
+    ui.draw_walls();
+    // The lowest and leftmost one: the View tab names the styles too.
+    let button = |ui: &mut Ui, name: &str| {
+        ui.frame(Vec::new(), Vec::new());
+        let rect = |r: &egui::Rect| (r.center().y, r.center().x);
+        ui.placed
+            .iter()
+            .filter(|(text, _)| text == name)
+            .map(|(_, r)| *r)
+            .max_by(|a, b| rect(a).partial_cmp(&rect(b)).unwrap())
+    };
+    let at = button(&mut ui, "Shaded with edges")
+        .expect("the button")
+        .center();
+    ui.frame(common::click_at(at), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    let at = button(&mut ui, "Hidden line").expect("the menu").center();
+    ui.frame(common::click_at(at), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    assert!(button(&mut ui, "Hidden line").is_some());
+    assert!(button(&mut ui, "Shaded with edges").is_none());
+    assert!(button(&mut ui, "Wireframe").is_none(), "the menu is closed");
+    ui.invoke(ui::OPEN_VIEW, serde_json::json!({"view": "plan"}));
+    assert!(button(&mut ui, "Hidden line").is_none());
+}
+
 #[test]
 fn no_button_of_the_command_tabs_is_refused_for_missing_parameters() {
     let lines: Vec<String> = archbuilder::chrome::command_tabs()

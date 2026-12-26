@@ -50,6 +50,7 @@ ab-tool-style-hidden-line = Hidden line
 ab-tool-style-shaded = Shaded
 ab-tool-style-shaded-with-edges = Shaded with edges
 ab-tool-style-consistent-colors = Consistent colors
+ab-style-menu-hint = How the open 3D view is displayed
 
 ab-prop-empty = Select an element in the view or in the project browser to see and change its properties.
 ab-prop-empty-title = Nothing selected

@@ -181,7 +181,7 @@ fn notice_rect(text: &str) -> PixelRect {
 
 /// The words a room's label says for its state, in `language`: what stands where the area would.
 pub fn state_words(language: &str) -> impl Fn(State) -> String {
-    let localizer = crate::localizer(&[language.to_owned()]).ok();
+    let localizer = crate::messages(language);
     move |state| {
         let id = match state {
             State::Enclosed => return String::new(),
@@ -408,7 +408,7 @@ impl RoomView {
     ) -> Cache {
         rooms.retain(|e| hide_rooms.binary_search(&e.id).is_err());
         let net_area = |e: &Entry| areas.get(&e.id).copied().flatten();
-        let localizer = crate::localizer(&[language.to_owned()]).ok();
+        let localizer = crate::messages(language);
         let say = |id: &str, count: usize| {
             localizer.as_ref().map_or_else(
                 || id.to_owned(),
