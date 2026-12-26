@@ -771,6 +771,10 @@ selection, the length is 3.500, and `AltGr` neither copies the element nor switc
 
 Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.1.
 
+**T-5.30.0 Starting again.** Start the program, open a project, close it, and start it again; then
+again after a restart of the computer. **Expect:** the window opens each time. If it does not, start
+it once more and keep `start.log` and `start-previous.log` from `%APPDATA%\archbuilder\logs`.
+
 **T-5.30.1 Panning.** Open fixture B, then fixture A, in a plan with dimensions and grids. Pan with
 the middle button in quick strokes and zoom with the wheel. **Expect:** no lag behind the pointer,
 and walls, grid lines, dimensions and marks move as one picture.

@@ -18,11 +18,11 @@ use arc_app::locale::Localizer;
 use arc_app::recent::RecentFiles;
 use arc_app::shell::UserFiles;
 use arc_app::shell::event_loop::{self, Startup};
+use arc_app::shell::start_log::{START_LOG, StartLog};
 use arc_base::id::{IdGenerator, RandomSource, TimeSource};
 use arc_base::{Error, Limits};
 use arc_command::Clock;
 use arc_doc::package::LockOwner;
-use arc_gpu::{Gpu, GpuSettings};
 
 /// The most recent files kept.
 const RECENT: usize = 20;
@@ -91,6 +91,7 @@ fn start() -> Result<(), String> {
                 .with_source(e),
         )
     })?;
+    let start_log = StartLog::begin(&dir.join("logs"), env!("CARGO_PKG_VERSION"));
     let notices = archbuilder::Notices::default();
     let product =
         archbuilder::product_with(Arc::new(SystemClock), owner, notices.clone()).map_err(with)?;
@@ -139,7 +140,7 @@ fn start() -> Result<(), String> {
         let line = |(file, e): (PathBuf, Error)| archbuilder::not_opened(&file, &e, &localizer);
         lines.extend(problems.drain(..).map(line));
     }
-    let gpu = Gpu::new(&GpuSettings::default()).map_err(with)?;
+    let gpu = start_log.gpu().map_err(with)?;
     let title = archbuilder::title(&localizer);
     let result = event_loop::run(Startup {
         app,
@@ -157,6 +158,7 @@ fn start() -> Result<(), String> {
         log_dir: Some(dir.join("logs")),
         instance: None,
         automation_dir: None,
+        start_log: Some(start_log),
     });
     result.map_err(with)
 }
@@ -173,7 +175,12 @@ fn main() -> ExitCode {
             Err(_) => ExitCode::FAILURE,
         };
     }
-    match start() {
+    // A panic would end the process without a word; the start log has its place.
+    let ended = std::panic::catch_unwind(start).unwrap_or_else(|_| {
+        let log = archbuilder::data_dir().join("logs").join(START_LOG);
+        Err(format!("ArchBuilder: {}", log.display()))
+    });
+    match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(line) => {
             let _ = writeln!(std::io::stderr(), "{line}");

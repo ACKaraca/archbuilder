@@ -60,6 +60,14 @@ function Close-App($p, [string]$how) {
   }
 }
 
+# A start that died before its window showed: the next one says so and still opens.
+$env:ARCHBUILDER_DATA = "$Out\data-died"
+New-Item -ItemType Directory -Force "$Out\data-died\logs" | Out-Null
+$version = (& $Exe --version | Out-String).Trim().Split(' ')[-1]
+"0 version $version`n1 graphics: trying directx12`n" | Set-Content -NoNewline "$Out\data-died\logs\start.log"
+Close-App (Open-App 'died-2') 'closed'
+Close-App (Open-App 'died-3') 'closed'
+
 foreach ($how in 'closed', 'maximized', 'minimized', 'killed') {
   $env:ARCHBUILDER_DATA = "$Out\data-$how"
   $p = Open-App "$how-1"
