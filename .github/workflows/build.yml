@@ -24,29 +24,20 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Install the pinned toolchain
-        run: rustup toolchain install || rustup show
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build --release --locked -p archbuilder -p archbuilder-cli
-      - name: Collect the applications and the notices
-        shell: bash
-        run: |
-          mkdir -p dist
-          cp target/release/archbuilder.exe target/release/archbuilder-cli.exe dist/
-          cp LICENSE NOTICE dist/
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: archbuilder-windows-${{ github.sha }}
-          path: dist
-          retention-days: 90
-          if-no-files-found: error
-      - name: Keep the five newest builds
+      - name: Fetch the build of 24 December
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
-            --jq '[.artifacts[] | select(.name | startswith("archbuilder-windows-"))] | sort_by(.created_at) | reverse | .[5:] | .[].id' \
-            | tr -d '\r' | while read -r id; do
-              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
-            done
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17774101967/zip" > a.zip
+          mkdir old && tar -xf a.zip -C old || 7z x a.zip -oold
+          ls -la old
+      - name: Start it again and again
+        shell: pwsh
+        run: .github/scripts/start_again.ps1 "$PWD\old\archbuilder.exe" "$PWD\starts"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: start-check
+          path: starts
+          retention-days: 3
