@@ -511,6 +511,36 @@ pub fn wall_outline(snapshot: &Snapshot, object: &Object) -> Vec<Vec<P>> {
     layered::outline(&layers.finished_wall(snapshot, object.id, f64::MAX))
 }
 
+/// The outer polygons of what the walls of `storey` stand on and enclose.
+#[must_use]
+pub fn storey_footprint(snapshot: &Snapshot, storey: ObjectId) -> Vec<Vec<P>> {
+    let mut all: Option<Region> = None;
+    for wall in spatial::objects(snapshot, WALL) {
+        if wall.header.owner != Some(storey) {
+            continue;
+        }
+        for one in wall_outline(snapshot, &wall) {
+            let Some(one) = poly_region(&one) else {
+                continue;
+            };
+            all = match all {
+                Some(whole) => arc_geom::boolean(
+                    &whole,
+                    &one,
+                    BooleanOp::Union,
+                    &Tolerance::DEFAULT,
+                    &Limits::DEFAULT,
+                )
+                .ok()
+                .flatten()
+                .or(Some(whole)),
+                None => Some(one),
+            };
+        }
+    }
+    all.map_or_else(Vec::new, |r| flatten_region(&r))
+}
+
 /// The elevation of the base of the wall record `object` and the height of its top above it.
 pub(crate) fn wall_range(snapshot: &Snapshot, object: &Object) -> Option<(f64, f64)> {
     let wall = Wall::of(snapshot, object)?;

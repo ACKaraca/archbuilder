@@ -256,6 +256,7 @@ pub(super) fn typed_word(text: &str) -> Option<Intent> {
         "unhide" if rest.is_empty() => Intent::new(ui::RESET_VISIBILITY),
         "reveal" | "goster" if rest.is_empty() => Intent::new(ui::REVEAL),
         "assistant" | "asistan" if rest.is_empty() => Intent::new(ui::ASSIST),
+        ui::TRACE | "trace" | "modelle" if rest.is_empty() => Intent::new(ui::TRACE),
         "warnings" | "uyarilar" if rest.is_empty() => Intent::new(ui::WARNINGS),
         "materials" | "malzemeler" if rest.is_empty() => Intent::new(ui::MATERIALS),
         "visibility" | "gorunurluk" if rest.is_empty() => Intent::new(ui::GRAPHICS),
@@ -1477,6 +1478,11 @@ impl WallInteraction {
                 if intent.params.contains_key("design") {
                     crate::chrome::request_design();
                 }
+                cx.ask_panel(crate::ASSIST);
+                Ok(())
+            }
+            ui::TRACE => {
+                crate::chrome::request_trace();
                 cx.ask_panel(crate::ASSIST);
                 Ok(())
             }

@@ -20,6 +20,9 @@ use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, FieldPath, Object, Snapshot, TypeRegistry, Value};
 use arc_draft::clip::Piece;
 use arc_draft::display::{DisplayOptions, Lists, Primitive, Shape, space_list};
+use arc_draft::fonts::{FontRegistry, Fonts};
+use arc_draft::stroke_font::{BUILTIN_NAME, builtin};
+use arc_draft::text;
 use arc_draft_dxf::plan::{ImportOptions, Plan, plan_with_report};
 use arc_draft_dxf::units::meters_of_code;
 use arc_geom::{Curve2, CurveFlatten};
@@ -30,7 +33,7 @@ use archbuilder_model::spatial;
 use archbuilder_model::types::{self, STOREY, UNDERLAY, underlay as field};
 use archbuilder_model::underlay::{
     self, Drawing, MAX_HIDDEN, MAX_LAYERS, MAX_PATHS, MAX_POINTS, Path as Line, Picture, Place,
-    SCALE_RANGE,
+    SCALE_RANGE, Text,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -354,6 +357,44 @@ struct Raw {
     points: Vec<[f64; 2]>,
 }
 
+/// What the drafting object that draws `primitive` says, when it is a text.
+fn said(snapshot: &Snapshot, primitive: &Primitive) -> Option<String> {
+    let id = *primitive.path.last().unwrap_or(&primitive.source);
+    let object = spatial::get(snapshot, id)?;
+    let text = match spatial::type_of(snapshot, id)?.as_str() {
+        text::TEXT => types::text(&object.values, text::field::CONTENT)?.to_owned(),
+        text::RICH_TEXT => {
+            let paragraphs = text::paragraphs_of(&object.values);
+            let lines = paragraphs
+                .iter()
+                .map(|p| p.runs.iter().map(|r| r.text.as_str()).collect::<String>());
+            lines.collect::<Vec<_>>().join("\n")
+        }
+        _ => return None,
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// The lines of a file, in meters of the file.
+struct FileLines {
+    lines: Vec<Raw>,
+    layers: Vec<String>,
+    texts: Vec<Text>,
+    dropped: u64,
+    meters: f64,
+}
+
+/// The points of a line without repeated ones; `None` when too few are left.
+fn cleaned(points: impl Iterator<Item = [f64; 2]>, filled: bool) -> Option<Vec<[f64; 2]>> {
+    let mut points: Vec<_> = points.filter(|p| p.iter().all(|v| v.is_finite())).collect();
+    points.dedup();
+    if filled && points.len() > 1 && points.first() == points.last() {
+        points.pop();
+    }
+    (points.len() >= if filled { 3 } else { 2 }).then_some(points)
+}
+
 /// The lines the drafting objects of `space` draw, in meters, the names of their layers and how
 /// many primitives were left out.
 fn raw_lines(
@@ -361,14 +402,26 @@ fn raw_lines(
     snapshot: &Snapshot,
     space: ObjectId,
     unit: Option<f64>,
-) -> Result<(Vec<Raw>, Vec<String>, u64, f64)> {
-    let list = space_list(snapshot, Lists::Direct, space, &DisplayOptions::default())?;
+) -> Result<FileLines> {
+    // Every text is drawn with the stroke font: the record keeps lines, not fonts.
+    let mut strokes = FontRegistry::default();
+    strokes.add_stroke(BUILTIN_NAME, builtin()?);
+    let options = DisplayOptions {
+        fonts: Fonts {
+            provider: Arc::new(strokes),
+            ..Fonts::default()
+        },
+        ..DisplayOptions::default()
+    };
+    let list = space_list(snapshot, Lists::Direct, space, &options)?;
     ctx.checkpoint()?;
     let meters = unit.unwrap_or_else(|| guess(&list.primitives));
     let mut layers: Vec<String> = Vec::new();
     let mut known: HashMap<ObjectId, u16> = HashMap::new();
     let mut nameless = None;
     let (mut out, mut dropped, mut total) = (Vec::new(), 0_u64, 0_usize);
+    let mut texts: Vec<Text> = Vec::new();
+    let mut last: Option<(&Primitive, Option<usize>)> = None;
     for (n, primitive) in list.primitives.iter().enumerate() {
         if n % 1024 == 0 {
             ctx.checkpoint()?;
@@ -403,19 +456,26 @@ fn raw_lines(
             .as_ref()
             .and_then(|w| w.value)
             .map_or(0, hundredths);
+        // The primitives of one object follow each other.
+        let same = last.filter(|(p, _)| p.source == primitive.source && p.path == primitive.path);
+        let text = same.map_or_else(
+            || {
+                said(snapshot, primitive).map(|text| {
+                    texts.push(Text {
+                        paths: (index(out.len()), 0),
+                        text,
+                    });
+                    texts.len() - 1
+                })
+            },
+            |(_, text)| text,
+        );
+        last = Some((primitive, text));
         for (points, filled) in lines {
-            let mut points: Vec<[f64; 2]> = points
-                .iter()
-                .map(|p| [p.x * meters, p.y * meters])
-                .filter(|p| p.iter().all(|v| v.is_finite()))
-                .collect();
-            points.dedup();
-            if filled && points.len() > 1 && points.first() == points.last() {
-                points.pop();
-            }
-            if points.len() < if filled { 3 } else { 2 } {
+            let scaled = points.iter().map(|p| [p.x * meters, p.y * meters]);
+            let Some(points) = cleaned(scaled, filled) else {
                 continue;
-            }
+            };
             if out.len() >= MAX_PATHS || total + points.len() > MAX_POINTS {
                 dropped += 1;
                 continue;
@@ -429,8 +489,23 @@ fn raw_lines(
                 points,
             });
         }
+        if let Some(text) = text.and_then(|at| texts.get_mut(at)) {
+            text.paths.1 = index(out.len()) - text.paths.0;
+        }
     }
-    Ok((out, layers, dropped, meters))
+    texts.retain(|t| t.paths.1 > 0);
+    Ok(FileLines {
+        lines: out,
+        layers,
+        texts,
+        dropped,
+        meters,
+    })
+}
+
+/// A count of paths, which [`MAX_PATHS`] bounds.
+fn index(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 #[allow(
@@ -502,6 +577,16 @@ fn picture(path: &Path, file: Vec<u8>, kind: &'static str, width: Option<f64>) -
     })
 }
 
+/// The bytes of a file, one more than the limit at most.
+fn content(ctx: &Context<'_>, path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    ctx.open_read(path)?
+        .take(ctx.limits().input_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    Ok(bytes)
+}
+
 #[allow(
     clippy::cast_possible_truncation,
     reason = "coordinates near the origin of the drawing"
@@ -514,13 +599,7 @@ fn read(
     (width, page): (Option<f64>, u32),
 ) -> Result<FromFile> {
     let path = Path::new(path);
-    let handle = ctx.open_read(path)?;
-    let limit = ctx.limits().input_bytes;
-    let mut bytes = Vec::new();
-    handle
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    let bytes = content(ctx, path)?;
     if bytes.starts_with(b"\x89PNG") || bytes.starts_with(b"\xFF\xD8\xFF") {
         let kind = if bytes.starts_with(b"\xFF") {
             "jpeg"
@@ -578,7 +657,13 @@ fn read(
     let lost = plan.report.summary.dropped + plan.report.summary.failed;
     let (snapshot, space) = drafted(plan).map_err(unreadable)?;
     ctx.checkpoint()?;
-    let (lines, layers, dropped, meters) = raw_lines(ctx, &snapshot, space, stated)?;
+    let FileLines {
+        lines,
+        layers,
+        texts,
+        dropped,
+        meters,
+    } = raw_lines(ctx, &snapshot, space, stated)?;
     if lines.is_empty() {
         return Err(Error::new(codes::UNDERLAY_EMPTY));
     }
@@ -603,6 +688,7 @@ fn read(
             base,
             layers,
             paths,
+            texts,
             picture: None,
         },
         meters,

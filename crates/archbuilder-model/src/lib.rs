@@ -112,6 +112,7 @@ pub mod quantity;
 pub mod railing;
 pub mod ramp;
 pub mod rebar;
+pub mod recognize;
 pub mod revision;
 pub mod roof;
 pub mod roof_edge;

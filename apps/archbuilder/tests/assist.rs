@@ -10,6 +10,8 @@ use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
 use arc_app::settings::{Scope, SettingValue};
+use arc_base::ObjectId;
+use arc_base::id::Identifier as _;
 use archbuilder_model::types;
 use common::{Ui, center, click_at};
 use serde_json::{Value, json};
@@ -92,6 +94,72 @@ fn one_click_without_input_designs_a_building_and_one_undo_removes_it() {
     design(&mut ui, "Design");
     click(&mut ui, "Discard");
     assert_eq!(ui.walls(), 0);
+}
+
+/// Four walls of a room of 6 by 4 meters on the layer `K1`, laid under every plan.
+fn lay_room(ui: &Ui) {
+    use archbuilder_model::types::underlay as field;
+    use archbuilder_model::underlay::{Drawing, Path, drawing_value};
+
+    let snapshot = ui.snapshot();
+    let site = archbuilder_model::spatial::site(&snapshot).unwrap().id;
+    let square = |d: f32| Path {
+        layer: 0,
+        color: [255; 3],
+        weight: 0,
+        filled: false,
+        points: [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]
+            .map(|(x, y): (f32, f32)| [d + x * (6.0 - 2.0 * d), d + y * (4.0 - 2.0 * d)])
+            .to_vec(),
+    };
+    let drawing = Drawing {
+        layers: vec!["K1".to_owned()],
+        paths: vec![square(0.0), square(0.2)],
+        ..Drawing::default()
+    };
+    let text = |v: &str| Some(arc_doc::Value::String(v.to_owned()));
+    let kind = snapshot.registry().get(types::UNDERLAY).unwrap();
+    let fields = kind.schema.fields.iter();
+    let mut values: Vec<_> = fields.map(|f| f.default.clone()).collect();
+    values[field::NAME] = text("Ground plan");
+    values[field::PATH] = text("plan.dxf");
+    values[field::KIND] = text("dxf");
+    values[field::HASH] = text("0");
+    values[field::X] = Some(types::length(0.0));
+    values[field::Y] = Some(types::length(0.0));
+    values[field::ROTATION] = Some(archbuilder_model::link::angle(0.0));
+    values[field::SCALE] = Some(arc_doc::Value::F64(1.0));
+    values[field::DRAWING] = Some(drawing_value(&drawing));
+    let tab = ui.app.active().unwrap();
+    let document = ui.app.tab(tab).unwrap().document();
+    let made = document.submit(move |txn| {
+        let header = arc_doc::Header {
+            owner: Some(site),
+            ..arc_doc::Header::default()
+        };
+        txn.create(types::UNDERLAY, ObjectId::from_u128(0xF2), header, values)
+    });
+    made.wait().unwrap();
+}
+
+#[test]
+fn the_lines_of_an_underlay_become_walls_and_a_room_that_one_undo_removes() {
+    let mut ui = Ui::new("assist-trace");
+    ui.line("archbuilder.view.trace");
+    wait(&mut ui, "Model from an underlay");
+    let said = ui.labels();
+    assert!(said.contains("no drawing under the plans"), "{said}");
+    lay_room(&ui);
+    // The button works again while the window is open.
+    ui.line("archbuilder.view.trace");
+    wait(&mut ui, "K1");
+    click(&mut ui, "Make the model");
+    wait(&mut ui, "Apply");
+    assert_eq!(ui.walls(), 0);
+    apply(&mut ui);
+    assert_eq!((ui.walls(), ui.count(types::ROOM)), (4, 1));
+    undo(&ui);
+    assert_eq!((ui.walls(), ui.count(types::ROOM)), (0, 0));
 }
 
 #[test]

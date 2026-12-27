@@ -363,7 +363,7 @@ impl Rig {
                     filled: false,
                     points: vec![[60.0, 0.0], [64.0, 0.0], [64.0, 3.0]],
                 }],
-                picture: None,
+                ..archbuilder_model::underlay::Drawing::default()
             },
         ));
         self.document

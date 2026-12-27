@@ -73,6 +73,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "editfamily",
     "warnings",
     "assistant",
+    "trace",
     "materials",
     "visibility",
     "plan",
@@ -2565,6 +2566,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-underlay-trace",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-underlay-trace-hint",
+                            }),
+                            "trace",
+                            "underlay-trace",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-underlay-align",
                             },
                             Some(Message {
@@ -3118,6 +3130,7 @@ pub fn icons() -> Vec<(String, String)> {
         "link",
         "underlay",
         "underlay-reload",
+        "underlay-trace",
         "footing",
         "footing-strip",
         "raft",
@@ -3321,6 +3334,19 @@ pub fn request_design() {
 /// Whether the design window was asked for since the last call.
 pub fn take_design_request() -> bool {
     DESIGN.swap(false, Ordering::Relaxed)
+}
+
+/// Set when a person asks for elements from an underlay, until the assistant opens its window.
+static TRACE: AtomicBool = AtomicBool::new(false);
+
+/// Asks the assistant to open its window for underlays in the next frame.
+pub fn request_trace() {
+    TRACE.store(true, Ordering::Relaxed);
+}
+
+/// Whether the window for underlays was asked for since the last call.
+pub fn take_trace_request() -> bool {
+    TRACE.swap(false, Ordering::Relaxed)
 }
 
 /// The entries of the start screen besides New and Open: a new project with the assistant.

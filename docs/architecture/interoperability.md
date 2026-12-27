@@ -130,13 +130,28 @@ hidden layers.
 | Origin | The origin of the file; a drawing more than 1 km away from it is brought to the origin of the project |
 | Color | The colors of the file, faded toward the background |
 | Fills | Outlines without holes are filled; a fill with holes is drawn as its outlines |
-| Left out | Images and the glyphs of outline fonts; the result counts them (`dropped`) |
+| Texts | Drawn with the built-in stroke font and kept with the drawing, so they can be read |
+| Left out | Images; the result counts them (`dropped`) |
 | Placement | Position, rotation and scale; `archbuilder.underlay.align` takes two points of the underlay and where they go, or two points and the true length between them |
 | Picture | Drawn at 60 % under the lines and over the fills of floors and rooms, cut to the crop of the view, 20 m wide until it is aligned or a width is given; a click on it selects what is drawn over it, its edge selects the picture |
 | PDF | One page is drawn as a picture at 200 pixels per inch, at most 8000 pixels a side, and taken to be at 1:100 until it is aligned or a width is given; `reload` chooses another page |
 | Pictures in a view | A picture that is mostly white is a drawing on paper: its paper is transparent and black is a middle gray, so the lines of the model stay readable in a dark and a light theme. Other pictures keep their colors |
 | Sheets | A published PDF or SVG shows underlays; a DXF file leaves pictures out and its loss report counts them (`ab.io.dxf.picture`) |
 | Export | An underlay is not written to IFC or a mesh; the IFC loss report lists it |
+
+**To model** (`archbuilder.view.trace`, the assistance panel) proposes elements from the lines of a DXF
+or DWG underlay on one storey. `archbuilder-model/src/recognize.rs` reads the lines and texts and
+changes nothing: walls are pairs of parallel lines whose layers are joined, doors and windows are what
+interrupts them, with a door's swing taken from its arc, columns are small closed outlines, and names
+of rooms come from texts. `archbuilder-assist/src/agent/traced.rs` turns the result into the same
+commands a person runs, in a proposal that names every guess, refused element and unused layer.
+
+| Aspect | Rule |
+|---|---|
+| Layers | A name tells walls, doors, windows, columns, room names or lines to leave out, in English and Turkish; a choice in the window goes before the name; without a wall layer the one whose lines make the longest walls is taken and named in the answer |
+| Wall | Faces 6.5 to 62 cm apart; collinear pieces with a gap up to 3.2 m that a jamb closes are one wall with a passage |
+| Unsure | Windows without a layer and passages are counted in the answer |
+| Heights | Not in a plan: the usual ones of the storey |
 
 PDF pages are drawn by `hayro` (Rust, no `unsafe`, Apache-2.0 or MIT), called only in
 `archbuilder-io/src/pdf_page.rs`. The technology baseline of `arc-core` names PDFium, which runs in

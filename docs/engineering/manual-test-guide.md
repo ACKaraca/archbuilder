@@ -859,6 +859,20 @@ panel. **Expect:** the other page takes its place and size.
 **Expect:** the change shows, the place stays. Save the project, move the drawing away and open the
 project again. **Expect:** the underlay is still there.
 
+### 5.34 Release 0.2.5: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.5.
+
+**T-5.34.1 A model from a drawing.** In a new project lay a DXF or DWG floor plan with **Exchange >
+Underlay** and align it. Choose **To model**. **Expect:** a window with the underlay, the storey and
+the layers with what they show. Correct a layer that is wrong and choose **Make the model**.
+**Expect:** the assistant shows a proposal with a plan and says how many walls, doors, windows, columns
+and rooms it made and what it guessed; the project is unchanged. **Apply**. **Expect:** the elements
+lie on the lines of the drawing in the plan. One undo removes them all.
+
+**T-5.34.2 Nothing to read.** Choose **To model** in a project without an underlay, then with a
+picture. **Expect:** the window says what is missing.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

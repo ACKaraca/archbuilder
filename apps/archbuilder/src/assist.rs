@@ -12,6 +12,7 @@ mod review;
 mod route;
 mod settings;
 mod store;
+mod trace;
 
 use std::collections::BTreeSet;
 use std::error::Error as _;
@@ -36,6 +37,7 @@ use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::log::Entry;
 use archbuilder_assist::agent::offline::edit_without_model;
 use archbuilder_assist::agent::sentence::{Reading, read};
+use archbuilder_assist::agent::traced::{Tracing, from_underlay};
 use archbuilder_assist::agent::{
     Agent, Budget, Conversation, Event, Outcome, Proposal, Reach, Stopped, Task,
 };
@@ -50,6 +52,7 @@ use review::{Review, Verdict};
 use route::{Route, route};
 pub use settings::register;
 use store::{Cite, Line, Step, Who};
+use trace::TraceForm;
 
 /// A message of the application.
 struct Message {
@@ -517,6 +520,8 @@ pub struct AssistPanel {
     form: Form,
     /// Whether the design form is open.
     designing: bool,
+    /// The window that makes elements from an underlay.
+    trace: TraceForm,
     /// The request being written.
     question: String,
     scope: Scope,
@@ -684,6 +689,22 @@ fn design(snapshot: Snapshot, brief: Brief, language: String, seed: u64) -> Job 
                 cancel,
                 Some(&progress),
             )
+        });
+        let problems = new_problems(&snapshot, &outcome);
+        let floors = drawing::floors(&snapshot, &outcome);
+        let _ = send.send(News::Done(Box::new(outcome), None, problems, floors));
+    })
+}
+
+/// The job that makes elements from the lines of an underlay.
+fn trace(snapshot: Snapshot, ask: Tracing, language: String, seed: u64) -> Job {
+    Job::start(move |send, cancel| {
+        let progress = |done: usize, all: usize| {
+            let _ = send.send(News::Progress(done, all));
+        };
+        let outcome = archbuilder_commands::registry().and_then(|registry| {
+            let on = Some(&progress as &dyn Fn(usize, usize));
+            from_underlay(&registry, &snapshot, &ask, &language, seed, cancel, on)
         });
         let problems = new_problems(&snapshot, &outcome);
         let floors = drawing::floors(&snapshot, &outcome);
@@ -1304,6 +1325,34 @@ impl AssistPanel {
         self.designing = open && !design && !with_model;
     }
 
+    /// The window that makes elements from an underlay, and the job it starts.
+    fn trace_form(&mut self, ui: &Ui, cx: &PanelContext<'_>, tab: TabId) {
+        let Ok(document) = cx.app.tab(tab).map(|t| t.document()) else {
+            return;
+        };
+        let asked = crate::chrome::take_trace_request();
+        if !asked && !self.trace.open {
+            return;
+        }
+        let (localize, snapshot) = (cx.localize, document.snapshot());
+        if asked {
+            let active = active_storey(tab, &snapshot);
+            self.trace.open_on(&snapshot, &selected(cx), active);
+        }
+        let idle = self.talk(tab).job.is_none();
+        let Some((ask, name)) = self.trace.show(ui, localize, &snapshot, idle) else {
+            return;
+        };
+        let seed = self.seed(cx);
+        let talk = self.talk(tab);
+        talk.leave_proposal(document, localize);
+        let title = say(localize, &trace::TITLE, &[]);
+        talk.push(Line::new(Who::Person, format!("{title}: {name}")));
+        talk.reading = None;
+        talk.hidden = false;
+        talk.job = Some(trace(snapshot, ask, cx.language.to_owned(), seed));
+    }
+
     /// A designed building in a window over the drawing: the layouts and the decision at the
     /// left, a storey of the chosen one as large as there is room for it.
     fn window(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, tab: TabId) {
@@ -1601,6 +1650,7 @@ impl Panel for AssistPanel {
             self.window(ui, cx, tab);
             self.designing |= crate::chrome::take_design_request();
             self.design_form(ui, cx, tab);
+            self.trace_form(ui, cx, tab);
         }
         if self.settings_open {
             kit::header(
