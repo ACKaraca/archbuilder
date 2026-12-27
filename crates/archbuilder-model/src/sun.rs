@@ -6,8 +6,7 @@
 //! 2050), which is finer than a shadow drawn on paper.
 //!
 //! shortcut: shadows fall on flat ground only, a shadow is the hull of its caster (a concave
-//! roof or mass covers slightly more), and the 3D view casts none; a renderer pass is the next
-//! step.
+//! roof or mass covers slightly more). A 3D view casts its own ([`crate::view_look`]).
 
 use arc_base::ObjectId;
 use arc_doc::{Object, Snapshot};
@@ -36,6 +35,19 @@ pub struct Setting {
     pub time: (u32, u32),
     /// Hours the clock is ahead of universal time.
     pub utc_offset: f64,
+}
+
+/// Istanbul at noon on the summer solstice: what a view shows until a value is given.
+impl Default for Setting {
+    fn default() -> Self {
+        Self {
+            latitude: 41.0,
+            longitude: 29.0,
+            date: (2026, 6, 21),
+            time: (12, 0),
+            utc_offset: 3.0,
+        }
+    }
 }
 
 /// Where the sun stands.
@@ -151,6 +163,16 @@ pub fn of_view(snapshot: &Snapshot, view: ObjectId) -> Option<Setting> {
     )?)
 }
 
+/// The direction toward the sun in project coordinates, for a project whose north stands at
+/// `true_north`; its height is negative while the sun is down.
+#[must_use]
+pub fn toward(true_north: f64, setting: &Setting) -> [f64; 3] {
+    let sun = setting.position();
+    let around = std::f64::consts::FRAC_PI_2 + true_north - sun.azimuth;
+    let flat = sun.altitude.cos();
+    [around.cos() * flat, around.sin() * flat, sun.altitude.sin()]
+}
+
 /// The horizontal move of a shadow per meter of height, in project coordinates; `None` while the
 /// sun is down.
 #[must_use]
@@ -160,8 +182,8 @@ pub fn throw(snapshot: &Snapshot, setting: &Setting) -> Option<[f64; 2]> {
         return None;
     }
     let reach = sun.altitude.tan().recip().min(MAX_REACH);
-    let toward = std::f64::consts::FRAC_PI_2 + Coordinates::of(snapshot).true_north - sun.azimuth;
-    Some([-toward.cos() * reach, -toward.sin() * reach])
+    let around = std::f64::consts::FRAC_PI_2 + Coordinates::of(snapshot).true_north - sun.azimuth;
+    Some([-around.cos() * reach, -around.sin() * reach])
 }
 
 /// The convex hull of `points`, counter-clockwise.
@@ -271,6 +293,24 @@ mod tests {
         assert!((60.0..90.0).contains(&morning.azimuth.to_degrees()));
         assert!(at(41.0, "2026-06-21", "00:00").altitude < 0.0);
         assert!(parse_date("2026-02-29").is_none());
+    }
+
+    #[test]
+    fn the_sun_stands_in_the_south_at_noon_and_turns_with_true_north() {
+        let noon = Setting {
+            longitude: 0.0,
+            utc_offset: 0.0,
+            ..Setting::default()
+        };
+        let [x, y, z] = toward(0.0, &noon);
+        assert!(x.abs() < 0.05 && y < -0.2 && z > 0.9, "{x} {y} {z}");
+        let [x, y, _] = toward(std::f64::consts::FRAC_PI_2, &noon);
+        assert!(x > 0.2 && y.abs() < 0.05, "{x} {y}");
+        let night = Setting {
+            time: (0, 0),
+            ..noon
+        };
+        assert!(toward(0.0, &night)[2] < 0.0);
     }
 
     #[test]

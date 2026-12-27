@@ -111,6 +111,42 @@ fn separation_lines_take_a_rectangle() {
     assert_eq!(count(&ui, SEPARATION), 4);
 }
 
+#[test]
+fn measuring_reads_a_chain_live_and_creates_nothing() {
+    let (mut ui, _alone) = open("measure");
+    let before = ui.snapshot().revision();
+    ui.menu("archbuilder.measure.points");
+    click_model(&mut ui, -20.0, -20.0);
+    click_model(&mut ui, -16.0, -20.0);
+    let at = ui.screen([-16.0, -17.0, 0.0]);
+    ui.point(at);
+    ui.frame(Vec::new(), Vec::new());
+    let shown = texts(&ui);
+    let label = |t: &String| t.starts_with("Length") && t.contains("Enclosed") && t.contains("90°");
+    assert!(shown.iter().any(label), "{shown:?}");
+    ui.frame(click_at(at), Vec::new());
+    ui.key(egui::Key::Enter);
+    let at = ui.screen([0.0, 0.0, 0.0]);
+    ui.point(at);
+    // The result stays in the history, and the tool waits for the next measurement.
+    let nodes = ui.frame(Vec::new(), Vec::new());
+    let said =
+        |n: &egui::accesskit::Node| n.value().or(n.label()).is_some_and(|t| label(&t.into()));
+    assert!(nodes.iter().any(said));
+    assert_eq!(ui.snapshot().revision(), before);
+}
+
+/// The texts painted on the window.
+fn texts(ui: &Ui) -> Vec<String> {
+    ui.shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Clicks the button `name` of the options strip; true when it was pressed.
 fn press(ui: &mut Ui, name: &str) -> bool {
     let node = button(ui, name).unwrap();

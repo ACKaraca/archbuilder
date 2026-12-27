@@ -14,15 +14,6 @@ use crate::error::codes;
 /// The identifier of the sun command.
 pub const VIEW_SUN: &str = "archbuilder.view.sun";
 
-/// What a view shows until a value is given: Istanbul at noon on the summer solstice.
-const DEFAULT: Setting = Setting {
-    latitude: 41.0,
-    longitude: 29.0,
-    date: (2026, 6, 21),
-    time: (12, 0),
-    utc_offset: 3.0,
-};
-
 /// A message of the catalog, named by identifier.
 struct Msg {
     message_id: &'static str,
@@ -100,7 +91,7 @@ fn view_sun(ctx: &mut Context<'_>, p: ViewSun) -> Result<SunShown> {
             altitude: None,
         });
     }
-    let base = old.unwrap_or(DEFAULT);
+    let base = old.unwrap_or_default();
     let invalid = || Error::new(codes::VALUE_INVALID);
     let setting = Setting {
         latitude: p.latitude.unwrap_or(base.latitude),

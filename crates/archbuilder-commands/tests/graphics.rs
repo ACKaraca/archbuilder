@@ -199,6 +199,7 @@ fn an_object_style_colors_a_category_in_every_view_and_an_override_hides_it() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one story of a view and its template")]
 fn the_display_of_a_3d_view_is_one_step_and_a_template_sets_it() {
     use archbuilder_model::model_view::VisualStyle;
     use archbuilder_model::view_look::{self, Look};
@@ -234,6 +235,7 @@ fn the_display_of_a_3d_view_is_one_step_and_a_template_sets_it() {
             smooth: false,
             transparency: 40,
             silhouettes: Some(0.5),
+            ..Look::default()
         },
     );
     assert_eq!(shown(a), set);
@@ -284,6 +286,32 @@ fn the_display_of_a_3d_view_is_one_step_and_a_template_sets_it() {
         json!({"view": b.to_string(), "transparency": 0}),
     );
     assert_eq!(refused.unwrap_err().code(), "ab.cmd.view_controlled");
+    // A template sets shadows, depth and light too.
+    env.run(
+        "archbuilder.view.set_display",
+        json!({"view": spatial::objects(&env.0.snapshot(), types::VIEW_TEMPLATE)[0].id.to_string(),
+               "shadows": true, "corners": true, "fade": 40, "fade_start": 10, "sunlight": true,
+               "sky_strength": 70, "latitude": -33.9, "date": "2027-02-28", "time": "09:30"}),
+    )
+    .unwrap();
+    let lit = shown(b).1;
+    assert!(lit.shadows && lit.corners && lit.sunlight);
+    let fade = lit.fade.unwrap();
+    assert_eq!((fade.start, fade.end, fade.strength), (10, 100, 40));
+    assert_eq!((lit.strengths.sun, lit.strengths.sky), (100, 70));
+    assert_eq!((lit.sun.date, lit.sun.time), ((2027, 2, 28), (9, 30)));
+    for bad in [
+        json!({"fade": 50, "fade_start": 90, "fade_end": 10}),
+        json!({"sun_strength": 201}),
+        json!({"latitude": 91.0}),
+        json!({"date": "2027-02-29"}),
+    ] {
+        let mut bad = bad;
+        bad["view"] = a.to_string().into();
+        assert!(env.run("archbuilder.view.set_display", bad).is_err());
+    }
+    assert_eq!(shown(a), set);
+
     // Changing the template changes its views; released, they show their own again.
     let template = spatial::objects(&env.0.snapshot(), types::VIEW_TEMPLATE)[0].id;
     env.run(

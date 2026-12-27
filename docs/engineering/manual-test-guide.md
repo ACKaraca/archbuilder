@@ -609,6 +609,11 @@ True north; Coordinate system; Eastings; Northings; Survey point height; Map sca
 **Recenter** moves the model so the survey point is on the internal origin (one undo step).
 **Expect:** a far-geometry warning when something lies far from the origin.
 
+**Measure** (View > Navigate): click two points, then a third. **Expect:** beside the pointer the
+length of the chain, the last stretch with its X, Y and Z parts, and from three points on the angle, the
+enclosed area and the perimeter. Enter puts the result in the command history, where it can be
+copied, and asks for the next measurement. Nothing is created and there is nothing to undo.
+
 ### 5.22 Plan views, 3D views, sections and elevations
 
 1. View tab > Navigate: **Plan**, **3D**, **Zoom Extents**. The tab of the view reads `Plan: <name>
@@ -819,6 +824,23 @@ the project: the view looks the same.
 **T-5.31.3 No band on the outer walls.** Zoom out in the plan of the same house. **Expect:** no solid
 orange band on the outer walls. In a project made before 0.2.2 the outline of the overlap stays; the
 Join button beside it removes it.
+
+### 5.32 Release 0.2.3: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.3.
+
+**T-5.32.1 Shadows, depth and light.** In a saved 3D view of the house from 5.31 open **All display
+options…**. Switch on **Cast shadows** and **Darker corners**, and under **Light** the light of sun
+and sky; drag the time from 06:00 to 20:00. **Expect:** the shadows turn and grow with the time, a
+note says when the sun is down, and the view turns as smoothly as without shadows. Under **Depth**
+switch on **Fade far parts** and move both ends. **Expect:** the far side fades into the background.
+Cancel brings the old look back. Choose the wireframe style: the options that do not apply are gray
+and say why.
+
+**T-5.32.2 Measure.** Measure three points as in 5.21, in a plan and in 3D.
+
+**T-5.32.3 Long use.** Work for ten minutes with a plan and a 3D view: pan, zoom, turn, draw walls.
+**Expect:** the view never freezes and no message about a drawing thread appears.
 
 ## 6. The CLI
 

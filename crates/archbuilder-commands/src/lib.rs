@@ -66,6 +66,7 @@ pub mod insert;
 pub mod loads;
 pub mod mass;
 pub mod material;
+pub mod measure;
 pub mod meet;
 pub mod model_view;
 pub mod modify;
@@ -238,6 +239,7 @@ pub fn registry() -> Result<Registry> {
     opening::register(&mut registry)?;
     datum::register(&mut registry)?;
     coordinates::register(&mut registry)?;
+    measure::register(&mut registry)?;
     element_type::register(&mut registry)?;
     curtain::register(&mut registry)?;
     view::register(&mut registry)?;

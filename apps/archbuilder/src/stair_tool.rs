@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{Accept, Point, PromptInput};
 use arc_command::{CommandLine, LineStep, Submitted, Target};
+use archbuilder_commands::measure::MEASURE;
 use archbuilder_commands::outline;
 use archbuilder_commands::roof_extrusion::PROFILE_PROMPT;
 use archbuilder_commands::spaces::SEPARATION_CREATE;
@@ -145,27 +146,32 @@ impl StairTool {
         previewed(&session.preview(env_snapshot, Some(&pointer))?)
     }
 
+    /// The points given so far.
+    #[must_use]
+    pub fn points(&self) -> Vec<[f64; 2]> {
+        self.line.active().map_or_else(Vec::new, |session| {
+            let points = session.answers().iter().filter_map(|a| match &a.input {
+                PromptInput::Point(p) => Some([p.x, p.y]),
+                _ => None,
+            });
+            points.collect()
+        })
+    }
+
     /// The preview of the railing or ramp the pointer at `at` would make as the next point: the
-    /// path so far and the pointer for a railing; the outline and the walking line of the ramp
-    /// from its foot to the pointer; the run line and the boundary so far for a ramp by sketch.
+    /// path so far and the pointer for a railing or a measurement; the outline and the walking line
+    /// of the ramp from its foot to the pointer; the run line and the boundary so far for a ramp by sketch.
     /// `None` for the stair, or before the first point.
     #[must_use]
     pub fn sketch(&self, at: [f64; 2]) -> Option<Sketch> {
         let session = self.line.active()?;
-        let points: Vec<[f64; 2]> = session
-            .answers()
-            .iter()
-            .filter_map(|a| match &a.input {
-                PromptInput::Point(p) => Some([p.x, p.y]),
-                _ => None,
-            })
-            .collect();
+        let points = self.points();
         let sketching = session
             .answers()
             .iter()
             .any(|a| matches!(&a.input, PromptInput::Keyword(k) if k == "sketch"));
         match self.command {
-            c if c == archbuilder_commands::circulation::RAILING_CREATE && !points.is_empty() => {
+            archbuilder_commands::circulation::RAILING_CREATE | MEASURE if !points.is_empty() => {
                 let mut path = points;
                 path.push(at);
                 Some(Sketch { lines: vec![path] })
@@ -272,7 +278,9 @@ impl StairTool {
             } else {
                 Map::new()
             };
-            preset.insert("storey".into(), Value::from(storey.to_string()));
+            if self.command != MEASURE {
+                preset.insert("storey".into(), Value::from(storey.to_string()));
+            }
             if let Some((key, id)) = &self.similar {
                 preset.insert((*key).into(), Value::from(id.clone()));
             }

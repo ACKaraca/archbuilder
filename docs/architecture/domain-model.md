@@ -1024,8 +1024,12 @@ line weight) are records of the project. What a view draws is resolved at read t
 hiding, then its filters in order, then its category overrides, then the object styles.
 
 A saved 3D view keeps how it is displayed as named settings, and only what differs from the default:
-`display.edges` and `display.smooth` (`on`, `off`), `display.transparency` (percent) and
-`display.silhouettes` (line weight in millimeters). A template that sets the display stores all of
+`display.edges` and `display.smooth` (`on`, `off`), `display.transparency` (percent),
+`display.silhouettes` (line weight in millimeters), `display.shadows` and `display.corners` (`on`,
+`off`), `display.fade` (`off`, or start, end and strength in percent, separated by commas; the depth
+runs from the nearest to the farthest point), `display.sunlight` (`on`, `off`), `display.strengths`
+(sun, sky and cast shadows in percent) and `display.sun` (latitude, longitude, date, time and hours
+ahead of universal time, written as the `sun` setting of plan views). A template that sets the display stores all of
 them with `display.style`; a value that cannot be read takes its default. A file written before
 these settings opens with the defaults, which look as before.
 

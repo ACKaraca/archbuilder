@@ -1,5 +1,5 @@
 //! How a 3D view is displayed beyond its visual style: edges, smooth lines, the transparency of
-//! faces and silhouettes.
+//! faces, silhouettes, shadows, fading with depth and light.
 //!
 //! The choices are named settings ([`crate::view_settings`]) of the view, one key each, and only
 //! what differs from [`Look::default`] is stored, so a view written before them looks the same. A
@@ -9,6 +9,7 @@ use arc_base::ObjectId;
 use arc_doc::{Object, Snapshot, Value};
 
 use crate::model_view::VisualStyle;
+use crate::sun::Setting;
 use crate::types::MODEL_VIEW;
 use crate::{graphics, model_view, spatial, view_settings};
 
@@ -22,11 +23,104 @@ pub const SMOOTH: &str = "display.smooth";
 pub const TRANSPARENCY: &str = "display.transparency";
 /// The key of the silhouettes.
 pub const SILHOUETTES: &str = "display.silhouettes";
+/// The key of the cast shadows.
+pub const SHADOWS: &str = "display.shadows";
+/// The key of the darker corners.
+pub const CORNERS: &str = "display.corners";
+/// The key of the fading with depth.
+pub const FADE: &str = "display.fade";
+/// The key of the light of sun and sky.
+pub const SUNLIGHT: &str = "display.sunlight";
+/// The key of the strengths of the light.
+pub const STRENGTHS: &str = "display.strengths";
+/// The key of the place, date and time of the sun.
+pub const SUN: &str = "display.sun";
 /// Every key.
-pub const KEYS: [&str; 5] = [STYLE, EDGES, SMOOTH, TRANSPARENCY, SILHOUETTES];
+pub const KEYS: [&str; 11] = [
+    STYLE,
+    EDGES,
+    SMOOTH,
+    TRANSPARENCY,
+    SILHOUETTES,
+    SHADOWS,
+    CORNERS,
+    FADE,
+    SUNLIGHT,
+    STRENGTHS,
+    SUN,
+];
 
 /// The range of the line weight of silhouettes, in millimeters.
 pub const SILHOUETTE_RANGE: (f64, f64) = (0.1, 3.0);
+
+/// The largest strength of the sun and of the sky, in percent.
+pub const MAX_LIGHT: u8 = 200;
+
+/// Fading toward the background with depth, in percent. The depth runs from 0 at the nearest to
+/// 100 at the farthest point of the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fade {
+    /// The depth where fading starts.
+    pub start: u8,
+    /// The depth where it is strongest, not before `start`.
+    pub end: u8,
+    /// How much of the background shows there, 1 to 100.
+    pub strength: u8,
+}
+
+impl Default for Fade {
+    fn default() -> Self {
+        Self {
+            start: 30,
+            end: 100,
+            strength: 60,
+        }
+    }
+}
+
+impl Fade {
+    /// Whether every number is in range.
+    #[must_use]
+    pub const fn valid(self) -> bool {
+        self.start <= self.end && self.end <= 100 && self.strength >= 1 && self.strength <= 100
+    }
+}
+
+/// The strengths of the light in percent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Strengths {
+    /// The sun, 0 to [`MAX_LIGHT`]; it matters with the light of sun and sky.
+    pub sun: u8,
+    /// The light from everywhere else, 0 to [`MAX_LIGHT`]; it matters with the same light.
+    pub sky: u8,
+    /// How dark cast shadows are, 0 to 100.
+    pub shadow: u8,
+}
+
+impl Default for Strengths {
+    fn default() -> Self {
+        Self {
+            sun: 100,
+            sky: 100,
+            shadow: 60,
+        }
+    }
+}
+
+impl Strengths {
+    /// Whether every number is in range.
+    #[must_use]
+    pub const fn valid(self) -> bool {
+        self.sun <= MAX_LIGHT && self.sky <= MAX_LIGHT && self.shadow <= 100
+    }
+}
+
+/// The three numbers of `text`, separated by commas.
+fn three(text: &str) -> Option<[u8; 3]> {
+    let mut parts = text.split(',').map(|v| v.parse().ok());
+    let out = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(out)
+}
 
 /// The display of a 3D view on top of its visual style.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,6 +133,18 @@ pub struct Look {
     pub transparency: u8,
     /// The line weight of the silhouettes in millimeters; `None` draws none.
     pub silhouettes: Option<f64>,
+    /// Whether the model casts shadows of the sun.
+    pub shadows: bool,
+    /// Whether corners are darker than open places.
+    pub corners: bool,
+    /// Fading with depth; `None` is off.
+    pub fade: Option<Fade>,
+    /// Whether sun and sky light the faces, instead of a light at the eye.
+    pub sunlight: bool,
+    /// The strengths of the light.
+    pub strengths: Strengths,
+    /// Where and when the sun shines.
+    pub sun: Setting,
 }
 
 impl Default for Look {
@@ -48,6 +154,16 @@ impl Default for Look {
             smooth: true,
             transparency: 0,
             silhouettes: None,
+            shadows: false,
+            corners: false,
+            fade: None,
+            sunlight: false,
+            strengths: Strengths::default(),
+            // In the morning a building throws a shadow to see; at noon it hides its own.
+            sun: Setting {
+                time: (10, 0),
+                ..Setting::default()
+            },
         }
     }
 }
@@ -78,12 +194,29 @@ impl Look {
             silhouettes: setting(SILHOUETTES)
                 .and_then(|v| v.parse().ok())
                 .filter(|v| (min..=max).contains(v)),
+            shadows: flag(SHADOWS, default.shadows),
+            corners: flag(CORNERS, default.corners),
+            fade: setting(FADE)
+                .and_then(three)
+                .map(|[start, end, strength]| Fade {
+                    start,
+                    end,
+                    strength,
+                })
+                .filter(|f| f.valid()),
+            sunlight: flag(SUNLIGHT, default.sunlight),
+            strengths: setting(STRENGTHS)
+                .and_then(three)
+                .map(|[sun, sky, shadow]| Strengths { sun, sky, shadow })
+                .filter(|s| s.valid())
+                .unwrap_or(default.strengths),
+            sun: setting(SUN).and_then(Setting::parse).unwrap_or(default.sun),
         }
     }
 
     /// Every choice with its key, as text.
     #[must_use]
-    pub fn settings(&self) -> [(&'static str, String); 4] {
+    pub fn settings(&self) -> [(&'static str, String); 10] {
         [
             (EDGES, on(self.edges).to_owned()),
             (SMOOTH, on(self.smooth).to_owned()),
@@ -93,12 +226,30 @@ impl Look {
                 self.silhouettes
                     .map_or_else(|| on(false).to_owned(), |w| w.to_string()),
             ),
+            (SHADOWS, on(self.shadows).to_owned()),
+            (CORNERS, on(self.corners).to_owned()),
+            (
+                FADE,
+                self.fade.map_or_else(
+                    || on(false).to_owned(),
+                    |f| format!("{},{},{}", f.start, f.end, f.strength),
+                ),
+            ),
+            (SUNLIGHT, on(self.sunlight).to_owned()),
+            (
+                STRENGTHS,
+                format!(
+                    "{},{},{}",
+                    self.strengths.sun, self.strengths.sky, self.strengths.shadow
+                ),
+            ),
+            (SUN, self.sun.to_text()),
         ]
     }
 
     /// Every key with the value a view stores: none for a default.
     #[must_use]
-    pub fn changes(&self) -> [(&'static str, Option<String>); 4] {
+    pub fn changes(&self) -> [(&'static str, Option<String>); 10] {
         let default = Self::default().settings();
         let mut at = default.into_iter();
         self.settings().map(|(key, value)| {
@@ -147,6 +298,19 @@ mod tests {
             smooth: false,
             transparency: 40,
             silhouettes: Some(0.5),
+            shadows: true,
+            corners: true,
+            fade: Some(Fade::default()),
+            sunlight: true,
+            strengths: Strengths {
+                sun: 150,
+                sky: 80,
+                shadow: 30,
+            },
+            sun: Setting {
+                latitude: -33.9,
+                ..Setting::default()
+            },
         };
         let read = |look: &Look| {
             let changes = look.changes();
@@ -160,15 +324,17 @@ mod tests {
         assert_eq!(read(&look), look);
         assert_eq!(
             look.changes().iter().filter(|(_, v)| v.is_some()).count(),
-            4
+            10
         );
         assert!(Look::default().changes().iter().all(|(_, v)| v.is_none()));
     }
 
     #[test]
     fn what_cannot_be_read_takes_its_default() {
-        for bad in ["", "101", "-1", "NaN", "yes", "1e9"] {
+        for bad in ["", "101", "-1", "NaN", "yes", "1e9", "1,2,3,4", "0,100,101"] {
             assert_eq!(Look::read(|_| Some(bad)), Look::default(), "{bad}");
         }
+        // Far before near is no fade, though the numbers are strengths.
+        assert_eq!(Look::read(|_| Some("90,10,50")).fade, None);
     }
 }

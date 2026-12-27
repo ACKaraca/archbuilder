@@ -128,6 +128,8 @@ pub(super) struct Habits {
     pub(super) style_3d: VisualStyle,
     /// The rest of its display, for the session as well.
     pub(super) look_3d: Look,
+    /// Where the project's north stands, for the sun of a 3D view.
+    pub(super) true_north: f64,
     /// The 3D view shown in this frame and its display; `None` for a drawing.
     pub(super) shown_3d: Option<Shown>,
     /// The section box of the open 3D view.
@@ -178,6 +180,7 @@ impl Default for Habits {
             shown_plan: None,
             style_3d: VisualStyle::ShadedEdges,
             look_3d: Look::default(),
+            true_north: 0.0,
             shown_3d: None,
             section: None,
             temporary: Lists::default(),
@@ -548,6 +551,8 @@ impl WallInteraction {
                 });
             }
         }
+        self.habits.true_north =
+            archbuilder_model::coordinates::Coordinates::of(&snapshot).true_north;
         self.habits.banner = self.banner(cx);
     }
 
