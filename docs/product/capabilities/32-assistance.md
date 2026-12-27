@@ -47,6 +47,29 @@ before" takes back what the assistant applied last, or the last few, unless the 
 model since; then the answer names what would be lost. "Can you make it three shops?" after a design designs the same building again
 with that number, in place of the one before.
 
+## Assistance layers
+
+Assistance comes in the two layers of the suite ([assistance layers](https://github.com/ACKaraca/arc-suite/blob/main/docs/architecture/assistance.md#assistance-layers)).
+
+| Layer | In this product |
+|---|---|
+| Open layer, without a model | The planner, the building types, rule sets and checks, the sentence reader and the edits of a standing building. No provider, network or account |
+| Open layer, with the user's model | Everything above with free wording, steering and requests with conditions. The model is a local runtime, a provider with the user's own API key (AB-ASSIST-045), an organization endpoint, or an external assistant program connected over the Model Context Protocol |
+| Member service | Optional, operated outside the repositories and used with a membership (AB-ASSIST-048). Its agents work with the same tools, which ArchBuilder runs, checks and shows for approval |
+
+- The open layer is part of this repository and of every release build. Every capability in this file
+  is offered in it when its task suite passes; none is reserved for the member service.
+- The service's longer agent runs are aimed at tasks with many dependent steps: whole buildings
+  developed over several rounds of findings (AB-ASSIST-035, AB-ASSIST-039, AB-ASSIST-044), layout,
+  massing and unit-mix options (AB-ASSIST-021 to AB-ASSIST-025), drawing sets brought up to date
+  after large edits (AB-ASSIST-040) and existing conditions from drawings and scans (AB-ASSIST-030,
+  AB-ASSIST-031).
+- The geometry rule holds in both layers: a coordinate that no tool returned in the same run is
+  refused, whichever model or agent sent it.
+- The assistant host of ArchBuilder is in this repository until it moves to `arc-app`
+  ([ADR 0011](../../adr/0011-generative-design.md)). The service client is built once, in `arc-app`,
+  so AB-ASSIST-048 follows that move.
+
 ## Domain objects
 
 | Object | Key properties | Relationships |
@@ -130,6 +153,7 @@ AB-ASSIST-020 to AB-ASSIST-025 cover options inside a given model; the rows belo
 | AB-ASSIST-045 | Provider connection | The user sets the format (chat-completions or Messages), address, model and key; the name of an environment variable with the key is the advanced choice. Local runtimes work without a key. A saved key is kept for its address in the operating system's credential store, or for the session without one; only its last four characters are shown, the request can be inspected before it is sent, and turns, tokens and changes have limits. | T3 | 4 |
 | AB-ASSIST-046 | Headless generation | The command line makes a project from flags or a brief file and prints the brief, metrics, findings and skipped steps as JSON, with optional PDF and IFC output. A dry run writes nothing. | T3 | 4 |
 | AB-ASSIST-047 | Furnishing generated rooms | Bedrooms, living rooms, kitchens, wet rooms and workplaces get furniture and fixtures from the family library, clear of doors and of each other; an accessible toilet or bathroom keeps a turning circle of 1.5 m and free space beside the toilet. What does not fit is left out and counted. | T3 | 5 |
+| AB-ASSIST-048 | Assistance service connection | The user can sign in to an assistance service from the assistant panel and choose it for a conversation in place of a model of their own. The panel names the active layer, shows the operator's data terms before the first request and the remaining allowance after each one. Document tools the service requests run in ArchBuilder under the same limits, checks and approval as any proposal. Nothing is sent before sign-in, signing out returns to the open layer, and no other capability needs the service. | T3 | 5 |
 
 ## Content and data
 
@@ -199,6 +223,7 @@ Readiness classes are defined in
 | R2 | AB-ASSIST-039 | Its own checks of plan and document | AB-ASSIST-038 |
 | R2 | AB-ASSIST-041 | Overlap and setback checks | AB-ASSIST-036, AB-SITE-007 |
 | R2 | AB-ASSIST-047 | Overlap and door clearance checks | The family library |
+| R2 | AB-ASSIST-048 | Test server of the service contract, task suite of the open layer | The assistance service contract and its client in `arc-app` |
 | R3 | AB-ASSIST-031 | Deviation from source | AB-LINK-006, segmentation of point clouds |
 | R3 | AB-ASSIST-032 | Sizing, interference check | AB-HVAC-041, pipe sizing, AB-LINK-012 |
 | R3 | AB-ASSIST-033 | Analytical model checks | AB-ANALYT-001, AB-ANALYT-009 |
