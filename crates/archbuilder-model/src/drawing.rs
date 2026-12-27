@@ -114,6 +114,7 @@ fn dashed(p: &Primitive, scale: f64) -> Primitive {
 }
 
 fn collect(into: &mut Vec<Primitive>, result: &ViewResult, scale: f64) {
+    into.extend(crate::underlay::laid_pictures(result).iter().cloned());
     for (p, link) in result.list.primitives.iter().zip(&result.links) {
         into.push(if link.class == VisibilityClass::Overhead {
             dashed(p, scale)

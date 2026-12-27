@@ -842,6 +842,23 @@ and say why.
 **T-5.32.3 Long use.** Work for ten minutes with a plan and a 3D view: pan, zoom, turn, draw walls.
 **Expect:** the view never freezes and no message about a drawing thread appears.
 
+### 5.33 Release 0.2.4: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.4.
+
+**T-5.33.1 A drawing under the plan.** In a new project choose **Exchange > Underlay** and a DWG or DXF
+plan. **Expect:** its lines lie faintly under every plan. **Align**: click two corners of a room in it,
+then where they go. **Expect:** it moves, turns and takes the new size. Draw a wall along it: the points
+snap to its lines. Select it by a line; hide a layer in the Properties panel.
+
+**T-5.33.2 A picture and a PDF.** Lay a scanned plan (PNG or JPEG) the same way and align it by a
+dimension written on it. Lay a PDF with several pages and change **Page of the PDF** in the Properties
+panel. **Expect:** the other page takes its place and size.
+
+**T-5.33.3 Reload and reopen.** Change the drawing in its program, save it, choose **Reload**.
+**Expect:** the change shows, the place stays. Save the project, move the drawing away and open the
+project again. **Expect:** the underlay is still there.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
@@ -1042,7 +1059,7 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
   clipping are not on sheets yet, there is one PDF for all sheets or one sheet, no title block
   types. Annotations are dimensions of walls and points, text notes and door and
   window tags: angular, radial and spot dimensions and rich text are not built.
-- Not built: space program comparison, DWG.
+- Not built: space program comparison, writing DWG.
 
 ## 9. Recording results and filing issues
 

@@ -495,6 +495,17 @@ pub fn stack(
     areas_at(snapshot, at, aperture, &mut out);
     // Datum lines are thin: they are picked where nothing else is.
     out.extend(crate::datum::pick(snapshot, at, aperture));
+    // The lines of an underlay lie under everything.
+    out.extend(
+        spatial::objects(snapshot, crate::types::UNDERLAY)
+            .iter()
+            .filter(|o| {
+                crate::underlay::near(o, at, aperture, MAX_PER_KIND)
+                    .iter()
+                    .any(|[a, b]| segment_distance(*a, *b, at) <= aperture)
+            })
+            .map(|o| o.id),
+    );
     out.dedup();
     let mut seen = std::collections::BTreeSet::new();
     out.retain(|id| seen.insert(*id));
@@ -627,7 +638,8 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
             key @ (crate::types::TERRAIN
             | crate::types::PAD
             | crate::types::PROPERTY_LINE
-            | crate::types::LINK),
+            | crate::types::LINK
+            | crate::types::UNDERLAY),
         ) => {
             let z = match key {
                 crate::types::TERRAIN => {

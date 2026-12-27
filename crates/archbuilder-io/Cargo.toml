@@ -15,6 +15,8 @@ arc-doc = { workspace = true }
 arc-geom = { workspace = true }
 arc-io-common = { workspace = true }
 arc-io-dxf = { workspace = true }
+arc-io-dwg = { workspace = true }
+arc-draft-dxf = { workspace = true }
 arc-io-ifc = { workspace = true }
 archbuilder-commands = { path = "../archbuilder-commands" }
 arc-io-mesh = { workspace = true }
@@ -26,8 +28,11 @@ archbuilder-model = { path = "../archbuilder-model" }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+hayro = { workspace = true }
+image = { workspace = true }
 
 [dev-dependencies]
+arc-io-dwg = { workspace = true, features = ["testing"] }
 blake3 = { workspace = true }
 arc-mesh = { workspace = true }
 

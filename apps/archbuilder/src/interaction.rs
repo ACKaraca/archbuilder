@@ -86,7 +86,8 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 15] = [
+const PROMPTED: [&str; 16] = [
+    archbuilder_io::underlay::UNDERLAY_ALIGN,
     archbuilder_commands::annotation::REPLACE_TEXT,
     archbuilder_commands::run::DUCT_CREATE,
     archbuilder_commands::run::PIPE_CREATE,
@@ -4443,6 +4444,10 @@ impl WallInteraction {
                 .and_then(serde_json::Value::as_str);
             return self.export_ifc(cx, path.map(str::to_owned));
         }
+        if command == archbuilder_io::underlay::UNDERLAY_RELOAD {
+            self.stop_all();
+            return self.reload_underlay(cx, intent);
+        }
         if command == archbuilder_io::command::EXPORT_MESH {
             self.stop_all();
             let path = intent
@@ -4687,6 +4692,16 @@ impl WallInteraction {
                 })
                 .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_ROOF_SELECTED))?;
             preset.insert("roof".into(), serde_json::Value::from(roof.to_string()));
+        }
+        if command == archbuilder_io::underlay::UNDERLAY_ALIGN {
+            // The selected one; the command finds the only one of the project itself.
+            let is = |id: &&ObjectId| {
+                spatial::type_of(&snapshot, **id).as_deref()
+                    == Some(archbuilder_model::types::UNDERLAY)
+            };
+            if let Some(id) = cx.selection().iter().find(is) {
+                preset.insert("underlay".into(), serde_json::Value::from(id.to_string()));
+            }
         }
         if (command == ROOF_EXTRUSION_CREATE
             || command == archbuilder_commands::stair::STAIR_CREATE_SKETCH
@@ -5259,6 +5274,31 @@ impl WallInteraction {
             self.push_notice(line);
         }
         Ok(())
+    }
+
+    /// Reads the file of an underlay again, in the folder it is in.
+    fn reload_underlay(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
+        let text = |key: &str| intent.params.get(key).and_then(serde_json::Value::as_str);
+        let snapshot = cx.document()?.snapshot();
+        let given = text("underlay").and_then(|id| id.parse().ok());
+        let found = archbuilder_io::underlay::named(&snapshot, cx.selection(), given);
+        let mut params = intent.params.clone();
+        if let Some(object) = found
+            && let Some(path) = archbuilder_model::types::text(
+                &object.values,
+                archbuilder_model::types::underlay::PATH,
+            )
+        {
+            params.insert("underlay".to_owned(), object.id.to_string().into());
+            params.entry("path").or_insert_with(|| path.into());
+        }
+        let mut invocation =
+            Invocation::new(intent.command.clone(), serde_json::Value::Object(params));
+        invocation.seed = self.next_seed();
+        let Some(registry) = self.registry.as_ref() else {
+            return Ok(());
+        };
+        invoke_in_folder(cx, registry, invocation).map(|_| ())
     }
 
     /// Exports the elements as a mesh file to `path`, as [`Self::export_ifc`] does: the selection

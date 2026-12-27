@@ -525,9 +525,13 @@ fn moved_values(
     xf: &Xform,
 ) -> Result<Vec<Option<Value>>> {
     let bad = || Error::new(codes::KIND_MISMATCH);
-    if key == types::LINK {
-        let mut out = archbuilder_model::link::moved(values, xf)
-            .ok_or_else(|| Error::new(codes::FOREIGN_MIRROR))?;
+    if matches!(key, types::LINK | types::UNDERLAY) {
+        let moved = if key == types::LINK {
+            archbuilder_model::link::moved(values, xf)
+        } else {
+            archbuilder_model::underlay::moved(values, xf)
+        };
+        let mut out = moved.ok_or_else(|| Error::new(codes::FOREIGN_MIRROR))?;
         if let Some(slot) = out.first_mut() {
             *slot = Some(Value::String(name.to_owned()));
         }

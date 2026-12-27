@@ -196,7 +196,7 @@ impl WallInteraction {
         if self.habits.plan.is_some() {
             let built = crate::plan_state::peek(&snapshot, view)?;
             let to = |p: [f64; 2]| flat(Point3::new(p[0], p[1], built.level));
-            let mut found = plan::in_band(&built.results(), &to, band, crossing);
+            let mut found = plan::in_band(&built.model_results(), &to, band, crossing);
             // The outline of a room is the faces of its walls: a band over a wall takes the wall.
             let room =
                 |id: &ObjectId| spatial::type_of(&snapshot, *id).as_deref() == Some(types::ROOM);

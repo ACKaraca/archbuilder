@@ -51,6 +51,30 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "underlay_scale",
+        Message {
+            message_id: "ab-prop-underlay-scale",
+        },
+    ),
+    (
+        "underlay_page",
+        Message {
+            message_id: "ab-prop-underlay-page",
+        },
+    ),
+    (
+        "underlay_everywhere",
+        Message {
+            message_id: "ab-prop-underlay-everywhere",
+        },
+    ),
+    (
+        "underlay_storey",
+        Message {
+            message_id: "ab-prop-underlay-storey",
+        },
+    ),
+    (
         "hash",
         Message {
             message_id: "ab-prop-link-hash",
@@ -1963,6 +1987,12 @@ const KINDS: &[(&str, Message)] = &[
         },
     ),
     (
+        types::UNDERLAY,
+        Message {
+            message_id: "ab-kind-underlay",
+        },
+    ),
+    (
         types::PROPERTY_LINE,
         Message {
             message_id: "ab-kind-property-line",
@@ -3161,6 +3191,10 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
     ),
 ];
 
+const UNDERLAY_LAYER_LABEL: Message = Message {
+    message_id: "ab-prop-underlay-layer",
+};
+
 /// The readable name of a field or variant; the rows of a roof's edges are numbered from 1.
 fn label_text(localize: &dyn Localize, name: &str) -> String {
     const SLOPED: Message = Message {
@@ -3172,6 +3206,14 @@ fn label_text(localize: &dyn Localize, name: &str) -> String {
     const OVERHANG: Message = Message {
         message_id: "ab-prop-roof-edge-overhang",
     };
+    if let Some(layer) = name.strip_prefix(UNDERLAY_LAYER) {
+        return localize
+            .message(
+                UNDERLAY_LAYER_LABEL.message_id,
+                &[("name", arc_base::error::Value::Text(layer.into()))],
+            )
+            .unwrap_or_else(|| layer.to_owned());
+    }
     for (prefix, message) in [
         ("roof_edge_sloped_", &SLOPED),
         ("roof_edge_slope_", &SLOPE),
@@ -4336,14 +4378,20 @@ fn shown(
             }
         }
         // A link's file and geometry change by the reload command, its place here.
-        types::LINK => {
-            if let Some(at) = fields.iter().position(|f| f.name == "mesh") {
+        types::LINK | types::UNDERLAY => {
+            if let Some(at) = fields
+                .iter()
+                .position(|f| matches!(f.name.as_str(), "mesh" | "drawing"))
+            {
                 fields.remove(at);
                 if at < values.len() {
                     values.remove(at);
                 }
             }
             read_only.extend(["path", "kind", "hash"].map(str::to_owned));
+            if key == types::UNDERLAY {
+                underlay_rows(snapshot, object, &mut fields, &mut values, &mut read_only);
+            }
         }
         // The points of a site element are edited by its commands; the grid shows what they give.
         types::TERRAIN | types::PAD | types::PROPERTY_LINE => {
@@ -4630,6 +4678,113 @@ fn phase_rows(
         values.push(Some(Value::String(shown)));
         read_only.push(name.to_owned());
     }
+}
+
+/// The row of a layer of an underlay: whether it is drawn. Its label is the name after the colon.
+const UNDERLAY_LAYER: &str = "underlay_layer:";
+/// The most layers of an underlay with a row; `archbuilder.underlay.set` takes every one.
+const MAX_LAYER_ROWS: usize = 300;
+
+/// The rows of an underlay in place of its stored lists: the storey it is shown on, whether every
+/// plan shows it, and each layer. Edits are `archbuilder.underlay.set` ([`underlay_edits`]).
+fn underlay_rows(
+    snapshot: &Snapshot,
+    object: &Object,
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+    read_only: &mut Vec<String>,
+) {
+    use archbuilder_model::underlay;
+    for name in ["hidden_layers", "storey", "page"] {
+        if let Some(at) = fields.iter().position(|f| f.name == name) {
+            fields.remove(at);
+            if at < values.len() {
+                values.remove(at);
+            }
+        }
+    }
+    if let Some(scale) = fields.iter_mut().find(|f| f.name == "scale") {
+        "underlay_scale".clone_into(&mut scale.name);
+    }
+    if let Some(page @ Some(_)) = object.values.get(types::underlay::PAGE) {
+        fields.push(FieldDecl::new("underlay_page", ValueType::I64).in_aspect("data"));
+        values.push(page.clone());
+    }
+    let storey = match object.values.get(types::underlay::STOREY) {
+        Some(Some(Value::Reference(id))) => {
+            spatial::get(snapshot, *id).and_then(|s| types::text(&s.values, 0).map(str::to_owned))
+        }
+        _ => None,
+    };
+    let mut flag = |name: String, on: bool| {
+        fields.push(FieldDecl::new(name, ValueType::Bool).in_aspect("data"));
+        values.push(Some(Value::Bool(on)));
+    };
+    flag("underlay_everywhere".to_owned(), storey.is_none());
+    let hidden = underlay::hidden_layers(&object.values);
+    let drawing = underlay::drawing(&object.values).unwrap_or_default();
+    for layer in drawing.layers.iter().take(MAX_LAYER_ROWS) {
+        flag(
+            format!("{UNDERLAY_LAYER}{layer}"),
+            !hidden.contains(&layer.as_str()),
+        );
+    }
+    if let Some(storey) = storey {
+        fields.push(text_field("underlay_storey"));
+        values.push(Some(Value::String(storey)));
+        read_only.push("underlay_storey".to_owned());
+    }
+}
+
+/// The commands that make the grid edit `intent` of underlays: a layer or the plans they are shown
+/// in by `archbuilder.underlay.set`, the factor by the field it stands for, any other field as it
+/// is. `storey` is that of the open plan, which an underlay taken from every plan stays in.
+#[must_use]
+pub fn underlay_edits(
+    intent: &Intent,
+    snapshot: &Snapshot,
+    storey: Option<arc_base::ObjectId>,
+) -> Vec<Intent> {
+    use archbuilder_io::underlay::{UNDERLAY_RELOAD, UNDERLAY_SET};
+    let params = &intent.params;
+    let field = params.get("field").and_then(|f| f.as_str()).unwrap_or("");
+    let on = params.get("value").and_then(serde_json::Value::as_bool);
+    if field == "underlay_scale" {
+        let mut stored = intent.clone();
+        stored.params.insert("field".into(), "scale".into());
+        return vec![stored];
+    }
+    let layer = field.strip_prefix(UNDERLAY_LAYER);
+    if layer.is_none() && !["underlay_everywhere", "underlay_page"].contains(&field) {
+        return vec![intent.clone()];
+    }
+    let objects = params.get("objects").and_then(|o| o.as_array());
+    objects
+        .into_iter()
+        .flatten()
+        .filter_map(|id| {
+            if field == "underlay_page" {
+                let page = params.get("value").cloned().unwrap_or_default();
+                let reload = Intent::new(UNDERLAY_RELOAD).with("underlay", id.clone());
+                return Some(reload.with("page", page));
+            }
+            let set = Intent::new(UNDERLAY_SET).with("underlay", id.clone());
+            let Some(layer) = layer else {
+                return Some(if on? {
+                    set.with("everywhere", true)
+                } else {
+                    set.with("storey", storey?.to_string())
+                });
+            };
+            let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;
+            let mut hidden = archbuilder_model::underlay::hidden_layers(&object.values);
+            hidden.retain(|name| *name != layer);
+            if !on? {
+                hidden.push(layer);
+            }
+            Some(set.with("hidden", serde_json::json!(hidden)))
+        })
+        .collect()
 }
 
 /// The field of a parameter's value shows its formula after `=`; this one shows what it gives.
@@ -5426,6 +5581,18 @@ impl Panel for PropertiesPanel {
             if first_key == types::ANNOTATION && !mixed {
                 cx.actions.extend(
                     annotation_edits(&intent, &snapshot)
+                        .into_iter()
+                        .map(Action::Intent),
+                );
+            } else if first_key == types::UNDERLAY && !mixed {
+                let storey = cx
+                    .tab
+                    .and_then(|t| crate::plan_state::current_in(t, &snapshot))
+                    .and_then(|view| spatial::get(&snapshot, view))
+                    .and_then(|view| archbuilder_model::view::levels_of(&snapshot, &view))
+                    .map(|(storey, ..)| storey);
+                cx.actions.extend(
+                    underlay_edits(&intent, &snapshot, storey)
                         .into_iter()
                         .map(Action::Intent),
                 );

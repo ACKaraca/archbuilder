@@ -289,6 +289,7 @@ pub fn takes(kind: &str) -> bool {
             | types::PAD
             | types::PROPERTY_LINE
             | types::LINK
+            | types::UNDERLAY
             | types::ELEVATOR
             | types::RUN
             | types::DORMER
@@ -348,7 +349,9 @@ pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<S
             Some(types::GRID | types::REFERENCE_PLANE) => set.datums.push(id),
             Some(types::ROOF_EXTRUSION) => set.extruded.push(id),
             Some(types::SEPARATION | types::AREA | types::MASS) => set.marks.push(id),
-            Some(types::TERRAIN | types::PAD | types::PROPERTY_LINE | types::LINK) => {
+            Some(
+                types::TERRAIN | types::PAD | types::PROPERTY_LINE | types::LINK | types::UNDERLAY,
+            ) => {
                 set.site.push(id);
             }
             Some(types::ELEVATOR) => set.elevators.push(id),

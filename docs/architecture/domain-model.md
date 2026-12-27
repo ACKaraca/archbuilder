@@ -2140,6 +2140,7 @@ inside the transaction, display products recompute on workers after commit.
 | Phase or option assignment | View visibility, rooms per phase, schedules |
 | Join or cut record; a body named by one | The layers of the walls and the bodies of the columns named by the records; their views, quantities and exchange bodies |
 | Group definition | Every instance's member records (as one transaction) |
+| Underlay placement, layers or reload | The underlay lines of the plans it is shown in; no element, room or quantity reads an underlay |
 | Link reload | Link display, monitored element coordination items, room boundaries from the link, linked annotations' anchors |
 | Any element visible in a view | That view's drawing (projection, cut regions, hidden lines) on workers |
 | View template | Every bound view's settings and drawing |

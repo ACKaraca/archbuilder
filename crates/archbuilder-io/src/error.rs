@@ -70,6 +70,24 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-link-unreadable",
     };
+    /// An underlay file cannot be read as a DXF or DWG drawing.
+    pub const UNDERLAY_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.underlay_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-underlay-unreadable",
+    };
+    /// The model space of an underlay file holds no line.
+    pub const UNDERLAY_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.io.underlay_empty",
+        category: Category::InvalidInput,
+        message_id: "ab-io-underlay-empty",
+    };
+    /// A place, factor, layer or pair of points of an underlay is not usable.
+    pub const UNDERLAY_INVALID: ErrorCode = ErrorCode {
+        code: "ab.io.underlay_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-io-underlay-invalid",
+    };
     /// The file to link is the model that is open, or a copy of it.
     pub const LINK_SELF: ErrorCode = ErrorCode {
         code: "ab.io.link_self",
@@ -674,6 +692,13 @@ pub mod reasons {
         outcome: Outcome::Approximated,
         severity: Severity::Info,
         message_id: "ab-io-loss-dxf-text-layout",
+    };
+    /// The picture of an underlay, which the file leaves out.
+    pub const DXF_PICTURE: Reason = Reason {
+        code: "ab.io.dxf.picture",
+        outcome: Outcome::Dropped,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-dxf-picture",
     };
 
     /// A loss of the DXF publication.

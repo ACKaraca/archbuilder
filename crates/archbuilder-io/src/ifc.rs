@@ -1046,6 +1046,9 @@ impl Mapper<'_> {
         for link in spatial::objects(self.snapshot, archbuilder_model::types::LINK) {
             self.lose(reasons::NOT_SUPPORTED, "IFCBUILDINGELEMENTPROXY", &link);
         }
+        for underlay in spatial::objects(self.snapshot, archbuilder_model::types::UNDERLAY) {
+            self.lose(reasons::NOT_SUPPORTED, "IFCANNOTATION", &underlay);
+        }
         for line in spatial::objects(self.snapshot, archbuilder_model::types::PROPERTY_LINE) {
             self.lose(reasons::NOT_SUPPORTED, "IFCANNOTATION", &line);
         }

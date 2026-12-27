@@ -169,25 +169,18 @@ fn read(ctx: &Context<'_>, path: &str) -> Result<(&'static str, String, TriMesh)
     ))
 }
 
-fn add(ctx: &mut Context<'_>, p: AddLink) -> Result<Linked> {
-    ctx.checkpoint()?;
-    let [x, y, z] = p.position.unwrap_or_default();
-    let turn = p.rotation.unwrap_or(0.0).to_radians();
-    if ![x, y, z, turn].iter().all(|v| v.is_finite()) {
-        return Err(Error::new(codes::LINK_UNREADABLE));
-    }
-    let (kind, hash, mesh) = read(ctx, &p.path)?;
-    let name = p
-        .name
+/// The name `given`, else the name of the file `path`, numbered when another record of `key` already
+/// has it. The name is the first field of both kinds of file records.
+pub(crate) fn name_for(ctx: &Context<'_>, key: &str, given: Option<String>, path: &str) -> String {
+    given
         .map(|n| n.trim().to_owned())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| {
-            // The file's name, numbered when another link already has it.
-            let stem = Path::new(&p.path)
+            let stem = Path::new(path)
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let taken: Vec<String> = spatial::objects(ctx.snapshot(), LINK)
+            let taken: Vec<String> = spatial::objects(ctx.snapshot(), key)
                 .iter()
                 .filter_map(|o| types::text(&o.values, field::NAME).map(str::to_lowercase))
                 .collect();
@@ -198,7 +191,18 @@ fn add(ctx: &mut Context<'_>, p: AddLink) -> Result<Linked> {
                 n += 1;
             }
             name
-        });
+        })
+}
+
+fn add(ctx: &mut Context<'_>, p: AddLink) -> Result<Linked> {
+    ctx.checkpoint()?;
+    let [x, y, z] = p.position.unwrap_or_default();
+    let turn = p.rotation.unwrap_or(0.0).to_radians();
+    if ![x, y, z, turn].iter().all(|v| v.is_finite()) {
+        return Err(Error::new(codes::LINK_UNREADABLE));
+    }
+    let (kind, hash, mesh) = read(ctx, &p.path)?;
+    let name = name_for(ctx, LINK, p.name, &p.path);
     let mut values = vec![None; field::PINNED + 1];
     values[field::NAME] = Some(Value::String(name));
     values[field::PATH] = Some(Value::String(p.path));

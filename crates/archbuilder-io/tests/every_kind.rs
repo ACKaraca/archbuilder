@@ -460,6 +460,46 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         })
         .wait()
         .unwrap();
+    // An underlay, as `archbuilder.underlay.add` writes one.
+    let text = |v: &str| Some(arc_doc::Value::String(v.to_owned()));
+    let mut values: Vec<Option<arc_doc::Value>> = vec![None; types::underlay::PINNED + 1];
+    values[types::underlay::NAME] = text("Site plan");
+    values[types::underlay::PATH] = text("plan.dxf");
+    values[types::underlay::KIND] = text("dxf");
+    values[types::underlay::HASH] = text("0");
+    for at in [types::underlay::X, types::underlay::Y] {
+        values[at] = Some(types::length(0.0));
+    }
+    values[types::underlay::ROTATION] = Some(archbuilder_model::link::angle(0.0));
+    values[types::underlay::SCALE] = Some(arc_doc::Value::F64(1.0));
+    values[types::underlay::DRAWING] = Some(archbuilder_model::underlay::drawing_value(
+        &archbuilder_model::underlay::Drawing {
+            base: [0.0; 2],
+            layers: vec!["0".to_owned()],
+            paths: vec![archbuilder_model::underlay::Path {
+                layer: 0,
+                color: [255; 3],
+                weight: 0,
+                filled: false,
+                points: vec![[60.0, 0.0], [64.0, 0.0], [64.0, 3.0]],
+            }],
+            picture: None,
+        },
+    ));
+    document
+        .submit(move |txn| {
+            txn.create(
+                types::UNDERLAY,
+                arc_base::ObjectId::from_u128(0xF2),
+                arc_doc::Header {
+                    owner: Some(site),
+                    ..Default::default()
+                },
+                values,
+            )
+        })
+        .wait()
+        .unwrap();
     let s = document.snapshot();
     for key in ELEMENTS
         .iter()
