@@ -5320,6 +5320,7 @@ mod tests {
                     ("hidden_layers", underlay::HIDDEN),
                     ("drawing", underlay::DRAWING),
                     ("storey", underlay::STOREY),
+                    ("page", underlay::PAGE),
                     ("pinned", underlay::PINNED),
                 ],
             ),
