@@ -662,7 +662,7 @@ fn placed_item(p: &Primitive, to_sheet: &Transform2) -> Result<Option<Item>> {
             region,
             pen: pen_of(p, true),
         },
-        Shape::Mask(_) | Shape::Glyphs { .. } => return Ok(None),
+        Shape::Image(_) | Shape::Mask(_) | Shape::Glyphs { .. } => return Ok(None),
     };
     Ok(Some(Item {
         source: p.source,
@@ -1254,7 +1254,10 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
                     fills.push((loops, pen.color));
                 }
             }
-            ItemKind::Point { .. } | ItemKind::Mask { .. } | ItemKind::Glyphs { .. } => {}
+            ItemKind::Point { .. }
+            | ItemKind::Mask { .. }
+            | ItemKind::Glyphs { .. }
+            | ItemKind::Image { .. } => {}
         }
     }
     let texts: Vec<PreviewText> = built

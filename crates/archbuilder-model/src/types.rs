@@ -3343,6 +3343,7 @@ fn view_template_fields() -> Vec<FieldDecl> {
         text_field("hidden_categories", 512),
         category_overrides_field(),
         filter_overrides_field(),
+        settings_field(1),
     ]
 }
 

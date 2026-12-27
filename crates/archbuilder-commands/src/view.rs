@@ -335,6 +335,9 @@ pub fn set_setting(
     {
         return Err(Error::new(codes::VIEW_SETTING).with_arg("name", key.to_owned()));
     }
+    if archbuilder_model::graphics::controls(ctx.snapshot(), &object, key) {
+        return Err(Error::new(codes::VIEW_CONTROLLED).with_arg("field", key.to_owned()));
+    }
     let new = view_settings::with(&object.values, at, key, value);
     if object.values.get(at).cloned().flatten() != new {
         ctx.txn()?

@@ -123,6 +123,7 @@ impl Panel for HeaderViewport {
         next_snap(ui, cx);
         crate::component_picker::show(ui, cx);
         crate::color_legend::show(ui, cx);
+        crate::interaction::set_pixels_per_point(ui.ctx().pixels_per_point());
         crate::style_menu::show(ui, cx);
         let text = cx.tab.and_then(|tab| {
             let snapshot = cx.app.tab(tab).ok()?.document().snapshot();

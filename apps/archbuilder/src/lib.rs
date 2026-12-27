@@ -52,6 +52,7 @@ pub mod corner_tool;
 pub mod datum_tool;
 pub mod datum_view;
 pub mod direct;
+mod display_dialog;
 pub mod extract_ceiling;
 pub mod extract_circulation;
 pub mod extract_component;

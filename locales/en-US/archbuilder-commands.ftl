@@ -542,6 +542,8 @@ ab-cmd-view-set-camera-label = Save Camera to View
 ab-cmd-view-set-camera-description = Stores a camera (eye, target, projection, field of view) in a 3D view.
 ab-cmd-view-set-section-box-label = Section Box
 ab-cmd-view-set-section-box-description = Switches the section box of a 3D view on or off and sets its corners; switched on without corners, it takes the extent of the walls.
+ab-cmd-view-display-label = Set View Display
+ab-cmd-view-display-description = Sets how a 3D view or a view template displays the model: visual style, edges, smooth lines, transparency of faces and silhouettes.
 
 ab-cmd-set-create-label = Create Selection Set
 ab-cmd-set-create-description = Saves a named selection set in the document: the given elements, else the selected ones.

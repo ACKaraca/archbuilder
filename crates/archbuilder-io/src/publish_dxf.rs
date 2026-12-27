@@ -386,7 +386,7 @@ impl Sink<'_> {
                 }
             }
             // The outlines of text are replaced by the text entities of the notes.
-            ItemKind::Mask { .. } | ItemKind::Glyphs { .. } => {}
+            ItemKind::Mask { .. } | ItemKind::Glyphs { .. } | ItemKind::Image { .. } => {}
         }
     }
 

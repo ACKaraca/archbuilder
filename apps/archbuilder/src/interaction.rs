@@ -59,11 +59,11 @@ use archbuilder_commands::structure::LANGUAGE_SETTING;
 use archbuilder_commands::wall::{OBJECT_DELETE, WALL_CREATE, WALL_DELETE};
 use archbuilder_io::command::EXPORT_IFC;
 use archbuilder_model::floor::flatten_edge;
-use archbuilder_model::model_view::VisualStyle;
 use archbuilder_model::spatial;
 use archbuilder_model::wall::LocationLine;
 use std::path::{Path, PathBuf};
 
+use crate::display_dialog::Shown;
 use crate::floor_tool::{FloorTool, OutlineBox};
 use crate::insert_tool::{Hover, InsertTool, command as insert_command, kind_named};
 use crate::modify_tool::{ModifyTool, command_named};
@@ -2149,15 +2149,22 @@ struct Nudged {
 }
 
 thread_local! {
-    /// The style of the 3D view shown in the last frame; `None` for a drawing.
-    static STYLE: std::cell::Cell<Option<VisualStyle>> = const { std::cell::Cell::new(None) };
+    /// The 3D view shown in the last frame; `None` for a drawing.
+    static SHOWN_3D: std::cell::Cell<Option<Shown>> = const { std::cell::Cell::new(None) };
+    /// The pixels of a screen point, for the width of silhouettes.
+    static PIXELS: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
     /// Whether the arrow keys have a selection to nudge, as of the last frame.
     static NUDGEABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The visual style of the 3D view the viewport shows; `None` for a plan, section or elevation.
-pub(crate) fn shown_style() -> Option<VisualStyle> {
-    STYLE.get()
+/// The 3D view the viewport shows and its display; `None` for a plan, section or elevation.
+pub(crate) fn shown_3d() -> Option<Shown> {
+    SHOWN_3D.get()
+}
+
+/// Tells the interaction how many pixels a screen point has.
+pub(crate) fn set_pixels_per_point(pixels: f32) {
+    PIXELS.set(pixels);
 }
 
 /// Whether the arrow keys belong to the selection rather than to the view.
@@ -2346,7 +2353,7 @@ impl Interaction for WallInteraction {
             cx.ask_panel(crate::COMMAND_LINE);
         }
         self.habit_frame(cx);
-        STYLE.set(self.habits.style);
+        SHOWN_3D.set(self.habits.shown_3d);
         self.type_frame(cx);
         self.say_stair_warnings(cx);
         self.refresh_highlight(cx);
@@ -2838,6 +2845,39 @@ impl Interaction for WallInteraction {
 
     #[allow(clippy::too_many_lines, reason = "one field of the output per line")]
     fn output(&self) -> InteractionOutput {
+        InteractionOutput {
+            overlays: self
+                .preview()
+                .into_iter()
+                .chain(self.marker())
+                .chain(self.snap_label())
+                .chain(self.outcome_overlays.iter().cloned())
+                .chain(self.tracking())
+                .chain(self.angle_label())
+                .chain(self.insert_overlays())
+                .chain(self.floor_overlays())
+                .chain(self.sketch_overlays())
+                .chain(self.room_hover.iter().cloned())
+                .chain(self.stair_ghost.iter().cloned())
+                .chain(self.datum_ghost.iter().cloned())
+                .chain(self.geometry.overlays().iter().cloned())
+                .chain(crate::overlap_view::at_scale(self.geometry.hatch(), self.ppu).cloned())
+                .chain(self.annotate_hover.iter().cloned())
+                .chain(self.band_overlay())
+                .chain(self.section_box_edges())
+                .chain(self.pick_hover.iter().cloned())
+                .chain(self.ghost.iter().cloned())
+                .chain(self.direct_overlays.iter().cloned())
+                .chain(self.symbols.iter().flat_map(|(_, o)| o.iter().cloned()))
+                // Last, so that the selection's outline lies over the hover highlight of the wall.
+                .chain(self.highlight.iter().cloned())
+                .collect(),
+            ..self.state()
+        }
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one field of the output per line")]
+    fn state(&self) -> InteractionOutput {
         let line = self.current_line();
         let prompt = line
             .active()
@@ -2870,6 +2910,10 @@ impl Interaction for WallInteraction {
                         .collect(),
                     parameters: Vec::new(),
                 });
+        let display = self
+            .habits
+            .shown_3d
+            .map(|s| crate::display_dialog::preview(s.tab, s.view).unwrap_or((s.style, s.look)));
         self.tool.controls(&mut options);
         if let Some(run) = self.outline_run() {
             crate::floor_tool::shape_buttons(&mut options, run.chosen, run.circle);
@@ -2899,32 +2943,7 @@ impl Interaction for WallInteraction {
             },
             prompt,
             options,
-            overlays: self
-                .preview()
-                .into_iter()
-                .chain(self.marker())
-                .chain(self.snap_label())
-                .chain(self.outcome_overlays.iter().cloned())
-                .chain(self.tracking())
-                .chain(self.angle_label())
-                .chain(self.insert_overlays())
-                .chain(self.floor_overlays())
-                .chain(self.sketch_overlays())
-                .chain(self.room_hover.iter().cloned())
-                .chain(self.stair_ghost.iter().cloned())
-                .chain(self.datum_ghost.iter().cloned())
-                .chain(self.geometry.overlays().iter().cloned())
-                .chain(self.geometry.hatch().iter().cloned())
-                .chain(self.annotate_hover.iter().cloned())
-                .chain(self.band_overlay())
-                .chain(self.section_box_edges())
-                .chain(self.pick_hover.iter().cloned())
-                .chain(self.ghost.iter().cloned())
-                .chain(self.direct_overlays.iter().cloned())
-                .chain(self.symbols.iter().flat_map(|(_, o)| o.iter().cloned()))
-                // Last, so that the selection's outline lies over the hover highlight of the wall.
-                .chain(self.highlight.iter().cloned())
-                .collect(),
+            overlays: Vec::new(),
             cursor: self
                 .tool
                 .chain()
@@ -2981,7 +3000,10 @@ impl Interaction for WallInteraction {
             banner: self.habits.banner.clone(),
             hidden: self.habits.lists.hidden.clone(),
             isolated: self.habits.lists.isolated.clone(),
-            shading: self.habits.style.map(views::shading),
+            shading: display.map(|(style, _)| views::shading(style)),
+            look: display.map_or(arc_gpu::Look::DEFAULT, |(style, look)| {
+                views::look(style, &look, PIXELS.get())
+            }),
             section: self.habits.section.clone(),
             history: self.notices.clone(),
             history_first: self.notices_first,

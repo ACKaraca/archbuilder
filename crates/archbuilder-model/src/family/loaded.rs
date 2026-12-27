@@ -377,7 +377,7 @@ pub struct Placed {
     /// The symbols of the plan view.
     pub plan: Vec<PlacedSymbol>,
     /// The evaluation in the family's frame.
-    pub evaluation: Evaluation,
+    pub evaluation: Arc<Evaluation>,
 }
 
 /// The family record, definition and type of a component, with the type's values.
@@ -457,6 +457,75 @@ pub fn evaluate_in(
     )
 }
 
+/// The most evaluations kept; a project has one per family type and set of instance values.
+const MAX_EVALUATIONS: usize = 512;
+
+/// What [`evaluate_in`] makes of `r` for the values `instance`. Evaluating makes the solids of the
+/// family, and hovering, drawing and exporting ask for the same few again and again, so they are
+/// kept by all that they depend on.
+///
+/// # Errors
+/// As [`evaluate_in`].
+pub fn evaluation(
+    snapshot: &Snapshot,
+    r: &Resolved,
+    instance: &BTreeMap<String, Stored>,
+) -> Result<Arc<Evaluation>> {
+    type Kept = HashMap<String, (Arc<Definition>, Arc<Evaluation>)>;
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    let children: Vec<_> = if r.definition.nested.is_empty() {
+        Vec::new()
+    } else {
+        let all = families(snapshot).into_iter();
+        all.map(|f| (f.family, f.version, super::text::checksum(&f.text)))
+            .collect()
+    };
+    let key = format!(
+        "{:?}",
+        (
+            &r.family.checksum,
+            &r.ty.values,
+            instance,
+            variable::all(snapshot),
+            children
+        )
+    );
+    let kept = |map: &Kept| {
+        map.get(&key)
+            .filter(|(d, _)| Arc::ptr_eq(d, &r.definition))
+            .map(|(_, e)| Arc::clone(e))
+    };
+    let lock = || KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(found) = lock().as_ref().and_then(kept) {
+        return Ok(found);
+    }
+    // Not under the lock: extraction threads evaluate beside each other.
+    let made = Arc::new(evaluate_in(snapshot, &r.definition, &r.ty, instance)?);
+    let mut guard = lock();
+    let map = guard.get_or_insert_with(HashMap::new);
+    if map.len() >= MAX_EVALUATIONS {
+        map.clear();
+    }
+    map.insert(key, (Arc::clone(&r.definition), Arc::clone(&made)));
+    Ok(made)
+}
+
+/// The rows of the matrix that takes the frame of a component's family to the project.
+fn placement(snapshot: &Snapshot, component: &Component) -> [[f64; 4]; 4] {
+    let elevation = component
+        .storey
+        .and_then(|s| spatial::get(snapshot, s))
+        .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
+    let (s, c) = component.rotation.sin_cos();
+    let m = if component.mirror { -1.0 } else { 1.0 };
+    [
+        [m * c, -s, 0.0, component.origin[0]],
+        [m * s, c, 0.0, component.origin[1]],
+        [0.0, 0.0, 1.0, elevation + component.offset],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
 /// The geometry of `component` in project coordinates.
 ///
 /// # Errors
@@ -465,19 +534,8 @@ pub fn evaluate_in(
 /// cannot make.
 pub fn place(snapshot: &Snapshot, component: &Component) -> Result<Placed> {
     let r = resolve(snapshot, component)?;
-    let evaluation = evaluate_in(snapshot, &r.definition, &r.ty, &component.values)?;
-    let elevation = component
-        .storey
-        .and_then(|s| spatial::get(snapshot, s))
-        .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
-    let (s, c) = component.rotation.sin_cos();
-    let m = if component.mirror { -1.0 } else { 1.0 };
-    let rows = [
-        [m * c, -s, 0.0, component.origin[0]],
-        [m * s, c, 0.0, component.origin[1]],
-        [0.0, 0.0, 1.0, elevation + component.offset],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
+    let evaluation = evaluation(snapshot, &r, &component.values)?;
+    let rows = placement(snapshot, component);
     let transform = super::eval::to_transform(&rows);
     let (tolerance, limits) = (Tolerance::DEFAULT, Limits::DEFAULT);
     let mut solids = Vec::with_capacity(evaluation.solids.len());
@@ -604,15 +662,19 @@ pub fn check_components(snapshot: &Snapshot, only: Option<&[ObjectId]>) -> Resul
 /// point alone. Empty when the component does not evaluate.
 #[must_use]
 pub fn outline(snapshot: &Snapshot, component: &Component) -> Vec<[f64; 2]> {
-    let Ok(placed) = place(snapshot, component) else {
+    let Ok(evaluation) =
+        resolve(snapshot, component).and_then(|r| evaluation(snapshot, &r, &component.values))
+    else {
         return Vec::new();
     };
+    let transform = super::eval::to_transform(&placement(snapshot, component));
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-    for s in &placed.solids {
-        let b = s.solid.bounding_box();
+    // The corners alone: placing the solids would build and check each of them again.
+    for vertex in evaluation.solids.iter().flat_map(|s| s.solid.vertices()) {
+        let p = transform.transform_point(vertex);
         for i in 0..2 {
-            lo[i] = lo[i].min(b.min()[i]);
-            hi[i] = hi[i].max(b.max()[i]);
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
         }
     }
     if lo[0].is_finite() {
@@ -665,7 +727,7 @@ pub fn connectors(
     if r.definition.connectors.is_empty() && !rated {
         return (Vec::new(), numbers);
     }
-    let Ok(evaluation) = evaluate_in(snapshot, &r.definition, &r.ty, &component.values) else {
+    let Ok(evaluation) = evaluation(snapshot, &r, &component.values) else {
         return (Vec::new(), numbers);
     };
     let mut names = BTreeMap::new();
@@ -877,7 +939,7 @@ pub fn resolve_insert(snapshot: &Snapshot, insert: &FamilyInsert) -> Result<Reso
 pub fn opening_of(snapshot: &Snapshot, insert: &FamilyInsert) -> Option<crate::insert::Insert> {
     use crate::insert::{Insert, Kind, Operation};
     let r = resolve_insert(snapshot, insert).ok()?;
-    let ev = evaluate_in(snapshot, &r.definition, &r.ty, &insert.values).ok()?;
+    let ev = evaluation(snapshot, &r, &insert.values).ok()?;
     let first = ev.host_cuts.first()?;
     let (mut lo, mut hi) = (first.min, first.max);
     for c in &ev.host_cuts {
@@ -921,7 +983,7 @@ pub fn insert_problems(snapshot: &Snapshot, object: &Object) -> Vec<Error> {
     match resolve_insert(snapshot, &insert) {
         Err(e) => return vec![e],
         Ok(r) => {
-            if let Err(e) = evaluate_in(snapshot, &r.definition, &r.ty, &insert.values) {
+            if let Err(e) = evaluation(snapshot, &r, &insert.values) {
                 out.push(
                     Error::new(codes::FAMILY_EVALUATION)
                         .with_arg("instance", insert.name.as_str())

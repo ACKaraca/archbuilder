@@ -14,6 +14,9 @@ use archbuilder_model::bodies;
 const SPACING: f64 = 0.05;
 /// The most lines of all hatches together; past it the overlaps keep their outlines only.
 const MAX_LINES: usize = 4_000;
+/// The least distance between two lines on screen, in pixels: closer they run together into a
+/// solid band over the drawing.
+const MIN_GAP: f64 = 6.0;
 
 type P = [f64; 2];
 
@@ -101,9 +104,29 @@ pub fn shown(hatches: &[Hatch], shows: &dyn Fn(ObjectId) -> bool) -> Vec<Product
         .collect()
 }
 
+/// The part of `overlays` to draw at `ppu` pixels per meter: the outlines alone where the lines
+/// across them would run together.
+pub fn at_scale(overlays: &[ProductOverlay], ppu: f64) -> impl Iterator<Item = &ProductOverlay> {
+    let lines = SPACING * std::f64::consts::FRAC_1_SQRT_2 * ppu >= MIN_GAP;
+    overlays.iter().filter(move |o| {
+        lines || !matches!(o, ProductOverlay::Path { points, .. } if points.len() == 2)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_that_would_run_together_are_left_out() {
+        let path = |n: usize| ProductOverlay::Path {
+            points: vec![Point3::new(0.0, 0.0, 0.0); n],
+            dashed: false,
+        };
+        let hatch = [path(5), path(2), path(2)];
+        assert_eq!(at_scale(&hatch, 50.0).count(), 1);
+        assert_eq!(at_scale(&hatch, 400.0).count(), 3);
+    }
 
     #[test]
     fn the_lines_of_a_hatch_lie_inside_the_outline() {

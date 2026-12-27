@@ -64,6 +64,9 @@ pub mod ui {
     /// Sets the visual style (the `style` parameter: `wireframe`, `hidden_line`, `shaded`,
     /// `shaded_with_edges`, `consistent_colors`) of the open 3D view.
     pub const VIEW_STYLE: &str = "archbuilder.view.visual_style";
+    /// Sets how the open 3D view is displayed (the parameters of `archbuilder.view.set_display`
+    /// but the view); without parameters opens the window with the options.
+    pub const VIEW_DISPLAY: &str = "archbuilder.view.display_options";
     /// Makes a saved 3D view of the viewport's camera and opens it.
     pub const NEW_VIEW_3D: &str = "archbuilder.view.new_3d";
     /// Stores the viewport's camera in the open saved 3D view.

@@ -73,6 +73,8 @@ pub(crate) fn world_of(settings: &ModelView) -> Option<impl Fn([f64; 2]) -> Poin
 /// Turns `item`, made in view coordinates, into the world.
 fn stand_up(item: RenderItem, frame: &Frame) -> Option<RenderItem> {
     Some(match item {
+        // No drawing of a view has images.
+        RenderItem::Image(_) => return None,
         RenderItem::Mesh(mut m) => {
             m.origin = frame.point(m.origin);
             for instance in &mut m.instances {

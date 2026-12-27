@@ -25,8 +25,10 @@ use archbuilder_io::command::{EXPORT_SHORTCUTS, IMPORT_SHORTCUTS};
 use archbuilder_model::model_view::VisualStyle;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{FLOOR, LEVEL, ROOM, STOREY, WALL};
+use archbuilder_model::view_look::Look;
 
 use super::{GRID, WallInteraction, insert_command};
+use crate::display_dialog::Shown;
 use crate::shortcuts::{self, Table, ui};
 use crate::visibility::{self, Lists, Visibility};
 use crate::{menu, selection};
@@ -124,8 +126,10 @@ pub(super) struct Habits {
     pub(super) shown_plan: Option<ObjectId>,
     /// The visual style of the default 3D view (a session setting; a saved view keeps its own).
     pub(super) style_3d: VisualStyle,
-    /// The style of the 3D view shown in this frame; `None` for a drawing.
-    pub(super) style: Option<VisualStyle>,
+    /// The rest of its display, for the session as well.
+    pub(super) look_3d: Look,
+    /// The 3D view shown in this frame and its display; `None` for a drawing.
+    pub(super) shown_3d: Option<Shown>,
     /// The section box of the open 3D view.
     pub(super) section: Option<arc_gpu::display::Section>,
     /// The temporary lists alone (without what a plan view or a top view adds): the banner counts
@@ -173,7 +177,8 @@ impl Default for Habits {
             cameras: std::collections::BTreeMap::new(),
             shown_plan: None,
             style_3d: VisualStyle::ShadedEdges,
-            style: None,
+            look_3d: Look::default(),
+            shown_3d: None,
             section: None,
             temporary: Lists::default(),
             reveal: false,
@@ -214,6 +219,7 @@ pub(super) fn rename_label() -> &'static str {
 /// section box.
 fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
     Some(match (first, rest) {
+        ("display" | "gosterim" | "gösterim", []) => Intent::new(ui::VIEW_DISPLAY),
         ("style" | "stil", [style]) => Intent::new(ui::VIEW_STYLE).with("style", style.clone()),
         ("view3d" | "gorunum3b", []) => Intent::new(ui::NEW_VIEW_3D),
         ("savecamera" | "kamerakaydet", []) => Intent::new(ui::SAVE_CAMERA),
@@ -485,7 +491,7 @@ impl WallInteraction {
         // view shows only its own drawing, which the temporary state filters instead.
         self.habits.plan = crate::plan_state::current_in(cx.tab(), &snapshot);
         self.habits.model = crate::plan_state::model_in(cx.tab(), &snapshot);
-        self.habits.style = None;
+        self.habits.shown_3d = None;
         self.habits.section = None;
         if self.habits.plan.is_none()
             && let Some(view) = self.habits.model
@@ -533,7 +539,13 @@ impl WallInteraction {
                     .hidden
                     .extend(super::views::drawings(&snapshot));
                 self.hide_datums(cx, &snapshot);
-                self.habits.style = Some(self.habits.style_3d);
+                self.habits.shown_3d = Some(Shown {
+                    tab: cx.tab(),
+                    view: None,
+                    style: self.habits.style_3d,
+                    look: self.habits.look_3d,
+                    locked: false,
+                });
             }
         }
         self.habits.banner = self.banner(cx);
@@ -1330,6 +1342,7 @@ impl WallInteraction {
         let result = match command {
             ui::OPEN_VIEW => self.open_view(cx, intent),
             ui::VIEW_STYLE => self.set_style(cx, intent),
+            ui::VIEW_DISPLAY => self.set_display(cx, intent),
             ui::NEW_VIEW_3D => self.new_view_3d(cx),
             ui::SAVE_CAMERA => self.save_camera(cx),
             ui::SECTION_BOX => self.toggle_section_box(cx),

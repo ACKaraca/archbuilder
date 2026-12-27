@@ -7,7 +7,7 @@ mod frame;
 use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{ObjectId, Result};
-use arc_doc::Object;
+use arc_doc::{Object, Snapshot};
 use archbuilder_model::datum::Grid;
 use archbuilder_model::element_type::{self, TypeKind};
 use archbuilder_model::floor::Derived as FloorOutline;
@@ -15,7 +15,7 @@ use archbuilder_model::foundation::{Foundation, FoundationKind};
 use archbuilder_model::model_view::{ModelView, ViewKind};
 use archbuilder_model::structural::{self, Beam, Column};
 use archbuilder_model::view::PlanView;
-use archbuilder_model::{phase, spatial, types};
+use archbuilder_model::{bodies, phase, spatial, types};
 use serde_json::{Value, json};
 
 use super::read::{self, Block, Level, P, dist, inside};
@@ -748,6 +748,26 @@ fn letters(i: usize) -> String {
 
 fn up(value: f64, step: f64) -> f64 {
     ((value / step - 1.0e-6).ceil() * step * 100.0).round() / 100.0
+}
+
+/// Joins the beams and columns with the bodies they share space with, so that no volume is
+/// counted twice and the plan marks no open overlap. A pair that was left apart stays so.
+#[must_use]
+pub fn joins(snapshot: &Snapshot) -> Vec<Step> {
+    let carries = |id| {
+        spatial::type_of(snapshot, id).is_some_and(|t| matches!(&*t, types::BEAM | types::COLUMN))
+    };
+    bodies::overlaps(snapshot)
+        .iter()
+        .filter(|o| carries(o.first) || carries(o.second))
+        .map(|o| {
+            Step::new(
+                "archbuilder.body.join",
+                json!({"first": o.first.to_string(), "second": o.second.to_string()}),
+            )
+            .optional()
+        })
+        .collect()
 }
 
 /// The beams of a storey, turned.
