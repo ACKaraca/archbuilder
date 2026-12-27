@@ -197,3 +197,105 @@ fn an_object_style_colors_a_category_in_every_view_and_an_override_hides_it() {
     assert!(!env.red(view, first));
     assert!(spatial::objects(&env.0.snapshot(), types::OBJECT_STYLE).is_empty());
 }
+
+#[test]
+fn the_display_of_a_3d_view_is_one_step_and_a_template_sets_it() {
+    use archbuilder_model::model_view::VisualStyle;
+    use archbuilder_model::view_look::{self, Look};
+    let env = Env(common::Env::new());
+    env.run("archbuilder.view.create_3d", json!({"name": "A"}))
+        .unwrap();
+    env.run("archbuilder.view.create_3d", json!({"name": "B"}))
+        .unwrap();
+    let named = |name: &str| {
+        spatial::objects(&env.0.snapshot(), types::MODEL_VIEW)
+            .iter()
+            .find(|v| types::text(&v.values, 0) == Some(name))
+            .unwrap()
+            .id
+    };
+    let (a, b) = (named("A"), named("B"));
+    let shown = |id| view_look::of(&env.0.snapshot(), id).unwrap();
+    // A view as every file before has it: no setting, and the look of today.
+    let plain = (VisualStyle::Shaded, Look::default());
+    assert_eq!(shown(a), plain);
+
+    let before = env.0.snapshot().revision();
+    env.run(
+        "archbuilder.view.set_display",
+        json!({"view": a.to_string(), "style": "consistent_colors", "edges": true,
+               "smooth": false, "transparency": 40, "silhouettes": 0.5}),
+    )
+    .unwrap();
+    let set = (
+        VisualStyle::ConsistentColors,
+        Look {
+            edges: true,
+            smooth: false,
+            transparency: 40,
+            silhouettes: Some(0.5),
+        },
+    );
+    assert_eq!(shown(a), set);
+    assert_eq!(shown(b), plain);
+    assert_ne!(env.0.snapshot().revision(), before);
+    env.undo();
+    assert_eq!(shown(a), plain, "one step takes all of it back");
+    env.redo();
+
+    // What is out of range changes nothing.
+    for bad in [
+        json!({"view": a.to_string(), "transparency": 101}),
+        json!({"view": a.to_string(), "silhouettes": 0.01}),
+        json!({"view": a.to_string(), "silhouettes": 9.0}),
+    ] {
+        assert!(env.run("archbuilder.view.set_display", bad).is_err());
+    }
+    assert_eq!(shown(a), set);
+
+    // Back to the defaults, no setting is left in the record.
+    env.run(
+        "archbuilder.view.set_display",
+        json!({"view": b.to_string(), "silhouettes": 1.0}),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.view.set_display",
+        json!({"view": b.to_string(), "silhouettes": 0.0}),
+    )
+    .unwrap();
+    let object = spatial::get(&env.0.snapshot(), b).unwrap();
+    assert!(object.values[types::model_view::SETTINGS].is_none());
+
+    // A template of the first view sets the second one's, which cannot set its own meanwhile.
+    env.run(
+        "archbuilder.view_template.create",
+        json!({"name": "T", "view": a.to_string()}),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.view_template.apply",
+        json!({"views": [b.to_string()], "template": "T"}),
+    )
+    .unwrap();
+    assert_eq!(shown(b), set);
+    let refused = env.run(
+        "archbuilder.view.set_display",
+        json!({"view": b.to_string(), "transparency": 0}),
+    );
+    assert_eq!(refused.unwrap_err().code(), "ab.cmd.view_controlled");
+    // Changing the template changes its views; released, they show their own again.
+    let template = spatial::objects(&env.0.snapshot(), types::VIEW_TEMPLATE)[0].id;
+    env.run(
+        "archbuilder.view.set_display",
+        json!({"view": template.to_string(), "transparency": 10}),
+    )
+    .unwrap();
+    assert_eq!(shown(b).1.transparency, 10);
+    env.run(
+        "archbuilder.view_template.set",
+        json!({"template": "T", "release": ["display"]}),
+    )
+    .unwrap();
+    assert_eq!(shown(b), plain);
+}

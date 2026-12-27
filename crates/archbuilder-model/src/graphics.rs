@@ -15,9 +15,11 @@ use arc_solve::Value as SolveValue;
 use arc_view::{GraphicOverride, Overrides};
 
 use crate::expr::{DataType, Evaluated, Formula};
+use crate::model_view::VisualStyle;
 use crate::types::{self, OBJECT_STYLE, VIEW_FILTER, VIEW_TEMPLATE};
 use crate::view::{Category, Detail};
-use crate::{element_type, parameter, spatial, variable};
+use crate::view_look::{self, Look};
+use crate::{element_type, parameter, spatial, variable, view_settings};
 
 /// The most overrides or filters of one view, template or filter list.
 pub const MAX_ENTRIES: usize = 64;
@@ -51,6 +53,8 @@ pub mod template_field {
     pub const OVERRIDES: usize = 4;
     /// The filters with their overrides.
     pub const FILTERS: usize = 5;
+    /// Named settings (see [`crate::view_settings`]); appended in schema 1.1.
+    pub const SETTINGS: usize = 6;
 }
 
 /// Field positions of `archbuilder.object_style`.
@@ -242,9 +246,37 @@ pub struct Template {
     pub overrides: Option<Vec<(Category, Override)>>,
     /// The filters with their overrides.
     pub filters: Option<Vec<(ObjectId, Override)>>,
+    /// The named settings, as stored: the display of 3D views ([`crate::view_look`]).
+    pub settings: Option<Value>,
 }
 
 impl Template {
+    /// The style and the look of 3D views, when the template sets them.
+    #[must_use]
+    pub fn display(&self) -> Option<(VisualStyle, Look)> {
+        let values = [self.settings.clone()];
+        let get = |key: &str| view_settings::get(&values, 0, key);
+        let style = get(view_look::STYLE)?;
+        let style = VisualStyle::ALL.into_iter().find(|s| s.name() == style)?;
+        Some((style, Look::read(get)))
+    }
+
+    /// Makes the template set the style and the look of 3D views, or stop setting them.
+    pub fn set_display(&mut self, display: Option<(VisualStyle, Look)>) {
+        let mut set = |key: &str, value: Option<&str>| {
+            self.settings = view_settings::with(&[self.settings.take()], 0, key, value);
+        };
+        for key in view_look::KEYS {
+            set(key, None);
+        }
+        if let Some((style, look)) = display {
+            set(view_look::STYLE, Some(style.name()));
+            for (key, value) in look.settings() {
+                set(key, Some(&value));
+            }
+        }
+    }
+
     /// The template of a record.
     #[must_use]
     pub fn from_values(values: &[Option<Value>]) -> Self {
@@ -261,6 +293,7 @@ impl Template {
                 .then(|| categories_of(types::text(values, f::HIDDEN).unwrap_or_default())),
             overrides: set(f::OVERRIDES).then(|| read_categories(values, f::OVERRIDES)),
             filters: set(f::FILTERS).then(|| read_filters(values, f::FILTERS)),
+            settings: values.get(f::SETTINGS).cloned().flatten(),
         }
     }
 
@@ -276,6 +309,7 @@ impl Template {
                 .map(|h| Value::String(categories_text(h))),
             self.overrides.as_deref().map(categories_value),
             self.filters.as_deref().map(filters_value),
+            self.settings.clone(),
         ]
     }
 }
@@ -498,6 +532,8 @@ pub fn controls(snapshot: &Snapshot, view: &Object, field: &str) -> bool {
         "detail" => template.detail.is_some(),
         "overrides" => template.overrides.is_some(),
         "filters" => template.filters.is_some(),
+        "style" => template.display().is_some(),
+        f if view_look::KEYS.contains(&f) => template.display().is_some(),
         f => template.hidden.is_some() && Category::ALL.iter().any(|c| c.field() == f),
     }
 }

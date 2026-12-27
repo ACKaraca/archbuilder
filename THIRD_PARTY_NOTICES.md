@@ -1368,7 +1368,7 @@ Used by:
 - siphasher 1.0.4 (https://github.com/jedisct1/rust-siphash)
 - spade 2.15.1 (https://github.com/Stoeoef/spade)
 - static_assertions 1.1.0 (https://github.com/nvzqz/static-assertions-rs)
-- ureq-proto 0.7.2 (https://github.com/algesten/ureq-proto)
+- ureq-proto 0.7.3 (https://github.com/algesten/ureq-proto)
 - utf8_iter 1.1.0 (https://github.com/hsivonen/utf8_iter)
 - utf_types 1.0.0 (https://github.com/hsivonen/utf_types)
 - zeroize 1.9.2 (https://github.com/RustCrypto/utils)
@@ -3074,7 +3074,8 @@ Used by:
 Used by:
 - codespan-reporting 0.13.1 (https://github.com/brendanzab/codespan)
 - self_cell 1.3.0 (https://github.com/Voultapher/self_cell)
-- ureq 3.5.2 (https://github.com/algesten/ureq)
+- ureq 3.6.1 (https://github.com/algesten/ureq)
+- rustls-platform-verifier 0.7.1 (https://github.com/rustls/rustls-platform-verifier)
 
 ```text
                                  Apache License

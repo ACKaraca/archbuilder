@@ -1284,6 +1284,9 @@ pub fn body_at(i: &Input<'_>) -> Option<ObjectId> {
 /// view the nearest on the view ray is the topmost. `None` leaves the press to the rubber band.
 #[must_use]
 pub fn grabbed(i: &Input<'_>) -> Option<ObjectId> {
+    if i.selection.is_empty() {
+        return None;
+    }
     let found = under(i);
     let selected = |id: &ObjectId| i.selection.contains(id);
     let topmost = |id: &&ObjectId| i.plan.is_none() || !picked_last(i.snapshot, **id);

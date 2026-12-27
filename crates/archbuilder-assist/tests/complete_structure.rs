@@ -175,6 +175,8 @@ fn structure(env: &Env) {
     let before = errors(env);
     let report = env.add(&[Part::Structure]);
     assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    let open = archbuilder_model::bodies::overlaps(&env.document.snapshot());
+    assert!(open.is_empty(), "{} open overlaps", open.len());
     let made = check(env);
     assert!(made > 0);
     assert_eq!(errors(env), before);

@@ -1019,9 +1019,15 @@ Plan and model views also carry named settings (a list of key and value, `view_s
 with `archbuilder.view.set_setting`), a view template reference, category overrides and filters with
 their overrides. `archbuilder.view_filter` (name, category keys, rule formula),
 `archbuilder.view_template` (name and, each optional, scale, detail, hidden categories, overrides,
-filters: what is present is set by the template) and `archbuilder.object_style` (category, color,
+filters and named settings: what is present is set by the template) and `archbuilder.object_style` (category, color,
 line weight) are records of the project. What a view draws is resolved at read time: the view's
 hiding, then its filters in order, then its category overrides, then the object styles.
+
+A saved 3D view keeps how it is displayed as named settings, and only what differs from the default:
+`display.edges` and `display.smooth` (`on`, `off`), `display.transparency` (percent) and
+`display.silhouettes` (line weight in millimeters). A template that sets the display stores all of
+them with `display.style`; a value that cannot be read takes its default. A file written before
+these settings opens with the defaults, which look as before.
 
 Every storey has one default view named after it, made with the storey (`archbuilder.project.new`,
 `archbuilder.storey.add`). `archbuilder.view.duplicate` copies a view under a new name,

@@ -1,6 +1,7 @@
 //! The commands of view graphics ([`archbuilder_model::graphics`]):
 //! `archbuilder.view.set_override` and `archbuilder.view.set_filter` (on a view or a view
-//! template), `archbuilder.view_filter.create`, `set` and `delete`,
+//! template), `archbuilder.view.set_display` (on a 3D view or a view template),
+//! `archbuilder.view_filter.create`, `set` and `delete`,
 //! `archbuilder.view_template.create`, `set`, `apply` and `delete`, and
 //! `archbuilder.object_style.set`. Each is one transaction, so one undo step.
 
@@ -8,11 +9,12 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::graphics::{self, Override, Template, filter_field, style_field};
+use archbuilder_model::model_view::VisualStyle;
 use archbuilder_model::types::{
     MODEL_VIEW, OBJECT_STYLE, PLAN_VIEW, PROJECT, STOREY, VIEW_FILTER, VIEW_TEMPLATE,
 };
 use archbuilder_model::view::{Category, Detail};
-use archbuilder_model::{names, spatial, view};
+use archbuilder_model::{names, spatial, view, view_look, view_settings};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +27,8 @@ pub const SET_OVERRIDE: &str = "archbuilder.view.set_override";
 pub const OVERRIDE_ELEMENTS: &str = "archbuilder.view.override_elements";
 /// The identifier of the view filter command.
 pub const SET_FILTER: &str = "archbuilder.view.set_filter";
+/// The identifier of the command that sets how a 3D view is displayed.
+pub const SET_DISPLAY: &str = "archbuilder.view.set_display";
 /// The identifier of the create-filter command.
 pub const FILTER_CREATE: &str = "archbuilder.view_filter.create";
 /// The identifier of the change-filter command.
@@ -335,6 +339,113 @@ fn set_filter(ctx: &mut Context<'_>, p: SetFilter) -> Result<Written> {
     Ok(Written { view: IdParam(id) })
 }
 
+/// The visual style of a 3D view.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StyleParam {
+    /// Edges only, all of them.
+    Wireframe,
+    /// Edges, with faces hiding what lies behind them.
+    HiddenLine,
+    /// Lit faces.
+    Shaded,
+    /// Lit faces with their edges.
+    ShadedWithEdges,
+    /// Unlit faces in their own colors.
+    ConsistentColors,
+}
+
+impl StyleParam {
+    fn style(self) -> VisualStyle {
+        match self {
+            Self::Wireframe => VisualStyle::Wireframe,
+            Self::HiddenLine => VisualStyle::HiddenLine,
+            Self::Shaded => VisualStyle::Shaded,
+            Self::ShadedWithEdges => VisualStyle::ShadedEdges,
+            Self::ConsistentColors => VisualStyle::ConsistentColors,
+        }
+    }
+}
+
+/// Parameters of `archbuilder.view.set_display`; what is absent stays as it is.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetDisplay {
+    /// The 3D view, or a view template.
+    pub view: IdParam,
+    /// The visual style.
+    #[serde(default)]
+    pub style: Option<StyleParam>,
+    /// Whether consistent colors have edges.
+    #[serde(default)]
+    pub edges: Option<bool>,
+    /// Whether lines and edges are smoothed.
+    #[serde(default)]
+    pub smooth: Option<bool>,
+    /// The transparency of faces in percent.
+    #[serde(default)]
+    #[schemars(range(max = 100))]
+    pub transparency: Option<u8>,
+    /// The line weight of the silhouettes in millimeters, 0.1 to 3; 0 draws none.
+    #[serde(default)]
+    #[schemars(range(min = 0.0, max = 3.0))]
+    pub silhouettes: Option<f64>,
+}
+
+fn set_display(ctx: &mut Context<'_>, p: SetDisplay) -> Result<Written> {
+    let bad = |what: &str| Error::new(codes::VALUE_INVALID).with_arg("field", what.to_owned());
+    let mismatch = || Error::new(codes::KIND_MISMATCH);
+    let id = p.view.0;
+    let object = spatial::get(ctx.snapshot(), id).ok_or_else(mismatch)?;
+    let mut template = (spatial::type_of(ctx.snapshot(), id).as_deref() == Some(VIEW_TEMPLATE))
+        .then(|| Template::from_values(&object.values));
+    let (mut style, mut look) = match &template {
+        Some(t) => t.display().unwrap_or_default(),
+        None => view_look::of_view(ctx.snapshot(), &object).ok_or_else(mismatch)?,
+    };
+    if template.is_none() && graphics::controls(ctx.snapshot(), &object, "style") {
+        return Err(Error::new(codes::VIEW_CONTROLLED).with_arg("field", "style".to_owned()));
+    }
+    style = p.style.map_or(style, StyleParam::style);
+    look.edges = p.edges.unwrap_or(look.edges);
+    look.smooth = p.smooth.unwrap_or(look.smooth);
+    if let Some(transparency) = p.transparency {
+        if transparency > 100 {
+            return Err(bad("transparency"));
+        }
+        look.transparency = transparency;
+    }
+    if let Some(weight) = p.silhouettes {
+        let (min, max) = view_look::SILHOUETTE_RANGE;
+        look.silhouettes = match weight {
+            0.0 => None,
+            w if (min..=max).contains(&w) => Some(w),
+            _ => return Err(bad("silhouettes")),
+        };
+    }
+    if let Some(template) = &mut template {
+        template.set_display(Some((style, look)));
+        write(ctx, id, view_settings::FIELD, template.settings.take())?;
+    } else {
+        write(ctx, id, "style", Some(Value::Enum(style.code())))?;
+        let mut values = object.values.clone();
+        let at = archbuilder_model::types::model_view::SETTINGS;
+        for (key, value) in look.changes() {
+            let new = view_settings::with(&values, at, key, value.as_deref());
+            if let Some(slot) = values.get_mut(at) {
+                *slot = new;
+            }
+        }
+        write(
+            ctx,
+            id,
+            view_settings::FIELD,
+            values.get(at).cloned().flatten(),
+        )?;
+    }
+    Ok(Written { view: IdParam(id) })
+}
+
 /// Parameters of `archbuilder.view_filter.create`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -471,6 +582,8 @@ pub enum Control {
     Overrides,
     /// The filters.
     Filters,
+    /// The visual style and the display of 3D views.
+    Display,
 }
 
 /// The detail level of a template.
@@ -497,7 +610,7 @@ pub struct CreateTemplate {
     pub view: Option<IdParam>,
     /// What the template sets; everything without.
     #[serde(default)]
-    #[schemars(length(max = 5))]
+    #[schemars(length(max = 6))]
     pub controls: Option<Vec<Control>>,
 }
 
@@ -527,14 +640,18 @@ fn template_of_view(snapshot: &Snapshot, id: ObjectId) -> Result<Template> {
         }
     };
     let graphics = graphics::of_view(snapshot, &object);
-    Ok(Template {
+    let mut template = Template {
         name: String::new(),
         scale: Some(scale),
         detail: Some(detail),
         hidden: Some(hidden),
         overrides: Some(graphics.categories),
         filters: Some(graphics.filters),
-    })
+        settings: None,
+    };
+    // A drawing has no display to take: its template leaves that of 3D views alone.
+    template.set_display(view_look::of_view(snapshot, &object));
+    Ok(template)
 }
 
 fn create_template(ctx: &mut Context<'_>, p: CreateTemplate) -> Result<TemplateMade> {
@@ -549,6 +666,7 @@ fn create_template(ctx: &mut Context<'_>, p: CreateTemplate) -> Result<TemplateM
                 hidden: Some(Category::ALL.into_iter().filter(|c| !v.shows(*c)).collect()),
                 overrides: Some(Vec::new()),
                 filters: Some(Vec::new()),
+                settings: None,
             }
         }
     };
@@ -560,6 +678,9 @@ fn create_template(ctx: &mut Context<'_>, p: CreateTemplate) -> Result<TemplateM
         template.hidden = template.hidden.filter(|_| has(Control::Visibility));
         template.overrides = template.overrides.filter(|_| has(Control::Overrides));
         template.filters = template.filters.filter(|_| has(Control::Filters));
+        if !has(Control::Display) {
+            template.set_display(None);
+        }
     }
     let owner = project_of(ctx.snapshot());
     let id = create(ctx, VIEW_TEMPLATE, owner, template.values())?;
@@ -593,7 +714,7 @@ pub struct ChangeTemplate {
     pub hidden: Option<Vec<CategoryParam>>,
     /// What the template stops setting.
     #[serde(default)]
-    #[schemars(length(max = 5))]
+    #[schemars(length(max = 6))]
     pub release: Vec<Control>,
 }
 
@@ -628,6 +749,7 @@ fn change_template(ctx: &mut Context<'_>, p: ChangeTemplate) -> Result<()> {
             Control::Visibility => template.hidden = None,
             Control::Overrides => template.overrides = None,
             Control::Filters => template.filters = None,
+            Control::Display => template.set_display(None),
         }
     }
     let names: Vec<String> = ctx
@@ -799,6 +921,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-view-filter-apply-description",
         },
         set_filter,
+    ))?;
+    registry.register(spec(
+        SET_DISPLAY,
+        Msg {
+            message_id: "ab-cmd-view-display-label",
+        },
+        Msg {
+            message_id: "ab-cmd-view-display-description",
+        },
+        set_display,
     ))?;
     registry.register(spec(
         FILTER_CREATE,

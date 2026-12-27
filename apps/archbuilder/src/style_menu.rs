@@ -1,5 +1,5 @@
 //! The button of the open 3D view that says how it is displayed and changes it: a menu with the
-//! visual styles, over the lower left corner of the viewport.
+//! visual styles and the window with all options ([`crate::display_dialog`]), over the lower left corner of the viewport.
 
 use arc_app::shell::{Action, PanelContext};
 use arc_ui::Intent;
@@ -12,13 +12,16 @@ struct Message {
     message_id: &'static str,
 }
 
+const ALL_OPTIONS: Message = Message {
+    message_id: "ab-style-menu-all",
+};
 const HINT: Message = Message {
     message_id: "ab-style-menu-hint",
 };
 
-/// The name and the icon of a style, as its button in the View tab has them.
-fn face(style: VisualStyle) -> (Message, &'static str) {
-    match style {
+/// The message of the name and the icon of a style, as its button in the View tab has them.
+pub(crate) fn face(style: VisualStyle) -> (&'static str, &'static str) {
+    let (name, icon) = match style {
         VisualStyle::Wireframe => (
             Message {
                 message_id: "ab-tool-style-wireframe",
@@ -49,21 +52,22 @@ fn face(style: VisualStyle) -> (Message, &'static str) {
             },
             "style-consistent",
         ),
-    }
+    };
+    (name.message_id, icon)
 }
 
 /// Draws the button while the tab shows a 3D view: plans, sections and elevations are drawings
 /// without a visual style.
 pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
-    let Some(current) = cx.tab.and_then(|_| crate::interaction::shown_style()) else {
+    let shown = crate::interaction::shown_3d().filter(|s| cx.tab == Some(s.tab));
+    crate::display_dialog::show(ui, cx, shown.as_ref());
+    let Some(shown) = shown else {
         return;
     };
+    let current = crate::display_dialog::preview(shown.tab, shown.view)
+        .map_or(shown.style, |(style, _)| style);
     let localize = cx.localize;
-    let say = |m: &Message| {
-        localize
-            .message(m.message_id, &[])
-            .unwrap_or_else(|| m.message_id.to_owned())
-    };
+    let say = |id: &str| localize.message(id, &[]).unwrap_or_else(|| id.to_owned());
     let m = arc_ui::theme::tokens(ui).metrics;
     let mut chosen = None;
     egui::Area::new(Id::unique("ab-style-menu"))
@@ -74,12 +78,13 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 .inner_margin(0.0)
                 .show(ui, |ui| {
                     let (name, icon) = face(current);
-                    let button = kit::action(ui, icon, &say(&name), true).on_hover_text(say(&HINT));
+                    let button = kit::action(ui, icon, &say(name), !shown.locked)
+                        .on_hover_text(say(HINT.message_id));
                     egui::Popup::menu(&button).show(|ui| {
                         for style in VisualStyle::ALL {
                             let (name, icon) = face(style);
                             let row = kit::Row {
-                                label: &say(&name),
+                                label: &say(name),
                                 icon: Some(icon),
                                 selected: style == current,
                                 ..kit::Row::default()
@@ -88,6 +93,15 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                                 chosen = Some(style);
                                 ui.close();
                             }
+                        }
+                        ui.separator();
+                        let row = kit::Row {
+                            label: &say(ALL_OPTIONS.message_id),
+                            ..kit::Row::default()
+                        };
+                        if kit::row(ui, &row, |_| {}).clicked() {
+                            crate::display_dialog::open(shown);
+                            ui.close();
                         }
                     });
                 });

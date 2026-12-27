@@ -616,7 +616,9 @@ True north; Coordinate system; Eastings; Northings; Survey point height; Map sca
 Bottom, View depth, Draw overhead, Scale, Detail level (Coarse, Medium, Fine), Underlay, Show
 walls/floors/... toggles, Elements hidden in view. 2. Views group: **New 3D view** (saves the
 camera), **Save camera**, **Section box** (crop to a box around the walls, again to remove).
-3. Visual style: Wireframe, Hidden line, Shaded, Shaded with edges, Consistent colors. 4.
+3. Visual style: Wireframe, Hidden line, Shaded, Shaded with edges, Consistent colors. The style
+button at the lower left > **All display options…** sets edges, smooth lines, transparency and
+silhouettes of the view, shown at once; OK is one undo step, Cancel restores. 4.
 **Section**: two points in plan; the section looks to the left of the line; a marker appears in
 plan. **Elevations**: the four elevations of the building. Rename, duplicate, delete a view in
 the browser. **Expect:** views redraw after edits (`Updating` shows briefly) and carry the
@@ -799,6 +801,24 @@ wall is undone while the Warnings panel stays. Type `WA`: the command line comes
 
 **T-5.30.7 Turkish messages.** Set **Language** to `tr-TR` and place a door at the end of a wall.
 **Expect:** the refusal says the allowed range with a comma, such as `0,55`.
+
+### 5.31 Release 0.2.2: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.2.
+
+**T-5.31.1 Moving the pointer and panning.** Let the assistant design a furnished two storey house.
+In a plan and in 3D, move the pointer over the furniture, pan with the middle button in quick
+strokes and turn the 3D view. **Expect:** the pointer never sticks, the element under it is
+highlighted, and walls, fills, furniture and dimensions move as one picture.
+
+**T-5.31.2 View display.** Open a saved 3D view, click the style button > **All display options…**,
+set transparency 60, silhouettes on and another style. **Expect:** the view changes while the dialog
+is open; Cancel brings the old look back; OK keeps it and one undo takes it back. Save, close and open
+the project: the view looks the same.
+
+**T-5.31.3 No band on the outer walls.** Zoom out in the plan of the same house. **Expect:** no solid
+orange band on the outer walls. In a project made before 0.2.2 the outline of the overlap stays; the
+Join button beside it removes it.
 
 ## 6. The CLI
 

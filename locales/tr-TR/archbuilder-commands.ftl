@@ -541,6 +541,8 @@ ab-cmd-view-set-camera-label = Kamerayı Görünüme Kaydet
 ab-cmd-view-set-camera-description = Bir 3B görünüme kamera (göz, hedef, izdüşüm, görüş açısı) kaydeder.
 ab-cmd-view-set-section-box-label = Kesit Kutusu
 ab-cmd-view-set-section-box-description = Bir 3B görünümün kesit kutusunu açar veya kapatır ve köşelerini belirler; köşesiz açıldığında duvarların sınırlarını alır.
+ab-cmd-view-display-label = Görünümün Gösterimini Ayarla
+ab-cmd-view-display-description = Bir 3B görünümün veya görünüm şablonunun modeli nasıl göstereceğini belirler: görsel stil, kenarlar, yumuşak çizgiler, yüzeylerin saydamlığı ve siluetler.
 
 ab-cmd-set-create-label = Seçim Kümesi Oluştur
 ab-cmd-set-create-description = Belgede adlandırılmış bir seçim kümesi kaydeder: verilen öğeler, yoksa seçili öğeler.

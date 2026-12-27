@@ -374,6 +374,7 @@ pub fn effective(snapshot: &Snapshot, object: &Object) -> Option<ModelView> {
     if let Some(t) = crate::graphics::template_of(snapshot, MODEL_VIEW, &object.values) {
         view.scale = t.scale.unwrap_or(view.scale);
         view.detail = t.detail.unwrap_or(view.detail);
+        view.style = t.display().map_or(view.style, |(style, _)| style);
         if let Some(hidden) = t.hidden {
             view.shown = Category::ALL.map(|c| !hidden.contains(&c));
         }

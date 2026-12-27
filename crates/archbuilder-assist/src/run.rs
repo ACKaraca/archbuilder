@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::catalog::Catalog;
-use crate::complete::{Done, Finish, Part, Scene, complete, drawings, site, tidy};
+use crate::complete::{Done, Finish, Part, Scene, complete, drawings, site, structure, tidy};
 use crate::error::codes;
 use crate::steps::Step;
 
@@ -238,6 +238,10 @@ impl<'a> Runner<'a> {
             for step in &part_of.steps {
                 self.step(index, step, group)?;
                 index += 1;
+            }
+            if *part == Part::Structure && !part_of.steps.is_empty() {
+                let steps = structure::joins(&self.document.snapshot());
+                index = self.more(index, &steps, group)?;
             }
             if *part == Part::Drawings {
                 // Laid out and numbered from what the steps before have drawn.

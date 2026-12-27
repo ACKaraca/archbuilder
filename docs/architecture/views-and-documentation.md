@@ -81,8 +81,9 @@ authored settings; their drawings are derived on the extraction workers and neve
   hidden in the view). Opening one sets its camera; New 3D view and Save camera store the
   viewport's camera. The visual styles are the shading modes of the `arc-gpu` renderer: wireframe,
   hidden line, shaded, shaded with edges and consistent colors; the default 3D view starts shaded with edges and keeps its style
-  for the session. The section box is the renderer's axis-aligned box (switched on without corners it takes the
-  extent of the walls): it clips meshes and caps closed solids, not line items. Textures, shadows, ambient occlusion and sun are not provided.
+  for the session. Edges, smooth lines, the transparency of faces and silhouettes with a line weight are set per
+  view (`archbuilder.view.set_display`, the View display dialog) and by a view template. The section box is the renderer's axis-aligned box (switched on without corners it takes the
+  extent of the walls): it clips meshes and caps closed solids, not line items. Textures, shadows, ambient occlusion and sun are not provided; sheets use the style of a 3D view, not its transparency, smoothing or silhouettes.
 - **Sections** are a line in plan (they look to the left of start to end) with a far clip
   distance; **elevations** are made four per building, each line 5 m outside the extent of its
   walls and facing it. Both are drawn by `arc-view` in an orthographic frame through the line

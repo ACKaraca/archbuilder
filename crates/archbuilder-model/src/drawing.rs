@@ -67,6 +67,7 @@ impl ViewDrawing {
                         boxed = boxed.union(&part.outer().bounding_box());
                     }
                 }
+                Shape::Image(image) => boxed = boxed.union(&image.boundary.bounding_box()),
                 Shape::Mask(_) | Shape::Glyphs { .. } => {}
             }
         }
