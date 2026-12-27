@@ -24,6 +24,7 @@ use arc_command::{CommandSpec, Context, IdParam, Permission, Registry};
 use arc_doc::{Header, Object, Snapshot};
 use arc_draft::display::{Primitive, Shape, transform_shape};
 use arc_draft::fonts::{BUNDLED_OUTLINE_FAMILY, Fonts, Substitutions};
+use arc_draft::image::ImageSource;
 use arc_draft::plot::{Item, ItemKind, PlotStream};
 use arc_draft::plot_style::{DEFAULT_LINEWEIGHT_MM, EndStyle, JoinStyle, Pen};
 use arc_draft::text::{Paragraph, Run};
@@ -40,6 +41,7 @@ use archbuilder_model::room_labels;
 use archbuilder_model::sheet::{self, Placed, Sheet};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, project};
+use archbuilder_model::underlay::Pictures;
 use archbuilder_model::units::UnitSettings;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -662,7 +664,12 @@ fn placed_item(p: &Primitive, to_sheet: &Transform2) -> Result<Option<Item>> {
             region,
             pen: pen_of(p, true),
         },
-        Shape::Image(_) | Shape::Mask(_) | Shape::Glyphs { .. } => return Ok(None),
+        Shape::Image(image) => ItemKind::Image {
+            image,
+            opacity: 1.0,
+            pixels: None,
+        },
+        Shape::Mask(_) | Shape::Glyphs { .. } => return Ok(None),
     };
     Ok(Some(Item {
         source: p.source,
@@ -684,9 +691,18 @@ pub(crate) fn view_items(
     (notes, failed): (&mut Vec<Note>, &mut Vec<ObjectId>),
 ) -> Result<Vec<Item>> {
     let mut items = Vec::new();
+    let pictures = Pictures {
+        snapshot: snapshot.clone(),
+        lines_only: false,
+    };
     for p in &drawing.primitives {
         match placed_item(p, to_sheet) {
-            Ok(Some(item)) => items.push(item),
+            Ok(Some(mut item)) => {
+                if let ItemKind::Image { image, pixels, .. } = &mut item.kind {
+                    *pixels = pictures.image(&image.path);
+                }
+                items.push(item);
+            }
             Ok(None) => {}
             Err(_) => failed.push(p.source),
         }

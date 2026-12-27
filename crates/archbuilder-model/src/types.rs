@@ -258,6 +258,9 @@ pub const BODY_CUT: &str = "archbuilder.body_cut";
 pub const FACE_REGION: &str = "archbuilder.face_region";
 /// The type key of a linked file, owned by the site.
 pub const LINK: &str = "archbuilder.link";
+
+/// A drawing file laid under the plans of a storey ([`crate::underlay`]).
+pub const UNDERLAY: &str = "archbuilder.underlay";
 /// The type key of a terrain, owned by the site.
 pub const TERRAIN: &str = "archbuilder.terrain";
 /// The type key of a building pad, owned by the site.
@@ -331,7 +334,8 @@ pub const MASS: &str = "archbuilder.mass";
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 39] = [
+pub const ELEMENTS: [&str; 40] = [
+    UNDERLAY,
     MASS,
     CONNECTION,
     REBAR,
@@ -463,7 +467,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 89] = [
+pub const KEYS: [&str; 90] = [
+    UNDERLAY,
     MASS,
     CONNECTION,
     LOAD_CASE,
@@ -2000,6 +2005,36 @@ pub mod link {
     pub const PINNED: usize = 9;
 }
 
+/// Field positions of an underlay.
+pub mod underlay {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The path of the file.
+    pub const PATH: usize = 1;
+    /// `dxf`, `dwg`, `png`, `jpeg` or `pdf`.
+    pub const KIND: usize = 2;
+    /// The hash of the drawing read.
+    pub const HASH: usize = 3;
+    /// Where the origin of the drawing is.
+    pub const X: usize = 4;
+    /// Where the origin of the drawing is.
+    pub const Y: usize = 5;
+    /// The turn, counterclockwise.
+    pub const ROTATION: usize = 6;
+    /// The factor on the size the file states.
+    pub const SCALE: usize = 7;
+    /// The names of the layers not drawn, one per line.
+    pub const HIDDEN: usize = 8;
+    /// The drawing in meters from its origin.
+    pub const DRAWING: usize = 9;
+    /// The storey whose plans show it; every plan when absent.
+    pub const STOREY: usize = 10;
+    /// The page of a PDF file, counted from 1.
+    pub const PAGE: usize = 11;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 12;
+}
+
 /// Field positions of a building pad.
 pub mod pad {
     /// The name.
@@ -2697,6 +2732,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (TERRAIN, terrain_fields()),
         (PAD, pad_fields()),
         (LINK, link_fields()),
+        (UNDERLAY, underlay_fields()),
         (PROPERTY_LINE, property_line_fields()),
         (AREA_SCHEME, area_scheme_fields()),
         (AREA, area_fields()),
@@ -3836,6 +3872,39 @@ fn link_fields() -> Vec<FieldDecl> {
     ]
 }
 
+fn underlay_fields() -> Vec<FieldDecl> {
+    let mut storey = reference_to(STOREY);
+    storey.rule.on_delete = OnDelete::Cascade;
+    storey.rule.cardinality = Cardinality::Optional;
+    let at = |name| length_field(name, Some(real(COORDINATE_RANGE)));
+    vec![
+        name_field("identity"),
+        text_field("path", 4096),
+        text_field("kind", 8),
+        text_field("hash", 32),
+        at("x"),
+        at("y"),
+        angle_field("rotation"),
+        FieldDecl::new("scale", ValueType::F64)
+            .with_default(Value::F64(1.0))
+            .with_bound(real(crate::underlay::SCALE_RANGE))
+            .in_aspect("geometry"),
+        text_field("hidden_layers", crate::underlay::MAX_HIDDEN).optional(),
+        FieldDecl::new(
+            "drawing",
+            ValueType::Geometry(arc_doc::GeometryEncoding {
+                name: crate::underlay::ENCODING.0.to_owned(),
+                version: crate::underlay::ENCODING.1,
+            }),
+        )
+        .optional()
+        .in_aspect("geometry"),
+        FieldDecl::new("storey", ValueType::Reference(storey)).optional(),
+        FieldDecl::new("page", ValueType::I64).optional(),
+        pinned_field(0),
+    ]
+}
+
 fn pad_fields() -> Vec<FieldDecl> {
     vec![
         name_field("identity"),
@@ -4942,6 +5011,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         TERRAIN => terrain::PINNED,
         PAD => pad::PINNED,
         LINK => link::PINNED,
+        UNDERLAY => underlay::PINNED,
         PROPERTY_LINE => property_line::PINNED,
         AREA => area::PINNED,
         WALL => wall::PINNED,
@@ -5163,7 +5233,7 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 28] = [
+        let expect: [(&str, &[(&str, usize)]); 29] = [
             (
                 MASS,
                 &[
@@ -5234,6 +5304,24 @@ mod tests {
                     ("interval", terrain::INTERVAL),
                     ("material", terrain::MATERIAL),
                     ("pinned", terrain::PINNED),
+                ],
+            ),
+            (
+                UNDERLAY,
+                &[
+                    ("name", underlay::NAME),
+                    ("path", underlay::PATH),
+                    ("kind", underlay::KIND),
+                    ("hash", underlay::HASH),
+                    ("x", underlay::X),
+                    ("y", underlay::Y),
+                    ("rotation", underlay::ROTATION),
+                    ("scale", underlay::SCALE),
+                    ("hidden_layers", underlay::HIDDEN),
+                    ("drawing", underlay::DRAWING),
+                    ("storey", underlay::STOREY),
+                    ("page", underlay::PAGE),
+                    ("pinned", underlay::PINNED),
                 ],
             ),
             (

@@ -15,20 +15,22 @@
 //! extraction workers with their cancel token, and a view whose two passes and underlay are the
 //! very results of the last extraction reuses that extraction.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use arc_base::{Cancel, ObjectId, Result};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
 use arc_draft::display::{Primitive, Shape};
+use arc_draft::image::Images;
 use arc_draft::linetype::{DashOptions, Dashes, Element, Pattern, dashes};
 use arc_draft::types::ElementKind;
-use arc_gpu::draft::DraftOptions;
+use arc_gpu::draft::{DraftOptions, DrawnImages};
 use arc_gpu::{Extraction, RenderItem};
 use arc_view::{ViewResult, VisibilityClass};
 use archbuilder_model::plan;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{PLAN_VIEW, STOREY};
+use archbuilder_model::underlay::Pictures;
 
 /// Pixels per millimeter of lineweight on the screen: a cut line of 0.5 mm is about two pixels
 /// wide, so the lines behind the cut, at one pixel, stay clearly lighter. Sheets do not use it.
@@ -38,7 +40,7 @@ const DASH: [f64; 2] = [0.003, 0.0015];
 /// The most dashes one stroke is cut into.
 const MAX_DASHES: usize = 2_000;
 
-type Memo = (ObjectId, [usize; 4], Vec<Arc<ViewResult>>, Extraction);
+type Memo = (ObjectId, [usize; 5], Vec<Arc<ViewResult>>, Extraction);
 static MEMO: Mutex<Vec<Memo>> = Mutex::new(Vec::new());
 const MEMO_VIEWS: usize = 32;
 
@@ -213,6 +215,10 @@ fn over_background(c: arc_base::Color) -> arc_base::Color {
     arc_base::Color::new(mix(c.r, r), mix(c.g, g), mix(c.b, b), 1.0)
 }
 
+/// The pictures as they are drawn, kept so an edit of the plan does not send them to the graphics
+/// card again.
+static DRAWN: LazyLock<DrawnImages> = LazyLock::new(DrawnImages::default);
+
 /// The extraction of a plan view.
 ///
 /// # Errors
@@ -246,12 +252,14 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
         .cloned()
         .chain([
             Arc::clone(&built.floors),
+            Arc::clone(&built.sheets),
             Arc::clone(&built.geometry),
             Arc::clone(&built.notes),
         ])
         .collect();
     let key = [
         Arc::as_ptr(&built.floors) as usize,
+        Arc::as_ptr(&built.sheets) as usize,
         Arc::as_ptr(&built.geometry) as usize,
         Arc::as_ptr(&built.notes) as usize,
         under.as_ref().map_or(0, |u| Arc::as_ptr(u) as usize),
@@ -269,13 +277,25 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
     }
     // Fills are opaque and lie in one plane, where the first one drawn stays: the color of a room
     // comes before the tint of the floor under it.
-    let (mut rest, mut primitives) = (Vec::new(), Vec::new());
+    // A picture under the plan comes before both: it is there to be traced.
+    let mut primitives = archbuilder_model::underlay::laid_pictures(&built.sheets).to_vec();
+    for primitive in &mut primitives {
+        if let Shape::Image(placed) = &mut primitive.shape {
+            placed.adjust.transparent = true;
+        }
+    }
+    let mut rest = Vec::new();
     for result in &held {
         collect(&mut rest, &mut primitives, result, built.scale);
     }
     primitives.append(&mut rest);
     let options = DraftOptions {
         lineweight_px_per_mm: PX_PER_MM,
+        images: Some(Images(Arc::new(Pictures {
+            snapshot: snapshot.clone(),
+            lines_only: true,
+        }))),
+        drawn_images: DRAWN.clone(),
         ..DraftOptions::default()
     };
     let mut extraction =

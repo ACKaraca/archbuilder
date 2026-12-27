@@ -287,6 +287,7 @@ fn movable(snapshot: &Snapshot) -> Vec<IdParam> {
         types::PAD,
         types::PROPERTY_LINE,
         types::LINK,
+        types::UNDERLAY,
         SEPARATION,
         AREA,
         MASS,

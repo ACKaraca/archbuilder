@@ -17,6 +17,7 @@ arc-draft = { workspace = true }
 arc-view = { workspace = true }
 arc-solve = { workspace = true }
 blake3 = { workspace = true }
+image = { workspace = true }
 
 [lints]
 workspace = true

@@ -2549,6 +2549,46 @@ pub fn command_tabs() -> Vec<CommandTab> {
             groups: vec![
                 group(
                     Message {
+                        message_id: "ab-group-underlay",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-underlay",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-underlay-hint",
+                            }),
+                            archbuilder_io::underlay::UNDERLAY_ADD,
+                            "underlay",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-underlay-align",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-underlay-align-hint",
+                            }),
+                            archbuilder_io::underlay::UNDERLAY_ALIGN,
+                            "align",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-underlay-reload",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-underlay-reload-hint",
+                            }),
+                            archbuilder_io::underlay::UNDERLAY_RELOAD,
+                            "underlay-reload",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-ifc",
                     },
                     vec![
@@ -3076,6 +3116,8 @@ pub fn icons() -> Vec<(String, String)> {
         "beam-system",
         "truss",
         "link",
+        "underlay",
+        "underlay-reload",
         "footing",
         "footing-strip",
         "raft",

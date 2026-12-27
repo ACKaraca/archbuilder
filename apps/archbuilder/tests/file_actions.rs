@@ -56,8 +56,14 @@ fn every_file_command_of_the_menus_and_buttons_asks_for_its_file() {
     // Nothing that is offered takes a file without having a dialog for it.
     let registry = &ui.app.product().headless().registry;
     for command in &offered {
-        // Its `path` belongs to the export, which shares the parameters.
-        if command == archbuilder_commands::analytical::ANALYTICAL_SOLVE {
+        // The `path` of the first belongs to the export, which shares the parameters; the second
+        // reads the file the underlay came from when no other is given.
+        if [
+            archbuilder_commands::analytical::ANALYTICAL_SOLVE,
+            archbuilder_io::underlay::UNDERLAY_RELOAD,
+        ]
+        .contains(&command.as_str())
+        {
             continue;
         }
         let takes_path =

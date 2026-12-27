@@ -310,6 +310,25 @@ fn link_dialog() -> PathDialog {
     }
 }
 
+/// The open dialog of the underlay button.
+fn underlay_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Open,
+        title: Message {
+            message_id: "ab-underlay-add-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: "ab-underlay-filter".into(),
+            extensions: ["dxf", "dwg", "png", "jpg", "jpeg", "pdf"]
+                .map(Into::into)
+                .into(),
+        }],
+        default_name: None,
+    }
+}
+
 /// The save dialog of File > Export > IFC.
 fn export_ifc_dialog() -> PathDialog {
     PathDialog {
@@ -483,6 +502,7 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
     add(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
     add(archbuilder_io::link::LINK_ADD, link_dialog());
+    add(archbuilder_io::underlay::UNDERLAY_ADD, underlay_dialog());
     add(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
     add(archbuilder_io::issue::ISSUE_FROM_COMPARE, compare_dialog());
     add(archbuilder_io::cobie::EXPORT_COBIE, cobie_dialog());

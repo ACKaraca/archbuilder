@@ -277,6 +277,7 @@ impl Rig {
         self.hosted(&walls[3]);
         self.foreign();
         self.link();
+        self.underlay();
     }
 
     /// An imported element: a box in the storey, as the import writes one.
@@ -326,6 +327,50 @@ impl Rig {
                 txn.create(
                     types::LINK,
                     ObjectId::from_u128(0xF1),
+                    arc_doc::Header {
+                        owner: Some(site),
+                        ..Default::default()
+                    },
+                    values,
+                )
+            })
+            .wait()
+            .unwrap();
+    }
+
+    /// An underlay, as `archbuilder.underlay.add` writes one.
+    fn underlay(&self) {
+        let site = spatial::site(&self.snapshot()).unwrap().id;
+        let mut values = self.blank(types::UNDERLAY);
+        let text = |v: &str| Some(arc_doc::Value::String(v.to_owned()));
+        values[types::underlay::NAME] = text("Site plan");
+        values[types::underlay::PATH] = text("plan.dxf");
+        values[types::underlay::KIND] = text("dxf");
+        values[types::underlay::HASH] = text("0");
+        for at in [types::underlay::X, types::underlay::Y] {
+            values[at] = Some(types::length(0.0));
+        }
+        values[types::underlay::ROTATION] = Some(archbuilder_model::link::angle(0.0));
+        values[types::underlay::SCALE] = Some(arc_doc::Value::F64(1.0));
+        values[types::underlay::DRAWING] = Some(archbuilder_model::underlay::drawing_value(
+            &archbuilder_model::underlay::Drawing {
+                base: [0.0; 2],
+                layers: vec!["0".to_owned()],
+                paths: vec![archbuilder_model::underlay::Path {
+                    layer: 0,
+                    color: [255; 3],
+                    weight: 0,
+                    filled: false,
+                    points: vec![[60.0, 0.0], [64.0, 0.0], [64.0, 3.0]],
+                }],
+                picture: None,
+            },
+        ));
+        self.document
+            .submit(move |txn| {
+                txn.create(
+                    types::UNDERLAY,
+                    ObjectId::from_u128(0xF2),
                     arc_doc::Header {
                         owner: Some(site),
                         ..Default::default()
@@ -558,4 +603,42 @@ fn a_foreign_element_is_hidden_and_isolated_by_kind() {
     vis.isolate_kinds(&[types::FOREIGN_ELEMENT]);
     assert!(vis.shows(&s, id), "isolated by kind");
     assert!(!vis.shows(&s, wall));
+}
+
+#[test]
+fn the_rows_of_an_underlay_set_its_layers_its_plans_and_its_factor() {
+    use arc_ui::Intent;
+    let rig = Rig::new();
+    rig.underlay();
+    let id = spatial::objects(&rig.snapshot(), types::UNDERLAY)[0].id;
+    let storey = spatial::objects(&rig.snapshot(), STOREY)[0].id;
+    let edit = |field: &str, value: Json| {
+        let intent = Intent::new("archbuilder.property.set")
+            .with("objects", json!([id.to_string()]))
+            .with("field", field)
+            .with("value", value);
+        archbuilder::properties::underlay_edits(&intent, &rig.snapshot(), Some(storey))
+    };
+    for (field, value, sent, expected) in [
+        ("underlay_layer:0", json!(false), "hidden", json!(["0"])),
+        ("underlay_layer:0", json!(true), "hidden", json!([])),
+        (
+            "underlay_everywhere",
+            json!(true),
+            "everywhere",
+            json!(true),
+        ),
+        (
+            "underlay_everywhere",
+            json!(false),
+            "storey",
+            json!(storey.to_string()),
+        ),
+        ("underlay_scale", json!(2.0), "field", json!("scale")),
+        ("underlay_page", json!(3), "page", json!(3)),
+    ] {
+        let calls = edit(field, value);
+        assert_eq!(calls.len(), 1, "{field}");
+        assert_eq!(calls[0].params.get(sent), Some(&expected), "{field}");
+    }
 }

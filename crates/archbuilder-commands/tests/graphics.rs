@@ -199,7 +199,10 @@ fn an_object_style_colors_a_category_in_every_view_and_an_override_hides_it() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one story of a view and its template")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one story of a view and its template"
+)]
 fn the_display_of_a_3d_view_is_one_step_and_a_template_sets_it() {
     use archbuilder_model::model_view::VisualStyle;
     use archbuilder_model::view_look::{self, Look};

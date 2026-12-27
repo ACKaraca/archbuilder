@@ -180,6 +180,7 @@ impl Structure {
                 types::PAD,
                 types::PROPERTY_LINE,
                 types::LINK,
+                types::UNDERLAY,
             ];
             out.of_kinds(snapshot, site, &around);
             for building in buildings {

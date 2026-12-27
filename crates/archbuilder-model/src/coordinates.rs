@@ -211,7 +211,7 @@ pub fn anchors(object: &arc_doc::Object, key: &str) -> Vec<[f64; 2]> {
         types::ROOM => crate::room::Room::from_values(v)
             .map(|r| vec![r.point])
             .unwrap_or_default(),
-        types::TERRAIN | types::PAD | types::PROPERTY_LINE | types::LINK => {
+        types::TERRAIN | types::PAD | types::PROPERTY_LINE | types::LINK | types::UNDERLAY => {
             crate::topo::plan_points(key, object)
         }
         types::MASS => crate::mass::Mass::from_values(v)

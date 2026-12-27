@@ -231,6 +231,7 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             | types::PAD
             | types::PROPERTY_LINE
             | types::LINK
+            | types::UNDERLAY
             | types::COMPONENT
             | types::GROUP_INSTANCE
             | types::ROOF_EXTRUSION

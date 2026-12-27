@@ -297,8 +297,8 @@ impl Scene {
 
     /// The scene of `storey` as it is drawn: walls, columns, floors and roofs. What `unseen`
     /// (sorted) names attracts nothing. The walls in reach of `pointer` have the faces their joins
-    /// leave; the others are too far for their faces to matter, and so are the columns beyond
-    /// their reach.
+    /// leave; the others are too far for their faces to matter, and so are the columns and the
+    /// lines of an underlay beyond their reach.
     #[must_use]
     pub fn of_storey(
         snapshot: &Snapshot,
@@ -343,6 +343,16 @@ impl Scene {
             {
                 scene.add_body(snapshot, key, body.id);
             }
+        }
+        for line in archbuilder_model::underlay::segments_near(
+            snapshot,
+            storey,
+            unseen,
+            (pointer, reach),
+            MAX_NEAR,
+        ) {
+            scene.edges.push(line);
+            scene.edge_ends.extend(line);
         }
         scene
     }

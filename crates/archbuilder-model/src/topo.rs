@@ -598,7 +598,10 @@ pub fn contours(pieces: &[Piece], interval: f64) -> Vec<Contour> {
 /// Whether `key` is a site element.
 #[must_use]
 pub fn is_site_key(key: &str) -> bool {
-    matches!(key, TERRAIN | PAD | PROPERTY_LINE | crate::types::LINK)
+    matches!(
+        key,
+        TERRAIN | PAD | PROPERTY_LINE | crate::types::LINK | crate::types::UNDERLAY
+    )
 }
 
 /// The corners in plan of the site element `object`: a terrain's hull, a pad's boundary, a
@@ -616,6 +619,7 @@ pub fn plan_points(key: &str, object: &Object) -> Vec<[f64; 2]> {
         }),
         PAD => Pad::from_values(&object.values).map_or_else(Vec::new, |p| p.boundary),
         PROPERTY_LINE => line_points(&object.values).unwrap_or_default(),
+        crate::types::UNDERLAY => crate::underlay::corners(&object.values),
         crate::types::LINK => crate::link::bounds(&object.values)
             .map_or_else(Vec::new, |(a, b)| {
                 vec![[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]]

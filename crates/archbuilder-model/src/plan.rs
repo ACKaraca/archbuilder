@@ -113,6 +113,8 @@ pub struct Built {
     pub scale: f64,
     /// The light fill of the floors below the cut, drawn under everything else.
     pub floors: Arc<ViewResult>,
+    /// The drawing files laid under the plan.
+    pub sheets: Arc<ViewResult>,
     /// The walls, floors, roofs, ceilings, stairs, doors, windows, shafts and openings.
     pub geometry: Arc<ViewResult>,
     /// The rooms.
@@ -120,9 +122,15 @@ pub struct Built {
 }
 
 impl Built {
-    /// The passes in draw order: the floor fills, the geometry over them, the notes over that.
+    /// The passes in draw order: the floor fills, the underlays, the geometry over them, the notes over that.
     #[must_use]
-    pub fn results(&self) -> [&ViewResult; 3] {
+    pub fn results(&self) -> [&ViewResult; 4] {
+        [&self.floors, &self.sheets, &self.geometry, &self.notes]
+    }
+
+    /// The passes without the underlays, which a band drawn over the plan does not take.
+    #[must_use]
+    pub fn model_results(&self) -> [&ViewResult; 3] {
         [&self.floors, &self.geometry, &self.notes]
     }
 
@@ -240,6 +248,7 @@ pub use services::{dash_pieces, service_labels, size_text, system_line};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pass {
     Floors,
+    Sheets,
     Geometry,
     Notes,
 }
@@ -432,7 +441,7 @@ impl PlanSource<'_> {
             return Vec::new();
         }
         let mut out = self.ids();
-        if self.pass != Pass::Notes {
+        if !matches!(self.pass, Pass::Notes | Pass::Sheets) {
             // Site and discipline plans are made as callouts and are not marked on the plan.
             let callouts = crate::crop::children(self.snapshot, view, false);
             out.extend(
@@ -511,6 +520,12 @@ impl PlanSource<'_> {
     #[allow(clippy::too_many_lines, reason = "one line per kind of record")]
     fn ids(&self) -> Vec<ObjectId> {
         let s = self.snapshot;
+        if self.pass == Pass::Sheets {
+            return crate::underlay::of_storey(s, self.storey)
+                .iter()
+                .map(|o| o.id)
+                .collect();
+        }
         if self
             .view
             .is_some_and(|v| crate::view_settings::of_view(s, v, SITE_VIEW).is_some())
@@ -1456,6 +1471,9 @@ impl PlanSource<'_> {
     /// What `id` gives the drawing, before the parts of a cut element above the cut are dropped.
     fn made(&self, id: ObjectId, def: &ViewDef) -> Option<SourceObject> {
         let object = spatial::get(self.snapshot, id)?;
+        if self.pass == Pass::Sheets {
+            return crate::underlay::source(&object);
+        }
         if self.pass == Pass::Floors {
             if spatial::type_of(self.snapshot, id).as_deref() == Some(FLOOR) {
                 return self.floor_fill_object(&object);
@@ -1781,6 +1799,7 @@ fn without_own_overhead(mut object: SourceObject, cut: f64) -> SourceObject {
 // ----- building and caching ---------------------------------------------------------------------
 
 static FLOORS: Store<ViewResult> = Mutex::new(Vec::new());
+static SHEETS: Store<ViewResult> = Mutex::new(Vec::new());
 static GEOMETRY: Store<ViewResult> = Mutex::new(Vec::new());
 static NOTES: Store<ViewResult> = Mutex::new(Vec::new());
 
@@ -1795,6 +1814,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
     deps.extend(spatial::objects(snapshot, LEVEL));
     deps.extend(spatial::objects(snapshot, STOREY));
     let keys: &[&str] = match pass {
+        Pass::Sheets => &[crate::types::UNDERLAY, crate::types::PHASE],
         // The room outlines follow the walls that bound rooms, by their types.
         Pass::Notes => &[
             ROOM,
@@ -1855,7 +1875,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
         deps.extend(spatial::objects(snapshot, key));
     }
     deps.extend(crate::graphics::dependencies(snapshot));
-    if pass != Pass::Notes {
+    if !matches!(pass, Pass::Notes | Pass::Sheets) {
         // The place of the project turns the shadows, and the rooms carry the colors: read only by
         // a view that shows them, so renaming either leaves the drawing of the others.
         if crate::sun::of_view(snapshot, view.id).is_some() {
@@ -1955,6 +1975,7 @@ fn pass_result(
 ) -> Option<Arc<ViewResult>> {
     let store = match pass {
         Pass::Floors => &FLOORS,
+        Pass::Sheets => &SHEETS,
         Pass::Geometry => &GEOMETRY,
         Pass::Notes => &NOTES,
     };
@@ -1997,6 +2018,18 @@ fn pass_result(
         }
         let mut result = build_or_report(view.id, &def, source, cancel);
         dash(&mut result, &source.phased);
+        if pass == Pass::Sheets {
+            crate::underlay::fill(snapshot, &mut result);
+            let hidden = |o: Option<&GraphicOverride>| o.is_some_and(|o| o.visible == Some(false));
+            let over = &def.overrides;
+            if !hidden(over.by_category.get("underlay")) {
+                let ids = source.ids().into_iter();
+                let ids = ids.filter(|id| {
+                    filtered.binary_search(id).is_err() && !hidden(over.by_object.get(id))
+                });
+                crate::underlay::pictures(snapshot, ids, def.crop.as_ref(), &mut result);
+            }
+        }
         result
     });
     if cancel.is_cancelled() {
@@ -2067,6 +2100,13 @@ pub fn build(
         (&settings, filter),
         cancel,
     )?;
+    let sheets = pass_result(
+        snapshot,
+        view,
+        (Pass::Sheets, &source(Pass::Sheets)),
+        (&settings, filter),
+        cancel,
+    )?;
     let geometry = pass_result(
         snapshot,
         view,
@@ -2088,6 +2128,7 @@ pub fn build(
         range,
         scale: settings.scale,
         floors,
+        sheets,
         geometry,
         notes,
     }))
@@ -2702,7 +2743,8 @@ pub fn hits(built: &Built, at: [f64; 2], aperture: f64) -> Hits {
     use arc_draft::display::Shape;
     let mut out = Hits::default();
     let point = arc_base::math::Point2::new(at[0], at[1]);
-    for result in built.results() {
+    // What lies on an underlay is picked before it.
+    for result in [&built.floors, &built.geometry, &built.notes, &built.sheets] {
         for (p, link) in result.list.primitives.iter().zip(&result.links) {
             let hit = match &p.shape {
                 Shape::Stroke { curve, .. } => {
@@ -2830,6 +2872,7 @@ pub fn peek(snapshot: &Snapshot, view: &Arc<Object>, filter: &Filter) -> Option<
         &deps(snapshot, view, Pass::Geometry),
     )?;
     let floors = cleanup::lookup(&FLOORS, view.id, key, &deps(snapshot, view, Pass::Floors))?;
+    let sheets = cleanup::lookup(&SHEETS, view.id, key, &deps(snapshot, view, Pass::Sheets))?;
     let notes = cleanup::lookup(&NOTES, view.id, key, &deps(snapshot, view, Pass::Notes))?;
     Some(Arc::new(Built {
         source_revision: snapshot.revision(),
@@ -2838,6 +2881,7 @@ pub fn peek(snapshot: &Snapshot, view: &Arc<Object>, filter: &Filter) -> Option<
         range: settings.range(level, above),
         scale: settings.scale,
         floors,
+        sheets,
         geometry,
         notes,
     }))

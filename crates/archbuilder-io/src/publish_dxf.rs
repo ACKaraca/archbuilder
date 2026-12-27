@@ -127,6 +127,7 @@ struct Counts {
     dashes: i64,
     colored: i64,
     texts: i64,
+    pictures: i64,
 }
 
 /// The entities of a drawing being collected.
@@ -386,7 +387,8 @@ impl Sink<'_> {
                 }
             }
             // The outlines of text are replaced by the text entities of the notes.
-            ItemKind::Mask { .. } | ItemKind::Glyphs { .. } | ItemKind::Image { .. } => {}
+            ItemKind::Mask { .. } | ItemKind::Glyphs { .. } => {}
+            ItemKind::Image { .. } => self.counts.pictures += 1,
         }
     }
 
@@ -800,6 +802,7 @@ fn add_losses(
         (reasons::DXF_DASHES_SPLIT, counts.dashes),
         (reasons::DXF_STROKE_COLOR, counts.colored),
         (reasons::DXF_TEXT_LAYOUT, counts.texts),
+        (reasons::DXF_PICTURE, counts.pictures),
         (
             reasons::DXF_VIEWPORT_BOUND,
             i64::try_from(viewports.saturating_sub(skipped)).unwrap_or(i64::MAX),

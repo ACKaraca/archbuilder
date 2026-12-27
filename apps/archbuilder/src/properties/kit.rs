@@ -673,6 +673,7 @@ pub fn element_icon(key: &str) -> &'static str {
         t::PAD => "pad",
         t::PROPERTY_LINE => "property-line",
         t::LINK => "link",
+        t::UNDERLAY => "underlay",
         t::PLAN_VIEW => "plan-view",
         t::MODEL_VIEW => "view-3d",
         t::ANNOTATION => "text-note",

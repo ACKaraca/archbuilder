@@ -115,6 +115,33 @@ in `arc-core`. The mapping principles below apply unchanged, with these addition
 Standard property sets are written only with the value types the writer supports; a property whose
 definition asks for a count, positive length, plane angle or identifier is left out.
 
+### Underlays as implemented
+
+`archbuilder.underlay.add` (Exchange tab, Underlay group) reads a DXF, DWG, PNG, JPEG or PDF file and lays it
+under the plans of one storey or of all. A drawing is mapped to drafting objects in a document of its own, and the
+polylines these draw, within 2 mm of their curves, are stored in one record with the layer names and
+the content hash of the file; of a picture the record keeps the file itself, at most 100 million pixels. The project keeps no reference that must resolve: it opens without the
+file, and `archbuilder.underlay.reload` reads the file again when asked, keeping the placement and the
+hidden layers.
+
+| Aspect | Rule |
+|---|---|
+| Unit | The unit the file states, else the one given, else a guess from the size of the drawing that the result marks (`unit_guessed`) |
+| Origin | The origin of the file; a drawing more than 1 km away from it is brought to the origin of the project |
+| Color | The colors of the file, faded toward the background |
+| Fills | Outlines without holes are filled; a fill with holes is drawn as its outlines |
+| Left out | Images and the glyphs of outline fonts; the result counts them (`dropped`) |
+| Placement | Position, rotation and scale; `archbuilder.underlay.align` takes two points of the underlay and where they go, or two points and the true length between them |
+| Picture | Drawn at 60 % under the lines and over the fills of floors and rooms, cut to the crop of the view, 20 m wide until it is aligned or a width is given; a click on it selects what is drawn over it, its edge selects the picture |
+| PDF | One page is drawn as a picture at 200 pixels per inch, at most 8000 pixels a side, and taken to be at 1:100 until it is aligned or a width is given; `reload` chooses another page |
+| Pictures in a view | A picture that is mostly white is a drawing on paper: its paper is transparent and black is a middle gray, so the lines of the model stay readable in a dark and a light theme. Other pictures keep their colors |
+| Sheets | A published PDF or SVG shows underlays; a DXF file leaves pictures out and its loss report counts them (`ab.io.dxf.picture`) |
+| Export | An underlay is not written to IFC or a mesh; the IFC loss report lists it |
+
+PDF pages are drawn by `hayro` (Rust, no `unsafe`, Apache-2.0 or MIT), called only in
+`archbuilder-io/src/pdf_page.rs`. The technology baseline of `arc-core` names PDFium, which runs in
+`arc-worker` and is not built yet; when it is, that file is the one to change.
+
 ### DXF publishing as implemented
 
 `archbuilder.file.publish_dxf` (File > Export > DXF…, the sheet list's context menu,
