@@ -379,6 +379,11 @@ overhang. Move a vertex or an edge by handle (`archbuilder.roof.move_vertex`, `m
 profile points as `u,z`, `Enter`, then the depth (negative goes the other way). **Expect:** a
 roof thickened normal to the profile.
 
+**Vault and dome.** **Vault**: the two ends of the arch, a point on the far end, then the height of the
+springing and the rise (`Enter` takes 3 m and a half circle). **Dome**: the middle, a point of its edge, the
+same two sizes. **Expect:** a closed curved shell in 3D; a smaller rise gives a flatter one; the room under it
+gets the volume below the shell.
+
 **T-5.9.3 Eave cuts.** In the Types panel, roof types: Eave cut (Plumb, Square to the slope,
 Two-cut plumb, Two-cut square) and Fascia depth (mm). **Expect:** the eave end changes.
 

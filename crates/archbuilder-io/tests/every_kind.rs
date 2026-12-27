@@ -222,6 +222,14 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         json!({"plane": [[40.0, 0.0], [41.0, 0.0]], "profile": [[0.0, 2.5], [6.0, 3.5]],
                "start": 0.0, "end": 5.0}),
     );
+    r(
+        "archbuilder.vault.create",
+        json!({"span": [[50.0, 0.0], [56.0, 0.0]], "to": [50.0, 8.0]}),
+    );
+    r(
+        "archbuilder.dome.create",
+        json!({"center": [65.0, 5.0], "radius": 4.0}),
+    );
     let storey = {
         let s = document.snapshot();
         spatial::storeys(&s, spatial::buildings(&s)[0].id)[0]

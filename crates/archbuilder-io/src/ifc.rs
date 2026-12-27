@@ -1369,8 +1369,8 @@ impl Mapper<'_> {
         }
     }
 
-    /// A roof by extrusion as an `IfcRoof` of the predefined type `FREEFORM`, with its roof type
-    /// and the body extruded from the profile, one solid in the storey's frame.
+    /// A roof by extrusion as an `IfcRoof` of the predefined type `FREEFORM` (`DOME_ROOF` for a
+    /// dome), with its roof type and the body of the profile, one solid in the storey's frame.
     fn roof_extrusion(&mut self, object: &Object, storey: ObjectId, level: f64) {
         let Ok(derived) = archbuilder_model::roof_extrusion::Derived::of(self.snapshot, object)
         else {
@@ -1382,7 +1382,12 @@ impl Mapper<'_> {
             &name_of(object),
             storey.as_u128(),
         );
-        element.predefined_type = Some("FREEFORM".to_owned());
+        let kind = if derived.roof.revolved {
+            "DOME_ROOF"
+        } else {
+            "FREEFORM"
+        };
+        element.predefined_type = Some(kind.to_owned());
         element.element_type =
             et::type_of(self.snapshot, TypeKind::Roof, &object.values).map(|t| t.id.as_u128());
         let frame = Frame {

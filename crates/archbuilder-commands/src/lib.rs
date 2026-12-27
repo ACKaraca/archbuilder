@@ -98,6 +98,7 @@ pub mod structural;
 pub mod structure;
 pub mod sun;
 pub mod transfer;
+pub mod vault;
 pub mod view;
 pub mod wall;
 pub mod wall_band;
@@ -237,6 +238,7 @@ pub fn registry() -> Result<Registry> {
     circulation::register(&mut registry)?;
     roof::register(&mut registry)?;
     roof_extrusion::register(&mut registry)?;
+    vault::register(&mut registry)?;
     ceiling::register(&mut registry)?;
     opening::register(&mut registry)?;
     datum::register(&mut registry)?;

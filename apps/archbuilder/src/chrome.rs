@@ -743,6 +743,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-vault",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-vault-hint",
+                            }),
+                            archbuilder_commands::vault::VAULT_CREATE,
+                            "vault",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-dome",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-dome-hint",
+                            }),
+                            archbuilder_commands::vault::DOME_CREATE,
+                            "dome",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-dormer",
                             },
                             Some(Message {
@@ -3207,6 +3229,8 @@ pub fn icons() -> Vec<(String, String)> {
         "dormer",
         "skylight",
         "wall-band",
+        "vault",
+        "dome",
         "roof-edge",
         "stair-sketch",
         "separation",

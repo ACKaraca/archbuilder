@@ -86,7 +86,9 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 18] = [
+const PROMPTED: [&str; 20] = [
+    archbuilder_commands::vault::VAULT_CREATE,
+    archbuilder_commands::vault::DOME_CREATE,
     archbuilder_commands::wall_band::WALL_ADD_BAND,
     archbuilder_io::underlay::UNDERLAY_ALIGN,
     archbuilder_commands::annotation::REPLACE_TEXT,
@@ -4740,6 +4742,8 @@ impl WallInteraction {
             }
         }
         if (command == ROOF_EXTRUSION_CREATE
+            || command == archbuilder_commands::vault::VAULT_CREATE
+            || command == archbuilder_commands::vault::DOME_CREATE
             || command == archbuilder_commands::stair::STAIR_CREATE_SKETCH
             || command == archbuilder_commands::run::DUCT_CREATE
             || command == archbuilder_commands::run::PIPE_CREATE

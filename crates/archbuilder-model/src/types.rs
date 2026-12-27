@@ -1743,6 +1743,9 @@ pub mod roof_extrusion {
     /// The work plane the roof was sketched on; while it is set and vertical the roof's plane
     /// follows it. Appended in schema 1.1.
     pub const WORK_PLANE: usize = 10;
+    /// Whether the profile is turned about the vertical line through the plane's origin instead of
+    /// extruded: a late field, behind the parameters, the phases and the option.
+    pub const REVOLVED: usize = 15;
 }
 
 /// Field positions of `archbuilder.floor_edge`.
@@ -1932,8 +1935,9 @@ pub mod stair {
     /// The least clear height above the treads and landings, a headroom check reports below it;
     /// the default when absent.
     pub const HEADROOM: usize = 15;
-    /// The radius of the inner edge of a spiral.
-    pub const RADIUS: usize = 16;
+    /// The radius of the inner edge of a spiral: a late field, behind the parameters, the phases
+    /// and the option.
+    pub const RADIUS: usize = 20;
 }
 
 /// Field positions of `archbuilder.elevator`.
@@ -4404,7 +4408,6 @@ fn stair_fields() -> Vec<FieldDecl> {
         .in_aspect("geometry")
         .since_minor(2),
         optional_length("headroom", (0.5, 10.0)).since_minor(2),
-        optional_length("radius", STAIR_RADIUS_RANGE).since_minor(3),
     ]
 }
 
@@ -4744,6 +4747,12 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         ROOM => vec![vec![
             optional_length("label_x", COORDINATE_RANGE),
             optional_length("label_y", COORDINATE_RANGE),
+        ]],
+        STAIR => vec![vec![optional_length("radius", STAIR_RADIUS_RANGE)]],
+        ROOF_EXTRUSION => vec![vec![
+            FieldDecl::new("revolved", ValueType::Bool)
+                .optional()
+                .in_aspect("geometry"),
         ]],
         _ => Vec::new(),
     }

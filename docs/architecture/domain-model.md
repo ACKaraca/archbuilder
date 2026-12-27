@@ -669,6 +669,17 @@ otherwise the command refuses it; one that loses its plane later keeps its openi
 read. IFC: an `IfcWindow` `SKYLIGHT` that fills the `IfcOpeningElement` in the roof. Known limits: no skylight
 types, no sash that opens, none on a roof by extrusion.
 
+#### Vaults and domes
+
+Both are roofs by extrusion whose profile is an arch (`arc_profile`): a segment of a circle up to a half
+circle, a half ellipse where it rises higher than its half width, in chords at most 10 mm off the curve.
+`archbuilder.vault.create` takes the two ends of the arch and a point on the far end and extrudes the arch.
+`archbuilder.dome.create` takes a middle and a radius and stores half of the arch with `revolved`: the profile
+turns about the vertical line through the plane's origin, in 24 to 64 flat sectors, and `start` and `end` are
+not read. `height` is that of the springing above the storey, `rise` that of the crown above the springing.
+Volume, surface, rooms, plan, 3D, mesh and IFC (`IfcRoof`, `DOME_ROOF` for a dome, else `FREEFORM`) read the same
+faceted shell. Known limits: no crossing vaults, no opening or skylight in either.
+
 #### Roof edge elements
 
 `archbuilder.roof_edge` is owned by its roof. Stored: `role` (`fascia` or `gutter`), `profile` (a
