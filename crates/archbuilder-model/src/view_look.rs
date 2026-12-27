@@ -331,18 +331,10 @@ mod tests {
 
     #[test]
     fn what_cannot_be_read_takes_its_default() {
-        for bad in [
-            "",
-            "101",
-            "-1",
-            "NaN",
-            "yes",
-            "1e9",
-            "90,10,50",
-            "1,2,3,4",
-            "0,100,101",
-        ] {
+        for bad in ["", "101", "-1", "NaN", "yes", "1e9", "1,2,3,4", "0,100,101"] {
             assert_eq!(Look::read(|_| Some(bad)), Look::default(), "{bad}");
         }
+        // Far before near is no fade, though the numbers are strengths.
+        assert_eq!(Look::read(|_| Some("90,10,50")).fade, None);
     }
 }

@@ -110,8 +110,11 @@ fn shadows_depth_and_light_reach_the_view_before_ok_and_the_file_after() {
     ui.menu(OPEN);
     click(&mut ui, "Cast shadows");
     click(&mut ui, "Darker corners");
+    // One group open at a time: the lower ones are scrolled out of the window otherwise.
+    click(&mut ui, "Shadows");
     click(&mut ui, "Depth");
     click(&mut ui, "Fade far parts");
+    click(&mut ui, "Depth");
     click(&mut ui, "Light");
     click(&mut ui, "Light of sun and sky");
     let stored = |ui: &Ui| view_look::of(&ui.snapshot(), view).unwrap().1;
