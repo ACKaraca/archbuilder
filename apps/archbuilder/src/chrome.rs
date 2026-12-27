@@ -1157,6 +1157,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "column-top",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-column-lean",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-column-lean-hint",
+                            }),
+                            archbuilder_commands::member_shape::COLUMN_LEAN,
+                            "column-lean",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -1195,6 +1206,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::structural::BRACE_CREATE,
                             "brace",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beam-bend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-bend-hint",
+                            }),
+                            archbuilder_commands::member_shape::BEAM_BEND,
+                            "beam-bend",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -3231,6 +3253,8 @@ pub fn icons() -> Vec<(String, String)> {
         "wall-band",
         "vault",
         "dome",
+        "column-lean",
+        "beam-bend",
         "roof-edge",
         "stair-sketch",
         "separation",

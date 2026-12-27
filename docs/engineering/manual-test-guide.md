@@ -890,6 +890,20 @@ lie on the lines of the drawing in the plan. One undo removes them all.
 **T-5.34.2 Nothing to read.** Choose **To model** in a project without an underlay, then with a
 picture. **Expect:** the window says what is missing.
 
+### 5.35 Release 0.2.6: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.6. The stairs are in 5.10, the skylight,
+the vault, the dome and the wall band in 5.9.
+
+**T-5.35.1 Lean column.** Select one or more columns, **Structure > Lean column**, click beside the base of
+the first. **Expect:** in 3D the tops move by the same distance and both ends stay level; the plan shows the
+cut and a dashed line to the head. **Lean of the top** in Properties sets the same. Clicking the base sets
+them upright.
+
+**T-5.35.2 Bend beam.** Select a beam, **Structure > Bend beam**, click a point beside its middle.
+**Expect:** the beam follows an arc through the point in plan and in 3D and still ends at the faces of its
+columns. A point on the line of its ends straightens it.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

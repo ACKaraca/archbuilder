@@ -68,6 +68,7 @@ pub mod mass;
 pub mod material;
 pub mod measure;
 pub mod meet;
+pub mod member_shape;
 pub mod model_view;
 pub mod modify;
 pub mod opening;
@@ -239,6 +240,7 @@ pub fn registry() -> Result<Registry> {
     roof::register(&mut registry)?;
     roof_extrusion::register(&mut registry)?;
     vault::register(&mut registry)?;
+    member_shape::register(&mut registry)?;
     ceiling::register(&mut registry)?;
     opening::register(&mut registry)?;
     datum::register(&mut registry)?;

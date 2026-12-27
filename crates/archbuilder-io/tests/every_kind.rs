@@ -230,6 +230,22 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         "archbuilder.dome.create",
         json!({"center": [65.0, 5.0], "radius": 4.0}),
     );
+    let leaning = r(
+        "archbuilder.column.create",
+        json!({"at": [75.0, 0.0], "section": "HEB200"}),
+    );
+    r(
+        "archbuilder.column.lean",
+        json!({"columns": [leaning["member"]], "by": [1.0, 0.5]}),
+    );
+    let bent = r(
+        "archbuilder.beam.create",
+        json!({"start": [75.0, 5.0], "end": [83.0, 5.0]}),
+    );
+    r(
+        "archbuilder.beam.bend",
+        json!({"beams": [bent["member"]], "rise": 1.5}),
+    );
     let storey = {
         let s = document.snapshot();
         spatial::storeys(&s, spatial::buildings(&s)[0].id)[0]

@@ -2656,6 +2656,36 @@ const CIRC_LABELS: [(&str, Message); 26] = [
 /// The names of the fields and choices of structural elements.
 const STRUCTURE_LABELS: &[(&str, Message)] = &[
     (
+        "lean_x",
+        Message {
+            message_id: "ab-prop-struct-lean-x",
+        },
+    ),
+    (
+        "lean_y",
+        Message {
+            message_id: "ab-prop-struct-lean-y",
+        },
+    ),
+    (
+        "bend",
+        Message {
+            message_id: "ab-prop-struct-bend",
+        },
+    ),
+    (
+        "inner_radius",
+        Message {
+            message_id: "ab-prop-stair-inner-radius",
+        },
+    ),
+    (
+        "revolved",
+        Message {
+            message_id: "ab-prop-roof-revolved",
+        },
+    ),
+    (
         "at_end",
         Message {
             message_id: "ab-prop-struct-at-end",

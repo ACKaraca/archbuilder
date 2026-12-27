@@ -1324,6 +1324,10 @@ pub mod column {
     pub const TOP_HOST: usize = 11;
     /// Whether the column is pinned.
     pub const PINNED: usize = 12;
+    /// How far the top stands from the base along x (absent: an upright column).
+    pub const LEAN_X: usize = 17;
+    /// How far the top stands from the base along y.
+    pub const LEAN_Y: usize = 18;
 }
 
 /// Field positions of `archbuilder.beam`.
@@ -1360,6 +1364,8 @@ pub mod beam {
     pub const CUT_BACK: usize = 14;
     /// Whether the beam is pinned.
     pub const PINNED: usize = 15;
+    /// How far the middle of the axis lies from the line between the ends (absent: straight).
+    pub const BEND: usize = 20;
 }
 
 /// Field positions of `archbuilder.foundation`.
@@ -4748,7 +4754,12 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             optional_length("label_x", COORDINATE_RANGE),
             optional_length("label_y", COORDINATE_RANGE),
         ]],
-        STAIR => vec![vec![optional_length("radius", STAIR_RADIUS_RANGE)]],
+        STAIR => vec![vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)]],
+        COLUMN => vec![vec![
+            optional_length("lean_x", crate::structural::LEAN_RANGE),
+            optional_length("lean_y", crate::structural::LEAN_RANGE),
+        ]],
+        BEAM => vec![vec![optional_length("bend", crate::structural::BEND_RANGE)]],
         ROOF_EXTRUSION => vec![vec![
             FieldDecl::new("revolved", ValueType::Bool)
                 .optional()
@@ -5290,7 +5301,7 @@ mod tests {
                     ("pinned", stair::PINNED),
                     ("runs", stair::RUNS),
                     ("headroom", stair::HEADROOM),
-                    ("radius", stair::RADIUS),
+                    ("inner_radius", stair::RADIUS),
                 ],
             ),
             (

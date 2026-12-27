@@ -252,8 +252,8 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
                 };
                 // Like a wall: the height is kept, the levels and floor above stay behind.
                 if key == types::COLUMN
-                    && let Some(height) =
-                        archbuilder_model::structural::body(snapshot, &object).map(|b| b.length)
+                    && let Some(height) = archbuilder_model::structural::body(snapshot, &object)
+                        .map(|b| b.z.1 - b.z.0)
                 {
                     let mut put = |at: usize, v: Option<Value>| {
                         if let Some(slot) = values.get_mut(at) {

@@ -369,6 +369,7 @@ fn column_at(ctx: &mut Context<'_>, s: &ColumnParams) -> Result<(ObjectId, Colum
         justification,
         usage,
         top_host: None,
+        lean: [0.0, 0.0],
     };
     Ok((storey.id, column))
 }
@@ -746,6 +747,7 @@ fn beam_of(ctx: &mut Context<'_>, s: &BeamParams, brace: bool) -> Result<(Object
         usage,
         section,
         cut_back: s.cut_back.unwrap_or(true),
+        bend: 0.0,
     };
     Ok((storey.id, beam))
 }

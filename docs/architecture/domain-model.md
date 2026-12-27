@@ -680,6 +680,19 @@ not read. `height` is that of the springing above the storey, `rise` that of the
 Volume, surface, rooms, plan, 3D, mesh and IFC (`IfcRoof`, `DOME_ROOF` for a dome, else `FREEFORM`) read the same
 faceted shell. Known limits: no crossing vaults, no opening or skylight in either.
 
+#### Leaning columns and bent beams
+
+A column stores how far its top stands from its base in plan (`lean_x`, `lean_y`), set by
+`archbuilder.column.lean`: at most twice its height. Its section is square to the axis and its foot and head
+are level, so the length is that of the axis and the height that of the storey. A beam stores the rise of its
+arc in plan (`bend`, positive to the left of its direction, at most half the distance of its ends), set by
+`archbuilder.beam.bend`; the axis is a chain of chords at most 10 mm off the arc, mitered at the corners, with
+the heights of the ends spread evenly along it. Cuts at columns and extensions are measured along the axis. Both
+turn and mirror with the element, and `Body::path` holds the axis for readers that need more than its ends.
+IFC gets the faces of the body with the section's type and profile; the analytical model gets one member for
+each chord. Known limits: a leaning column takes no space from a wall, floor or roof and gives none; a bent beam
+holds no reinforcement.
+
 #### Roof edge elements
 
 `archbuilder.roof_edge` is owned by its roof. Stored: `role` (`fascia` or `gutter`), `profile` (a

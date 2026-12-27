@@ -521,6 +521,7 @@ pub(crate) fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
             Point3::new(p.at[0], p.at[1], p.top),
             arc_base::math::Vector3::new(c, s, 0.0),
         ),
+        path: Vec::new(),
     })
 }
 

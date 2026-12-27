@@ -659,6 +659,9 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
         Some(k) if crate::structural::KINDS.contains(&k) => {
             crate::structural::body(snapshot, &object)
                 .map(|b| {
+                    if let Some([foot, head]) = b.foot_and_head() {
+                        return vec![close(&foot, b.z.0), close(&head, b.z.1)];
+                    }
                     b.outlines
                         .iter()
                         .flat_map(|o| [close(o, b.z.0), close(o, b.z.1)])

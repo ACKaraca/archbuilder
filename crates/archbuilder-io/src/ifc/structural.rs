@@ -252,7 +252,8 @@ impl Mapper<'_> {
         }
     }
 
-    /// Writes a straight member: its section's type, its extrusion and its base quantities.
+    /// Writes a member: its section's type, its extrusion (its faces where it is bent or leans)
+    /// and its base quantities.
     fn prismatic(
         &mut self,
         mut element: Element,
@@ -283,15 +284,21 @@ impl Mapper<'_> {
         element.element_type = Some(type_id);
         let (from, to, u) = body.frame;
         let axis = to - from;
-        element.placement = Placement::new(Point3::new(from.x, from.y, from.z - level), axis, u);
-        let mut loops = section.loops().into_iter();
-        let outer = loops.next().unwrap_or_default();
-        element.body = Some(Body::Extrusion {
-            outer: profile(&outer, true),
-            holes: loops.map(|h| profile(&h, false)).collect(),
-            direction: Vector3::z(),
-            depth: axis.norm(),
-        });
+        if body.path.is_empty() {
+            element.placement =
+                Placement::new(Point3::new(from.x, from.y, from.z - level), axis, u);
+            let mut loops = section.loops().into_iter();
+            let outer = loops.next().unwrap_or_default();
+            element.body = Some(Body::Extrusion {
+                outer: profile(&outer, true),
+                holes: loops.map(|h| profile(&h, false)).collect(),
+                direction: Vector3::z(),
+                depth: axis.norm(),
+            });
+        } else {
+            // A bent beam and a leaning column with level ends: their faces.
+            element.body = brep(&body.solids, &WORLD, level);
+        }
         element.quantity_sets.push(QuantitySet::new(
             quantities,
             vec![

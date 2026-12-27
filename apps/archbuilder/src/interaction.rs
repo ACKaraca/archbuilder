@@ -49,6 +49,7 @@ use archbuilder_commands::coordinates::COORDINATES_QUERY;
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
 use archbuilder_commands::measure::MEASURE;
+use archbuilder_commands::member_shape::{BEAM_BEND, COLUMN_LEAN};
 use archbuilder_commands::modify::MODIFY_MOVE;
 use archbuilder_commands::outline;
 use archbuilder_commands::roof::ROOF_CREATE;
@@ -86,7 +87,9 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 20] = [
+const PROMPTED: [&str; 22] = [
+    COLUMN_LEAN,
+    BEAM_BEND,
     archbuilder_commands::vault::VAULT_CREATE,
     archbuilder_commands::vault::DOME_CREATE,
     archbuilder_commands::wall_band::WALL_ADD_BAND,
@@ -4714,22 +4717,29 @@ impl WallInteraction {
                 .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_ROOF_SELECTED))?;
             preset.insert("roof".into(), serde_json::Value::from(roof.to_string()));
         }
-        if command == archbuilder_commands::wall_band::WALL_ADD_BAND {
-            let walls: Vec<String> = cx
+        // What works on the selection keeps it while its points are clicked.
+        let shaped = [
+            (
+                archbuilder_commands::wall_band::WALL_ADD_BAND,
+                archbuilder_model::types::WALL,
+                "walls",
+            ),
+            (COLUMN_LEAN, archbuilder_model::types::COLUMN, "columns"),
+            (BEAM_BEND, archbuilder_model::types::BEAM, "beams"),
+        ];
+        if let Some((_, kind, param)) = shaped.iter().find(|(c, ..)| *c == command) {
+            let ids: Vec<String> = cx
                 .selection()
                 .iter()
-                .filter(|id| {
-                    spatial::type_of(&snapshot, **id).as_deref()
-                        == Some(archbuilder_model::types::WALL)
-                })
+                .filter(|id| spatial::type_of(&snapshot, **id).as_deref() == Some(*kind))
                 .map(ToString::to_string)
                 .collect();
-            if walls.is_empty() {
+            if ids.is_empty() {
                 return Err(Error::new(
                     archbuilder_commands::error::codes::NOTHING_SELECTED,
                 ));
             }
-            preset.insert("walls".into(), serde_json::json!(walls));
+            preset.insert((*param).into(), serde_json::json!(ids));
         }
         if command == archbuilder_io::underlay::UNDERLAY_ALIGN {
             // The selected one; the command finds the only one of the project itself.
