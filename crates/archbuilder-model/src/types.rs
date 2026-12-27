@@ -4041,10 +4041,11 @@ fn dormer_fields() -> Vec<FieldDecl> {
             [
                 (d::Style::Gable.name(), d::Style::Gable.code()),
                 (d::Style::Shed.name(), d::Style::Shed.code()),
+                (d::Style::Skylight.name(), d::Style::Skylight.code()),
             ],
             d::Style::Gable.code(),
         ),
-        length_field("wall_height", Some(real(d::SIZE_RANGE)))
+        length_field("wall_height", Some(real(d::HEIGHT_RANGE)))
             .with_default(length(d::DEFAULT_WALL_HEIGHT)),
         length_field("thickness", Some(real(d::THICKNESS_RANGE)))
             .with_default(length(d::DEFAULT_THICKNESS)),

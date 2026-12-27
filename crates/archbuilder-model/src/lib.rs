@@ -703,6 +703,16 @@ pub mod defaults {
         }
     }
 
+    /// The name of the skylight numbered `n` in `language`: `Skylight 2`, `Çatı ışıklığı 2`.
+    #[must_use]
+    pub fn skylight(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Çatı ışıklığı {n}")
+        } else {
+            format!("Skylight {n}")
+        }
+    }
+
     /// The name of the roof edge element of `role` numbered `n` in `language`: `Fascia 1`,
     /// `Saçak silmesi 1`, `Gutter 1`, `Oluk 1`.
     #[must_use]

@@ -2150,7 +2150,7 @@ const SPACE_LABELS: [(&str, Message); 7] = [
 ];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
-const ROOF_LABELS: [(&str, Message); 27] = [
+const ROOF_LABELS: [(&str, Message); 29] = [
     (
         "text",
         Message {
@@ -2293,6 +2293,18 @@ const ROOF_LABELS: [(&str, Message); 27] = [
         "shed",
         Message {
             message_id: "ab-prop-shed",
+        },
+    ),
+    (
+        "skylight",
+        Message {
+            message_id: "ab-prop-skylight",
+        },
+    ),
+    (
+        "dormer_length",
+        Message {
+            message_id: "ab-prop-dormer-length",
         },
     ),
     (
@@ -4483,6 +4495,10 @@ fn shown(
             fields.truncate(types::dormer::PINNED);
             values.truncate(types::dormer::PINNED);
             for (name, value) in [
+                (
+                    "dormer_length",
+                    derived.as_ref().map(|d| us.length_text(d.length, '.')),
+                ),
                 ("dormer_roof", host),
                 (
                     "dormer_opening",

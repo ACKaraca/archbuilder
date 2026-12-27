@@ -741,6 +741,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-skylight",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-skylight-hint",
+                            }),
+                            archbuilder_commands::roof_parts::SKYLIGHT_CREATE,
+                            "skylight",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-roof-edge",
                             },
                             Some(Message {
@@ -3181,6 +3192,7 @@ pub fn icons() -> Vec<(String, String)> {
         "conduit",
         "system",
         "dormer",
+        "skylight",
         "roof-edge",
         "stair-sketch",
         "separation",

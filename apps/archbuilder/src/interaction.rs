@@ -86,7 +86,7 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 16] = [
+const PROMPTED: [&str; 17] = [
     archbuilder_io::underlay::UNDERLAY_ALIGN,
     archbuilder_commands::annotation::REPLACE_TEXT,
     archbuilder_commands::run::DUCT_CREATE,
@@ -99,6 +99,7 @@ const PROMPTED: [&str; 16] = [
     FLOOR_SET_SLOPE,
     ROOF_EXTRUSION_CREATE,
     archbuilder_commands::roof_parts::DORMER_CREATE,
+    archbuilder_commands::roof_parts::SKYLIGHT_CREATE,
     archbuilder_commands::stair::STAIR_CREATE_SKETCH,
     SET_CREATE,
     SET_SELECT,
@@ -4691,7 +4692,12 @@ impl WallInteraction {
                 .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_FLOOR_SELECTED))?;
             preset.insert("floor".into(), serde_json::Value::from(floor.to_string()));
         }
-        if command == archbuilder_commands::roof_parts::DORMER_CREATE {
+        if [
+            archbuilder_commands::roof_parts::DORMER_CREATE,
+            archbuilder_commands::roof_parts::SKYLIGHT_CREATE,
+        ]
+        .contains(&command)
+        {
             let roof = cx
                 .selection()
                 .iter()

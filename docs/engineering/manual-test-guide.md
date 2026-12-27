@@ -385,6 +385,8 @@ Two-cut plumb, Two-cut square) and Fascia depth (mm). **Expect:** the eave end c
 **T-5.9.4 Dormer, fascia, gutter.** **Dormer** on a roof (gable or shed); **Roof edge** on the
 sloped edges (Fascia, Gutter). **Expect:** a roof opening with its cheek and front walls and a small
 roof; a swept fascia or gutter. A dormer opening exists also as Openings > **Dormer**.
+**Skylight:** select the roof, **Skylight**, click its middle. **Expect:** a framed glass pane in the
+slope and a hole in the roof; across the ridge it is refused with a reason.
 
 **T-5.9.5 Rafter cuts.** They are the eave cuts of T-5.9.3; individual rafter elements are not built (section 8).
 

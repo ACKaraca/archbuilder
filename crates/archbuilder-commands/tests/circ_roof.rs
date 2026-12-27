@@ -390,6 +390,51 @@ fn a_dormer_cuts_its_roof_and_stands_on_it_with_its_own_roof() {
 }
 
 #[test]
+fn a_skylight_lies_in_the_slope_of_one_roof_plane_and_goes_with_the_roof() {
+    let env = Env::new();
+    let roof = env.roof();
+    let make = |center: [f64; 2]| {
+        env.run(
+            "archbuilder.skylight.create",
+            json!({"roof": roof.to_string(), "center": center}),
+        )
+    };
+    let made = make([5.0, 1.4]).unwrap();
+    let read = || {
+        let s = env.snapshot();
+        let object = spatial::get(&s, id(&made.value["dormer"])).unwrap();
+        archbuilder_model::dormer::Derived::of(&s, &object).unwrap()
+    };
+    let built = read();
+    // A frame of four sides and the glass; 1.2 m along the slope of 45 degrees.
+    assert_eq!(built.parts.len(), 5);
+    assert!((built.length - 1.2).abs() < 1e-6);
+    assert!((built.dormer.depth - 1.2 / 2.0_f64.sqrt()).abs() < 1e-6);
+    let s = env.snapshot();
+    let host = spatial::get(&s, roof).unwrap();
+    let surface = archbuilder_model::roof::Derived::of(&s, &host)
+        .unwrap()
+        .surface;
+    // Every corner of the glass is above the roof under it, by less than the frame.
+    let (_, glass) = &built.parts[4];
+    assert!(glass.vertices().iter().all(|v| {
+        let above = v.z - surface.top_at([v.x, v.y]).unwrap();
+        above > 0.05 && above < 0.1
+    }));
+    // Across the ridge, at the corner of two slopes and off the roof it has no plane.
+    for center in [[5.0, 3.0], [1.4, 1.4], [40.0, 3.0]] {
+        assert!(make(center).is_err(), "{center:?}");
+    }
+    assert_eq!(env.count(DORMER), 1);
+    env.run(
+        "archbuilder.modify.move",
+        json!({"objects": [roof.to_string()], "displacement": [1.0, 0.0]}),
+    )
+    .unwrap();
+    assert!((read().dormer.center[0] - 6.0).abs() < 1e-9);
+}
+
+#[test]
 fn fascia_and_gutter_follow_the_eaves_and_are_refused_on_gables() {
     let env = Env::new();
     let roof = env.roof();

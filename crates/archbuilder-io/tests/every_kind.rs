@@ -162,6 +162,10 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         json!({"roof": roof["roof"], "center": [5.0, 1.2], "depth": 0.8}),
     );
     r(
+        "archbuilder.skylight.create",
+        json!({"roof": roof["roof"], "center": [7.0, 1.2]}),
+    );
+    r(
         "archbuilder.roof_edge.create",
         json!({"roof": roof["roof"], "role": "fascia"}),
     );
@@ -610,4 +614,6 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     ] {
         assert!(text.contains(written), "{written} not written");
     }
+    // A skylight is a window that fills its opening.
+    assert!(text.contains("'Skylight 2'") && text.contains(".SKYLIGHT."));
 }
