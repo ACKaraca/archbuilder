@@ -1639,6 +1639,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "view-3d",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-measure",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-measure-hint",
+                            }),
+                            archbuilder_commands::measure::MEASURE,
+                            "measure",
+                            ButtonSize::Large,
+                        ),
                     ],
                 ),
                 group(
@@ -3138,6 +3149,7 @@ pub fn icons() -> Vec<(String, String)> {
         "project-location",
         "coordinates",
         "recenter",
+        "measure",
         "railing",
         "ramp",
         "grid",

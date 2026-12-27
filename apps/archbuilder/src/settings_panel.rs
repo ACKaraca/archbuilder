@@ -15,7 +15,7 @@ struct Message {
 }
 
 /// The name of each setting.
-const LABELS: [(&str, Message); 18] = [
+const LABELS: [(&str, Message); 19] = [
     (
         "ui.language",
         Message {
@@ -62,6 +62,12 @@ const LABELS: [(&str, Message); 18] = [
         "log.max_files",
         Message {
             message_id: "ab-settings-log-files",
+        },
+    ),
+    (
+        "backup.count",
+        Message {
+            message_id: "ab-settings-backups",
         },
     ),
     (

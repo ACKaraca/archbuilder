@@ -1,5 +1,5 @@
 //! The window that sets how the open 3D view is displayed: visual style, edges, smooth lines, the
-//! transparency of faces and silhouettes. The view shows each change at once; only `OK` writes
+//! transparency of faces, silhouettes, shadows, fading with depth and light. The view shows each change at once; only `OK` writes
 //! them, in one undo step, and closing the window any other way brings back what was there.
 
 use std::cell::RefCell;
@@ -10,7 +10,8 @@ use arc_base::ObjectId;
 use arc_ui::Intent;
 use arc_ui::egui::{self, Ui, Vec2};
 use archbuilder_model::model_view::VisualStyle;
-use archbuilder_model::view_look::Look;
+use archbuilder_model::sun;
+use archbuilder_model::view_look::{Fade, Look, MAX_LIGHT};
 
 use crate::properties::kit;
 
@@ -59,6 +60,75 @@ const LOCKED: Message = Message {
 const UNSAVED: Message = Message {
     message_id: "ab-display-unsaved",
 };
+const MODEL: Message = Message {
+    message_id: "ab-display-model",
+};
+const SHADOW_GROUP: Message = Message {
+    message_id: "ab-display-shadow-group",
+};
+const SHADOWS: Message = Message {
+    message_id: "ab-display-shadows",
+};
+const CORNERS: Message = Message {
+    message_id: "ab-display-corners",
+};
+const SHADOW_STRENGTH: Message = Message {
+    message_id: "ab-display-shadow-strength",
+};
+const DEPTH_GROUP: Message = Message {
+    message_id: "ab-display-depth-group",
+};
+const FADE: Message = Message {
+    message_id: "ab-display-fade",
+};
+const FADE_START: Message = Message {
+    message_id: "ab-display-fade-start",
+};
+const FADE_END: Message = Message {
+    message_id: "ab-display-fade-end",
+};
+const FADE_STRENGTH: Message = Message {
+    message_id: "ab-display-fade-strength",
+};
+const LIGHT_GROUP: Message = Message {
+    message_id: "ab-display-light-group",
+};
+const SUNLIGHT: Message = Message {
+    message_id: "ab-display-sunlight",
+};
+const SUN_STRENGTH: Message = Message {
+    message_id: "ab-display-sun-strength",
+};
+const SKY_STRENGTH: Message = Message {
+    message_id: "ab-display-sky-strength",
+};
+const SUN_TIME: Message = Message {
+    message_id: "ab-display-time",
+};
+const SUN_DATE: Message = Message {
+    message_id: "ab-display-date",
+};
+const LATITUDE: Message = Message {
+    message_id: "ab-display-latitude",
+};
+const LONGITUDE: Message = Message {
+    message_id: "ab-display-longitude",
+};
+const UTC_OFFSET: Message = Message {
+    message_id: "ab-display-utc-offset",
+};
+const OWN_COLORS: Message = Message {
+    message_id: "ab-display-own-colors",
+};
+const SEE_THROUGH: Message = Message {
+    message_id: "ab-display-see-through",
+};
+const NO_SUN: Message = Message {
+    message_id: "ab-display-no-sun",
+};
+const NIGHT: Message = Message {
+    message_id: "ab-display-night",
+};
 const OK: Message = Message {
     message_id: "ab-display-ok",
 };
@@ -89,6 +159,8 @@ struct Draft {
     look: Look,
     /// The weight silhouettes get back when they are switched off and on.
     weight: f64,
+    /// The fading that comes back the same way.
+    fade: Fade,
 }
 
 thread_local! {
@@ -102,6 +174,7 @@ pub fn open(shown: Shown) {
         style: shown.style,
         look: shown.look,
         weight: shown.look.silhouettes.unwrap_or(WEIGHT),
+        fade: shown.look.fade.unwrap_or_default(),
     }));
 }
 
@@ -116,12 +189,29 @@ pub fn preview(tab: TabId, view: Option<ObjectId>) -> Option<(VisualStyle, Look)
 
 /// The parameters of the command that sets `style` and `look`.
 fn intent(style: VisualStyle, look: &Look) -> Intent {
+    let fade = look.fade.unwrap_or_default();
+    let (year, month, day) = look.sun.date;
+    let (hour, minute) = look.sun.time;
     Intent::new(crate::shortcuts::ui::VIEW_DISPLAY)
         .with("style", style.name())
         .with("edges", look.edges)
         .with("smooth", look.smooth)
         .with("transparency", look.transparency)
         .with("silhouettes", look.silhouettes.unwrap_or(0.0))
+        .with("shadows", look.shadows)
+        .with("corners", look.corners)
+        .with("fade", look.fade.map_or(0, |f| f.strength))
+        .with("fade_start", fade.start)
+        .with("fade_end", fade.end)
+        .with("sunlight", look.sunlight)
+        .with("sun_strength", look.strengths.sun)
+        .with("sky_strength", look.strengths.sky)
+        .with("shadow_strength", look.strengths.shadow)
+        .with("latitude", look.sun.latitude)
+        .with("longitude", look.sun.longitude)
+        .with("date", format!("{year:04}-{month:02}-{day:02}"))
+        .with("time", format!("{hour:02}:{minute:02}"))
+        .with("utc_offset", look.sun.utc_offset)
 }
 
 /// Draws the window while it is open. `shown` is the 3D view of the viewport: another view, or a
@@ -164,9 +254,17 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>, shown: Option<&Shown>) {
                 if draft.before.locked {
                     kit::note(ui, &say(&LOCKED));
                 }
-                ui.add_enabled_ui(!draft.before.locked, |ui| {
-                    options(ui, draft, &say, separator);
-                });
+                // All groups open are higher than a small screen; the buttons stay in sight.
+                egui::ScrollArea::vertical()
+                    .max_height((ui.ctx().content_rect().height() - 290.0).max(160.0))
+                    .show(ui, |ui| {
+                        ui.add_enabled_ui(!draft.before.locked, |ui| {
+                            kit::section(ui, "display-model", &say(&MODEL), |ui| {
+                                options(ui, draft, &say, separator);
+                            });
+                            light_options(ui, draft, &say, separator);
+                        });
+                    });
                 if draft.before.view.is_none() {
                     kit::note(ui, &say(&UNSAVED));
                 }
@@ -199,7 +297,180 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>, shown: Option<&Shown>) {
     });
 }
 
-fn options(ui: &mut Ui, draft: &mut Draft, say: &dyn Fn(&Message) -> String, separator: char) {
+type Say<'a> = &'a dyn Fn(&Message) -> String;
+
+/// A choice that is on or off, gray with the reason where it does not apply. Whether it changed.
+fn check(ui: &mut Ui, say: Say<'_>, on: &mut bool, text: &Message, why: Why) -> bool {
+    let made = ui.add_enabled(why.is_ok(), egui::Checkbox::new(on, say(text)));
+    let changed = made.changed();
+    if let Err(why) = why {
+        made.on_disabled_hover_text(say(why));
+    }
+    changed
+}
+
+/// Whether an option applies, or why it does not.
+type Why = Result<(), &'static Message>;
+
+/// A percentage from `range`, gray with the reason where it does not apply. Whether it changed.
+fn percent(
+    ui: &mut Ui,
+    say: Say<'_>,
+    value: &mut u8,
+    range: std::ops::RangeInclusive<u8>,
+    text: &Message,
+    why: Why,
+) -> bool {
+    kit::field(ui, &say(text), |ui, label| {
+        let made = ui
+            .add_enabled(why.is_ok(), egui::Slider::new(value, range))
+            .labelled_by(label);
+        let changed = made.changed();
+        if let Err(why) = why {
+            made.on_disabled_hover_text(say(why));
+        }
+        changed
+    })
+}
+
+/// Shadows, depth and light.
+fn light_options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) {
+    let faces: Why = match draft.style {
+        VisualStyle::Wireframe => Err(&NO_FACES),
+        VisualStyle::HiddenLine => Err(&FACES_HIDE),
+        _ => Ok(()),
+    };
+    let look = &mut draft.look;
+    kit::section(ui, "display-shadows", &say(&SHADOW_GROUP), |ui| {
+        check(ui, say, &mut look.shadows, &SHADOWS, faces);
+        let strength = &mut look.strengths.shadow;
+        ui.add_enabled_ui(look.shadows, |ui| {
+            percent(ui, say, strength, 0..=100, &SHADOW_STRENGTH, faces);
+        });
+        let opaque = if look.transparency > 0 {
+            Err(&SEE_THROUGH)
+        } else {
+            Ok(())
+        };
+        check(ui, say, &mut look.corners, &CORNERS, faces.and(opaque));
+    });
+    kit::fold(ui, "display-depth", &say(&DEPTH_GROUP), false, |ui| {
+        let mut on = look.fade.is_some();
+        let mut changed = check(ui, say, &mut on, &FADE, faces);
+        ui.add_enabled_ui(on, |ui| {
+            let fade = &mut draft.fade;
+            if percent(ui, say, &mut fade.start, 0..=100, &FADE_START, faces) {
+                fade.end = fade.end.max(fade.start);
+                changed = true;
+            }
+            if percent(ui, say, &mut fade.end, 0..=100, &FADE_END, faces) {
+                fade.start = fade.start.min(fade.end);
+                changed = true;
+            }
+            changed |= percent(ui, say, &mut fade.strength, 1..=100, &FADE_STRENGTH, faces);
+        });
+        if changed {
+            look.fade = on.then_some(draft.fade);
+        }
+    });
+    let lit = match draft.style {
+        VisualStyle::ConsistentColors => Err(&OWN_COLORS),
+        _ => faces,
+    };
+    kit::fold(ui, "display-light", &say(&LIGHT_GROUP), false, |ui| {
+        check(ui, say, &mut look.sunlight, &SUNLIGHT, lit);
+        let strengths = &mut look.strengths;
+        ui.add_enabled_ui(look.sunlight, |ui| {
+            percent(
+                ui,
+                say,
+                &mut strengths.sun,
+                0..=MAX_LIGHT,
+                &SUN_STRENGTH,
+                lit,
+            );
+            percent(
+                ui,
+                say,
+                &mut strengths.sky,
+                0..=MAX_LIGHT,
+                &SKY_STRENGTH,
+                lit,
+            );
+        });
+        let used = faces.is_ok() && (look.shadows || (look.sunlight && lit.is_ok()));
+        let shown = ui.add_enabled_ui(used, |ui| sun_options(ui, &mut look.sun, say, separator));
+        if !used {
+            shown.response.on_disabled_hover_text(say(&NO_SUN));
+        } else if look.sun.position().altitude <= 0.0 {
+            kit::note(ui, &say(&NIGHT));
+        }
+    });
+}
+
+/// The time, date and place of the sun.
+fn sun_options(ui: &mut Ui, sun: &mut sun::Setting, say: Say<'_>, separator: char) {
+    /// Minutes between two steps of the time slider.
+    const STEP: u32 = 5;
+    kit::field(ui, &say(&SUN_TIME), |ui, label| {
+        let mut minutes = sun.time.0 * 60 + sun.time.1;
+        let slider = egui::Slider::new(&mut minutes, 0..=24 * 60 - STEP)
+            .step_by(f64::from(STEP))
+            .custom_formatter(|v, _| {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "the minutes of a day"
+                )]
+                let v = v.max(0.0) as u32;
+                format!("{:02}:{:02}", v / 60, v % 60)
+            })
+            .custom_parser(|text| {
+                sun::parse_time(text).map(|(hour, minute)| f64::from(hour * 60 + minute))
+            });
+        if ui.add(slider).labelled_by(label).changed() {
+            sun.time = (minutes / 60, minutes % 60);
+        }
+    });
+    kit::field(ui, &say(&SUN_DATE), |ui, label| {
+        let (mut year, mut month, mut day) = sun.date;
+        let mut changed = false;
+        let mut number = |ui: &mut Ui, field: egui::DragValue<'_>| {
+            changed |= ui.add(field.speed(0.1)).labelled_by(label).changed();
+        };
+        number(ui, egui::DragValue::new(&mut day).range(1..=31));
+        number(ui, egui::DragValue::new(&mut month).range(1..=12));
+        number(
+            ui,
+            egui::DragValue::new(&mut year)
+                .range(1900..=2100)
+                .custom_formatter(|v, _| format!("{v:.0}")),
+        );
+        if changed {
+            // A day the month does not have becomes its last one.
+            while day > 28 && sun::parse_date(&format!("{year}-{month}-{day}")).is_none() {
+                day -= 1;
+            }
+            sun.date = (year, month, day);
+        }
+    });
+    let mut number = |text: &Message, value: &mut f64, limits: (f64, f64), speed: f64| {
+        kit::field(ui, &say(text), |ui, label| {
+            let field = egui::DragValue::new(value)
+                .range(limits.0..=limits.1)
+                .speed(speed)
+                .max_decimals(4)
+                .custom_formatter(move |v, _| v.to_string().replace('.', &separator.to_string()))
+                .custom_parser(|text| text.trim().replace(',', ".").parse().ok());
+            ui.add(field).labelled_by(label);
+        });
+    };
+    number(&LATITUDE, &mut sun.latitude, (-90.0, 90.0), 0.1);
+    number(&LONGITUDE, &mut sun.longitude, (-180.0, 180.0), 0.1);
+    number(&UTC_OFFSET, &mut sun.utc_offset, (-12.0, 14.0), 0.02);
+}
+
+fn options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) {
     kit::field(ui, &say(&STYLE), |ui, label| {
         let name = |style| {
             let (id, _) = crate::style_menu::face(style);
@@ -230,17 +501,7 @@ fn options(ui: &mut Ui, draft: &mut Draft, say: &dyn Fn(&Message) -> String, sep
         VisualStyle::ConsistentColors => draft.look.edges,
         _ => true,
     };
-    let check = |ui: &mut Ui, on: &mut bool, text: &Message, why: Result<(), &Message>| {
-        let made = ui.add_enabled(why.is_ok(), egui::Checkbox::new(on, say(text)));
-        match why {
-            Ok(()) => made.changed(),
-            Err(why) => {
-                made.on_disabled_hover_text(say(why));
-                false
-            }
-        }
-    };
-    if check(ui, &mut on, &EDGES, edges) {
+    if check(ui, say, &mut on, &EDGES, edges) {
         match draft.style {
             VisualStyle::Shaded | VisualStyle::ShadedEdges if on => {
                 draft.style = VisualStyle::ShadedEdges;
@@ -249,7 +510,7 @@ fn options(ui: &mut Ui, draft: &mut Draft, say: &dyn Fn(&Message) -> String, sep
             _ => draft.look.edges = on,
         }
     }
-    check(ui, &mut draft.look.smooth, &SMOOTH, Ok(()));
+    check(ui, say, &mut draft.look.smooth, &SMOOTH, Ok(()));
     kit::field(ui, &say(&TRANSPARENCY), |ui, label| {
         let slider = egui::Slider::new(&mut draft.look.transparency, 0..=100);
         let made = ui.add_enabled(faces.is_ok(), slider).labelled_by(label);
@@ -262,7 +523,7 @@ fn options(ui: &mut Ui, draft: &mut Draft, say: &dyn Fn(&Message) -> String, sep
         _ => Ok(()),
     };
     let mut on = draft.look.silhouettes.is_some();
-    if check(ui, &mut on, &SILHOUETTES, contours) {
+    if check(ui, say, &mut on, &SILHOUETTES, contours) {
         draft.look.silhouettes = on.then_some(draft.weight);
     }
     kit::field(ui, &say(&WEIGHT_LABEL), |ui, label| {

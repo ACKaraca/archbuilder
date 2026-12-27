@@ -101,3 +101,23 @@ fn a_template_that_sets_the_display_locks_the_options() {
     click(&mut ui, "OK");
     assert_eq!(ui.snapshot().revision(), revision);
 }
+
+#[test]
+fn shadows_depth_and_light_reach_the_view_before_ok_and_the_file_after() {
+    let mut ui = Ui::new("display-light");
+    ui.menu("archbuilder.view.new_3d");
+    let view = spatial::objects(&ui.snapshot(), types::MODEL_VIEW)[0].id;
+    ui.menu(OPEN);
+    click(&mut ui, "Cast shadows");
+    click(&mut ui, "Darker corners");
+    click(&mut ui, "Depth");
+    click(&mut ui, "Fade far parts");
+    click(&mut ui, "Light");
+    click(&mut ui, "Light of sun and sky");
+    let stored = |ui: &Ui| view_look::of(&ui.snapshot(), view).unwrap().1;
+    assert_eq!(stored(&ui), Look::default(), "nothing is written before OK");
+    click(&mut ui, "OK");
+    let look = stored(&ui);
+    assert!(look.shadows && look.corners && look.sunlight, "{look:?}");
+    assert_eq!(look.fade, Some(view_look::Fade::default()));
+}

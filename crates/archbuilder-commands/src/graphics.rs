@@ -14,7 +14,8 @@ use archbuilder_model::types::{
     MODEL_VIEW, OBJECT_STYLE, PLAN_VIEW, PROJECT, STOREY, VIEW_FILTER, VIEW_TEMPLATE,
 };
 use archbuilder_model::view::{Category, Detail};
-use archbuilder_model::{names, spatial, view, view_look, view_settings};
+use archbuilder_model::view_look::{Fade, Look};
+use archbuilder_model::{names, spatial, sun, view, view_look, view_settings};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -390,39 +391,137 @@ pub struct SetDisplay {
     #[serde(default)]
     #[schemars(range(min = 0.0, max = 3.0))]
     pub silhouettes: Option<f64>,
+    /// Whether the model casts shadows of the sun.
+    #[serde(default)]
+    pub shadows: Option<bool>,
+    /// Whether corners are darker than open places.
+    #[serde(default)]
+    pub corners: Option<bool>,
+    /// How much far parts fade into the background, in percent; 0 is off.
+    #[serde(default)]
+    #[schemars(range(max = 100))]
+    pub fade: Option<u8>,
+    /// The depth where fading starts, in percent from the nearest to the farthest point.
+    #[serde(default)]
+    #[schemars(range(max = 100))]
+    pub fade_start: Option<u8>,
+    /// The depth where fading is strongest, in the same percent.
+    #[serde(default)]
+    #[schemars(range(max = 100))]
+    pub fade_end: Option<u8>,
+    /// Whether sun and sky light the faces, instead of a light at the eye.
+    #[serde(default)]
+    pub sunlight: Option<bool>,
+    /// The strength of the sun in percent.
+    #[serde(default)]
+    #[schemars(range(max = 200))]
+    pub sun_strength: Option<u8>,
+    /// The strength of the light from everywhere else in percent.
+    #[serde(default)]
+    #[schemars(range(max = 200))]
+    pub sky_strength: Option<u8>,
+    /// How dark cast shadows are, in percent.
+    #[serde(default)]
+    #[schemars(range(max = 100))]
+    pub shadow_strength: Option<u8>,
+    /// Degrees north, where the sun shines.
+    #[serde(default)]
+    #[schemars(range(min = -90.0, max = 90.0))]
+    pub latitude: Option<f64>,
+    /// Degrees east.
+    #[serde(default)]
+    #[schemars(range(min = -180.0, max = 180.0))]
+    pub longitude: Option<f64>,
+    /// The date, `YYYY-MM-DD`.
+    #[serde(default)]
+    pub date: Option<String>,
+    /// The time of the clock, `HH:MM`.
+    #[serde(default)]
+    pub time: Option<String>,
+    /// Hours the clock is ahead of universal time.
+    #[serde(default)]
+    #[schemars(range(min = -12.0, max = 14.0))]
+    pub utc_offset: Option<f64>,
+}
+
+impl SetDisplay {
+    /// `style` and `look` with what the parameters set.
+    ///
+    /// # Errors
+    /// `ab.cmd.value_invalid` with the field that is out of range.
+    pub fn apply(&self, style: VisualStyle, mut look: Look) -> Result<(VisualStyle, Look)> {
+        let bad = |what: &str| Error::new(codes::VALUE_INVALID).with_arg("field", what.to_owned());
+        look.edges = self.edges.unwrap_or(look.edges);
+        look.smooth = self.smooth.unwrap_or(look.smooth);
+        if let Some(transparency) = self.transparency {
+            if transparency > 100 {
+                return Err(bad("transparency"));
+            }
+            look.transparency = transparency;
+        }
+        if let Some(weight) = self.silhouettes {
+            let (min, max) = view_look::SILHOUETTE_RANGE;
+            look.silhouettes = match weight {
+                0.0 => None,
+                w if (min..=max).contains(&w) => Some(w),
+                _ => return Err(bad("silhouettes")),
+            };
+        }
+        look.shadows = self.shadows.unwrap_or(look.shadows);
+        look.corners = self.corners.unwrap_or(look.corners);
+        if self.fade == Some(0) {
+            look.fade = None;
+        } else if self.fade.is_some() || look.fade.is_some() {
+            let old = look.fade.unwrap_or_default();
+            let fade = Fade {
+                start: self.fade_start.unwrap_or(old.start),
+                end: self.fade_end.unwrap_or(old.end),
+                strength: self.fade.unwrap_or(old.strength),
+            };
+            look.fade = Some(fade).filter(|f| f.valid());
+            if look.fade.is_none() {
+                return Err(bad("fade"));
+            }
+        }
+        look.sunlight = self.sunlight.unwrap_or(look.sunlight);
+        let light = &mut look.strengths;
+        light.sun = self.sun_strength.unwrap_or(light.sun);
+        light.sky = self.sky_strength.unwrap_or(light.sky);
+        light.shadow = self.shadow_strength.unwrap_or(light.shadow);
+        if !light.valid() {
+            return Err(bad("sun_strength"));
+        }
+        let sun = &mut look.sun;
+        sun.latitude = self.latitude.unwrap_or(sun.latitude);
+        sun.longitude = self.longitude.unwrap_or(sun.longitude);
+        sun.utc_offset = self.utc_offset.unwrap_or(sun.utc_offset);
+        if !sun.valid() {
+            return Err(bad("latitude"));
+        }
+        if let Some(text) = &self.date {
+            sun.date = sun::parse_date(text).ok_or_else(|| bad("date"))?;
+        }
+        if let Some(text) = &self.time {
+            sun.time = sun::parse_time(text).ok_or_else(|| bad("time"))?;
+        }
+        Ok((self.style.map_or(style, StyleParam::style), look))
+    }
 }
 
 fn set_display(ctx: &mut Context<'_>, p: SetDisplay) -> Result<Written> {
-    let bad = |what: &str| Error::new(codes::VALUE_INVALID).with_arg("field", what.to_owned());
     let mismatch = || Error::new(codes::KIND_MISMATCH);
     let id = p.view.0;
     let object = spatial::get(ctx.snapshot(), id).ok_or_else(mismatch)?;
     let mut template = (spatial::type_of(ctx.snapshot(), id).as_deref() == Some(VIEW_TEMPLATE))
         .then(|| Template::from_values(&object.values));
-    let (mut style, mut look) = match &template {
+    let (style, look) = match &template {
         Some(t) => t.display().unwrap_or_default(),
         None => view_look::of_view(ctx.snapshot(), &object).ok_or_else(mismatch)?,
     };
     if template.is_none() && graphics::controls(ctx.snapshot(), &object, "style") {
         return Err(Error::new(codes::VIEW_CONTROLLED).with_arg("field", "style".to_owned()));
     }
-    style = p.style.map_or(style, StyleParam::style);
-    look.edges = p.edges.unwrap_or(look.edges);
-    look.smooth = p.smooth.unwrap_or(look.smooth);
-    if let Some(transparency) = p.transparency {
-        if transparency > 100 {
-            return Err(bad("transparency"));
-        }
-        look.transparency = transparency;
-    }
-    if let Some(weight) = p.silhouettes {
-        let (min, max) = view_look::SILHOUETTE_RANGE;
-        look.silhouettes = match weight {
-            0.0 => None,
-            w if (min..=max).contains(&w) => Some(w),
-            _ => return Err(bad("silhouettes")),
-        };
-    }
+    let (style, look) = p.apply(style, look)?;
     if let Some(template) = &mut template {
         template.set_display(Some((style, look)));
         write(ctx, id, view_settings::FIELD, template.settings.take())?;

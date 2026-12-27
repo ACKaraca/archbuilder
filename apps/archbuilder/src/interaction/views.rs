@@ -51,7 +51,7 @@ pub(super) fn shading(style: VisualStyle) -> ShadingMode {
 
 /// The look of a view as the viewport takes it. A line weight is as wide as in a drawing on the
 /// screen, and at least one pixel; `scale` is the pixels of a screen point.
-pub(super) fn look(style: VisualStyle, look: &Look, scale: f32) -> arc_gpu::Look {
+pub(super) fn look(style: VisualStyle, look: &Look, true_north: f64, scale: f32) -> arc_gpu::Look {
     #[allow(clippy::cast_possible_truncation, reason = "a width of a few pixels")]
     let contour = |mm: f64| {
         (mm as f32 * crate::extract_view::PX_PER_MM * scale).clamp(1.0, arc_gpu::MAX_CONTOUR_PX)
@@ -61,6 +61,45 @@ pub(super) fn look(style: VisualStyle, look: &Look, scale: f32) -> arc_gpu::Look
         smooth: look.smooth,
         face_opacity: 1.0 - f32::from(look.transparency.min(100)) / 100.0,
         contour_px: look.silhouettes.map_or(0.0, contour),
+        light: light(look, true_north),
+        ..arc_gpu::Look::DEFAULT
+    }
+}
+
+/// How far from a corner the darkening reaches, in meters.
+const CORNER_REACH: f32 = 0.6;
+
+/// The light of a view as the viewport takes it. While the sun is down there is only the sky, and
+/// nothing casts a shadow.
+fn light(look: &Look, true_north: f64) -> arc_gpu::Light {
+    let part = |percent: u8| f32::from(percent) / 100.0;
+    let toward = archbuilder_model::sun::toward(true_north, &look.sun);
+    let up = toward[2] > 0.0;
+    let strengths = look.strengths;
+    #[allow(clippy::cast_possible_truncation, reason = "a direction")]
+    let toward = toward.map(|v| v as f32);
+    arc_gpu::Light {
+        toward,
+        sunlight: look.sunlight.then(|| arc_gpu::SunLight {
+            sun: if up { part(strengths.sun) } else { 0.0 },
+            sky: part(strengths.sky),
+        }),
+        shadows: if up && look.shadows {
+            part(strengths.shadow)
+        } else {
+            0.0
+        },
+        corners: arc_gpu::Corners {
+            strength: if look.corners { 0.6 } else { 0.0 },
+            radius: CORNER_REACH,
+        },
+        fade: look
+            .fade
+            .map_or(arc_gpu::Light::DEFAULT.fade, |f| arc_gpu::Fade {
+                start: part(f.start),
+                end: part(f.end),
+                strength: part(f.strength),
+            }),
     }
 }
 
@@ -395,27 +434,15 @@ impl WallInteraction {
             params.insert("view".to_owned(), view.to_string().into());
             return self.run(cx, SET_DISPLAY, params.into()).map(drop);
         }
-        let get = |key: &str| params.get(key);
+        // The default 3D view is no record: the parameters are read as the command reads them.
+        params.insert(
+            "view".to_owned(),
+            "00000000-0000-7000-8000-000000000000".into(),
+        );
+        let params: archbuilder_commands::graphics::SetDisplay =
+            serde_json::from_value(params.into()).map_err(|_| Error::new(codes::VALUE_INVALID))?;
         let habits = &mut self.habits;
-        if let Some(style) = get("style").and_then(|v| v.as_str()) {
-            habits.style_3d = VisualStyle::ALL
-                .into_iter()
-                .find(|s| s.name() == style)
-                .ok_or_else(|| Error::new(codes::VALUE_INVALID))?;
-        }
-        let look = &mut habits.look_3d;
-        look.edges = get("edges").and_then(|v| v.as_bool()).unwrap_or(look.edges);
-        look.smooth = get("smooth")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(look.smooth);
-        look.transparency = get("transparency")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|v| u8::try_from(v.min(100)).ok())
-            .unwrap_or(look.transparency);
-        if let Some(weight) = get("silhouettes").and_then(serde_json::Value::as_f64) {
-            let (min, max) = view_look::SILHOUETTE_RANGE;
-            look.silhouettes = (weight > 0.0).then(|| weight.clamp(min, max));
-        }
+        (habits.style_3d, habits.look_3d) = params.apply(habits.style_3d, habits.look_3d)?;
         Ok(())
     }
 

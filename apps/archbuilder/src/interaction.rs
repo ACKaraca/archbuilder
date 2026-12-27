@@ -45,8 +45,10 @@ use arc_ui::{
     PointerKind, ProductOverlay, PromptControls, WorkPlane,
 };
 use archbuilder_commands::annotation::REATTACH;
+use archbuilder_commands::coordinates::COORDINATES_QUERY;
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
+use archbuilder_commands::measure::MEASURE;
 use archbuilder_commands::modify::MODIFY_MOVE;
 use archbuilder_commands::outline;
 use archbuilder_commands::roof::ROOF_CREATE;
@@ -99,11 +101,12 @@ const PROMPTED: [&str; 15] = [
     archbuilder_commands::stair::STAIR_CREATE_SKETCH,
     SET_CREATE,
     SET_SELECT,
-    archbuilder_commands::coordinates::COORDINATES_QUERY,
+    COORDINATES_QUERY,
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 18] = [
+const REPEATED: [&str; 19] = [
+    MEASURE,
     archbuilder_commands::framing::TRUSS_CREATE,
     archbuilder_commands::foundation::FOOTING_CREATE,
     archbuilder_commands::foundation::FOOTING_STRIP,
@@ -351,6 +354,17 @@ const MODIFY_UNJOINED: Message = Message {
 /// What a modify command says of a door or window that now opens into another wall.
 const MODIFY_MEETS: Message = Message {
     message_id: "ab-notice-modify-meets",
+};
+
+/// The readout of a measurement, and what three points and more add.
+const MEASURED: Message = Message {
+    message_id: "ab-notice-measured",
+};
+const MEASURED_ANGLE: Message = Message {
+    message_id: "ab-notice-measured-angle",
+};
+const MEASURED_AREA: Message = Message {
+    message_id: "ab-notice-measured-area",
 };
 
 /// The readout of a coordinate query, and its map part.
@@ -1438,26 +1452,22 @@ impl WallInteraction {
         // The members a selection set command chose become the tab's selection, which the shell
         // applies only for commands it runs itself.
         let mut chosen: Option<Vec<arc_base::ObjectId>> = None;
-        let mut read: Option<serde_json::Value> = None;
+        let mut read: Option<(String, serde_json::Value)> = None;
         let result = step(&mut self.stairs, &env, &mut |invocation| {
             let outcome = invoke_in_folder(cx, registry, invocation)?;
             if outcome.command == SET_SELECT {
                 chosen.clone_from(&outcome.selection);
             }
-            if outcome.command == archbuilder_commands::coordinates::COORDINATES_QUERY {
-                read = Some(outcome.value.clone());
+            if matches!(outcome.command.as_str(), COORDINATES_QUERY | MEASURE) {
+                read = Some((outcome.command.clone(), outcome.value.clone()));
             }
             Ok(outcome)
         });
         if let Some(ids) = chosen {
             cx.ask(habits::select_intent(&ids, "replace"));
         }
-        if let Some(value) = read {
-            self.say_outcome(
-                cx,
-                archbuilder_commands::coordinates::COORDINATES_QUERY,
-                &value,
-            );
+        if let Some((command, value)) = read {
+            self.say_outcome(cx, &command, &value);
         }
         result
     }
@@ -3002,7 +3012,7 @@ impl Interaction for WallInteraction {
             isolated: self.habits.lists.isolated.clone(),
             shading: display.map(|(style, _)| views::shading(style)),
             look: display.map_or(arc_gpu::Look::DEFAULT, |(style, look)| {
-                views::look(style, &look, PIXELS.get())
+                views::look(style, &look, self.habits.true_north, PIXELS.get())
             }),
             section: self.habits.section.clone(),
             history: self.notices.clone(),
@@ -4784,6 +4794,45 @@ impl WallInteraction {
         )
     }
 
+    /// A measurement in the units of the project: the length of the chain, its last stretch with
+    /// the components, the last angle, and the area and perimeter the points enclose.
+    fn measured_text(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        measured: &archbuilder_commands::measure::Measured,
+    ) -> Option<String> {
+        let unit = archbuilder_model::spatial::unit_settings(&cx.document().ok()?.snapshot());
+        let separator = cx.decimal_separator();
+        let last = measured.stretches.last()?;
+        let [x, y, z] = last.delta.map(|d| unit.length_text(d, separator));
+        let mut arguments = vec![
+            (
+                "length",
+                unit.length_text(measured.length, separator).into(),
+            ),
+            ("last", unit.length_text(last.length, separator).into()),
+            ("x", x.into()),
+            ("y", y.into()),
+            ("z", z.into()),
+        ];
+        let l = self.localizer(cx.language())?;
+        let mut text = l.format(MEASURED.message_id, &arguments).text;
+        if let Some((area, perimeter)) = measured.area.zip(measured.perimeter) {
+            arguments = vec![
+                ("area", unit.area_text(area, separator).into()),
+                ("perimeter", unit.length_text(perimeter, separator).into()),
+            ];
+            if let Some(angle) = measured.angles.last().copied().flatten() {
+                let angle = unit.angle_text(angle, separator);
+                text += &l
+                    .format(MEASURED_ANGLE.message_id, &[("angle", angle.into())])
+                    .text;
+            }
+            text += &l.format(MEASURED_AREA.message_id, &arguments).text;
+        }
+        Some(text)
+    }
+
     /// The notices of the project commands: what a purge removed, what a standards transfer
     /// copied.
     fn say_project_outcome(
@@ -4863,8 +4912,14 @@ impl WallInteraction {
         command: &str,
         value: &serde_json::Value,
     ) {
-        if command == archbuilder_commands::coordinates::COORDINATES_QUERY
+        if command == COORDINATES_QUERY
             && let Some(text) = self.coordinates_text(cx, value)
+        {
+            self.push_notice(text);
+        }
+        if command == MEASURE
+            && let Ok(measured) = serde_json::from_value(value.clone())
+            && let Some(text) = self.measured_text(cx, &measured)
         {
             self.push_notice(text);
         }
@@ -6574,6 +6629,20 @@ impl WallInteraction {
                         })
                     })
                     .unwrap_or_default();
+                if self.stairs.command() == MEASURE
+                    && let Some(at) = at
+                {
+                    let mut points = self.stairs.points();
+                    points.push(at);
+                    let points: Vec<_> = points.iter().map(|p| [p[0], p[1], 0.0]).collect();
+                    let measured = archbuilder_commands::measure::Measured::of(&points);
+                    if let Some(text) = self.measured_text(cx, &measured) {
+                        self.stair_ghost.push(ProductOverlay::Label {
+                            at: Point3::new(at[0], at[1], z),
+                            text,
+                        });
+                    }
+                }
                 false
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
