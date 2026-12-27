@@ -73,6 +73,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "editfamily",
     "warnings",
     "assistant",
+    "trace",
     "materials",
     "visibility",
     "plan",
@@ -2570,7 +2571,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             Some(Message {
                                 message_id: "ab-tool-underlay-trace-hint",
                             }),
-                            crate::shortcuts::ui::TRACE,
+                            "trace",
                             "underlay-trace",
                             ButtonSize::Large,
                         ),
