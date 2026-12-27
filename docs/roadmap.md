@@ -168,6 +168,7 @@ connectors, browser and tablet builds for massing and review, and optional assis
   [27-fabrication-detailing.md](product/capabilities/27-fabrication-detailing.md), and rows of the
   other reserved files planned for phase 5
 - AB-ASSIST-041, AB-ASSIST-047: generated estates and furnished rooms.
+- AB-ASSIST-048: the optional connection to an assistance service, after the suite contract is accepted.
 - AB-ASSIST-023, AB-ASSIST-031 to AB-ASSIST-033: candidate to construction, scan to model, services
   and structural layout options
 - [30-application-connectors.md](product/capabilities/30-application-connectors.md) and AB-IO-020:
