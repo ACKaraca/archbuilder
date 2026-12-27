@@ -222,12 +222,24 @@ ab-cmd-storey-not-selected = Önce hedef katı seçin (örneğin yapı ağacınd
 ab-cmd-shortcuts-invalid = Dosya bir kısayol tablosu değil ya da iki harf olmayan bir tuşa ya da var olmayan bir komuta bağlanmış.
 ab-cmd-object-not-found = { $id } tanıtıcılı bir nesne yok.
 ab-cmd-stair-create-label = Merdiven
-ab-cmd-stair-create-description = Bir katın seviyesinden üstteki seviyeye merdiven oluşturur: düz ya da sahanlıklı L veya U dönüşlü; genişlik, basamak derinliği ve en yüksek rıht verilir; rıht sayısı ve yüksekliği seviyelerden çıkar.
+ab-cmd-stair-create-description = Bir katın seviyesinden üstteki seviyeye merdiven oluşturur: düz, sahanlıklı ya da kama basamaklı L veya U dönüşlü ya da sarmal; genişlik, basamak derinliği ve en yüksek rıht verilir; rıht sayısı ve yüksekliği seviyelerden çıkar.
 ab-prompt-stair-start = { $storey } üzerinde merdiven ({ $shape ->
     [l_turn] { $turn ->
         [right] sağa
        *[left] sola
     } L dönüş
+    [l_winder] { $turn ->
+        [right] sağa
+       *[left] sola
+    } kama basamaklı L dönüş
+    [u_winder] { $turn ->
+        [right] sağa
+       *[left] sola
+    } kama basamaklı U dönüş
+    [spiral] { $turn ->
+        [right] sağa
+       *[left] sola
+    } sarmal
     [u_turn] { $turn ->
         [right] sağa
        *[left] sola
@@ -241,6 +253,11 @@ ab-prompt-stair-tread = Basamak derinliği (şimdi { $tread })
 ab-keyword-stair-straight = Düz
 ab-keyword-stair-l-turn = L dönüş
 ab-keyword-stair-u-turn = U dönüş
+ab-keyword-stair-l-winder = L dönüş (kama basamaklı)
+ab-keyword-stair-u-winder = U dönüş (kama basamaklı)
+ab-keyword-stair-spiral = Sarmal
+ab-keyword-stair-radius = İç yarıçap
+ab-prompt-stair-radius = İç kenarın yarıçapı (şimdi { $radius })
 ab-keyword-stair-left = Sol
 ab-keyword-stair-right = Sağ
 ab-keyword-stair-width = Genişlik

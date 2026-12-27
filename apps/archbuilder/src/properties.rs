@@ -1083,6 +1083,24 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "l_winder",
+        Message {
+            message_id: "ab-stair-shape-l-winder",
+        },
+    ),
+    (
+        "u_winder",
+        Message {
+            message_id: "ab-stair-shape-u-winder",
+        },
+    ),
+    (
+        "spiral",
+        Message {
+            message_id: "ab-stair-shape-spiral",
+        },
+    ),
+    (
         "stair_direction",
         Message {
             message_id: "ab-prop-stair-direction",
@@ -3856,7 +3874,13 @@ fn shown(
                 st::X,
                 st::Y,
                 st::HEADROOM,
+                st::RADIUS,
             ];
+            let spiral = placed
+                .as_ref()
+                .is_some_and(|p| p.stair.shape == archbuilder_model::stair::Shape::Spiral);
+            // Only a spiral has an inner radius.
+            let order = &order[..order.len() - usize::from(!spiral)];
             let (decls, vals) = (fields.clone(), values.clone());
             fields = order
                 .iter()

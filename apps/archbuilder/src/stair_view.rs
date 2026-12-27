@@ -120,13 +120,13 @@ fn overlays_with(snapshot: &Snapshot, language: &str, lines: bool) -> Vec<Produc
             continue;
         }
         let (plan, z, text, at, toward) = if here {
-            let foot = layout.runs[0];
+            let (foot, up_way) = layout.foot();
             (
                 layout.plan(CUT_HEIGHT),
                 placed.base + 0.01,
                 &up,
-                foot.start,
-                [-foot.dir[0], -foot.dir[1]],
+                foot,
+                [-up_way[0], -up_way[1]],
             )
         } else {
             let (arrival, dir) = layout.arrival();

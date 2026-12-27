@@ -1,8 +1,9 @@
 //! `archbuilder.stair.create`: a stair on a storey, and the prompts that ask for it.
 //!
 //! A stair is its authored data ([`archbuilder_model::stair::Stair`]): the start (the middle of
-//! the first riser) and the direction of the first run, the shape (straight, an L turn or a U
-//! turn, each turn to the left or to the right), the width, the tread depth, the highest riser
+//! the first riser) and the direction of the first run, the shape (straight, an L or U turn with a
+//! landing or with winders, or a spiral, each but the first to the left or to the right), the
+//! width, the inner radius of a spiral, the tread depth, the highest riser
 //! and the waist. Everything else is derived from the storey's level and the level above. The
 //! direction is given by `to` (a point the first run heads toward) or `direction` (an angle);
 //! without either the stair runs along the x axis. One call is one transaction, one undo step;
@@ -10,8 +11,9 @@
 //! rules.
 //!
 //! The prompt machine ([`StairPrompts`]) asks for the start point and then the direction point;
-//! the keywords `straight`, `l_turn` and `u_turn` change the shape (a turn then asks for the
-//! side), `width` and `tread` ask for a length. Every prompt shows the riser count and height the
+//! the keywords `straight`, `l_turn`, `u_turn`, `l_winder`, `u_winder` and `spiral` change the
+//! shape (all but the first then ask for the side), `width`, `tread` and, for a spiral, `radius`
+//! ask for a length. Every prompt shows the riser count and height the
 //! storey gives.
 
 use std::str::FromStr;
@@ -24,10 +26,12 @@ use arc_command::prompt::{
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::Snapshot;
 use archbuilder_model::stair::{
-    DEFAULT_MAX_RISER, DEFAULT_TREAD, DEFAULT_WAIST, DEFAULT_WIDTH, Layout, Placed, Shape, Stair,
-    Turn,
+    DEFAULT_MAX_RISER, DEFAULT_RADIUS, DEFAULT_TREAD, DEFAULT_WAIST, DEFAULT_WIDTH, Layout, Placed,
+    Shape, Stair, Turn,
 };
-use archbuilder_model::types::{self, LEVEL, STAIR, STAIR_WIDTH_RANGE, TREAD_RANGE};
+use archbuilder_model::types::{
+    self, LEVEL, STAIR, STAIR_RADIUS_RANGE, STAIR_WIDTH_RANGE, TREAD_RANGE,
+};
 use archbuilder_model::units::{decimal_separator, length_text};
 use archbuilder_model::{defaults, names, spatial};
 use schemars::JsonSchema;
@@ -53,6 +57,27 @@ pub enum ShapeParam {
     LTurn,
     /// Two runs side by side in opposite directions with a landing.
     UTurn,
+    /// Two runs at a right angle with winders in place of the landing.
+    LWinder,
+    /// Two runs side by side in opposite directions with winders in place of the landing.
+    UWinder,
+    /// Steps around a center.
+    Spiral,
+}
+
+impl ShapeParam {
+    /// The shape a keyword of the prompts names.
+    fn of_keyword(word: &str) -> Option<Self> {
+        Some(match word {
+            "straight" => Self::Straight,
+            "l_turn" => Self::LTurn,
+            "u_turn" => Self::UTurn,
+            "l_winder" => Self::LWinder,
+            "u_winder" => Self::UWinder,
+            "spiral" => Self::Spiral,
+            _ => return None,
+        })
+    }
 }
 
 impl From<ShapeParam> for Shape {
@@ -61,6 +86,9 @@ impl From<ShapeParam> for Shape {
             ShapeParam::Straight => Self::Straight,
             ShapeParam::LTurn => Self::LTurn,
             ShapeParam::UTurn => Self::UTurn,
+            ShapeParam::LWinder => Self::LWinder,
+            ShapeParam::UWinder => Self::UWinder,
+            ShapeParam::Spiral => Self::Spiral,
         }
     }
 }
@@ -104,7 +132,7 @@ pub struct CreateStair {
     /// The shape; straight when absent.
     #[serde(default)]
     pub shape: Option<ShapeParam>,
-    /// The side an L or U stair turns to; left when absent.
+    /// The side the stair turns to; left when absent. A straight stair does not read it.
     #[serde(default)]
     pub turn: Option<TurnParam>,
     /// The width; 1 m when absent.
@@ -119,6 +147,9 @@ pub struct CreateStair {
     /// The waist thickness; 0.15 m when absent.
     #[serde(default)]
     pub waist: Option<QuantityParam>,
+    /// The radius of the inner edge of a spiral; 0.1 m when absent.
+    #[serde(default)]
+    pub radius: Option<QuantityParam>,
     /// The level the stair arrives at; else the level above the storey.
     #[serde(default)]
     pub top_level: Option<IdParam>,
@@ -236,6 +267,7 @@ fn create_stair(ctx: &mut Context<'_>, p: CreateStair) -> Result<StairCreated> {
         waist: meters(ctx, &p.waist, DEFAULT_WAIST)?,
         railings: [true, true],
         top_level,
+        radius: meters(ctx, &p.radius, DEFAULT_RADIUS)?,
     };
     let tongue = language(ctx);
     let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
@@ -313,6 +345,7 @@ fn create_stair_sketch(ctx: &mut Context<'_>, p: CreateStairSketch) -> Result<St
         waist: meters(ctx, &p.waist, DEFAULT_WAIST)?,
         railings: [true, true],
         top_level,
+        radius: DEFAULT_RADIUS,
     };
     let tongue = language(ctx);
     let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
@@ -380,6 +413,21 @@ const KEY_L: Msg = Msg {
 const KEY_U: Msg = Msg {
     message_id: "ab-keyword-stair-u-turn",
 };
+const KEY_L_WINDER: Msg = Msg {
+    message_id: "ab-keyword-stair-l-winder",
+};
+const KEY_U_WINDER: Msg = Msg {
+    message_id: "ab-keyword-stair-u-winder",
+};
+const KEY_SPIRAL: Msg = Msg {
+    message_id: "ab-keyword-stair-spiral",
+};
+const KEY_RADIUS: Msg = Msg {
+    message_id: "ab-keyword-stair-radius",
+};
+const PROMPT_RADIUS: Msg = Msg {
+    message_id: "ab-prompt-stair-radius",
+};
 const KEY_LEFT: Msg = Msg {
     message_id: "ab-keyword-stair-left",
 };
@@ -404,6 +452,7 @@ struct Scan {
     turn: TurnParam,
     width: f64,
     tread: f64,
+    radius: f64,
     start: Option<[f64; 2]>,
 }
 
@@ -431,6 +480,9 @@ impl Scan {
         );
         params.insert("width".into(), Json::from(self.width));
         params.insert("tread".into(), Json::from(self.tread));
+        if self.shape == ShapeParam::Spiral {
+            params.insert("radius".into(), Json::from(self.radius));
+        }
         if let Some(storey) = preset.get("storey") {
             params.insert("storey".into(), storey.clone());
         }
@@ -450,6 +502,7 @@ impl Scan {
             direction: 0.0,
             width: self.width,
             tread: self.tread,
+            radius: self.radius,
             max_riser: DEFAULT_MAX_RISER,
             waist: DEFAULT_WAIST,
             railings: [true, true],
@@ -485,6 +538,7 @@ impl StairPrompts {
                 .unwrap_or(TurnParam::Left),
             width: number("width").unwrap_or(DEFAULT_WIDTH),
             tread: number("tread").unwrap_or(DEFAULT_TREAD),
+            radius: number("radius").unwrap_or(DEFAULT_RADIUS),
             start: None,
         };
         let storey = preset
@@ -504,16 +558,28 @@ impl StairPrompts {
             } else {
                 &PROMPT_START
             };
-            let options = vec![
+            let mut options = vec![
                 KeywordOption::new("straight", KEY_STRAIGHT.message_id)
                     .with_shortcut(pick(turkish, 's', 'z')),
                 KeywordOption::new("l_turn", KEY_L.message_id).with_shortcut('l'),
                 KeywordOption::new("u_turn", KEY_U.message_id).with_shortcut('u'),
+                KeywordOption::new("l_winder", KEY_L_WINDER.message_id)
+                    .with_shortcut(pick(turkish, 'i', 'k')),
+                KeywordOption::new("u_winder", KEY_U_WINDER.message_id)
+                    .with_shortcut(pick(turkish, 'n', 'b')),
+                KeywordOption::new("spiral", KEY_SPIRAL.message_id)
+                    .with_shortcut(pick(turkish, 'p', 's')),
                 KeywordOption::new("width", KEY_WIDTH.message_id)
                     .with_shortcut(pick(turkish, 'w', 'g')),
                 KeywordOption::new("tread", KEY_TREAD.message_id)
                     .with_shortcut(pick(turkish, 't', 'd')),
             ];
+            if scan.shape == ShapeParam::Spiral {
+                options.push(
+                    KeywordOption::new("radius", KEY_RADIUS.message_id)
+                        .with_shortcut(pick(turkish, 'r', 'y')),
+                );
+            }
             Prompt::new(
                 key,
                 message.message_id,
@@ -523,14 +589,7 @@ impl StairPrompts {
             )
             .or(Accept::keywords(options))
             .with_arg("storey", storey_name.as_str())
-            .with_arg(
-                "shape",
-                match scan.shape {
-                    ShapeParam::Straight => "straight",
-                    ShapeParam::LTurn => "l_turn",
-                    ShapeParam::UTurn => "u_turn",
-                },
-            )
+            .with_arg("shape", Shape::from(scan.shape).name())
             .with_arg(
                 "turn",
                 match scan.turn {
@@ -569,13 +628,11 @@ impl StairPrompts {
                     }
                 },
                 PromptInput::Keyword(k) => match k.as_str() {
-                    "straight" => scan.shape = ShapeParam::Straight,
-                    "l_turn" | "u_turn" => {
-                        scan.shape = if k == "l_turn" {
-                            ShapeParam::LTurn
-                        } else {
-                            ShapeParam::UTurn
-                        };
+                    word if ShapeParam::of_keyword(word).is_some() => {
+                        scan.shape = ShapeParam::of_keyword(word).unwrap_or(scan.shape);
+                        if scan.shape == ShapeParam::Straight {
+                            continue;
+                        }
                         // Any other text is taken and the side is asked again, the prompt then
                         // naming the answer it could not use and the valid ones.
                         let mut stray: Option<String> = None;
@@ -622,11 +679,11 @@ impl StairPrompts {
                             }
                         }
                     }
-                    "width" | "tread" => {
-                        let (message, range, now) = if k == "width" {
-                            (&PROMPT_WIDTH, STAIR_WIDTH_RANGE, scan.width)
-                        } else {
-                            (&PROMPT_TREAD, TREAD_RANGE, scan.tread)
+                    "width" | "tread" | "radius" => {
+                        let (message, range, now) = match k.as_str() {
+                            "width" => (&PROMPT_WIDTH, STAIR_WIDTH_RANGE, scan.width),
+                            "tread" => (&PROMPT_TREAD, TREAD_RANGE, scan.tread),
+                            _ => (&PROMPT_RADIUS, STAIR_RADIUS_RANGE, scan.radius),
                         };
                         let prompt = Prompt::new(
                             format!("value-{at}"),
@@ -638,16 +695,17 @@ impl StairPrompts {
                         )
                         .with_default(PromptInput::Distance(now))
                         .with_arg("width", text(scan.width))
-                        .with_arg("tread", text(scan.tread));
+                        .with_arg("tread", text(scan.tread))
+                        .with_arg("radius", text(scan.radius));
                         let Some(value) = state.answers.get(at) else {
                             return (scan, Step::Ask(prompt));
                         };
                         at += 1;
                         if let PromptInput::Distance(d) = value.input {
-                            if k == "width" {
-                                scan.width = d;
-                            } else {
-                                scan.tread = d;
+                            match k.as_str() {
+                                "width" => scan.width = d,
+                                "tread" => scan.tread = d,
+                                _ => scan.radius = d,
                             }
                         }
                     }
@@ -710,6 +768,10 @@ pub fn previewed(params: &Json) -> Option<Stair> {
         waist: DEFAULT_WAIST,
         railings: [true, true],
         top_level: None,
+        radius: params
+            .get("radius")
+            .and_then(Json::as_f64)
+            .unwrap_or(DEFAULT_RADIUS),
     })
 }
 

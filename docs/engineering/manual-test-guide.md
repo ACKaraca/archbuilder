@@ -404,10 +404,13 @@ department are in Properties.
 ### 5.11 Stairs, ramps, railings, elevators
 
 **T-5.11.1 Stair.** Architecture > Circulation > **Stair**: start point, direction, then choose
-the shape Straight, L turn or U turn (`Turn to which side, seen walking up?`), Width, Tread.
+the shape Straight, L turn, U turn, L or U turn with winders or Spiral (`Turn to which side, seen
+walking up?`), Width, Tread and for a spiral the Inner radius.
 **Expect:** a stair from this storey to the level above with its risers count, riser height,
 stride (2R + T), runs, volume; a floor opening in the floor above; railings on both sides when
 set. **Check:** Warnings (headroom). **Stair by sketch**: run lines with landings.
+**Spiral:** steps around a column, railing outside, the arrival reachable in the floor above; the
+shape and the inner radius change in Properties.
 
 **T-5.11.2 Ramp.** **Ramp**: foot, end of the run; further runs or a sketch boundary. **Expect:**
 slope (check against the type's largest slope %), rise, volume.

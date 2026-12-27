@@ -131,6 +131,7 @@ pub mod sizing;
 pub mod sketch;
 pub mod spatial;
 pub mod stair;
+mod stair_winding;
 pub mod structural;
 pub mod sun;
 pub mod terrain;

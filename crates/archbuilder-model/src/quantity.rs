@@ -255,9 +255,8 @@ pub fn roof_extrusion(snapshot: &Snapshot, object: &Object) -> Option<Quantities
 pub fn stair(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
     let placed = stair::Placed::of(snapshot, object)?;
     let layout = placed.layout.ok()?;
-    let length = layout.runs.iter().map(|r| r.length).sum::<f64>();
     Some(Quantities {
-        length: Some(length),
+        length: Some(layout.walking_length()),
         width: Some(placed.stair.width),
         height: Some(layout.height),
         net_area: Some(floor::signed_area(&layout.footprint()).abs()),

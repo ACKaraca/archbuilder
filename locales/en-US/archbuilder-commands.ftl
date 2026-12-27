@@ -223,9 +223,21 @@ ab-cmd-storey-not-selected = Select the target storey first (for example in the 
 ab-cmd-shortcuts-invalid = The file is not a shortcut table, or it binds a key that is not two letters or a command that does not exist.
 ab-cmd-object-not-found = No object has the id { $id }.
 ab-cmd-stair-create-label = Stair
-ab-cmd-stair-create-description = Creates a stair from a storey's level to the level above: straight, or with a landing and an L or U turn, with a width, a tread depth and a highest riser; the riser count and height follow from the levels.
+ab-cmd-stair-create-description = Creates a stair from a storey's level to the level above: straight, with an L or U turn over a landing or winders, or a spiral, with a width, a tread depth and a highest riser; the riser count and height follow from the levels.
 ab-prompt-stair-start = Stair on { $storey } ({ $shape ->
     [l_turn] L turn to the { $turn ->
+        [right] right
+       *[left] left
+    }
+    [l_winder] L turn with winders to the { $turn ->
+        [right] right
+       *[left] left
+    }
+    [u_winder] U turn with winders to the { $turn ->
+        [right] right
+       *[left] left
+    }
+    [spiral] spiral to the { $turn ->
         [right] right
        *[left] left
     }
@@ -242,6 +254,11 @@ ab-prompt-stair-tread = Tread depth (now { $tread })
 ab-keyword-stair-straight = Straight
 ab-keyword-stair-l-turn = L turn
 ab-keyword-stair-u-turn = U turn
+ab-keyword-stair-l-winder = L turn with winders
+ab-keyword-stair-u-winder = U turn with winders
+ab-keyword-stair-spiral = Spiral
+ab-keyword-stair-radius = Inner radius
+ab-prompt-stair-radius = Radius of the inner edge (now { $radius })
 ab-keyword-stair-left = Left
 ab-keyword-stair-right = Right
 ab-keyword-stair-width = Width

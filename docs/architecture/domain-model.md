@@ -582,6 +582,23 @@ a new hole; across the slab's edge it is subtracted as a notch; an opening that 
 leaves the slab whole with a warning (`ab.model.stair_opening_uncut`). The floor's area, volume,
 solid, picking and IFC body follow; moving or deleting the stair moves or removes the opening.
 
+#### Winders and spirals
+
+Three shapes turn while they climb. `l_winder` and `u_winder` are the L and U turn with winders in
+place of the landing: three treads in each quarter turn, their riser lines at equal angles around
+the inner corner; the risers that are not between winders are shared between the two runs as with a
+landing, and each run has two at least. A `spiral` has no run: its steps turn around a center
+beside the start, on the side of `turn`, with the inner edge at `radius` (schema 1.3, optional;
+0.1 m when absent) and the tread depth measured on the middle of the width. Up to an inner radius
+of 0.3 m a column fills it, up to the top rail at the arrival, and takes the place of the inner
+railing. A turning tread is a solid of one riser and the waist, straight down at its edges; there
+is no smooth underside. Under a spiral's arrival the floor above stays closed over 60 degrees, so
+that the last step is reached; the rest of the last turn is its shaft opening (up to an inner
+radius of 0.6 m including the middle). In IFC the stair is a `QUARTER_WINDING_STAIR`, a
+`HALF_WINDING_STAIR` or a `SPIRAL_STAIR`, and its turning treads (with the column) are one
+`IfcStairFlight` `WINDER` or `SPIRAL` after the flights of the runs. Known limits: always three
+winders in a quarter turn, no winders in a stair by sketch, no center other than from the radius.
+
 #### Stairs by sketch and the headroom check
 
 A stair of the shape `sketch` takes its runs from `runs` (schema 1.2, optional): one record per run
@@ -674,8 +691,8 @@ the stair, the risers above it lighter and dashed, and the walking line with an 
 text (`UP`, `YUKARI`) just outside the foot. On the storey of the top level the arriving stair shows
 the risers above that cut normal and the rest lighter, the break line, the opening's outline and
 the walking line from the arrival down to the foot, with the down text (`DN`, `AŞAĞI`) just outside
-the arrival. Known limits: no winders, spiral or sketched stairs, no stringers, nosings or
-assembled construction, no headroom check, no multistorey repeat.
+the arrival. Known limits: no stringers, nosings or
+assembled construction, no multistorey repeat.
 
 IFC mapping: an `IfcStair` (`STRAIGHT_RUN_STAIR`, `QUARTER_TURN_STAIR` for an L, `HALF_TURN_STAIR` for a U) with no body of
 its own, contained in its storey, aggregating (`IfcRelAggregates`, parts not contained) an `IfcStairFlight` per run (`STRAIGHT`;

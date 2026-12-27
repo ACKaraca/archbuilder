@@ -2010,7 +2010,11 @@ mod entry_tests {
 }
 
 /// The English shortcut letter of each keyword of the wall prompts.
-const ENGLISH_SHORTCUTS: [(&str, char); 27] = [
+const ENGLISH_SHORTCUTS: [(&str, char); 31] = [
+    ("l_winder", 'i'),
+    ("u_winder", 'n'),
+    ("spiral", 'p'),
+    ("radius", 'r'),
     ("straight", 's'),
     ("l_turn", 'l'),
     ("u_turn", 'u'),

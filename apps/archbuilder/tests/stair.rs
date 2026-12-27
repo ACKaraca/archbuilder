@@ -174,6 +174,29 @@ fn the_next_stair_keeps_the_options_and_a_stray_turn_answer_is_refused() {
 }
 
 #[test]
+fn a_spiral_is_asked_for_its_side_and_inner_radius_and_the_next_one_keeps_them() {
+    let mut rig = Rig::new("tr-TR");
+    rig.step(|t, env, run| t.begin(env, run, STAIR_CREATE));
+    for word in ["spiral", "right", "radius", "0.4"] {
+        rig.step(|t, env, run| t.text(env, run, word));
+    }
+    for at in [[5.0, 5.0], [6.0, 5.0], [15.0, 5.0], [16.0, 5.0]] {
+        rig.step(|t, env, run| t.click(env, run, at));
+    }
+    let stairs = rig.stairs();
+    assert_eq!(stairs.len(), 2);
+    for placed in stairs {
+        assert_eq!(placed.stair.shape, Shape::Spiral);
+        assert_eq!(placed.stair.turn, archbuilder_model::stair::Turn::Right);
+        assert!((placed.stair.radius - 0.4).abs() < 1e-12);
+        // Its center lies to the right of the first step.
+        let layout = placed.layout.unwrap();
+        assert!(layout.landings[0].0.iter().any(|p| p[1] < 5.0 - 0.4));
+        assert!(layout.landings.len() == 16 && layout.runs.is_empty());
+    }
+}
+
+#[test]
 fn the_move_tool_takes_a_selected_stair() {
     let mut rig = Rig::new("en-US");
     rig.step(|t, env, run| t.begin(env, run, STAIR_CREATE));

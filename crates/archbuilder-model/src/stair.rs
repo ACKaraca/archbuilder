@@ -24,6 +24,11 @@
 //! opening, headroom) follows the rules of the component stairs. The least clear height above the
 //! walking surface is the stair's `headroom`, [`DEFAULT_HEADROOM`] when absent.
 //!
+//! Three shapes turn while they climb: an L or U turn with winders in place of the landing (three
+//! treads in each quarter turn) and a spiral around a center beside the start, whose `radius` is
+//! the one of its inner edge. Their turning treads are steps of [`Layout::landings`], each a slab
+//! of a riser and the waist ([`Layout::step_thickness`]); a spiral has no straight run.
+//!
 //! Coordinates: `a` runs along the first run from the start, `c` across it to the left (to the
 //! right for a right turn, so a right stair is the mirror image of a left one), `z` up from the
 //! base level.
@@ -34,6 +39,7 @@ use arc_doc::{Object, Snapshot, Value};
 use arc_geom::{Curve2, Loop2, PlaneFrame, Polyhedron, Region, RegionPart, Segment2, extrude};
 
 use crate::spatial;
+use crate::stair_winding::{self, Spiral};
 use crate::types::{self, level, stair};
 
 /// The default width, in meters.
@@ -70,6 +76,9 @@ pub const MAX_RUN_LINES: usize = 16;
 /// The least clear height above treads and landings, in meters, when the stair names none.
 pub const DEFAULT_HEADROOM: f64 = 2.0;
 
+/// The default radius of the inner edge of a spiral, in meters.
+pub const DEFAULT_RADIUS: f64 = 0.1;
+
 /// The chord of the solid kernel; stairs have no curves.
 const CHORD: f64 = 0.01;
 
@@ -85,11 +94,25 @@ pub enum Shape {
     UTurn,
     /// Straight runs along sketched run lines, with a landing between each two.
     Sketch,
+    /// Steps around a center.
+    Spiral,
+    /// Two runs at a right angle with winders between them.
+    LWinder,
+    /// Two runs side by side in opposite directions with winders between them.
+    UWinder,
 }
 
 impl Shape {
     /// Every shape, in code order.
-    pub const ALL: [Self; 4] = [Self::Straight, Self::LTurn, Self::UTurn, Self::Sketch];
+    pub const ALL: [Self; 7] = [
+        Self::Straight,
+        Self::LTurn,
+        Self::UTurn,
+        Self::Sketch,
+        Self::Spiral,
+        Self::LWinder,
+        Self::UWinder,
+    ];
 
     /// The name in the record.
     #[must_use]
@@ -99,6 +122,9 @@ impl Shape {
             Self::LTurn => "l_turn",
             Self::UTurn => "u_turn",
             Self::Sketch => "sketch",
+            Self::Spiral => "spiral",
+            Self::LWinder => "l_winder",
+            Self::UWinder => "u_winder",
         }
     }
 
@@ -110,6 +136,9 @@ impl Shape {
             Self::LTurn => 1,
             Self::UTurn => 2,
             Self::Sketch => 3,
+            Self::Spiral => 4,
+            Self::LWinder => 5,
+            Self::UWinder => 6,
         }
     }
 
@@ -119,12 +148,30 @@ impl Shape {
         Self::ALL.into_iter().find(|s| s.code() == code)
     }
 
-    /// The least risers of the shape: two in each run.
+    /// The turning treads between the two runs of the shape.
+    #[must_use]
+    const fn winders(self) -> usize {
+        match self {
+            Self::LWinder => stair_winding::QUARTER,
+            Self::UWinder => 2 * stair_winding::QUARTER,
+            _ => 0,
+        }
+    }
+
+    /// Whether the shape turns to a side.
+    #[must_use]
+    pub const fn turns(self) -> bool {
+        !matches!(self, Self::Straight | Self::Sketch)
+    }
+
+    /// The least risers of the shape: two in each run, and those between its winders.
     #[must_use]
     pub const fn least_risers(self) -> usize {
         match self {
             Self::Straight | Self::Sketch => 2,
+            Self::Spiral => 3,
             Self::LTurn | Self::UTurn => 4,
+            Self::LWinder | Self::UWinder => 3 + self.winders(),
         }
     }
 }
@@ -200,6 +247,8 @@ pub struct Stair {
     pub railings: [bool; 2],
     /// The level the stair arrives at; the level above its storey when `None`.
     pub top_level: Option<ObjectId>,
+    /// The radius of the inner edge of a spiral; the other shapes do not read it.
+    pub radius: f64,
 }
 
 fn enumerated(values: &[Option<Value>], at: usize) -> Option<u32> {
@@ -239,6 +288,7 @@ impl Stair {
                 Some(Some(Value::Reference(id))) => Some(*id),
                 _ => None,
             },
+            radius: m(stair::RADIUS).unwrap_or(DEFAULT_RADIUS),
         })
     }
 
@@ -259,6 +309,10 @@ impl Stair {
         values[stair::RAILING_LEFT] = Some(Value::Bool(self.railings[0]));
         values[stair::RAILING_RIGHT] = Some(Value::Bool(self.railings[1]));
         values[stair::TOP_LEVEL] = self.top_level.map(Value::Reference);
+        if self.shape == Shape::Spiral {
+            values.resize(stair::RADIUS + 1, None);
+            values[stair::RADIUS] = Some(types::length(self.radius));
+        }
         values
     }
 
@@ -363,7 +417,9 @@ impl Stair {
             moved.top_level = None;
         }
         let mut out = moved.values(name);
-        out.resize(stair::HEADROOM + 1, None);
+        out.resize(stair::RADIUS + 1, None);
+        // Kept for every shape, so that a stair turned back into a spiral has it.
+        out[stair::RADIUS] = values.get(stair::RADIUS).cloned().flatten();
         out[stair::HEADROOM] = values.get(stair::HEADROOM).cloned().flatten();
         let lines = run_lines(values);
         if !lines.is_empty() {
@@ -429,15 +485,18 @@ pub struct Layout {
     pub risers: usize,
     /// The riser height.
     pub riser: f64,
-    /// The runs, from the bottom up.
+    /// The straight runs, from the bottom up; none for a spiral.
     pub runs: Vec<Run>,
-    /// The landing's corners in plan, counterclockwise; empty for a straight stair.
+    /// The landing's corners in plan, counterclockwise; empty for a stair without one.
     pub landing: Vec<[f64; 2]>,
     /// The elevation of the landing's top above the base.
     pub landing_top: f64,
-    /// The landings of a stair by sketch, each its corners (counterclockwise) and the elevation
-    /// of its top above the base; empty for the other shapes.
+    /// The landings of a stair by sketch, or the turning treads of a spiral and of winders from
+    /// the bottom up, each its corners (counterclockwise) and the elevation of its top above the
+    /// base; empty for the other shapes.
     pub landings: Vec<(Vec<[f64; 2]>, f64)>,
+    /// The riser line at the front of each turning tread, and of the last riser of a spiral.
+    fronts: Vec<[[f64; 2]; 2]>,
     /// The local frame: origin, along and across (to the left for a left turn).
     frame: Frame,
 }
@@ -454,12 +513,11 @@ struct Frame {
 impl Frame {
     fn new(stair: &Stair) -> Self {
         let (s, c) = crate::transform::sin_cos(stair.direction);
-        let side =
-            if stair.turn == Turn::Right && matches!(stair.shape, Shape::LTurn | Shape::UTurn) {
-                -1.0
-            } else {
-                1.0
-            };
+        let side = if stair.turn == Turn::Right && stair.shape.turns() {
+            -1.0
+        } else {
+            1.0
+        };
         Self {
             origin: stair.start,
             u: [c, s],
@@ -542,6 +600,18 @@ fn region(points: &[[f64; 2]]) -> Result<Region> {
     )])
 }
 
+/// An upright solid over the outline `corners`, from the elevation `bottom` up.
+fn slab(corners: &[[f64; 2]], bottom: f64, height: f64) -> Result<Polyhedron> {
+    arc_geom::prism(
+        &region(corners)?,
+        bottom,
+        height,
+        CHORD,
+        &Tolerance::DEFAULT,
+        &Limits::DEFAULT,
+    )
+}
+
 /// A square bar of side `size` from `p` to `q`.
 fn bar(p: [f64; 3], q: [f64; 3], size: f64) -> Result<Polyhedron> {
     let tolerance = Tolerance::DEFAULT;
@@ -598,10 +668,7 @@ impl Layout {
     ///
     /// # Errors
     /// [`Refusal`].
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one layout for the three component shapes"
-    )]
+    #[allow(clippy::too_many_lines, reason = "one layout for the component shapes")]
     pub fn new(stair: &Stair, height: f64) -> std::result::Result<Self, Refusal> {
         let finite = [
             height,
@@ -612,9 +679,13 @@ impl Layout {
             stair.direction,
             stair.start[0],
             stair.start[1],
+            stair.radius,
         ]
         .iter()
         .all(|v| v.is_finite());
+        if stair.shape == Shape::Spiral && stair.radius <= 0.0 {
+            return Err(Refusal::Malformed);
+        }
         if !finite || stair.width <= 0.0 || stair.tread <= 0.0 || stair.waist <= 0.0 {
             return Err(Refusal::Malformed);
         }
@@ -654,14 +725,20 @@ impl Layout {
         let frame = Frame::new(stair);
         let (t, w) = (stair.tread, stair.width);
         let h = w / 2.0;
+        if stair.shape == Shape::Spiral {
+            return Ok(Self::spiral_layout(stair, height, risers, frame));
+        }
+        // The risers between the winders belong to no run.
+        let between = stair.shape.winders().saturating_sub(1);
+        let straight = risers - between;
         let first = match stair.shape {
-            Shape::Straight | Shape::Sketch => risers,
+            Shape::Straight | Shape::Sketch | Shape::Spiral => risers,
             // An L stair's first run takes the larger half; a U stair's the smaller one, so its
             // upper run reaches past the foot and the opening covers the whole lower run.
-            Shape::LTurn => risers.div_ceil(2),
-            Shape::UTurn => risers / 2,
+            Shape::LTurn | Shape::LWinder => straight.div_ceil(2),
+            Shape::UTurn | Shape::UWinder => straight / 2,
         };
-        let second = risers - first;
+        let second = straight - first;
         let l0 = (first - 1) as f64 * t;
         let mut runs = vec![Run {
             start: frame.at(0.0, 0.0),
@@ -672,8 +749,15 @@ impl Layout {
         }];
         let landing_top = first as f64 * riser;
         let l1 = second.saturating_sub(1) as f64 * t;
+        let treads = match stair.shape {
+            Shape::LWinder => stair_winding::l_turn(l0, w),
+            Shape::UWinder => stair_winding::u_turn(l0, w),
+            _ => Vec::new(),
+        };
         let (landing, second_run) = match stair.shape {
-            Shape::Straight | Shape::Sketch => (Vec::new(), None),
+            Shape::Straight | Shape::Sketch | Shape::Spiral => (Vec::new(), None),
+            Shape::LWinder => (Vec::new(), Some(([l0 + h, h], [0.0, 1.0]))),
+            Shape::UWinder => (Vec::new(), Some(([l0, w + U_GAP], [-1.0, 0.0]))),
             Shape::LTurn => (
                 vec![[l0, -h], [l0 + w, -h], [l0 + w, h], [l0, h]],
                 Some(([l0 + h, h], [0.0, 1.0])),
@@ -693,7 +777,7 @@ impl Layout {
                 start: frame.at(start[0], start[1]),
                 dir: frame.dir(dir[0], dir[1]),
                 risers: second,
-                base: landing_top,
+                base: landing_top + between as f64 * riser,
                 length: l1,
             });
         }
@@ -705,9 +789,80 @@ impl Layout {
             runs,
             landing: frame.polygon(&landing),
             landing_top,
-            landings: Vec::new(),
+            landings: treads
+                .iter()
+                .enumerate()
+                .map(|(k, t)| (frame.polygon(&t.corners), (first + k) as f64 * riser))
+                .collect(),
+            fronts: treads
+                .iter()
+                .map(|t| t.front.map(|p| frame.at(p[0], p[1])))
+                .collect(),
             frame,
         })
+    }
+
+    /// The layout of a spiral of `risers`.
+    fn spiral_layout(stair: &Stair, height: f64, risers: usize, frame: Frame) -> Self {
+        let riser = height / risers as f64;
+        let spiral = Spiral::new(stair.radius, stair.width, stair.tread, risers - 1);
+        let treads = spiral.steps();
+        Self {
+            stair: *stair,
+            height,
+            risers,
+            riser,
+            runs: Vec::new(),
+            landing: Vec::new(),
+            landing_top: riser,
+            landings: treads
+                .iter()
+                .enumerate()
+                .map(|(k, t)| (frame.polygon(&t.corners), (k + 1) as f64 * riser))
+                .collect(),
+            fronts: treads
+                .iter()
+                .map(|t| t.front)
+                .chain([spiral.riser(spiral.sweep())])
+                .map(|line| line.map(|p| frame.at(p[0], p[1])))
+                .collect(),
+            frame,
+        }
+    }
+
+    /// The spiral of a stair of that shape.
+    fn spiral(&self) -> Option<Spiral> {
+        let s = &self.stair;
+        (s.shape == Shape::Spiral)
+            .then(|| Spiral::new(s.radius, s.width, s.tread, self.risers.saturating_sub(1)))
+    }
+
+    /// Whether [`Layout::landings`] are turning treads.
+    #[must_use]
+    pub fn winds(&self) -> bool {
+        !self.fronts.is_empty()
+    }
+
+    /// The length of the walking line in plan, without landings.
+    #[must_use]
+    pub fn walking_length(&self) -> f64 {
+        let runs = self.runs.iter().map(|r| r.length).sum::<f64>();
+        let winders = if self.stair.shape == Shape::Spiral {
+            self.landings.len() as f64 * self.stair.tread
+        } else {
+            // On the middle of the width around each inner corner.
+            (self.landings.len() * usize::from(self.winds())) as f64 * std::f64::consts::FRAC_PI_2
+                / stair_winding::QUARTER as f64
+                * self.stair.width
+                / 2.0
+        };
+        runs + winders
+    }
+
+    /// The foot of the stair in plan: the middle of the first riser and the way up from it.
+    #[must_use]
+    pub fn foot(&self) -> ([f64; 2], [f64; 2]) {
+        (self.frame.origin, self.frame.u)
     }
 
     /// The layout of `stair` rising `height`: along `lines` for a stair by sketch, else as
@@ -866,6 +1021,7 @@ impl Layout {
             landing: Vec::new(),
             landing_top: counts[0] as f64 * riser,
             landings,
+            fronts: Vec::new(),
             frame: Frame::new(&moved),
         })
     }
@@ -915,13 +1071,18 @@ impl Layout {
         if self.stair.shape == Shape::Sketch {
             return self.sketch_footprint();
         }
+        if let Some(spiral) = self.spiral() {
+            return self.frame.polygon(&spiral.outline());
+        }
         let (w, h) = (self.stair.width, self.stair.width / 2.0);
         let l0 = self.runs[0].length;
         let l1 = self.runs.get(1).map_or(0.0, |r| r.length);
         let g = U_GAP;
         let local: Vec<[f64; 2]> = match self.stair.shape {
-            Shape::Straight | Shape::Sketch => vec![[0.0, -h], [l0, -h], [l0, h], [0.0, h]],
-            Shape::LTurn => vec![
+            Shape::Straight | Shape::Sketch | Shape::Spiral => {
+                vec![[0.0, -h], [l0, -h], [l0, h], [0.0, h]]
+            }
+            Shape::LTurn | Shape::LWinder => vec![
                 [0.0, -h],
                 [l0 + w, -h],
                 [l0 + w, h + l1],
@@ -929,7 +1090,7 @@ impl Layout {
                 [l0, h],
                 [0.0, h],
             ],
-            Shape::UTurn => vec![
+            Shape::UTurn | Shape::UWinder => vec![
                 [0.0, -h],
                 [l0 + w, -h],
                 [l0 + w, 3.0 * h + g],
@@ -952,15 +1113,18 @@ impl Layout {
         if self.stair.shape == Shape::Sketch {
             return self.sketch_opening();
         }
+        if let Some(spiral) = self.spiral() {
+            return self.frame.polygon(&spiral.opening());
+        }
         let (w, h, k) = (self.stair.width, self.stair.width / 2.0, OPENING_CLEARANCE);
         let l0 = self.runs[0].length;
         let l1 = self.runs.get(1).map_or(0.0, |r| r.length);
         let g = U_GAP;
         let local: Vec<[f64; 2]> = match self.stair.shape {
-            Shape::Straight | Shape::Sketch => {
+            Shape::Straight | Shape::Sketch | Shape::Spiral => {
                 vec![[-k, -h - k], [l0, -h - k], [l0, h + k], [-k, h + k]]
             }
-            Shape::LTurn => vec![
+            Shape::LTurn | Shape::LWinder => vec![
                 [-k, -h - k],
                 [l0 + w + k, -h - k],
                 [l0 + w + k, h + l1],
@@ -968,7 +1132,7 @@ impl Layout {
                 [l0 - k, h + k],
                 [-k, h + k],
             ],
-            Shape::UTurn => vec![
+            Shape::UTurn | Shape::UWinder => vec![
                 [l0 - l1, -h - k],
                 [l0 + w + k, -h - k],
                 [l0 + w + k, 3.0 * h + g + k],
@@ -1043,16 +1207,50 @@ impl Layout {
         self.stair.waist.max(self.riser)
     }
 
-    /// The volume of the concrete: the runs and the landing slab, in cubic meters.
+    /// The thickness of the entry of [`Layout::landings`] with its top at `top`: the one of a
+    /// landing, for a turning tread the riser and the waist, down to the base at most.
+    #[must_use]
+    pub fn step_thickness(&self, top: f64) -> f64 {
+        if self.winds() {
+            (self.riser + self.stair.waist).min(top)
+        } else {
+            self.landing_thickness()
+        }
+    }
+
+    /// The column a spiral turns around, when it has one: its outline and its height, up to the
+    /// top rail at the arrival.
+    fn column(&self) -> Option<(Vec<[f64; 2]>, f64)> {
+        let outline = self.spiral()?.column()?;
+        Some((self.frame.polygon(&outline), self.height + RAIL_HEIGHT))
+    }
+
+    /// The solids of [`Layout::landings`], in their order, then the column of a spiral.
+    ///
+    /// # Errors
+    /// The solid kernel's errors.
+    pub fn step_solids(&self, base: f64) -> Result<Vec<Polyhedron>> {
+        let steps = self.landings.iter().map(|(corners, top)| {
+            let t = self.step_thickness(*top);
+            slab(corners, base + top - t, t)
+        });
+        let column = self.column().map(|(c, height)| slab(&c, base, height));
+        steps.chain(column).collect()
+    }
+
+    /// The volume of the concrete: the runs, the landing slab and the turning treads, in cubic
+    /// meters.
     #[must_use]
     pub fn volume(&self) -> f64 {
-        let landing = (signed_area(&self.landing).abs()
+        let landing = signed_area(&self.landing).abs() * self.landing_thickness()
             + self
                 .landings
                 .iter()
-                .map(|(p, _)| signed_area(p).abs())
-                .sum::<f64>())
-            * self.landing_thickness();
+                .map(|(p, top)| signed_area(p).abs() * self.step_thickness(*top))
+                .sum::<f64>()
+            + self
+                .column()
+                .map_or(0.0, |(c, height)| signed_area(&c).abs() * height);
         self.runs.iter().map(|r| self.run_volume(r)).sum::<f64>() + landing
     }
 
@@ -1095,16 +1293,8 @@ impl Layout {
         if self.landing.is_empty() {
             return None;
         }
-        Some(region(&self.landing).and_then(|r| {
-            arc_geom::prism(
-                &r,
-                base + self.landing_top - self.landing_thickness(),
-                self.landing_thickness(),
-                CHORD,
-                &Tolerance::DEFAULT,
-                &Limits::DEFAULT,
-            )
-        }))
+        let t = self.landing_thickness();
+        Some(slab(&self.landing, base + self.landing_top - t, t))
     }
 
     /// The solids of the stair's concrete: the runs, then the landing.
@@ -1119,19 +1309,7 @@ impl Layout {
         if let Some(landing) = self.landing_solid(base) {
             out.push(landing?);
         }
-        for (corners, top) in &self.landings {
-            let t = self.landing_thickness();
-            out.push(region(corners).and_then(|r| {
-                arc_geom::prism(
-                    &r,
-                    base + top - t,
-                    t,
-                    CHORD,
-                    &Tolerance::DEFAULT,
-                    &Limits::DEFAULT,
-                )
-            })?);
-        }
+        out.extend(self.step_solids(base)?);
         Ok(out)
     }
 
@@ -1142,6 +1320,9 @@ impl Layout {
         if self.stair.shape == Shape::Sketch {
             return self.sketch_rails();
         }
+        if let Some(spiral) = self.spiral() {
+            return self.placed_rails(self.spiral_rails(&spiral));
+        }
         let (w, h, e) = (self.stair.width, self.stair.width / 2.0, RAIL_INSET);
         let (r, hh) = (self.riser, RAIL_HEIGHT);
         let l0 = self.runs[0].length;
@@ -1150,12 +1331,47 @@ impl Layout {
         let top = self.height;
         let g = U_GAP;
         // In the frame: the side toward the turn (inner) and the other side (outer).
-        let (inner, outer): (Vec<[f64; 3]>, Vec<[f64; 3]>) = match self.stair.shape {
-            Shape::Straight | Shape::Sketch => (
+        // The rails of winders climb around the inner corner in step with the treads.
+        let paths: [Vec<[f64; 3]>; 2] = match self.stair.shape {
+            Shape::LWinder => [
+                vec![
+                    [0.0, h - e, r + hh],
+                    [l0, h - e, z1 + hh],
+                    [l0 + e, h - e, z1 + 1.5 * r + hh],
+                    [l0 + e, h, z1 + 3.0 * r + hh],
+                    [l0 + e, h + l1, top + hh],
+                ],
+                vec![
+                    [0.0, -(h - e), r + hh],
+                    [l0, -(h - e), z1 + hh],
+                    [l0 + w - e, -(h - e), z1 + 1.5 * r + hh],
+                    [l0 + w - e, h, z1 + 3.0 * r + hh],
+                    [l0 + w - e, h + l1, top + hh],
+                ],
+            ],
+            Shape::UWinder => [
+                vec![
+                    [0.0, h - e, r + hh],
+                    [l0, h - e, z1 + hh],
+                    [l0 + e, h - e, z1 + 2.0 * r + hh],
+                    [l0 + e, h + g + e, z1 + 4.0 * r + hh],
+                    [l0, h + g + e, z1 + 6.0 * r + hh],
+                    [l0 - l1, h + g + e, top + hh],
+                ],
+                vec![
+                    [0.0, -(h - e), r + hh],
+                    [l0, -(h - e), z1 + hh],
+                    [l0 + w - e, -(h - e), z1 + 1.5 * r + hh],
+                    [l0 + w - e, 3.0 * h + g - e, z1 + 4.5 * r + hh],
+                    [l0, 3.0 * h + g - e, z1 + 6.0 * r + hh],
+                    [l0 - l1, 3.0 * h + g - e, top + hh],
+                ],
+            ],
+            Shape::Straight | Shape::Sketch | Shape::Spiral => [
                 vec![[0.0, h - e, r + hh], [l0, h - e, top + hh]],
                 vec![[0.0, -(h - e), r + hh], [l0, -(h - e), top + hh]],
-            ),
-            Shape::LTurn => (
+            ],
+            Shape::LTurn => [
                 vec![
                     [0.0, h - e, r + hh],
                     [l0, h - e, z1 + hh],
@@ -1171,8 +1387,8 @@ impl Layout {
                     [l0 + w - e, h, z1 + r + hh],
                     [l0 + w - e, h + l1, top + hh],
                 ],
-            ),
-            Shape::UTurn => (
+            ],
+            Shape::UTurn => [
                 vec![
                     [0.0, h - e, r + hh],
                     [l0, h - e, z1 + hh],
@@ -1190,8 +1406,40 @@ impl Layout {
                     [l0, 3.0 * h + g - e, z1 + r + hh],
                     [l0 - l1, 3.0 * h + g - e, top + hh],
                 ],
-            ),
+            ],
         };
+        self.placed_rails(paths)
+    }
+
+    /// The rails `[inner, outer]` of a spiral in the frame: a post at least on every tread. A
+    /// column takes the place of the inner one.
+    fn spiral_rails(&self, spiral: &Spiral) -> [Vec<[f64; 3]>; 2] {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a small whole number"
+        )]
+        let parts = ((spiral.step / 0.25).ceil() as usize).clamp(1, 100);
+        let along = |radius: f64| -> Vec<[f64; 3]> {
+            (0..=spiral.treads * parts)
+                .map(|k| {
+                    let steps = k as f64 / parts as f64;
+                    let p = spiral.at(radius, steps * spiral.step);
+                    [p[0], p[1], (steps + 1.0) * self.riser + RAIL_HEIGHT]
+                })
+                .collect()
+        };
+        let inner = if spiral.column().is_some() {
+            Vec::new()
+        } else {
+            along(spiral.inner + RAIL_INSET)
+        };
+        [inner, along(spiral.inner + spiral.width - RAIL_INSET)]
+    }
+
+    /// The rails `[inner, outer]` of the frame in plan as `[left, right]`, without those of a
+    /// side that has no railing.
+    fn placed_rails(&self, [inner, outer]: [Vec<[f64; 3]>; 2]) -> [Vec<[f64; 3]>; 2] {
         let place = |path: Vec<[f64; 3]>| -> Vec<[f64; 3]> {
             path.into_iter()
                 .map(|p| {
@@ -1339,32 +1587,19 @@ impl Layout {
             }
             // Where the line of the nosings reaches the cut, drawn as a break line.
             let top = run.base + run.risers as f64 * self.riser;
-            if cut_line.is_none() && top > cut + 1.0e-9 {
+            // A cut below the run is the winders'.
+            let below = self.winds() && run.base > cut + 1.0e-9;
+            if cut_line.is_none() && top > cut + 1.0e-9 && !below {
                 let a = ((cut - run.base - self.riser) * self.stair.tread / self.riser)
                     .clamp(0.0, run.length);
                 let k = 0.25 * self.stair.width;
                 let (p, q) = (at(a - k, -h), at(a + k, h));
-                let d = [q[0] - p[0], q[1] - p[1]];
-                let len = d[0].hypot(d[1]).max(1.0e-9);
-                let (t, m) = (
-                    [d[0] / len, d[1] / len],
-                    [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0],
-                );
-                let nn = [-t[1], t[0]];
-                let off =
-                    |s: f64, o: f64| [m[0] + t[0] * s + nn[0] * o, m[1] + t[1] * s + nn[1] * o];
-                cut_line = Some(vec![
-                    p,
-                    off(-0.06, 0.0),
-                    off(-0.03, 0.08),
-                    off(0.03, -0.08),
-                    off(0.06, 0.0),
-                    q,
-                ]);
+                cut_line = Some(break_line(p, q));
             }
         }
-        let mut walk: Vec<[f64; 2]> = vec![self.runs[0].start];
-        let l0 = self.runs[0].length;
+        self.plan_winders(cut, &mut treads, &mut cut_line);
+        let mut walk: Vec<[f64; 2]> = vec![self.foot().0];
+        let l0 = self.runs.first().map_or(0.0, |r| r.length);
         let w = self.stair.width;
         match self.stair.shape {
             Shape::Sketch => {
@@ -1378,10 +1613,19 @@ impl Layout {
                 }
             }
             Shape::Straight => walk.push(self.frame.at(l0, 0.0)),
-            Shape::LTurn => {
+            Shape::Spiral => {
+                if let Some(spiral) = self.spiral() {
+                    walk = spiral
+                        .arc(spiral.walking(), 0.0, spiral.sweep())
+                        .iter()
+                        .map(|p| self.frame.at(p[0], p[1]))
+                        .collect();
+                }
+            }
+            Shape::LTurn | Shape::LWinder => {
                 walk.push(self.frame.at(l0 + h, 0.0));
             }
-            Shape::UTurn => {
+            Shape::UTurn | Shape::UWinder => {
                 walk.push(self.frame.at(l0 + h, 0.0));
                 walk.push(self.frame.at(l0 + h, w + U_GAP));
             }
@@ -1400,6 +1644,33 @@ impl Layout {
             cut: cut_line,
             arrow: arrow(&walk),
             walk,
+        }
+    }
+
+    /// Adds the riser lines of the turning treads, and the break line when the cut meets them.
+    fn plan_winders(
+        &self,
+        cut: f64,
+        treads: &mut Vec<([[f64; 2]; 2], bool)>,
+        cut_line: &mut Option<Vec<[f64; 2]>>,
+    ) {
+        for (k, front) in self.fronts.iter().enumerate() {
+            let top = self.landing_top + k as f64 * self.riser;
+            let above = top > cut + 1.0e-9;
+            // The last riser of the run below is the front of the first winder.
+            if k > 0 || self.runs.is_empty() {
+                treads.push((*front, above));
+            }
+            if above && cut_line.is_none() {
+                let before = self.fronts[k.saturating_sub(1)];
+                let middle = |i: usize| {
+                    [
+                        (before[i][0] + front[i][0]) / 2.0,
+                        (before[i][1] + front[i][1]) / 2.0,
+                    ]
+                };
+                *cut_line = Some(break_line(middle(0), middle(1)));
+            }
         }
     }
 
@@ -1422,7 +1693,14 @@ impl Layout {
     /// Where the walking line arrives: the end of the last run, and its direction.
     #[must_use]
     pub fn arrival(&self) -> ([f64; 2], [f64; 2]) {
-        let run = self.runs[self.runs.len() - 1];
+        let Some(run) = self.runs.last() else {
+            let Some(spiral) = self.spiral() else {
+                return self.foot();
+            };
+            let end = spiral.at(spiral.walking(), spiral.sweep());
+            let (s, c) = spiral.sweep().sin_cos();
+            return (self.frame.at(end[0], end[1]), self.frame.dir(c, s));
+        };
         (
             [
                 run.start[0] + run.dir[0] * run.length,
@@ -1431,6 +1709,26 @@ impl Layout {
             run.dir,
         )
     }
+}
+
+/// The break line across a stair from `p` to `q`: straight with a zigzag in the middle.
+fn break_line(p: [f64; 2], q: [f64; 2]) -> Vec<[f64; 2]> {
+    let d = [q[0] - p[0], q[1] - p[1]];
+    let len = d[0].hypot(d[1]).max(1.0e-9);
+    let (t, m) = (
+        [d[0] / len, d[1] / len],
+        [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0],
+    );
+    let nn = [-t[1], t[0]];
+    let off = |s: f64, o: f64| [m[0] + t[0] * s + nn[0] * o, m[1] + t[1] * s + nn[1] * o];
+    vec![
+        p,
+        off(-0.06, 0.0),
+        off(-0.03, 0.08),
+        off(0.03, -0.08),
+        off(0.06, 0.0),
+        q,
+    ]
 }
 
 /// The arrow head at the end of a walking line.
@@ -1622,6 +1920,7 @@ mod tests {
             waist: 0.15,
             railings: [true, true],
             top_level: None,
+            radius: DEFAULT_RADIUS,
         }
     }
 
@@ -1842,5 +2141,63 @@ mod tests {
                 .iter()
                 .any(|q| close(p[0], q[0]) && close(p[1], q[1]))
         }));
+    }
+
+    #[test]
+    fn turning_treads_climb_a_riser_each_and_their_solids_carry_the_volume() {
+        for shape in [Shape::Spiral, Shape::LWinder, Shape::UWinder] {
+            for turn in Turn::ALL {
+                let l = Layout::new(&stair(shape, turn), 3.0).unwrap();
+                assert_eq!(l.risers, 17, "{shape:?}");
+                // A tread for each riser but the last, one riser above the other.
+                let mut tops: Vec<f64> = l.landings.iter().map(|(_, top)| *top).collect();
+                for run in &l.runs {
+                    tops.extend((1..run.risers).map(|k| run.base + k as f64 * l.riser));
+                }
+                tops.sort_by(f64::total_cmp);
+                assert_eq!(tops.len(), 16, "{shape:?}");
+                for (k, top) in tops.iter().enumerate() {
+                    assert!(close(*top, (k + 1) as f64 * l.riser), "{shape:?} {k}");
+                }
+                assert!(l.landings.iter().all(|(c, _)| signed_area(c) > 0.0));
+                assert!(signed_area(&l.footprint()) > 0.0 && signed_area(&l.opening()) > 0.0);
+                let solids = l.solids(0.0).unwrap();
+                let volume: f64 = solids.iter().map(Polyhedron::volume).sum();
+                assert!((volume - l.volume()).abs() < 1.0e-6, "{shape:?}");
+                l.railing_solids(0.0).unwrap();
+                let plan = l.plan(CUT_HEIGHT);
+                assert_eq!(plan.treads.len(), 17, "{shape:?}");
+                assert_eq!(plan.treads.iter().filter(|(_, above)| !above).count(), 6);
+                assert!(plan.cut.is_some());
+                // The walking line ends where the stair arrives.
+                let (end, last) = (l.arrival().0, plan.walk[plan.walk.len() - 1]);
+                assert!(
+                    close(end[0], last[0]) && close(end[1], last[1]),
+                    "{shape:?}"
+                );
+                // Every rail climbs all the way to the top.
+                for rail in l.rails().iter().filter(|r| !r.is_empty()) {
+                    assert!(close(rail[0][2], l.riser + RAIL_HEIGHT));
+                    assert!(close(rail[rail.len() - 1][2], 3.0 + RAIL_HEIGHT));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_spiral_keeps_its_radius_in_the_record_and_too_few_risers_refuse_winders() {
+        let s = Stair {
+            radius: 0.4,
+            ..stair(Shape::Spiral, Turn::Right)
+        };
+        assert_eq!(Stair::from_values(&s.values("S")), Some(s));
+        assert_eq!(
+            Layout::new(&s, 3.0).unwrap().rails().map(|r| r.is_empty()),
+            [false; 2]
+        );
+        assert_eq!(
+            Layout::new(&stair(Shape::UWinder, Turn::Left), 0.9),
+            Err(Refusal::Risers { count: 5, least: 9 })
+        );
     }
 }

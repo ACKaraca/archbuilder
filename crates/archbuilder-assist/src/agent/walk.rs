@@ -148,9 +148,8 @@ impl Floor {
             let step = |p: P, d: P, by: f64| [p[0] + d[0] * by, p[1] + d[1] * by];
             if *from == Some(storey) {
                 taken.extend(foot(layout));
-                if let Some(run) = layout.runs.first() {
-                    ends.push(step(run.start, run.dir, -0.4));
-                }
+                let (at, d) = layout.foot();
+                ends.push(step(at, d, -0.4));
             }
             if placed.top_level.is_some() && placed.top_level == level {
                 taken.push(layout.opening());

@@ -299,11 +299,9 @@ impl Toolbox<'_> {
             };
             if here {
                 add(name.clone(), run.footprint());
-                if let Some(first) = run.runs.first() {
-                    let back = [-first.dir[0], -first.dir[1]];
-                    let foot = floor(first.start, back, placed.stair.width);
-                    add(format!("{FLOOR} in front of {name}"), foot);
-                }
+                let (start, up) = run.foot();
+                let foot = floor(start, [-up[0], -up[1]], placed.stair.width);
+                add(format!("{FLOOR} in front of {name}"), foot);
             } else if (placed.base + run.height - level).abs() < 0.1 {
                 let (at, d) = run.arrival();
                 add(format!("the opening above {name}"), run.opening());

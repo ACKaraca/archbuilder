@@ -1900,7 +1900,7 @@ pub const GRID_RANGE: (f64, f64) = (0.0, 10.0);
 pub mod stair {
     /// The name.
     pub const NAME: usize = 0;
-    /// The shape: straight, an L turn or a U turn.
+    /// The shape, a code of [`crate::stair::Shape`].
     pub const SHAPE: usize = 1;
     /// The side an L or U turn goes to, seen walking up.
     pub const TURN: usize = 2;
@@ -1932,6 +1932,8 @@ pub mod stair {
     /// The least clear height above the treads and landings, a headroom check reports below it;
     /// the default when absent.
     pub const HEADROOM: usize = 15;
+    /// The radius of the inner edge of a spiral.
+    pub const RADIUS: usize = 16;
 }
 
 /// Field positions of `archbuilder.elevator`.
@@ -2304,6 +2306,8 @@ pub mod ramp_type {
 
 /// The range of a stair's width, in meters.
 pub const STAIR_WIDTH_RANGE: (f64, f64) = (0.5, 10.0);
+/// The range of the radius of a spiral's inner edge, in meters.
+pub const STAIR_RADIUS_RANGE: (f64, f64) = (0.05, 50.0);
 /// The range of a stair's tread depth, in meters.
 pub const TREAD_RANGE: (f64, f64) = (0.1, 2.0);
 /// The range of a stair's highest riser, in meters.
@@ -4399,6 +4403,7 @@ fn stair_fields() -> Vec<FieldDecl> {
         .in_aspect("geometry")
         .since_minor(2),
         optional_length("headroom", (0.5, 10.0)).since_minor(2),
+        optional_length("radius", STAIR_RADIUS_RANGE).since_minor(3),
     ]
 }
 
@@ -5275,6 +5280,7 @@ mod tests {
                     ("pinned", stair::PINNED),
                     ("runs", stair::RUNS),
                     ("headroom", stair::HEADROOM),
+                    ("radius", stair::RADIUS),
                 ],
             ),
             (
