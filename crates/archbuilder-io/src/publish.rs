@@ -691,7 +691,10 @@ pub(crate) fn view_items(
     (notes, failed): (&mut Vec<Note>, &mut Vec<ObjectId>),
 ) -> Result<Vec<Item>> {
     let mut items = Vec::new();
-    let pictures = Pictures(snapshot.clone());
+    let pictures = Pictures {
+        snapshot: snapshot.clone(),
+        lines_only: false,
+    };
     for p in &drawing.primitives {
         match placed_item(p, to_sheet) {
             Ok(Some(mut item)) => {

@@ -134,6 +134,7 @@ hidden layers.
 | Placement | Position, rotation and scale; `archbuilder.underlay.align` takes two points of the underlay and where they go, or two points and the true length between them |
 | Picture | Drawn at 60 % under the lines and over the fills of floors and rooms, cut to the crop of the view, 20 m wide until it is aligned or a width is given; a click on it selects what is drawn over it, its edge selects the picture |
 | PDF | One page is drawn as a picture at 200 pixels per inch, at most 8000 pixels a side, and taken to be at 1:100 until it is aligned or a width is given; `reload` chooses another page |
+| Pictures in a view | A picture that is mostly white is a drawing on paper: its paper is transparent and black is a middle gray, so the lines of the model stay readable in a dark and a light theme. Other pictures keep their colors |
 | Sheets | A published PDF or SVG shows underlays; a DXF file leaves pictures out and its loss report counts them (`ab.io.dxf.picture`) |
 | Export | An underlay is not written to IFC or a mesh; the IFC loss report lists it |
 

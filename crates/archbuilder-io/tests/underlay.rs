@@ -332,7 +332,12 @@ fn a_picture_is_laid_out_aligned_cut_by_the_crop_and_refused_when_damaged() {
     let placed = picture(&env.plan(0));
     near([placed.width.x, placed.height.y], [8.0, 4.0]);
     let s = env.document.snapshot();
-    let pixels = underlay::Pictures(s.clone()).image(&placed.path).unwrap();
+    let pixels = underlay::Pictures {
+        snapshot: s.clone(),
+        lines_only: false,
+    }
+    .image(&placed.path)
+    .unwrap();
     assert_eq!((pixels.width(), pixels.height()), (40, 20));
     // A view cropped inside the picture still shows it, though no edge of it is left.
     let view = spatial::objects(&s, PLAN_VIEW)[0].id;
@@ -393,9 +398,12 @@ fn a_page_of_a_pdf_file_is_drawn_and_another_page_is_chosen() {
     // At 1:100 a page of 200 by 100 mm is 20 by 10 m.
     near(env.corners(id)[2], [20.0, 10.0]);
     let pixel = |x: usize, y: usize| {
-        let image = underlay::Pictures(env.document.snapshot())
-            .image(&id.to_string())
-            .unwrap();
+        let image = underlay::Pictures {
+            snapshot: env.document.snapshot(),
+            lines_only: false,
+        }
+        .image(&id.to_string())
+        .unwrap();
         let at = (image.height() as usize - 1 - y) * image.width() as usize + x;
         image.rgba()[at * 4..][..4].to_vec()
     };

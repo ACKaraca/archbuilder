@@ -2684,6 +2684,12 @@ impl Interaction for WallInteraction {
                     .unwrap_or_else(|| Intent::new(WALL_CREATE));
                 self.intent(cx, &intent)
             }
+            // The button types the command, which reads a file: it runs in the folder of that file.
+            LineAction::Submit(text)
+                if text.trim() == archbuilder_io::underlay::UNDERLAY_RELOAD =>
+            {
+                self.intent(cx, &Intent::new(text.trim()))
+            }
             LineAction::Submit(text) if export_line(&text).is_some() => {
                 self.stop_all();
                 self.export_ifc(cx, export_line(&text).flatten())
@@ -6865,11 +6871,20 @@ impl WallInteraction {
                             .collect()
                     })
                     .unwrap_or_default();
-                target.is_some()
+                // The viewport knows a plan as one object: over a picture under it, it would light
+                // up the whole drawing.
+                target.is_some() || plan.is_some()
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 let Some(target) = target else {
-                    return false;
+                    if self.habits.plan.is_none() {
+                        return false;
+                    }
+                    let mode = self.pick_mode(event);
+                    if mode == "replace" && !cx.selection().is_empty() {
+                        cx.ask(habits::select_intent(&[], mode));
+                    }
+                    return true;
                 };
                 self.picker
                     .commit(&snapshot, event.pixel, &target, std::time::Instant::now());

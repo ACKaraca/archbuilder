@@ -279,6 +279,11 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
     // comes before the tint of the floor under it.
     // A picture under the plan comes before both: it is there to be traced.
     let mut primitives = archbuilder_model::underlay::laid_pictures(&built.sheets).to_vec();
+    for primitive in &mut primitives {
+        if let Shape::Image(placed) = &mut primitive.shape {
+            placed.adjust.transparent = true;
+        }
+    }
     let mut rest = Vec::new();
     for result in &held {
         collect(&mut rest, &mut primitives, result, built.scale);
@@ -286,7 +291,10 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
     primitives.append(&mut rest);
     let options = DraftOptions {
         lineweight_px_per_mm: PX_PER_MM,
-        images: Some(Images(Arc::new(Pictures(snapshot.clone())))),
+        images: Some(Images(Arc::new(Pictures {
+            snapshot: snapshot.clone(),
+            lines_only: true,
+        }))),
         drawn_images: DRAWN.clone(),
         ..DraftOptions::default()
     };

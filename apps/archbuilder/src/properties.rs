@@ -4695,7 +4695,7 @@ fn underlay_rows(
     read_only: &mut Vec<String>,
 ) {
     use archbuilder_model::underlay;
-    for name in ["hidden_layers", "storey", "page"] {
+    for name in ["hidden_layers", "storey", "page", "kind", "hash"] {
         if let Some(at) = fields.iter().position(|f| f.name == name) {
             fields.remove(at);
             if at < values.len() {
@@ -5591,11 +5591,19 @@ impl Panel for PropertiesPanel {
                     .and_then(|view| spatial::get(&snapshot, view))
                     .and_then(|view| archbuilder_model::view::levels_of(&snapshot, &view))
                     .map(|(storey, ..)| storey);
-                cx.actions.extend(
-                    underlay_edits(&intent, &snapshot, storey)
-                        .into_iter()
-                        .map(Action::Intent),
-                );
+                cx.actions
+                    .extend(
+                        underlay_edits(&intent, &snapshot, storey)
+                            .into_iter()
+                            .map(|edit| {
+                                // A page is read from the file: the controller does it in its folder.
+                                if edit.command == archbuilder_io::underlay::UNDERLAY_RELOAD {
+                                    Action::Start(edit)
+                                } else {
+                                    Action::Intent(edit)
+                                }
+                            }),
+                    );
             } else {
                 cx.actions.push(Action::Intent(intent));
             }

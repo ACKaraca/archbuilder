@@ -477,16 +477,64 @@ pub fn pixels(file: &[u8]) -> Option<Bitmap> {
 
 static PIXELS: Store<Option<Arc<Bitmap>>> = Mutex::new(Vec::new());
 
+/// The least part of a picture that is bright, in percent, for it to count as a drawing on paper.
+const PAPER: usize = 50;
+/// The darkest a color of white paper is, of 255.
+const PAPER_WHITE: u8 = 200;
+
+/// A drawing on paper as its lines alone: the paper becomes transparent and black a middle gray, so
+/// that lines of any theme stay readable over it. A photograph stays as it is.
+fn ink(picture: Bitmap) -> Bitmap {
+    let over_white = |c: u8, a: u8| {
+        let (c, a) = (u32::from(c), u32::from(a));
+        u8::try_from((c * a + 255 * (255 - a)) / 255).unwrap_or(u8::MAX)
+    };
+    let (width, height) = (picture.width(), picture.height());
+    let mut rgba = picture.rgba().to_vec();
+    let mut bright = 0_usize;
+    for pixel in rgba.chunks_exact_mut(4) {
+        if let [r, g, b, a] = pixel {
+            [*r, *g, *b] = [*r, *g, *b].map(|c| over_white(c, *a));
+            bright += usize::from((*r).min(*g).min(*b) >= PAPER_WHITE);
+        }
+    }
+    if bright * 100 < rgba.len() / 4 * PAPER {
+        return picture;
+    }
+    for pixel in rgba.chunks_exact_mut(4) {
+        if let [r, g, b, a] = pixel {
+            let least = (*r).min(*g).min(*b);
+            let strength = 255 - (u32::from(least) * 255 / u32::from(PAPER_WHITE)).min(255);
+            // What is left of the color once the white is taken out, lifted to a middle gray.
+            let own = u32::from(255 - least).max(1);
+            [*r, *g, *b] = [*r, *g, *b]
+                .map(|c| u8::try_from(128 + u32::from(c - least) * 127 / own).unwrap_or(u8::MAX));
+            *a = u8::try_from(strength).unwrap_or(u8::MAX);
+        }
+    }
+    Bitmap::new(width, height, rgba).unwrap_or(picture)
+}
+
 /// The pictures of the underlays of a snapshot, by the identifiers of their records.
 #[derive(Debug)]
-pub struct Pictures(pub Snapshot);
+pub struct Pictures {
+    /// The project.
+    pub snapshot: Snapshot,
+    /// Whether a drawing on white paper gives its lines alone, for a view that is not white.
+    pub lines_only: bool,
+}
 
 impl ImageSource for Pictures {
     fn image(&self, path: &str) -> Option<Arc<Bitmap>> {
-        let object = spatial::get(&self.0, path.parse().ok()?)?;
+        let object = spatial::get(&self.snapshot, path.parse().ok()?)?;
         let deps = vec![Arc::clone(&object)];
-        let kept = cached(&PIXELS, object.id, 0, deps, || {
-            pixels(&drawing(&object.values)?.picture?.file).map(Arc::new)
+        let kept = cached(&PIXELS, object.id, u64::from(self.lines_only), deps, || {
+            let picture = pixels(&drawing(&object.values)?.picture?.file)?;
+            Some(Arc::new(if self.lines_only {
+                ink(picture)
+            } else {
+                picture
+            }))
         });
         kept.as_ref().clone()
     }
@@ -651,6 +699,18 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "test code")]
 
     use super::*;
+
+    #[test]
+    fn paper_becomes_transparent_and_a_photograph_stays() {
+        let of = |pixels: &[[u8; 4]]| Bitmap::new(4, 1, pixels.concat()).unwrap();
+        let (white, black, clear) = ([255; 4], [0, 0, 0, 255], [0; 4]);
+        let scan = ink(of(&[white, clear, black, [240, 240, 235, 255]]));
+        let alpha = |at: usize| scan.rgba()[at * 4 + 3];
+        assert_eq!([alpha(0), alpha(1), alpha(2), alpha(3)], [0, 0, 255, 0]);
+        assert_eq!(scan.rgba()[8..11], [128; 3]);
+        let photo = of(&[white, black, [90, 120, 60, 255], black]);
+        assert_eq!(ink(photo.clone()).rgba(), photo.rgba());
+    }
 
     fn sample() -> Drawing {
         Drawing {
