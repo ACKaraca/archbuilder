@@ -103,6 +103,8 @@ pub mod ui {
     pub const EDIT_FAMILY: &str = "archbuilder.view.family_editor";
     /// Brings the assistance panel to the front.
     pub const ASSIST: &str = "archbuilder.view.assist";
+    /// Opens the window that makes elements from the lines of an underlay.
+    pub const TRACE: &str = "archbuilder.view.trace";
     /// Brings the warnings panel to the front.
     pub const WARNINGS: &str = "archbuilder.view.warnings";
     /// Brings the materials panel to the front.

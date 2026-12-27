@@ -17,6 +17,7 @@ pub mod query;
 pub mod sentence;
 pub mod texts;
 pub mod tools;
+pub mod traced;
 mod walk;
 pub mod work;
 

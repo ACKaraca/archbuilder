@@ -483,6 +483,7 @@ fn a_document_with_every_element_kind_exports_and_validates() {
                 filled: false,
                 points: vec![[60.0, 0.0], [64.0, 0.0], [64.0, 3.0]],
             }],
+            texts: Vec::new(),
             picture: None,
         },
     ));

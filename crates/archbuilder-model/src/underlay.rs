@@ -33,6 +33,9 @@ pub const MAX_POINTS: usize = 4_000_000;
 /// The most layers of a stored drawing.
 pub const MAX_LAYERS: usize = 4096;
 
+/// Starts the texts of a stored drawing. A picture starts with its width, which is not negative.
+const TEXTS: f64 = -1.0;
+
 /// A line or the boundary of a fill, in meters from the origin of the drawing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Path {
@@ -57,6 +60,15 @@ pub struct Picture {
     pub file: Vec<u8>,
 }
 
+/// A text of the file, which is drawn by some of the paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Text {
+    /// The first of its paths and how many there are; they follow each other.
+    pub paths: (u32, u32),
+    /// What it says.
+    pub text: String,
+}
+
 /// What is read from a drawing file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Drawing {
@@ -67,6 +79,8 @@ pub struct Drawing {
     pub layers: Vec<String>,
     /// The lines and fills in drawing order.
     pub paths: Vec<Path>,
+    /// What the texts among the paths say.
+    pub texts: Vec<Text>,
     /// The picture, whose lower left corner is the origin. Its outline is the only path.
     pub picture: Option<Picture>,
 }
@@ -114,6 +128,7 @@ impl Drawing {
                 filled: false,
                 points: vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h], [0.0, 0.0]],
             }],
+            texts: Vec::new(),
             picture: Some(picture),
         }
     }
@@ -141,6 +156,16 @@ impl Drawing {
             for [x, y] in &p.points {
                 out.extend(x.to_le_bytes());
                 out.extend(y.to_le_bytes());
+            }
+        }
+        if !self.texts.is_empty() {
+            out.extend(TEXTS.to_le_bytes());
+            out.extend(count(self.texts.len()));
+            for text in &self.texts {
+                out.extend(text.paths.0.to_le_bytes());
+                out.extend(text.paths.1.to_le_bytes());
+                out.extend(count(text.text.len()));
+                out.extend(text.text.as_bytes());
             }
         }
         if let Some(picture) = &self.picture {
@@ -193,6 +218,23 @@ impl Drawing {
                 filled: filled != 0,
                 points,
             });
+        }
+        if let Some(rest) = r.0.strip_prefix(&TEXTS.to_le_bytes()) {
+            r.0 = rest;
+            for _ in 0..r.count(MAX_PATHS, 12)? {
+                let (first, many) = (u32::from_le_bytes(r.take()?), u32::from_le_bytes(r.take()?));
+                let end = usize::try_from(first.checked_add(many)?).ok()?;
+                let n = r.count(usize::MAX, 1)?;
+                let (text, rest) = r.0.split_at_checked(n)?;
+                r.0 = rest;
+                if end > out.paths.len() {
+                    return None;
+                }
+                out.texts.push(Text {
+                    paths: (first, many),
+                    text: std::str::from_utf8(text).ok()?.to_owned(),
+                });
+            }
         }
         // The rest is a picture.
         if !r.0.is_empty() {
@@ -732,6 +774,10 @@ mod tests {
                     points: vec![[1.0, 1.0], [2.0, 1.0], [2.0, 2.0]],
                 },
             ],
+            texts: vec![Text {
+                paths: (1, 1),
+                text: "Çocuk odası".into(),
+            }],
             picture: None,
         }
     }
@@ -741,8 +787,17 @@ mod tests {
         let drawing = sample();
         let bytes = drawing.encode();
         assert_eq!(Drawing::decode(&bytes), Some(drawing.clone()));
+        let mut beyond = drawing.clone();
+        beyond.texts[0].paths.1 = 2;
+        assert_eq!(Drawing::decode(&beyond.encode()), None);
         assert_eq!(drawing.bounds(), Some(([0.0, 0.0], [4.0, 3.0])));
-        for cut in 0..bytes.len() {
+        let without = Drawing {
+            texts: Vec::new(),
+            ..drawing.clone()
+        };
+        let whole = without.encode();
+        assert_eq!(Drawing::decode(&whole), Some(without));
+        for cut in (0..bytes.len()).filter(|c| *c != whole.len()) {
             assert_eq!(Drawing::decode(&bytes[..cut]), None, "{cut}");
         }
         let mut huge = bytes.clone();

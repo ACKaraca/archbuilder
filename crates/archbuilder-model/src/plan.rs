@@ -995,18 +995,9 @@ impl PlanSource<'_> {
             }
         }
         // The opening's footprint, so that a click between the jambs picks the insert.
-        let (x0, x1) = item.extent();
-        let at = |x: f64, y: f64| {
-            let d = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]];
-            let len = d[0].hypot(d[1]).max(1.0e-9);
-            let (t, n) = ([d[0] / len, d[1] / len], [-d[1] / len, d[0] / len]);
-            [
-                wall.start[0] + t[0] * x + n[0] * y,
-                wall.start[1] + t[1] * x + n[1] * y,
-            ]
-        };
-        let h = wall.thickness / 2.0;
-        if let Some(c) = curve(&[at(x0, -h), at(x1, -h), at(x1, h), at(x0, h)], true) {
+        let corners = lines.first().map_or(&[][..], |outline| outline.as_slice());
+        let corners: Vec<[f64; 2]> = corners.iter().take(4).map(|p| [p[0], p[1]]).collect();
+        if let Some(c) = curve(&corners, true) {
             out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY));
         }
         Some(out)
