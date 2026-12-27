@@ -100,6 +100,7 @@ pub mod sun;
 pub mod transfer;
 pub mod view;
 pub mod wall;
+pub mod wall_band;
 pub mod wall_draw;
 pub mod wall_shape;
 
@@ -214,6 +215,7 @@ pub fn registry() -> Result<Registry> {
     wall_draw::register(&mut registry)?;
     group::register(&mut registry)?;
     wall_shape::register(&mut registry)?;
+    wall_band::register(&mut registry)?;
     insert::register(&mut registry)?;
     floor::register(&mut registry)?;
     floor_edge::register(&mut registry)?;

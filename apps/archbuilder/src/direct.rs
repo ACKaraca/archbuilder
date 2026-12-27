@@ -1273,12 +1273,6 @@ fn elements_under(i: &Input<'_>) -> Vec<ObjectId> {
     found
 }
 
-/// The topmost element under the pointer.
-#[must_use]
-pub fn body_at(i: &Input<'_>) -> Option<ObjectId> {
-    under(i).first().copied()
-}
-
 /// The selected element a press-drag takes hold of: the topmost element when it is selected.
 /// In a drawing areas are picked last, so where only areas lie, any selected one counts; in the 3D
 /// view the nearest on the view ray is the topmost. `None` leaves the press to the rubber band.

@@ -388,6 +388,13 @@ roof; a swept fascia or gutter. A dormer opening exists also as Openings > **Dor
 **Skylight:** select the roof, **Skylight**, click its middle. **Expect:** a framed glass pane in the
 slope and a hole in the roof; across the ridge it is refused with a reason.
 
+**Wall band:** select two walls that meet, **Wall band** (Modify tab), choose **Cornice**, **Exterior**
+and press Enter for the sizes. **Expect:** a stepped molding under the top of both walls that closes at
+their corner and stops at doors and windows. **Remove** with the same face takes it off.
+
+**Picking in 3D:** click a roof with walls below it. **Expect:** the roof is selected, as the highlight
+under the pointer says.
+
 **T-5.9.5 Rafter cuts.** They are the eave cuts of T-5.9.3; individual rafter elements are not built (section 8).
 
 **T-5.9.6 Ceilings.** **Ceiling**: click inside a room, on walls, or sketch; height of the

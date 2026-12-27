@@ -266,8 +266,13 @@ window in a part cut off are refused; `except` lists walls that are passed over.
   profile has no join cleanup, and is not cut by slabs or a roof. Doors and windows must lie in
   its material.
 - **Bands.** A projecting band is united with the layer it stands on, a recessed one is cut from the
-  layers it meets; both stop at doors and windows. A band does not continue around a corner, and
-  bands apply to a straight, vertical wall without a profile.
+  layers it meets; both stop at doors and windows. At a joined end a projecting band goes on to
+  the next wall on its side of the corner: to its band at the same height, so equal bands miter,
+  else to its face. It runs through a wall that ends on it. Bands apply to a straight, vertical
+  wall without a profile.
+  `archbuilder.wall.add_band` adds the usual ones to the walls named or selected: a plinth, a
+  cornice (three steps from the top), a string course or a groove, on the exterior or the interior
+  face, or takes the bands off a face.
 
 A wall type has one more optional field in schema 1.6, `stack`: records of a wall type (a reference
 that blocks deleting the type) and a height, 0 for the one variable segment. The type's own layers

@@ -170,7 +170,7 @@ impl Ray {
         })
     }
 
-    fn face(&self, offset: f64) -> Line {
+    pub(crate) fn face(&self, offset: f64) -> Line {
         Line {
             p: along(self.point, left(self.dir), offset),
             d: self.dir,

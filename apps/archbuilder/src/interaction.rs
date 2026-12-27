@@ -86,7 +86,8 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 17] = [
+const PROMPTED: [&str; 18] = [
+    archbuilder_commands::wall_band::WALL_ADD_BAND,
     archbuilder_io::underlay::UNDERLAY_ALIGN,
     archbuilder_commands::annotation::REPLACE_TEXT,
     archbuilder_commands::run::DUCT_CREATE,
@@ -4364,9 +4365,11 @@ impl WallInteraction {
                 if self.direct.take_swallow() {
                     Some(true)
                 } else if !input.frame.top
-                    && let Some(id) = crate::direct::body_at(&input)
+                    && let Some((id, _)) =
+                        event.model.and_then(|m| self.first_seen(cx, &snapshot, m))
                 {
-                    // The press was the engine's, so the viewport did not see it: select here.
+                    // The press was the engine's, so the viewport did not see it: select here,
+                    // what is seen at the pointer and not what a roof or a slab hides.
                     let mode = self.pick_mode(event);
                     let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
                     intent.params = serde_json::json!({
@@ -4708,6 +4711,23 @@ impl WallInteraction {
                 })
                 .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_ROOF_SELECTED))?;
             preset.insert("roof".into(), serde_json::Value::from(roof.to_string()));
+        }
+        if command == archbuilder_commands::wall_band::WALL_ADD_BAND {
+            let walls: Vec<String> = cx
+                .selection()
+                .iter()
+                .filter(|id| {
+                    spatial::type_of(&snapshot, **id).as_deref()
+                        == Some(archbuilder_model::types::WALL)
+                })
+                .map(ToString::to_string)
+                .collect();
+            if walls.is_empty() {
+                return Err(Error::new(
+                    archbuilder_commands::error::codes::NOTHING_SELECTED,
+                ));
+            }
+            preset.insert("walls".into(), serde_json::json!(walls));
         }
         if command == archbuilder_io::underlay::UNDERLAY_ALIGN {
             // The selected one; the command finds the only one of the project itself.
@@ -6653,7 +6673,20 @@ impl WallInteraction {
         scene.ends = vec![[0.0, 0.0]];
         let from = self.stairs.line().base_point().map(|p| [p.x, p.y]);
         let tracked = self.tracked(from);
-        let hit = event.model.and_then(|m| {
+        // What stands on a roof goes where the roof is clicked in the 3D view, not where the
+        // view ray meets the level.
+        let on_roof = event.kind == PointerKind::Click
+            && cx.camera().forward().z >= -0.98
+            && [
+                archbuilder_commands::roof_parts::DORMER_CREATE,
+                archbuilder_commands::roof_parts::SKYLIGHT_CREATE,
+            ]
+            .contains(&self.stairs.command());
+        let model = event.model.map(|m| {
+            let seen = on_roof.then(|| self.first_seen(cx, &snapshot, m)).flatten();
+            seen.map_or(m, |(_, p)| Point3::new(p[0], p[1], m.z))
+        });
+        let hit = model.and_then(|m| {
             let mut input = self.snap_input(&scene, [m.x, m.y], event, from, &centers, &tracked);
             input.axis_end = false;
             crate::snap::snap(&input)

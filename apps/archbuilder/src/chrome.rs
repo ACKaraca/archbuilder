@@ -278,6 +278,16 @@ fn bodies_group() -> CommandGroup {
                 archbuilder_commands::face::FACE_PAINT,
                 "materials",
             ),
+            button(
+                Message {
+                    message_id: "ab-tool-wall-band",
+                },
+                Message {
+                    message_id: "ab-tool-wall-band-hint",
+                },
+                archbuilder_commands::wall_band::WALL_ADD_BAND,
+                "wall-band",
+            ),
         ],
     )
 }
@@ -289,6 +299,7 @@ fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
     };
     use archbuilder_commands::corner::WALL_CORNER;
     use archbuilder_commands::face::FACE_PAINT;
+    use archbuilder_commands::wall_band::WALL_ADD_BAND;
 
     let tab = |picked: Picked, label: Message, without: &[&str]| {
         let groups = all
@@ -353,6 +364,7 @@ fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
             BODY_REMOVE_CUT,
             WALL_CORNER,
             FACE_PAINT,
+            WALL_ADD_BAND,
         ],
     );
     let floors = tab(
@@ -370,6 +382,7 @@ fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
             WALL_DETACH_TOP,
             WALL_CORNER,
             FACE_PAINT,
+            WALL_ADD_BAND,
         ],
     );
     let other = tab(
@@ -377,7 +390,7 @@ fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
         Message {
             message_id: "ab-tab-selection",
         },
-        &[FLOOR_EDIT_BOUNDARY, WALL_CORNER, FACE_PAINT],
+        &[FLOOR_EDIT_BOUNDARY, WALL_CORNER, FACE_PAINT, WALL_ADD_BAND],
     );
     [walls, openings, floors, other]
 }
@@ -3193,6 +3206,7 @@ pub fn icons() -> Vec<(String, String)> {
         "system",
         "dormer",
         "skylight",
+        "wall-band",
         "roof-edge",
         "stair-sketch",
         "separation",
