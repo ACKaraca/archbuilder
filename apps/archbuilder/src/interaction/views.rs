@@ -226,16 +226,6 @@ pub(super) fn framing(snapshot: &Snapshot, id: ObjectId) -> ViewRequest {
     }
 }
 
-/// How far the plan view `view` is turned from the internal axes, counterclockwise in radians: by
-/// the true north angle for a view oriented to true north.
-pub(super) fn plan_rotation(snapshot: &Snapshot, view: ObjectId) -> f64 {
-    spatial::get(snapshot, view)
-        .and_then(|o| archbuilder_model::view::settings_of(snapshot, &o))
-        .map_or(0.0, |v| {
-            archbuilder_model::coordinates::Coordinates::of(snapshot).view_rotation(v.north)
-        })
-}
-
 /// A plan framed on the rectangle `a`–`b` at the height `z`, turned by `turn` (counterclockwise,
 /// radians): the screen's up is the plan's +y turned the other way, so the drawing turns by
 /// `turn` on the screen.

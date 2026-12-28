@@ -56,6 +56,18 @@ const SHEET_DELETE: Message = Message {
 const SHEET_REMOVE_VIEW: Message = Message {
     message_id: "ab-sheet-remove-view",
 };
+const SHEET_TURN_LEFT: Message = Message {
+    message_id: "ab-sheet-turn-left",
+};
+const SHEET_TURN_RIGHT: Message = Message {
+    message_id: "ab-sheet-turn-right",
+};
+const SHEET_ROTATION: Message = Message {
+    message_id: "ab-sheet-rotation",
+};
+const SHEET_COLORED: Message = Message {
+    message_id: "ab-sheet-colored",
+};
 const SHEET_PLACE_SCHEDULE: Message = Message {
     message_id: "ab-sheet-place-schedule",
 };
@@ -142,6 +154,10 @@ struct Shown {
     data: Option<archbuilder_io::publish::Preview>,
     /// The logo of the title block on the graphics card.
     logo: Option<egui::TextureHandle>,
+    /// The other pictures of the sheet there, in their order.
+    pictures: Vec<egui::TextureHandle>,
+    /// The viewport whose menu is open.
+    menu: Option<ObjectId>,
     zoom: Zoom,
 }
 
@@ -152,6 +168,8 @@ impl Shown {
             revision: 0,
             data: None,
             logo: None,
+            pictures: Vec::new(),
+            menu: None,
             zoom: Zoom::default(),
         }
     }
@@ -269,12 +287,14 @@ pub fn toggle_in_set(snapshot: &Snapshot, name: &str, sheet: ObjectId) -> Intent
 /// each with its sheet number, detail number and title; none when it shows no plan view.
 #[must_use]
 pub fn aligns_with(snapshot: &Snapshot, viewport: ObjectId) -> Vec<(ObjectId, String)> {
-    let scale = |view: ObjectId| {
+    let scale = |viewport: &sheet::Viewport| {
+        let view = viewport.view;
         let object = archbuilder_model::spatial::get(snapshot, view)?;
         (archbuilder_model::spatial::type_of(snapshot, view).as_deref()
             == Some(archbuilder_model::types::PLAN_VIEW))
-        .then(|| archbuilder_model::view::settings_of(snapshot, &object).map(|s| s.scale))
+        .then(|| archbuilder_model::view::settings_of(snapshot, &object))
         .flatten()
+        .map(|s| (s.scale, viewport.turn(snapshot)))
     };
     let all: Vec<(String, sheet::Placed)> = sheet::sheets(snapshot)
         .iter()
@@ -290,13 +310,16 @@ pub fn aligns_with(snapshot: &Snapshot, viewport: ObjectId) -> Vec<(ObjectId, St
     let Some(own) = all
         .iter()
         .find(|(_, p)| p.object.id == viewport)
-        .and_then(|(_, p)| scale(p.viewport.view))
+        .and_then(|(_, p)| scale(&p.viewport))
     else {
         return Vec::new();
     };
     all.iter()
         .filter(|(_, p)| p.object.id != viewport)
-        .filter(|(_, p)| scale(p.viewport.view).is_some_and(|s| (s - own).abs() < 1.0e-9))
+        .filter(|(_, p)| {
+            scale(&p.viewport)
+                .is_some_and(|s| (s.0 - own.0).abs() < 1.0e-9 && (s.1 - own.1).abs() < 1.0e-9)
+        })
         .map(|(number, p)| {
             let title = viewport_title(snapshot, p);
             (p.object.id, format!("{number} / {}  {title}", p.detail))
@@ -387,6 +410,81 @@ fn title_block_menu(
         }
     });
     edit
+}
+
+/// The menu of the viewport `placed`, in the list and in the sheet window.
+fn view_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot, placed: &sheet::Placed) {
+    let id = placed.object.id;
+    let set = || Intent::new(commands::SHEET_SET_VIEW).with("viewport", id.to_string());
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let rotation = placed.viewport.rotation;
+    for (label, to) in [
+        (&SHEET_TURN_LEFT, rotation + quarter),
+        (&SHEET_TURN_RIGHT, rotation - quarter),
+    ] {
+        if ui.button(say(cx.localize, label)).clicked() {
+            cx.actions.push(Action::Intent(set().with("rotation", to)));
+            ui.close();
+        }
+    }
+    ui.horizontal(|ui| {
+        ui.label(say(cx.localize, &SHEET_ROTATION));
+        // What is dragged or typed is kept until it is let go, so one drag is one step to undo.
+        let kept = ui.scope_id().with(("ab-sheet-rotation", id));
+        let mut degrees = ui
+            .data(|d| d.get_temp::<f64>(kept))
+            .unwrap_or(rotation.to_degrees());
+        let field = ui.add(
+            egui::DragValue::new(&mut degrees)
+                .range(-180.0..=180.0)
+                .max_decimals(2)
+                .suffix("°"),
+        );
+        if field.drag_stopped() || field.lost_focus() {
+            ui.data_mut(|d| d.remove::<f64>(kept));
+            if (degrees - rotation.to_degrees()).abs() > 1.0e-6 {
+                cx.actions
+                    .push(Action::Intent(set().with("rotation", degrees.to_radians())));
+            }
+        } else if field.changed() {
+            ui.data_mut(|d| d.insert_temp(kept, degrees));
+        }
+    });
+    let pictorial = archbuilder_model::model_view::settings(snapshot, placed.viewport.view)
+        .is_some_and(|v| !v.is_drawing());
+    let colored = placed.viewport.colored;
+    if pictorial
+        && ui
+            .selectable_label(colored, say(cx.localize, &SHEET_COLORED))
+            .clicked()
+    {
+        cx.actions
+            .push(Action::Intent(set().with("colored", !colored)));
+        ui.close();
+    }
+    ui.separator();
+    ui.menu_button(say(cx.localize, &SHEET_ALIGN), |ui| {
+        let others = aligns_with(snapshot, placed.object.id);
+        if others.is_empty() {
+            ui.weak(say(cx.localize, &SHEET_ALIGN_NONE));
+        }
+        for (with, label) in others {
+            if ui.button(label).clicked() {
+                cx.actions.push(Action::Intent(
+                    Intent::new(commands::SHEET_ALIGN_VIEW)
+                        .with("viewport", placed.object.id.to_string())
+                        .with("with", with.to_string()),
+                ));
+                ui.close();
+            }
+        }
+    });
+    if ui.button(say(cx.localize, &SHEET_REMOVE_VIEW)).clicked() {
+        cx.actions.push(Action::Intent(
+            Intent::new(commands::SHEET_REMOVE_VIEW).with("viewport", placed.object.id.to_string()),
+        ));
+        ui.close();
+    }
 }
 
 fn logo_texture(ui: &Ui, pixels: &arc_base::bitmap::Bitmap) -> egui::TextureHandle {
@@ -617,31 +715,7 @@ impl SheetsBranch {
                 for placed in placed_views {
                     let label = format!("{}  {}", placed.detail, viewport_title(snapshot, &placed));
                     let row = kit::row(ui, &part(&label, "plan-view"), |_| {});
-                    row.context_menu(|ui| {
-                        ui.menu_button(say(cx.localize, &SHEET_ALIGN), |ui| {
-                            let others = aligns_with(snapshot, placed.object.id);
-                            if others.is_empty() {
-                                ui.weak(say(cx.localize, &SHEET_ALIGN_NONE));
-                            }
-                            for (with, label) in others {
-                                if ui.button(label).clicked() {
-                                    cx.actions.push(Action::Intent(
-                                        Intent::new(commands::SHEET_ALIGN_VIEW)
-                                            .with("viewport", placed.object.id.to_string())
-                                            .with("with", with.to_string()),
-                                    ));
-                                    ui.close();
-                                }
-                            }
-                        });
-                        if ui.button(say(cx.localize, &SHEET_REMOVE_VIEW)).clicked() {
-                            cx.actions.push(Action::Intent(
-                                Intent::new(commands::SHEET_REMOVE_VIEW)
-                                    .with("viewport", placed.object.id.to_string()),
-                            ));
-                            ui.close();
-                        }
-                    });
+                    row.context_menu(|ui| view_menu(ui, cx, snapshot, &placed));
                 }
                 for (record, item) in placed_items {
                     let name = match item.kind {
@@ -750,6 +824,12 @@ impl SheetsBranch {
                 .as_ref()
                 .and_then(|d| d.logo.as_ref())
                 .map(|(_, pixels)| logo_texture(ui, pixels));
+            open_sheet.pictures = open_sheet
+                .data
+                .iter()
+                .flat_map(|d| &d.pictures)
+                .map(|p| logo_texture(ui, &p.pixels))
+                .collect();
         }
         let title = sheet::sheets(snapshot)
             .iter()
@@ -813,6 +893,20 @@ impl SheetsBranch {
                         f64::from(sheet.bottom() - p.y) / k,
                     ]
                 };
+                for (picture, texture) in data.pictures.iter().zip(&open_sheet.pictures) {
+                    let mut mesh = egui::epaint::Mesh::with_texture(texture.id());
+                    let ends = [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)];
+                    for (corner, (u, v)) in picture.corners.iter().zip(ends) {
+                        mesh.vertices.push(egui::epaint::Vertex {
+                            pos: point(corner),
+                            uv: Pos2::new(u, v),
+                            color: Color32::WHITE,
+                        });
+                    }
+                    mesh.add_triangle(0, 1, 2);
+                    mesh.add_triangle(0, 2, 3);
+                    painter.add(egui::Shape::mesh(mesh));
+                }
                 for (loops, tint) in &data.fills {
                     // shortcut: a hole is painted in the paper color over what lies under the
                     // region, not cut out of it; a fill under a hole of another fill is hidden.
@@ -891,6 +985,21 @@ impl SheetsBranch {
                     && let Some(intent) = pointer.and_then(|at| d.intent(at))
                 {
                     cx.actions.push(Action::Intent(intent));
+                }
+                // The menu of the viewport under the pointer, as in the list.
+                if response.secondary_clicked() {
+                    open_sheet.menu = pointer
+                        .and_then(|at| hit(&data.handles, at, tolerance))
+                        .and_then(|i| data.handles.get(i))
+                        .filter(|h| h.viewport)
+                        .map(|h| h.id);
+                }
+                if let Some(placed) = open_sheet.menu.and_then(|id| {
+                    sheet::viewports(snapshot, open_sheet.sheet)
+                        .into_iter()
+                        .find(|p| p.object.id == id)
+                }) {
+                    response.context_menu(|ui| view_menu(ui, cx, snapshot, &placed));
                 }
                 if response.clicked()
                     && let Some(at) = pointer

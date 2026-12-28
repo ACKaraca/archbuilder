@@ -533,6 +533,7 @@ dependencies = [
  "arc-io-mesh",
  "arc-io-pdf",
  "arc-mesh",
+ "arc-view",
  "archbuilder-commands",
  "archbuilder-model",
  "blake3",

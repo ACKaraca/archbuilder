@@ -36,6 +36,7 @@ pub mod title_block;
 pub mod underlay;
 pub use archbuilder_model::time;
 mod validate;
+mod view_picture;
 pub mod xlsx;
 
 pub use command::register;

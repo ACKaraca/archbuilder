@@ -1658,6 +1658,10 @@ pub mod sheet_viewport {
     pub const TITLE: usize = 3;
     /// The order of placing on the sheet; the detail number is its rank.
     pub const ORDER: usize = 4;
+    /// How far the drawing is turned on the sheet, counterclockwise; absent, it is not.
+    pub const ROTATION: usize = 5;
+    /// Whether a 3D view has its colors under its lines; absent, it has lines only.
+    pub const COLORED: usize = 6;
 }
 
 /// Field positions of `archbuilder.sheet_item`.
@@ -5029,6 +5033,15 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                     .in_aspect("data"),
             ]]
         }
+        SHEET_VIEWPORT => vec![vec![
+            FieldDecl::new("rotation", ValueType::Quantity(Dimension::ANGLE))
+                .optional()
+                .with_bound(real(crate::sheet::ROTATION_RANGE))
+                .in_aspect("geometry"),
+            FieldDecl::new("colored", ValueType::Bool)
+                .optional()
+                .in_aspect("data"),
+        ]],
         ISSUE => vec![vec![text_field("source", 128)]],
         LINK => vec![vec![text_field("followed", 262_144)]],
         STAIR => vec![vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)]],
@@ -5570,7 +5583,15 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 32] = [
+        let expect: [(&str, &[(&str, usize)]); 33] = [
+            (
+                SHEET_VIEWPORT,
+                &[
+                    ("order", sheet_viewport::ORDER),
+                    ("rotation", sheet_viewport::ROTATION),
+                    ("colored", sheet_viewport::COLORED),
+                ],
+            ),
             (
                 NODE_GRAPH,
                 &[

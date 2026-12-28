@@ -1053,6 +1053,34 @@ pub(crate) fn element_meshes_of(
     Ok(out)
 }
 
+/// The meshes of the element `id` in meters, each with the color and opacity of its material;
+/// `None` for an element without a body of its own kind.
+pub(crate) fn colored(
+    snapshot: &Snapshot,
+    library: &Library,
+    id: ObjectId,
+) -> Option<Vec<(TriMesh, [f32; 3], f32)>> {
+    let object = spatial::get(snapshot, id)?;
+    let key = spatial::type_of(snapshot, id)?;
+    let key = *BODY_KINDS.iter().find(|k| ***k == *key)?;
+    let mut parts = bodies(snapshot, key, &object).ok()??;
+    let mut shades = Shades::new();
+    dress(snapshot, key, &object, library, &mut shades, &mut parts);
+    let color = |name: &str| {
+        shades.get(name).copied().unwrap_or_else(|| {
+            MATERIALS
+                .iter()
+                .find(|(n, _, _)| *n == name)
+                .map_or(([0.7; 3], 1.0), |&(_, c, a)| (c, a))
+        })
+    };
+    let meshes = parts.into_iter().filter_map(|(name, solid)| {
+        let (shade, opacity) = color(&name);
+        Some((mesh_of(&solid, 1.0, &Limits::DEFAULT).ok()?, shade, opacity))
+    });
+    Some(meshes.collect())
+}
+
 /// Everything of `snapshot` that has a shape but its links, as one mesh in meters.
 ///
 /// # Errors

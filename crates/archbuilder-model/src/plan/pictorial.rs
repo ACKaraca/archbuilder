@@ -267,6 +267,115 @@ fn definition(settings: &ModelView, lens: Lens) -> Result<ViewDef> {
     Ok(def)
 }
 
+/// What a 3D view shows and how it is seen, for a picture that lies under its line drawing.
+#[derive(Debug, Clone)]
+pub struct Seen {
+    /// The elements drawn.
+    pub shown: Vec<ObjectId>,
+    /// The bodies of the elements whose type was asked for, at their place.
+    pub bodies: Vec<(ObjectId, TriMesh)>,
+    /// How far each is drawn from its place, for those that are.
+    pub moved: BTreeMap<ObjectId, [f64; 3]>,
+    /// The box outside which nothing is drawn: its lowest and highest corner.
+    pub section: Option<[[f64; 3]; 2]>,
+    /// Where the origin of the drawing lies in the model.
+    pub origin: [f64; 3],
+    /// The unit vectors right and up on the paper and toward the eye.
+    pub axes: [[f64; 3]; 3],
+    /// How far the eye is from the origin; `None` without perspective.
+    pub eye: Option<f64>,
+    /// The display settings of the view.
+    pub look: crate::view_look::Look,
+}
+
+/// What the 3D view record `view` shows, with the bodies of the elements of the types `bodied`
+/// takes; `None` for another record.
+#[must_use]
+pub fn seen(
+    snapshot: &Snapshot,
+    view: &Arc<Object>,
+    bodied: impl Fn(&str) -> bool,
+) -> Option<Seen> {
+    let settings = crate::model_view::effective(snapshot, view).filter(|v| !v.is_drawing())?;
+    let source = source_of(snapshot, view, settings.scale);
+    let lens = Lens::of(settings.camera.as_ref()).ok()?;
+    let mut def = definition(&settings, lens).ok()?;
+    crate::graphics::apply(snapshot, Some(view), || source.ids(), &mut def.overrides);
+    phase_overrides(&mut def, &source.phased);
+    hide_structure(&mut def, MODEL_VIEW, view);
+    let mut shown = source.ids();
+    shown.retain(|id| {
+        let category = spatial::type_of(snapshot, *id)
+            .zip(spatial::get(snapshot, *id))
+            .and_then(|(key, o)| Category::of_element(&key, &o.values))
+            .map_or("", Category::key);
+        def.overrides.of(*id, category).visible != Some(false)
+    });
+    let mut bodies = Vec::new();
+    for id in &shown {
+        if spatial::type_of(snapshot, *id).is_some_and(|key| bodied(&key))
+            && let Ok(Some(object)) = source.object(*id, &def)
+        {
+            let meshes = object
+                .parts
+                .into_iter()
+                .filter_map(|part| match part.geometry {
+                    Geometry::Mesh(mesh) => Some(TriMesh::clone(&mesh)),
+                    Geometry::Solid(s) => {
+                        TriMesh::from_polyhedron(&s, &Tolerance::DEFAULT, &Limits::DEFAULT).ok()
+                    }
+                    _ => None,
+                });
+            bodies.extend(meshes.map(|mesh| (*id, mesh)));
+        }
+    }
+    let look = crate::view_look::of_view(snapshot, view)
+        .map(|(_, look)| look)
+        .unwrap_or_default();
+    let at = |x, y, z| lens.frame.to_world(Point3::new(x, y, z));
+    let origin = at(0.0, 0.0, 0.0);
+    let axis = |p: Point3| [p.x - origin.x, p.y - origin.y, p.z - origin.z];
+    Some(Seen {
+        shown,
+        bodies,
+        moved: crate::explode::offsets(snapshot, Some(view), look.explode),
+        section: corners_of(snapshot, &settings).map(|(lo, hi)| [lo, hi]),
+        origin: [origin.x, origin.y, origin.z],
+        axes: [
+            axis(at(1.0, 0.0, 0.0)),
+            axis(at(0.0, 1.0, 0.0)),
+            axis(at(0.0, 0.0, 1.0)),
+        ],
+        eye: lens.eye,
+        look,
+    })
+}
+
+/// The section box of a view that has one.
+fn corners_of(snapshot: &Snapshot, settings: &ModelView) -> Option<([f64; 3], [f64; 3])> {
+    settings
+        .section_box
+        .then(|| {
+            settings
+                .corners
+                .or_else(|| crate::model_view::bounds(snapshot, None))
+        })
+        .flatten()
+}
+
+fn source_of<'a>(snapshot: &'a Snapshot, view: &Arc<Object>, scale: f64) -> VerticalSource<'a> {
+    let mut source = VerticalSource {
+        snapshot,
+        buildings: spatial::buildings(snapshot).iter().map(|b| b.id).collect(),
+        scale,
+        materials: std::cell::OnceCell::new(),
+        phased: BTreeMap::new(),
+        runs: crate::selection::of_view(snapshot, view.id).is_some(),
+    };
+    source.phased = phased(snapshot, view, source.ids());
+    source
+}
+
 /// The drawing of the 3D view record `view`, rebuilt only when what it reads changed. `None` for
 /// another record or a cancelled build; a build that fails gives an empty drawing whose diagnostic
 /// says why.
@@ -277,28 +386,13 @@ pub fn build_pictorial(
     cancel: &Cancel,
 ) -> Option<Arc<ViewResult>> {
     let settings = crate::model_view::effective(snapshot, view).filter(|v| !v.is_drawing())?;
-    let mut source = VerticalSource {
-        snapshot,
-        buildings: spatial::buildings(snapshot).iter().map(|b| b.id).collect(),
-        scale: settings.scale,
-        materials: std::cell::OnceCell::new(),
-        phased: BTreeMap::new(),
-        runs: crate::selection::of_view(snapshot, view.id).is_some(),
-    };
-    source.phased = phased(snapshot, view, source.ids());
+    let source = source_of(snapshot, view, settings.scale);
     let key = Filter::default().key();
     let look = crate::view_look::of_view(snapshot, view).map(|(_, look)| look);
     let look = look.unwrap_or_default();
     let moved = crate::explode::offsets(snapshot, Some(view), look.explode);
     let made = || {
-        let corners = settings
-            .section_box
-            .then(|| {
-                settings
-                    .corners
-                    .or_else(|| crate::model_view::bounds(snapshot, None))
-            })
-            .flatten();
+        let corners = corners_of(snapshot, &settings);
         let drawn = Lens::of(settings.camera.as_ref()).and_then(|lens| {
             let mut def = definition(&settings, lens)?;
             crate::graphics::apply(snapshot, Some(view), || source.ids(), &mut def.overrides);

@@ -945,3 +945,84 @@ fn a_colored_schedule_row_is_colored_on_the_sheet() {
     assert!(color(f::NUMBER).contains(&[255; 4]));
     assert!(color(f::NAME).contains(&[255, 0, 0, 255]));
 }
+
+#[test]
+fn a_drawing_turns_on_its_sheet_and_a_plan_to_true_north() {
+    let (env, view) = plan_set();
+    let sheet_object = sheet::sheets(&env.document.snapshot())[0].id;
+    let viewport = sheet::viewports(&env.document.snapshot(), sheet_object)[0]
+        .object
+        .id
+        .to_string();
+    let size = || {
+        let shown =
+            archbuilder_io::publish::preview(&env.document.snapshot(), sheet_object, "en").unwrap();
+        let [x0, y0, x1, y1] = shown.handles[0].rect;
+        (x1 - x0, y1 - y0)
+    };
+    // The wall is 10 m by 0.2 m at 1:100.
+    let straight = size();
+    assert!(straight.0 > 99.0 && straight.1 < 10.0, "{straight:?}");
+    let turn = |radians: f64| {
+        env.run(
+            "archbuilder.sheet.set_view",
+            json!({"viewport": viewport, "rotation": radians}),
+        );
+    };
+    turn(std::f64::consts::FRAC_PI_2);
+    let up = size();
+    assert!((up.0 - straight.1).abs() < 1.0e-6 && (up.1 - straight.0).abs() < 1.0e-6);
+    turn(0.0);
+    assert_eq!(size(), straight);
+    // Oriented to true north the plan turns by itself, and the north arrow with it.
+    let north = std::f64::consts::FRAC_PI_6;
+    env.run(
+        "archbuilder.coordinates.set",
+        json!({"true_north": "30 deg"}),
+    );
+    let arrow = || sheet::north_angle(&env.document.snapshot(), sheet_object);
+    assert!((arrow() - north).abs() < 1.0e-9);
+    env.run(
+        "archbuilder.view.set",
+        json!({"view": view.to_string(), "field": "north", "value": "true_north"}),
+    );
+    assert!(arrow().abs() < 1.0e-9);
+    let high = 100.0 * north.sin() + 2.0 * north.cos();
+    assert!((size().1 - high).abs() < 1.0e-6, "{:?}", size());
+}
+
+#[test]
+fn a_3d_view_on_a_sheet_can_have_its_colors() {
+    let (env, _) = plan_set();
+    let made = env.run("archbuilder.view.create_3d", json!({"name": "3D"}));
+    let on = env.run("archbuilder.sheet.create", json!({"number": "A-301"}))["sheet"].clone();
+    let viewport = env.run(
+        "archbuilder.sheet.place_view",
+        json!({"sheet": on, "view": made["view"]}),
+    )["viewport"]
+        .clone();
+    let on = on.as_str().unwrap().parse().unwrap();
+    let pictures = || {
+        archbuilder_io::publish::preview(&env.document.snapshot(), on, "en")
+            .unwrap()
+            .pictures
+    };
+    assert!(pictures().is_empty());
+    env.run(
+        "archbuilder.sheet.set_view",
+        json!({"viewport": viewport, "colored": true}),
+    );
+    let shown = pictures();
+    let [picture] = &shown[..] else {
+        panic!("{} pictures", shown.len());
+    };
+    let pixels: Vec<&[u8]> = picture.pixels.rgba().chunks(4).collect();
+    let solid = pixels.iter().filter(|p| p[3] == 255).count();
+    // The wall fills a part of its box, and the paper shows beside it.
+    assert!(
+        solid > pixels.len() / 20 && solid < pixels.len(),
+        "{solid} of {}",
+        pixels.len()
+    );
+    publish(&env, "en");
+}

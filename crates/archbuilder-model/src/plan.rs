@@ -283,7 +283,7 @@ fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
 }
 
 pub mod legend;
-pub(crate) mod pictorial;
+pub mod pictorial;
 mod services;
 pub mod surface;
 pub mod symbols;

@@ -7,11 +7,13 @@
 //! elevation along its line (x) and elevation (y). Overhead lines are dashed with the dash length
 //! of a sheet distance times the view's scale.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
+use arc_base::math::{Matrix3, Transform2};
 use arc_base::{Cancel, ObjectId};
 use arc_doc::{Object, Snapshot};
-use arc_draft::display::{Primitive, Shape};
+use arc_draft::display::{Primitive, Shape, transform_shape};
 use arc_draft::linetype::{DashOptions, Dashes, Element, Pattern, dashes};
 use arc_draft::types::ElementKind;
 use arc_geom::Aabb2;
@@ -25,6 +27,13 @@ use crate::types::{MODEL_VIEW, PLAN_VIEW};
 
 /// The most dashes one stroke is cut into.
 const MAX_DASHES: usize = 2_000;
+
+/// The turn by `turn` radians about the origin, counterclockwise.
+#[must_use]
+pub fn turning(turn: f64) -> Transform2 {
+    let (sin, cos) = turn.sin_cos();
+    Transform2::from_matrix_unchecked(Matrix3::new(cos, -sin, 0.0, sin, cos, 0.0, 0.0, 0.0, 1.0))
+}
 
 /// What a view draws.
 #[derive(Debug, Clone)]
@@ -44,6 +53,14 @@ impl ViewDrawing {
     /// The box that holds everything drawn, in meters; `None` for an empty drawing.
     #[must_use]
     pub fn bounds(&self) -> Option<([f64; 2], [f64; 2])> {
+        self.bounds_turned(0.0)
+    }
+
+    /// The box that holds everything drawn when the drawing is turned by `turn` about its origin,
+    /// counterclockwise in radians.
+    #[must_use]
+    pub fn bounds_turned(&self, turn: f64) -> Option<([f64; 2], [f64; 2])> {
+        let turned = (turn != 0.0).then(|| turning(turn));
         let mut boxed = Aabb2::EMPTY;
         for p in &self.primitives {
             // A translucent tint (a shadow, a room colour) takes no room on a sheet.
@@ -53,7 +70,17 @@ impl ViewDrawing {
             if tint {
                 continue;
             }
-            match &p.shape {
+            let shape = match &turned {
+                Some(by) => {
+                    let Ok(shape) = transform_shape(&p.shape, by, &arc_base::Tolerance::DEFAULT)
+                    else {
+                        continue;
+                    };
+                    Cow::Owned(shape)
+                }
+                None => Cow::Borrowed(&p.shape),
+            };
+            match &*shape {
                 Shape::Point(q) => boxed = boxed.union(&Aabb2::from_points([q])),
                 Shape::Stroke { curve, .. } => {
                     if let Some(b) = curve.bounding_box() {

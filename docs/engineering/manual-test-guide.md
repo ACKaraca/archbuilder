@@ -1333,6 +1333,16 @@ does not show the inner layers.
 4. Add `07.21` with a text in **Keynotes** and place the key in a plan. Put the plan on a sheet, right-click the sheet in the project
    browser and add its keynotes. **Expect:** the list on the sheet shows 07.21 with its text, and no key that no view shows.
 
+### 5.56 Turned and colored drawings on sheets
+
+1. Open a sheet with a plan and right-click the plan in the sheet window. Press **Turn left**. **Expect:** the plan stands on its side,
+   its title stays level under it, and the texts can be read. Set **Rotation** to 30. **Expect:** the plan turns by 30°, room names
+   stay level, and the north arrow of the sheet turns with it. One undo goes one step back.
+2. Set a true north angle in the project location and orient the plan to **True north** in the Properties panel. **Expect:** the plan
+   on the sheet turns by that angle and the north arrow points straight up.
+3. Place a 3D view on a sheet, right-click it and press **Colors**. **Expect:** its faces have their colors under the lines, also in
+   the PDF. Switch on shadows in the display of that view. **Expect:** the sheet shows them.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
@@ -1529,8 +1539,7 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
 - **One building per project** for the tools; fixture A (two buildings, eight storeys) is not
   built.
 - **The acceptance `build` scenario is flaky** (T-4.2).
-- **Sheets and PDF:** a view goes on one sheet only; legends and viewport rotation or
-  clipping are not on sheets yet, there is one PDF for all sheets or one sheet, no title block
+- **Sheets and PDF:** a view goes on one sheet only and is clipped by its own crop, there is one PDF for all sheets or one sheet, no title block
   types. Annotations are dimensions of walls and points, text notes and door and
   window tags: angular, radial and spot dimensions and rich text are not built.
 - Not built: space program comparison, writing DWG.

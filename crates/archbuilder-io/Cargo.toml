@@ -24,6 +24,7 @@ arc-io-pdf = { workspace = true }
 arc-draft = { workspace = true }
 blake3 = { workspace = true }
 arc-mesh = { workspace = true }
+arc-view = { workspace = true }
 archbuilder-model = { path = "../archbuilder-model" }
 schemars = { workspace = true }
 serde = { workspace = true }

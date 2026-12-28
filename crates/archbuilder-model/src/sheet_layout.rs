@@ -334,11 +334,12 @@ const UNDER: f64 = 14.0;
 /// The step in which free places on a sheet are looked for, in millimeters.
 const STEP: f64 = 10.0;
 
-/// Half the width and half the height of the drawing of `view` on paper, in millimeters.
-fn half_size(snapshot: &Snapshot, view: arc_base::ObjectId) -> Option<(f64, f64)> {
+/// Half the width and half the height of the drawing of `view` on paper, in millimeters,
+/// turned by `turn` radians.
+fn half_size(snapshot: &Snapshot, view: arc_base::ObjectId, turn: f64) -> Option<(f64, f64)> {
     let object = spatial::get(snapshot, view)?;
     let drawing = crate::drawing::view_drawing(snapshot, &object, &arc_base::Cancel::new())?;
-    let (lo, hi) = drawing.bounds()?;
+    let (lo, hi) = drawing.bounds_turned(turn)?;
     let mm = 1000.0 / drawing.scale / 2.0;
     Some(((hi[0] - lo[0]) * mm, (hi[1] - lo[1]) * mm))
 }
@@ -355,7 +356,7 @@ pub fn outside_frame(snapshot: &Snapshot) -> Vec<(String, arc_base::ObjectId, St
         let [x0, y0, x1, y1] = frame(paper.width, paper.height);
         for placed in sheet::viewports(snapshot, object.id) {
             let v = &placed.viewport;
-            let Some((w, h)) = half_size(snapshot, v.view) else {
+            let Some((w, h)) = half_size(snapshot, v.view, v.turn(snapshot)) else {
                 continue;
             };
             // Less than a printed line's width over the frame is not seen.
@@ -394,7 +395,8 @@ pub fn free_place(
             y + h + MARGIN,
         ]
     };
-    let size = half_size(snapshot, view).unwrap_or((0.0, 0.0));
+    let turn = crate::coordinates::plan_rotation(snapshot, view);
+    let size = half_size(snapshot, view, turn).unwrap_or((0.0, 0.0));
     let [x0, y0, x1, y1] = frame(paper.width, paper.height);
     let mut taken = vec![title_area(snapshot, sheet, paper)];
     for placed in sheet::viewports(snapshot, sheet) {
@@ -402,7 +404,7 @@ pub fn free_place(
         taken.push(around(
             v.x,
             v.y,
-            half_size(snapshot, v.view).unwrap_or((0.0, 0.0)),
+            half_size(snapshot, v.view, v.turn(snapshot)).unwrap_or((0.0, 0.0)),
         ));
     }
     taken.extend(
@@ -464,7 +466,7 @@ pub fn legend_place(
     let mut beside = (x0, y1);
     for placed in sheet::viewports(snapshot, sheet) {
         let v = &placed.viewport;
-        let (a, b) = half_size(snapshot, v.view).unwrap_or((0.0, 0.0));
+        let (a, b) = half_size(snapshot, v.view, v.turn(snapshot)).unwrap_or((0.0, 0.0));
         let size = [2.0 * a, 2.0 * b];
         taken.push(viewport_box(size, [v.x, v.y], title_length(snapshot, v)));
         if placed.object.id == viewport {
@@ -513,13 +515,14 @@ const TITLE_CHAR: f64 = 2.5;
 /// Boxes that reach less than this into each other do not print over each other.
 const TOUCH: f64 = 0.5;
 
-/// What a view draws: the width and height of its lines in meters, its scale, and the
+/// What a view draws as `viewport` turns it: the width and height of its lines in meters, its scale, and the
 /// millimetres of paper its texts add to the width. `None` when it draws nothing.
 #[must_use]
-pub fn drawn(snapshot: &Snapshot, view: ObjectId) -> Option<([f64; 2], f64, f64)> {
+pub fn drawn(snapshot: &Snapshot, viewport: &sheet::Viewport) -> Option<([f64; 2], f64, f64)> {
+    let (view, turn) = (viewport.view, viewport.turn(snapshot));
     let object = spatial::get(snapshot, view)?;
     let drawing = crate::drawing::view_drawing(snapshot, &object, &arc_base::Cancel::new())?;
-    let (lo, hi) = drawing.bounds()?;
+    let (lo, hi) = drawing.bounds_turned(turn)?;
     // Texts are not in the bounds, and a level head sticks out past its line. The drawing stays
     // centred on its lines, so both sides take the reach of the longer one. A text keeps its size
     // on paper at any scale.
@@ -528,7 +531,7 @@ pub fn drawn(snapshot: &Snapshot, view: ObjectId) -> Option<([f64; 2], f64, f64)
     for text in drawing
         .texts
         .iter()
-        .filter(|t| !t.centered && t.rotation == 0.0)
+        .filter(|t| !t.centered && t.rotation == 0.0 && turn == 0.0)
     {
         // The elevation adds a gap and a figure such as "+6,000".
         let chars = text.name.chars().count() + text.elevation.map_or(0, |_| 8);
@@ -662,7 +665,7 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
             let name = spatial::get(snapshot, v.view)
                 .and_then(|o| crate::types::text(&o.values, 0).map(str::to_owned))
                 .unwrap_or_default();
-            let Some(([w, h], scale, past)) = drawn(snapshot, v.view) else {
+            let Some(([w, h], scale, past)) = drawn(snapshot, v) else {
                 out.push(format!("{number}: {name} draws nothing"));
                 continue;
             };

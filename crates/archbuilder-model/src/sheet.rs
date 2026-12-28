@@ -17,7 +17,7 @@ use arc_doc::{Object, Snapshot, Value};
 use crate::error::codes;
 use crate::spatial;
 use crate::types::{
-    self, MAX_SHEETS, PUBLICATION, SHEET, SHEET_ITEM, SHEET_SIZE_RANGE, SHEET_VIEWPORT,
+    self, MAX_SHEETS, PLAN_VIEW, PUBLICATION, SHEET, SHEET_ITEM, SHEET_SIZE_RANGE, SHEET_VIEWPORT,
     publication, sheet, sheet_item, sheet_viewport,
 };
 
@@ -148,6 +148,9 @@ impl Sheet {
     }
 }
 
+/// The turns of a drawing on its sheet, in radians: half a turn to either side.
+pub const ROTATION_RANGE: (f64, f64) = (-std::f64::consts::PI, std::f64::consts::PI);
+
 /// The authored settings of a viewport.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Viewport {
@@ -161,9 +164,20 @@ pub struct Viewport {
     pub title: String,
     /// The order of placing on the sheet.
     pub order: i64,
+    /// How far the drawing is turned on the sheet, counterclockwise, in radians.
+    pub rotation: f64,
+    /// Whether a 3D view has its colors under its lines.
+    pub colored: bool,
 }
 
 impl Viewport {
+    /// How far the drawing is turned on the paper, counterclockwise, in radians: by the viewport
+    /// itself, and for a plan oriented to true north so that true north is up before that.
+    #[must_use]
+    pub fn turn(&self, snapshot: &Snapshot) -> f64 {
+        self.rotation + crate::coordinates::plan_rotation(snapshot, self.view)
+    }
+
     /// The settings of a viewport record.
     #[must_use]
     pub fn from_values(values: &[Option<Value>]) -> Option<Self> {
@@ -180,6 +194,14 @@ impl Viewport {
                 Some(Some(Value::I64(n))) => *n,
                 _ => 0,
             },
+            rotation: match values.get(sheet_viewport::ROTATION) {
+                Some(Some(Value::Quantity(q))) if q.value().is_finite() => q.value(),
+                _ => 0.0,
+            },
+            colored: matches!(
+                values.get(sheet_viewport::COLORED),
+                Some(Some(Value::Bool(true)))
+            ),
         })
     }
 
@@ -192,6 +214,8 @@ impl Viewport {
             Some(Value::F64(self.y)),
             (!self.title.is_empty()).then(|| Value::String(self.title.clone())),
             Some(Value::I64(self.order)),
+            (self.rotation != 0.0).then(|| types::angle(self.rotation)),
+            self.colored.then_some(Value::Bool(true)),
         ]
     }
 }
@@ -525,11 +549,15 @@ pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<MarkerLabel> {
         .collect()
 }
 
-/// The angle of a north arrow on a sheet, counterclockwise from straight up, in radians. A plan
-/// is drawn with project north up, so true north points up turned by the project's true north.
+/// The angle of a north arrow on `sheet`, counterclockwise from straight up, in radians: where
+/// true north points in the first plan of the sheet, as that plan is turned there.
 #[must_use]
-pub fn north_angle(snapshot: &Snapshot) -> f64 {
-    crate::coordinates::Coordinates::of(snapshot).true_north
+pub fn north_angle(snapshot: &Snapshot, sheet: ObjectId) -> f64 {
+    let turn = viewports(snapshot, sheet)
+        .iter()
+        .find(|p| spatial::type_of(snapshot, p.viewport.view).as_deref() == Some(PLAN_VIEW))
+        .map_or(0.0, |p| p.viewport.turn(snapshot));
+    crate::coordinates::Coordinates::of(snapshot).true_north + turn
 }
 
 /// A round length in meters for a scale bar at `scale` (1:`scale`) that is between 30 and 150 mm
@@ -662,6 +690,8 @@ mod tests {
             y: 20.0,
             title: String::new(),
             order: 3,
+            rotation: 0.5,
+            colored: true,
         };
         assert_eq!(Viewport::from_values(&view.values()), Some(view));
         let p = Publication {

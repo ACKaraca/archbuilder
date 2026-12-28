@@ -106,7 +106,14 @@ pub(crate) struct Labels {
     redundant: &'static str,
     total: &'static str,
     language: &'static str,
+    /// The most pixels of the colors of a 3D view.
+    pixels: u32,
 }
+
+/// The most pixels of the colors of a 3D view in a file.
+const FILE_PIXELS: u32 = 6_000_000;
+/// The most in the sheet window, which draws the sheet again after every change.
+const WINDOW_PIXELS: u32 = 600_000;
 
 pub(crate) fn labels(language: &str) -> Labels {
     if language.to_ascii_lowercase().starts_with("tr") {
@@ -124,6 +131,7 @@ pub(crate) fn labels(language: &str) -> Labels {
             redundant: "(fazla)",
             total: "Toplam",
             language: "tr",
+            pixels: FILE_PIXELS,
         }
     } else {
         Labels {
@@ -140,6 +148,7 @@ pub(crate) fn labels(language: &str) -> Labels {
             redundant: "(redundant)",
             total: "Total",
             language: "en",
+            pixels: FILE_PIXELS,
         }
     }
 }
@@ -214,6 +223,30 @@ pub(crate) fn shift(x: f64, y: f64) -> Transform2 {
 fn turned(at: Point2, rotation: f64) -> Transform2 {
     let (sin, cos) = rotation.sin_cos();
     Transform2::from_matrix_unchecked(Matrix3::new(cos, -sin, at.x, sin, cos, at.y, 0.0, 0.0, 1.0))
+}
+
+/// The angle and the anchor of a text that is to stand at `rotation`: one that would stand on its
+/// head keeps its place and is turned around in it.
+fn readable(rotation: f64, (halign, valign): (HAlign, VAlign)) -> (f64, HAlign, VAlign) {
+    if rotation.cos() > -1.0e-6 {
+        return (rotation, halign, valign);
+    }
+    let halign = match halign {
+        HAlign::Left => HAlign::Right,
+        HAlign::Right => HAlign::Left,
+        other => other,
+    };
+    let valign = match valign {
+        VAlign::Baseline | VAlign::Bottom => VAlign::Top,
+        VAlign::Top => VAlign::Baseline,
+        other => other,
+    };
+    (rotation + std::f64::consts::PI, halign, valign)
+}
+
+/// How far `t` turns, counterclockwise in radians.
+fn turn_of(t: &Transform2) -> f64 {
+    t.matrix()[(1, 0)].atan2(t.matrix()[(0, 0)])
 }
 
 /// The outline glyph items of `text` with its baseline start at `(x, y)` millimeters.
@@ -878,12 +911,13 @@ pub(crate) fn view_items(
         } else {
             (HAlign::Left, VAlign::Baseline)
         };
+        let (rotation, halign, valign) = readable(t.rotation + turn_of(to_sheet), (halign, valign));
         items.extend(text_block(
             fonts,
             t.source,
             &t.text(unit, l.separator),
             t.height * k,
-            (turned(at, t.rotation), halign, valign),
+            (turned(at, rotation), halign, valign),
             ink(if t.muted { 0.35 } else { 0.0 }, 0.1),
             notes,
         )?);
@@ -998,9 +1032,10 @@ fn viewport_items(
     let Some(drawing) = view_drawing(snapshot, &view, cancel) else {
         return Ok(None);
     };
+    let turn = placed.viewport.turn(snapshot);
     let Some((lo, hi)) = drawing
-        .bounds()
-        .or_else(|| annotation_bounds(snapshot, view.id))
+        .bounds_turned(turn)
+        .or_else(|| annotation_bounds(snapshot, view.id, turn))
     else {
         return Ok(None);
     };
@@ -1010,25 +1045,45 @@ fn viewport_items(
     // Meters of the view to millimeters of the sheet.
     let k = 1000.0 / drawing.scale;
     let (cx, cy) = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
+    let (sin, cos) = turn.sin_cos();
     let to_sheet = Transform2::from_matrix_unchecked(Matrix3::new(
-        k,
-        0.0,
+        k * cos,
+        -k * sin,
         placed.viewport.x - k * cx,
-        0.0,
-        k,
+        k * sin,
+        k * cos,
         placed.viewport.y - k * cy,
         0.0,
         0.0,
         1.0,
     ));
-    let mut items = view_items(
+    let mut items = Vec::new();
+    if placed.viewport.colored
+        && let Some(whole) = drawing.bounds()
+        && let Some((image, pixels)) =
+            crate::view_picture::of_view(snapshot, &view, whole, drawing.scale, l.pixels)
+        && let Ok(image) = image.transformed(&to_sheet, &Tolerance::DEFAULT)
+    {
+        items.push(Item {
+            source: view.id,
+            part: 0,
+            layer: None,
+            clip: None,
+            kind: ItemKind::Image {
+                image,
+                opacity: 1.0,
+                pixels: Some(pixels),
+            },
+        });
+    }
+    items.extend(view_items(
         snapshot,
         fonts,
         l,
         (&*view, &drawing),
         (&to_sheet, k),
         (&mut *notes, &mut *failed),
-    )?;
+    )?);
     items.extend(legend_items(
         snapshot,
         fonts,
@@ -1091,7 +1146,11 @@ fn viewport_items(
 }
 
 /// The box of the annotations of a view that draws nothing else (a drafting view).
-fn annotation_bounds(snapshot: &Snapshot, view: ObjectId) -> Option<([f64; 2], [f64; 2])> {
+fn annotation_bounds(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    turn: f64,
+) -> Option<([f64; 2], [f64; 2])> {
     let notes = annotation::drawing(snapshot, view, '.');
     ViewDrawing {
         source_revision: 0,
@@ -1099,7 +1158,7 @@ fn annotation_bounds(snapshot: &Snapshot, view: ObjectId) -> Option<([f64; 2], [
         primitives: annotation::primitives(&notes),
         texts: Vec::new(),
     }
-    .bounds()
+    .bounds_turned(turn)
 }
 
 /// The room labels of the plan view `view` (name and number, area or state), centered on each
@@ -1168,7 +1227,8 @@ fn annotation_items(
             annotation::Align::Center => (HAlign::Center, VAlign::Middle),
             annotation::Align::TopLeft => (HAlign::Left, VAlign::Top),
         };
-        let placement = turned(at, t.rotation);
+        let (rotation, halign, valign) = readable(t.rotation + turn_of(to_sheet), (halign, valign));
+        let placement = turned(at, rotation);
         let gray = if t.orphaned { 0.5 } else { 0.0 };
         items.extend(text_block(
             fonts,
@@ -1293,6 +1353,16 @@ pub struct Handle {
     pub at: [f64; 2],
 }
 
+/// A picture of the preview.
+#[derive(Debug, Clone)]
+pub struct PreviewPicture {
+    /// Its corners in millimeters from the lower left corner of the page, from its own lower left
+    /// counterclockwise.
+    pub corners: [[f64; 2]; 4],
+    /// The pixels.
+    pub pixels: std::sync::Arc<arc_base::bitmap::Bitmap>,
+}
+
 /// What a sheet looks like on screen: the page in millimeters, its lines, filled regions and
 /// texts, flattened, and the viewports and items that can be moved.
 #[derive(Debug, Clone, Default)]
@@ -1310,6 +1380,8 @@ pub struct Preview {
     pub texts: Vec<PreviewText>,
     /// The logo of the title block: its rectangle in millimeters and its pixels.
     pub logo: Option<(Area, std::sync::Arc<arc_base::bitmap::Bitmap>)>,
+    /// The other pictures: the colors of 3D views, and the scans and pictures that lie in views.
+    pub pictures: Vec<PreviewPicture>,
     /// The viewports and sheet items, in drawing order.
     pub handles: Vec<Handle>,
 }
@@ -1436,7 +1508,10 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
         &Fonts::default(),
         sheet,
         &paper,
-        &labels(language),
+        &Labels {
+            pixels: WINDOW_PIXELS,
+            ..labels(language)
+        },
         &Cancel::new(),
         &mut skipped,
     )?;
@@ -1455,6 +1530,7 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
     let mut lines = Vec::new();
     let mut fills = Vec::new();
     let mut logo = None;
+    let mut pictures = Vec::new();
     let block = archbuilder_model::title_block::of_sheet(snapshot, sheet).map(|(id, _)| id);
     for item in &built.stream.items {
         match &item.kind {
@@ -1465,6 +1541,17 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
             } if Some(item.source) == block => {
                 let (p, w, h) = (image.position, image.width, image.height);
                 logo = Some(([p.x, p.y, p.x + w.x, p.y + h.y], pixels.clone()));
+            }
+            ItemKind::Image {
+                image,
+                pixels: Some(pixels),
+                ..
+            } => {
+                let (p, w, h) = (image.position, image.width, image.height);
+                pictures.push(PreviewPicture {
+                    corners: [p, p + w, p + w + h, p + h].map(|q| [q.x, q.y]),
+                    pixels: pixels.clone(),
+                });
             }
             ItemKind::Stroke { curve, pieces, pen } => {
                 let curves: Vec<&Curve2> = match pieces {
@@ -1518,6 +1605,7 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
         fills,
         texts,
         logo,
+        pictures,
         handles,
     })
 }
