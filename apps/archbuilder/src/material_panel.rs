@@ -453,7 +453,42 @@ pub fn cover(
     Ok(())
 }
 
-/// The elements to draw again after a commit that changed a material: every layered element.
+/// Adds `solids` with the look of the material named `name`, else in the color `fallback`; a solid
+/// without corners stands at the height `base`.
+///
+/// # Errors
+/// The errors of a solid that has no mesh, and `base.cancelled`.
+pub fn cover_solids(
+    extraction: &mut Extraction,
+    snapshot: &Snapshot,
+    (name, fallback): (&str, Color),
+    solids: &[arc_geom::Polyhedron],
+    base: f64,
+    cancel: &arc_base::Cancel,
+) -> Result<()> {
+    let library = Library::of(snapshot);
+    for solid in solids {
+        cancel.check()?;
+        let mesh = TriMesh::from_polyhedron(solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
+        let origin = solid
+            .vertices()
+            .first()
+            .copied()
+            .unwrap_or_else(|| Point3::new(0.0, 0.0, base));
+        cover(
+            extraction,
+            snapshot,
+            &library,
+            name,
+            fallback,
+            (mesh, origin),
+        )?;
+    }
+    Ok(())
+}
+
+/// The elements to draw again after a commit that changed a material: every layered element and
+/// every element of one material.
 #[must_use]
 pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
     let Changes::Listed(by_type) = changes else {
@@ -462,11 +497,18 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
     if !by_type.keys().any(|k| k.as_str() == MATERIAL) {
         return Vec::new();
     }
-    [WALL, FLOOR, ROOF, CEILING]
-        .into_iter()
-        .flat_map(|key| spatial::objects(snapshot, key))
-        .map(|o| o.id)
-        .collect()
+    [
+        WALL,
+        FLOOR,
+        ROOF,
+        archbuilder_model::types::ROOF_EXTRUSION,
+        CEILING,
+    ]
+    .into_iter()
+    .chain(archbuilder_model::types::MATERIAL_KEYS)
+    .flat_map(|key| spatial::objects(snapshot, key))
+    .map(|o| o.id)
+    .collect()
 }
 
 /// The parameters of `archbuilder.material.set` for the values of `draft` that differ from

@@ -1233,6 +1233,12 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "material_none",
+        Message {
+            message_id: "ab-prop-material-none",
+        },
+    ),
+    (
         "stair_level_above",
         Message {
             message_id: "ab-stair-top-default",
@@ -5471,6 +5477,7 @@ fn shown(
         &mut values,
         &mut read_only,
     );
+    material_row(snapshot, (key, object), &mut fields, &mut values);
     phase_rows(snapshot, &mut fields, &mut values, &mut read_only);
     // Every element shows its pinned flag last, whatever the arms above kept of its record.
     if let Some(at) = types::pinned_slot(key)
@@ -5489,6 +5496,72 @@ fn shown(
         values,
         read_only,
     })
+}
+
+/// The names an element can take its material from: none, then every material of the document and
+/// every name an element or a layer uses, in name order.
+fn material_choices(snapshot: &Snapshot) -> Vec<String> {
+    use archbuilder_model::material::{Library, used_names};
+    let mut names: std::collections::BTreeMap<String, String> = used_names(snapshot)
+        .into_iter()
+        .map(|n| (archbuilder_model::names::fold(&n), n))
+        .collect();
+    for (_, m) in Library::of(snapshot).iter() {
+        names.insert(archbuilder_model::names::fold(&m.name), m.name.clone());
+    }
+    std::iter::once(MATERIAL_NONE.to_owned())
+        .chain(names.into_values())
+        .collect()
+}
+
+/// The one material of an element as a choice among [`material_choices`].
+fn material_row(
+    snapshot: &Snapshot,
+    (key, object): (&str, &Object),
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+) {
+    let Some(at) = types::material_slot(key) else {
+        return;
+    };
+    if let Some(shown) = fields.iter().position(|f| f.name == "material") {
+        fields.remove(shown);
+        if shown < values.len() {
+            values.remove(shown);
+        }
+    }
+    let own = types::text(&object.values, at).unwrap_or_default();
+    let choices = material_choices(snapshot);
+    let current = (0_u32..)
+        .zip(&choices)
+        .find(|(_, name)| archbuilder_model::names::same(name, own))
+        .map_or(0, |(code, _)| code);
+    let variants = (0_u32..)
+        .zip(&choices)
+        .map(|(code, name)| arc_doc::EnumVariant::new(name, code))
+        .collect();
+    fields.push(FieldDecl::new("material", ValueType::Enum(variants)).in_aspect("data"));
+    values.push(Some(Value::Enum(current)));
+}
+
+/// The grid edit `intent` with the name of the chosen material in place of its number.
+fn material_edit(mut intent: Intent, snapshot: &Snapshot) -> Intent {
+    if intent.command != PROPERTY_SET || intent.params.get("field") != Some(&"material".into()) {
+        return intent;
+    }
+    let chosen = intent
+        .params
+        .get("value")
+        .and_then(serde_json::Value::as_u64);
+    if let Some(code) = chosen.and_then(|c| usize::try_from(c).ok()) {
+        let name = material_choices(snapshot)
+            .into_iter()
+            .nth(code)
+            .filter(|_| code > 0)
+            .unwrap_or_default();
+        intent = intent.with("value", name);
+    }
+    intent
 }
 
 /// The phases of an element as read-only names (the phases panel changes them); nothing in a
@@ -5537,6 +5610,8 @@ fn phase_rows(
 
 /// The row of a layer of an underlay: whether it is drawn. Its label is the name after the colon.
 const UNDERLAY_LAYER: &str = "underlay_layer:";
+/// The choice of no material of its own: that of the section, or the color of the kind.
+const MATERIAL_NONE: &str = "material_none";
 /// Before the key of the shape of a detail component whose name is asked for.
 const SHAPE_NAME: &str = "component_shape:";
 /// The most layers of an underlay with a row; `archbuilder.underlay.set` takes every one.
@@ -6610,6 +6685,7 @@ impl Panel for PropertiesPanel {
                     ),
                 None => intent,
             };
+            let intent = material_edit(intent, &snapshot);
             if let Some(edits) = dimension_edits(&intent) {
                 cx.actions.extend(edits.into_iter().map(Action::Intent));
             } else if first_key == types::ANNOTATION && !mixed {

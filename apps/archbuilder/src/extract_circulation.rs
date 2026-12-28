@@ -11,10 +11,12 @@ use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
 use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
 use arc_mesh::TriMesh;
+use archbuilder_model::material::element_material;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{FLOOR, LEVEL, RAILING, RAILING_TYPE, RAMP, STAIR, STOREY};
 
 use crate::extract_stair::{COLOR, RAILING as RAILING_COLOR};
+use crate::material_panel::cover_solids;
 
 fn add(
     extraction: &mut Extraction,
@@ -50,10 +52,12 @@ pub fn extract_ramp(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
     if let Some(placed) = archbuilder_model::ramp::Placed::of(snapshot, object)
         && let Ok(layout) = &placed.layout
     {
-        add(
+        let material = element_material(snapshot, RAMP, object);
+        cover_solids(
             &mut extraction,
+            snapshot,
+            (&material, COLOR),
             &[layout.solid(placed.base)?],
-            COLOR,
             placed.base,
             cancel,
         )?;

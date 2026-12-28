@@ -1583,6 +1583,7 @@ ab-prop-road-grade = Steepest slope (m/m)
 ab-prop-road-length = Road length
 ab-prop-interval = Contour interval
 ab-prop-material = Material
+ab-prop-material-none = By section or color of the kind
 ab-prop-point-count = Points
 ab-prop-earth-cut = Cut
 ab-prop-earth-fill = Fill

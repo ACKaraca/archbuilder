@@ -4,15 +4,16 @@
 //! every stair again ([`dependents`]); a change of a stair extracts the floors again, as their
 //! shaft openings follow it.
 
-use arc_base::math::Point3;
-use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
+use arc_base::{Cancel, Color, ObjectId, Result};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
-use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
-use arc_mesh::TriMesh;
+use arc_gpu::Extraction;
+use archbuilder_model::material::element_material;
 use archbuilder_model::spatial;
 use archbuilder_model::stair::Placed;
 use archbuilder_model::types::{FLOOR, LEVEL, STAIR, STOREY};
+
+use crate::material_panel::cover_solids;
 
 /// The color of a stair's concrete (linear RGB): a warm light gray.
 pub const COLOR: Color = Color {
@@ -45,24 +46,16 @@ pub fn extract_stair(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> R
     let mut extraction = Extraction::default();
     let solids = layout.solids(placed.base)?;
     let rails = layout.railing_solids(placed.base)?;
-    for (solid, color) in solids
-        .iter()
-        .map(|s| (s, COLOR))
-        .chain(rails.iter().map(|s| (s, RAILING)))
-    {
-        cancel.check()?;
-        let mesh = TriMesh::from_polyhedron(solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
-        let origin = solid
-            .vertices()
-            .first()
-            .copied()
-            .unwrap_or_else(|| Point3::new(0.0, 0.0, placed.base));
-        let geometry = extraction.add_geometry(mesh, origin);
-        extraction.items.push(RenderItem::Mesh(MeshItem {
-            geometry,
-            origin,
-            instances: vec![MeshInstance::new(color)],
-        }));
+    let material = element_material(snapshot, STAIR, object);
+    for (look, solids) in [((material.as_str(), COLOR), solids), (("", RAILING), rails)] {
+        cover_solids(
+            &mut extraction,
+            snapshot,
+            look,
+            &solids,
+            placed.base,
+            cancel,
+        )?;
     }
     Ok(extraction)
 }

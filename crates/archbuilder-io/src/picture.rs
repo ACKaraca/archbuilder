@@ -264,6 +264,15 @@ pub fn jpeg(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The picture (plain RGBA, 8 bits) as a PNG file.
+pub(crate) fn png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(rgba, width, height, ExtendedColorType::Rgba8)
+        .map_err(|e| invalid().with_source(e))?;
+    Ok(out)
+}
+
 /// Writes the picture (plain RGBA, 8 bits) to `path`, as JPEG or PNG by its extension.
 ///
 /// # Errors
@@ -273,11 +282,7 @@ pub fn write_image(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("png"))
     {
-        let mut out = Vec::new();
-        image::codecs::png::PngEncoder::new(&mut out)
-            .write_image(rgba, width, height, ExtendedColorType::Rgba8)
-            .map_err(|e| invalid().with_source(e))?;
-        out
+        png(rgba, width, height)?
     } else {
         jpeg(rgba, width, height)?
     };

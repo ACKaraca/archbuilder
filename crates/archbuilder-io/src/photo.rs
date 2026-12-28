@@ -821,17 +821,21 @@ fn through(hit: &Hit<'_>, d: V) -> V {
     mul(tint(hit), (1.0 - 1.8 * gloss).max(0.0))
 }
 
+/// The place of `p` along and up a face with the normal `n`, as [`Cover::place`] reads it.
+pub(crate) fn on_face(p: V, n: V) -> [f64; 2] {
+    let level = n[0].hypot(n[1]);
+    if level > 0.03 {
+        let along = [-n[1] / level, n[0] / level, 0.0];
+        [dot(p, along), dot(p, cross(n, along))]
+    } else {
+        [p[0], p[1]]
+    }
+}
+
 impl Cover {
     /// The color of the picture at `at` on a face with the normal `n`.
     fn color(&self, at: V, n: V) -> V {
-        let p = sub(at, self.origin);
-        let level = n[0].hypot(n[1]);
-        let (x, y) = if level > 0.03 {
-            let along = [-n[1] / level, n[0] / level, 0.0];
-            (dot(p, along), dot(p, cross(n, along)))
-        } else {
-            (p[0], p[1])
-        };
+        let [x, y] = on_face(sub(at, self.origin), n);
         let [u, v] = self
             .place
             .map(|r| (r[0] * x + r[1] * y + r[2]).rem_euclid(1.0));

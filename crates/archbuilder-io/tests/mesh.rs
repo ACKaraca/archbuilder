@@ -441,3 +441,55 @@ fn a_ray_finds_the_element_it_enters_first() {
     assert!((hit(&others, 103.0).unwrap().1 - 22.9).abs() < 1e-6);
     assert_eq!(hit(&walls, 110.0), None);
 }
+
+#[test]
+fn an_element_takes_a_material_and_its_texture_goes_with_the_file() {
+    let model = Model::new();
+    model.run(
+        "archbuilder.material.create",
+        json!({"name": "Red brick", "texture": "brick"}),
+    );
+    let column = model.run("archbuilder.column.create", json!({"at": [20.0, 0.0]}));
+    let id = column["member"].clone();
+    model.run(
+        "archbuilder.property.set",
+        json!({"objects": [id.clone()], "field": "material", "value": "Red brick"}),
+    );
+    // The name follows the material.
+    model.run(
+        "archbuilder.material.set",
+        json!({"material": "Red brick", "name": "Old brick"}),
+    );
+    let mut only = options(MeshFormat::Obj);
+    only.only = Some(
+        [id.as_str().unwrap().parse().unwrap()]
+            .into_iter()
+            .collect(),
+    );
+    let export = export_mesh(&model.snapshot(), &only).unwrap();
+    assert_eq!(export.images.len(), 1);
+    assert_eq!(export.images[0].0, "m_1.png");
+    assert!(export.images[0].1.starts_with(b"\x89PNG"));
+    let scene = read_back(&export, MeshFormat::Obj);
+    assert_eq!(scene.materials[0].name, "material.Old_brick");
+    assert_eq!(scene.materials[0].textures[0].value, "m_1.png");
+    let places = scene.meshes[0].mesh.uv_set(0).unwrap();
+    // A brick picture is a meter high, from the top down: 3 m up a side is two above it.
+    let top = places.iter().fold(f32::MAX, |l, p| l.min(p[1]));
+    assert!((top + 2.0).abs() < 1.0e-3, "{top}");
+    only.format = MeshFormat::Glb;
+    let glb = export_mesh(&model.snapshot(), &only).unwrap();
+    assert!(glb.images.is_empty());
+    let scene = read_back(&glb, MeshFormat::Glb);
+    let Some(arc_io_mesh::ImageSource::Uri(uri)) = &scene.materials[0].base_color_texture else {
+        panic!("no image");
+    };
+    assert!(uri.starts_with("data:image/png;base64,iVBORw0KGgo"));
+    only.format = MeshFormat::Stl;
+    assert!(
+        export_mesh(&model.snapshot(), &only)
+            .unwrap()
+            .images
+            .is_empty()
+    );
+}

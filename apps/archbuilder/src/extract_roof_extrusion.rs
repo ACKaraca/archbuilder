@@ -1,5 +1,6 @@
 //! What the viewport draws for a roof by extrusion: the triangles of its body
-//! ([`archbuilder_model::roof_extrusion`]), in the tile red of a roof. Nothing is stored: the body
+//! ([`archbuilder_model::roof_extrusion`]), with the outer material of its
+//! type, else in the tile red of a roof. Nothing is stored: the body
 //! derives from the record, its type and its storey's level, so a change of a storey, a level or a
 //! roof type extracts every roof by extrusion again ([`dependents`]).
 
@@ -7,7 +8,7 @@ use arc_base::math::Point3;
 use arc_base::{Cancel, Limits, ObjectId, Result, Tolerance};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
-use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
+use arc_gpu::Extraction;
 use arc_mesh::TriMesh;
 use archbuilder_model::roof_extrusion::Derived;
 use archbuilder_model::spatial;
@@ -33,12 +34,18 @@ pub fn extract_roof_extrusion(
         return Ok(extraction);
     }
     let mesh = TriMesh::from_polyhedron(&derived.solid()?, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
-    let geometry = extraction.add_geometry(mesh, origin);
-    extraction.items.push(RenderItem::Mesh(MeshItem {
-        geometry,
-        origin,
-        instances: vec![MeshInstance::new(crate::extract_roof::COLOR)],
-    }));
+    crate::material_panel::cover(
+        &mut extraction,
+        snapshot,
+        &archbuilder_model::material::Library::of(snapshot),
+        &archbuilder_model::material::face_material(
+            snapshot,
+            archbuilder_model::element_type::TypeKind::Roof,
+            &object.values,
+        ),
+        crate::extract_roof::COLOR,
+        (mesh, origin),
+    )?;
     Ok(extraction)
 }
 

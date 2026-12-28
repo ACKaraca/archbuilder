@@ -1343,6 +1343,15 @@ does not show the inner layers.
 3. Place a 3D view on a sheet, right-click it and press **Colors**. **Expect:** its faces have their colors under the lines, also in
    the PDF. Switch on shadows in the display of that view. **Expect:** the sheet shows them.
 
+### 5.57 Materials of stairs, structure, terrain and furniture
+
+1. In the Materials panel give a material a texture, for example wood boards. Select a stair, choose that material at **Material** in
+   the Properties panel. **Expect:** treads and sides show the boards, the railings stay dark. One undo takes them off.
+2. Do the same for a column, a beam, a terrain and a piece of furniture. **Expect:** each shows the texture; with no material chosen
+   it has its former color.
+3. Rename the material. **Expect:** the elements keep it. Try to delete it. **Expect:** it is refused.
+4. Export the model as OBJ and as GLB. **Expect:** PNG files stand beside the OBJ, and both files show the textures in a viewer.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

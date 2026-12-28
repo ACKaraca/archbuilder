@@ -1548,6 +1548,7 @@ ab-prop-road-grade = En dik boyuna eğim (m/m)
 ab-prop-road-length = Yol uzunluğu
 ab-prop-interval = Eş yükselti aralığı
 ab-prop-material = Malzeme
+ab-prop-material-none = Kesitten ya da türün renginden
 ab-prop-point-count = Nokta sayısı
 ab-prop-earth-cut = Kazı
 ab-prop-earth-fill = Dolgu

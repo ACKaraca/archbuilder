@@ -574,10 +574,44 @@ pub fn face_material(
         .unwrap_or_default()
 }
 
-/// The names of every material that a layer of a layered type uses, each once, in name order.
+/// The name of the one material of `object`, an element of the type `key`: its own, else that of
+/// its section. Empty without one.
+#[must_use]
+pub fn element_material(snapshot: &Snapshot, key: &str, object: &Object) -> String {
+    let own = types::material_slot(key).and_then(|at| types::text(&object.values, at));
+    if let Some(own) = own.filter(|n| !n.trim().is_empty()) {
+        return own.to_owned();
+    }
+    let section = match key {
+        types::COLUMN => types::column::SECTION,
+        types::BEAM => types::beam::SECTION,
+        _ => return String::new(),
+    };
+    let Some(Some(Value::Reference(id))) = object.values.get(section) else {
+        return String::new();
+    };
+    crate::structural::section(snapshot, *id)
+        .map(|s| s.material)
+        .unwrap_or_default()
+}
+
+/// The names of every material that a layer of a layered type or an element uses, each once, in
+/// name order.
 #[must_use]
 pub fn used_names(snapshot: &Snapshot) -> Vec<String> {
     let mut out: BTreeMap<String, String> = BTreeMap::new();
+    for key in types::MATERIAL_KEYS {
+        for object in spatial::objects(snapshot, key) {
+            let name = types::material_slot(key)
+                .and_then(|at| types::text(&object.values, at))
+                .unwrap_or_default()
+                .trim();
+            if !name.is_empty() {
+                out.entry(names::fold(name))
+                    .or_insert_with(|| name.to_owned());
+            }
+        }
+    }
     for key in types::TYPE_KEYS {
         for object in spatial::objects(snapshot, key) {
             if let Some(layers) = crate::element_type::Layers::from_values(&object.values) {

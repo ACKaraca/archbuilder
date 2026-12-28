@@ -6,7 +6,7 @@
 
 use arc_base::{Color, Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
-use arc_doc::{FieldPath, Snapshot};
+use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::element_type::Layers;
 use archbuilder_model::material::{self, Class, Library, Material, Pattern};
 use archbuilder_model::names;
@@ -435,6 +435,18 @@ fn rename_uses(ctx: &mut Context<'_>, from: &str, to: &str) -> Result<()> {
                     object.id,
                     FieldPath::new("layers"),
                     Some(layers.list_value()),
+                )?;
+            }
+        }
+    }
+    for key in types::MATERIAL_KEYS {
+        for object in spatial::objects(ctx.snapshot(), key) {
+            let used = types::material_slot(key).and_then(|at| types::text(&object.values, at));
+            if used.is_some_and(|name| names::same(name, from) && name != to) {
+                ctx.txn()?.modify(
+                    object.id,
+                    FieldPath::new("material"),
+                    Some(Value::String(to.to_owned())),
                 )?;
             }
         }

@@ -14,7 +14,8 @@ use archbuilder_model::material::Library;
 use archbuilder_model::plan::pictorial::{self, Seen};
 use archbuilder_model::types;
 
-use crate::photo::{Scene, Shading, Skin, shaded};
+use crate::mesh::Look;
+use crate::photo::{Cover, Scene, Shading, Skin, shaded};
 
 /// The pixels of a millimeter of paper, 200 to an inch, while the picture may have that many.
 const PIXELS_PER_MM: f64 = 200.0 / 25.4;
@@ -44,7 +45,7 @@ fn scene(snapshot: &Snapshot, seen: &Seen) -> Option<Scene> {
     let (mut positions, mut triangles) = (Vec::new(), Vec::new());
     let (mut skins, mut skin_of) = (Vec::new(), Vec::new());
     let clear = 1.0 - f64::from(seen.look.transparency.min(100)) / 100.0;
-    let mut put = |id: ObjectId, mesh: &TriMesh, color: [f32; 3], opacity: f32, sunk: f64| {
+    let mut put = |id: ObjectId, mesh: &TriMesh, look: Look, sunk: f64| {
         let (Ok(first), Ok(skin)) = (u32::try_from(positions.len()), u32::try_from(skins.len()))
         else {
             return;
@@ -60,10 +61,14 @@ fn scene(snapshot: &Snapshot, seen: &Seen) -> Option<Scene> {
             color: if seen.look.white {
                 [0.85; 3]
             } else {
-                color.map(f64::from)
+                look.color.map(f64::from)
             },
-            opacity: f64::from(opacity) * clear,
-            cover: None,
+            opacity: f64::from(look.opacity) * clear,
+            cover: look.covering.filter(|_| !seen.look.white).map(|c| Cover {
+                pixels: c.pixels,
+                place: c.place.map(|r| r.map(f64::from)),
+                origin: [by.x, by.y, by.z],
+            }),
             lamp: false,
         });
     };
@@ -71,14 +76,17 @@ fn scene(snapshot: &Snapshot, seen: &Seen) -> Option<Scene> {
         // Paving lies in the ground with its top level with it, and is to be seen.
         let ground =
             archbuilder_model::spatial::type_of(snapshot, *id).as_deref() == Some(types::TERRAIN);
-        for (mesh, color, opacity) in
-            crate::mesh::colored(snapshot, &library, *id).unwrap_or_default()
-        {
-            put(*id, &mesh, color, opacity, if ground { SUNK } else { 0.0 });
+        for (mesh, look) in crate::mesh::colored(snapshot, &library, *id).unwrap_or_default() {
+            put(*id, &mesh, look, if ground { SUNK } else { 0.0 });
         }
     }
     for (id, mesh) in &seen.bodies {
-        put(*id, mesh, [0.7; 3], 1.0, 0.0);
+        let plain = Look {
+            color: [0.7; 3],
+            opacity: 1.0,
+            covering: None,
+        };
+        put(*id, mesh, plain, 0.0);
     }
     Some(Scene {
         mesh: TriMesh::new(positions, triangles, &Limits::DEFAULT).ok()?,
