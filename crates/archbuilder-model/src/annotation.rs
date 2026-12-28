@@ -121,6 +121,9 @@ coded! {
         /// A shape of [`crate::detail_shape`] (its text) as high as the offset: once at its only
         /// point, turned by the rotation, or repeated along its points at the spacing of the wrap.
         Component = 13, "detail_component";
+        /// The shortest walking path from the first point to the second with the clear width of
+        /// the offset ([`crate::travel`]), with its length; found again as the model changes.
+        TravelPath = 14, "travel_path";
     }
 }
 
@@ -1396,6 +1399,70 @@ impl Pen<'_> {
         }
     }
 
+    /// The walking path between the two points: dashed, with an arrow at its end and its length;
+    /// a straight line with a question mark when there is no way.
+    fn travel(&mut self, id: ObjectId, a: &Annotation, view: ObjectId) {
+        let [from, to, ..] = a.anchors[..] else {
+            return;
+        };
+        let found = spatial::get(self.snapshot, view)
+            .and_then(|v| crate::view::levels_of(self.snapshot, &v))
+            .and_then(|(s, ..)| crate::travel::path(self.snapshot, s, from.at, to.at, a.offset));
+        let (points, text) = found.map_or_else(
+            || (vec![from.at, to.at], UNAVAILABLE.to_owned()),
+            |p| {
+                let unit = spatial::unit_settings(self.snapshot);
+                let text = crate::units::length_text(p.length, unit, self.separator);
+                (p.points, text)
+            },
+        );
+        let h = self.height;
+        self.dashes(id, &points, &[1.2 * h, 0.6 * h]);
+        let longest = points
+            .windows(2)
+            .max_by(|v, w| {
+                let length = |w: &[[f64; 2]]| (point(w[1]) - point(w[0])).norm();
+                length(v).total_cmp(&length(w))
+            })
+            .map(|w| (point(w[0]), point(w[1])));
+        if let [.., before, last] = points[..]
+            && let Some(u) = unit(point(last) - point(before))
+        {
+            let (tip, back, side) = (point(last), u * self.arrow, perp(u) * (self.arrow / 4.0));
+            let vertices = [tip, tip - back + side, tip - back - side]
+                .map(|p| PolylineVertex::new(p, 0.0))
+                .to_vec();
+            if let Ok(outline) = Polyline2::new(vertices, true) {
+                self.out.fills.push(Fill {
+                    background: None,
+                    annotation: id,
+                    outline,
+                    orphaned: false,
+                });
+            }
+        }
+        let Some((p, u)) = longest.and_then(|(p, q)| Some((p + (q - p) * 0.5, unit(q - p)?)))
+        else {
+            return;
+        };
+        let u = if u.x < -1.0e-9 || (u.x.abs() <= 1.0e-9 && u.y < 0.0) {
+            -u
+        } else {
+            u
+        };
+        let at = p + perp(u) * h;
+        self.out.texts.push(Text {
+            annotation: id,
+            text,
+            at: [at.x, at.y],
+            align: Align::Center,
+            rotation: angle_of(u),
+            height: h,
+            overridden: false,
+            orphaned: false,
+        });
+    }
+
     /// A matchline inside `crop`: heavy dashes and dots, with its text at the middle of its
     /// longest stretch.
     fn matchline(&mut self, id: ObjectId, a: &Annotation, crop: Option<Crop>) {
@@ -2263,6 +2330,7 @@ fn draw(
                 pen.detail(entry.id, a);
             }
             Kind::Component => pen.component(entry.id, a),
+            Kind::TravelPath => pen.travel(entry.id, a, view),
             Kind::Tag => pen.tag(entry.id, a, orphaned),
             Kind::SpotElevation => pen.spot(entry.id, a, view, orphaned),
         }

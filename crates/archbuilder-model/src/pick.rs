@@ -738,8 +738,11 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
                 e.loops.iter().map(|l| close(l, z)).collect()
             })
             .unwrap_or_default(),
-        Some(crate::types::ELEVATOR) => crate::elevator::span(snapshot, &object)
-            .map(|s| vec![close(&s.outline, s.z.0), close(&s.outline, s.z.1)])
+        Some(crate::types::ELEVATOR) => crate::elevator::derived(snapshot, &object)
+            .map(|d| {
+                let (outline, z) = (d.elevator.shaft_outline(), d.z());
+                vec![close(&outline, z.0), close(&outline, z.1)]
+            })
             .unwrap_or_default(),
         Some(crate::types::DORMER) => crate::dormer::Derived::of(snapshot, &object)
             .map(|d| {

@@ -873,6 +873,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-escalator",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-escalator-hint",
+                            }),
+                            archbuilder_commands::elevator::ESCALATOR_CREATE,
+                            "escalator",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-moving-walk",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-moving-walk-hint",
+                            }),
+                            archbuilder_commands::elevator::MOVING_WALK_CREATE,
+                            "moving-walk",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-stair-sketch",
                             },
                             Some(Message {
@@ -2015,6 +2037,33 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::detail::MATCHLINE,
                             "matchline",
+        "travel-path",
+        "escape-route",
+        "access-check",
+        "escalator",
+        "moving-walk",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-travel-path",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-travel-path-hint",
+                            }),
+                            archbuilder_commands::travel::TRAVEL_PATH,
+                            "travel-path",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-escape",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-escape-hint",
+                            }),
+                            archbuilder_commands::travel::TRAVEL_ESCAPE,
+                            "escape-route",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -2977,6 +3026,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             None,
                             archbuilder_io::issue::ISSUE_FROM_CLASHES,
                             "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-access-check",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-access-check-hint",
+                            }),
+                            archbuilder_io::issue::ISSUE_FROM_ACCESS,
+                            "access-check",
                             ButtonSize::Large,
                         ),
                         icon_button(

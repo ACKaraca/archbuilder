@@ -699,18 +699,8 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
             let Some(derived) = archbuilder_model::elevator::derived(snapshot, object) else {
                 return Ok(None);
             };
-            let region =
-                archbuilder_model::floor::Boundary::polygons(vec![derived.elevator.car_outline()])
-                    .region()?;
-            let solid = arc_geom::prism(
-                &region,
-                derived.base,
-                ELEVATOR_CAR_HEIGHT,
-                0.01,
-                &Tolerance::DEFAULT,
-                &Limits::DEFAULT,
-            )?;
-            out.push(("elevator.car".into(), solid));
+            let solids = derived.solids()?.into_iter();
+            out.extend(solids.map(|s| ("elevator.car".into(), s)));
         }
         _ => return Ok(None),
     }

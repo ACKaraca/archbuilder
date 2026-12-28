@@ -2011,6 +2011,10 @@ pub mod elevator {
     pub const STOPS: usize = 11;
     /// Whether the elevator is pinned.
     pub const PINNED: usize = 12;
+    /// The incline of an escalator or a moving walk, an angle; absent for an elevator.
+    pub const INCLINE: usize = 17;
+    /// The length in plan of a level moving walk, in meters.
+    pub const LENGTH: usize = 18;
 }
 
 /// Field positions of a terrain.
@@ -4842,6 +4846,13 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             optional_length("label_x", COORDINATE_RANGE),
             optional_length("label_y", COORDINATE_RANGE),
         ]],
+        ELEVATOR => vec![vec![
+            FieldDecl::new("incline", ValueType::Quantity(Dimension::ANGLE))
+                .optional()
+                .with_bound(real(crate::elevator::INCLINE_RANGE))
+                .in_aspect("geometry"),
+            optional_length("length", crate::elevator::LENGTH_RANGE),
+        ]],
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![crate::material::texture_fields()],
         SCHEDULE => vec![
@@ -5427,6 +5438,8 @@ mod tests {
                     ("top_level", elevator::TOP_LEVEL),
                     ("stops", elevator::STOPS),
                     ("pinned", elevator::PINNED),
+                    ("incline", elevator::INCLINE),
+                    ("length", elevator::LENGTH),
                 ],
             ),
             (

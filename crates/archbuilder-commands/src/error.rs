@@ -717,6 +717,24 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-point-file",
     };
+    /// No way of the asked width leads from the start of a path to its end.
+    pub const TRAVEL_NO_WAY: ErrorCode = ErrorCode {
+        code: "ab.cmd.travel_no_way",
+        category: Category::NotFound,
+        message_id: "ab-cmd-travel-no-way",
+    };
+    /// A storey has no door to the outside and no stair.
+    pub const TRAVEL_NO_EXIT: ErrorCode = ErrorCode {
+        code: "ab.cmd.travel_no_exit",
+        category: Category::NotFound,
+        message_id: "ab-cmd-travel-no-exit",
+    };
+    /// There is no level above for an escalator to climb to.
+    pub const CONVEYOR_LEVEL: ErrorCode = ErrorCode {
+        code: "ab.cmd.conveyor_level",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-conveyor-level",
+    };
     /// No segment of a parking line has room for a stall.
     pub const PARKING_SHORT: ErrorCode = ErrorCode {
         code: "ab.cmd.parking_short",

@@ -102,6 +102,7 @@ pub mod structure;
 pub mod sun;
 pub mod title_block;
 pub mod transfer;
+pub mod travel;
 pub mod vault;
 pub mod view;
 pub mod walk;
@@ -256,6 +257,7 @@ pub fn registry() -> Result<Registry> {
     graphics::register(&mut registry)?;
     crop::register(&mut registry)?;
     detail::register(&mut registry)?;
+    travel::register(&mut registry)?;
     revision::register(&mut registry)?;
     phase::register(&mut registry)?;
     options::register(&mut registry)?;

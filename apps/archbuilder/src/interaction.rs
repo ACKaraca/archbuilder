@@ -115,7 +115,7 @@ const PROMPTED: [&str; 23] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 21] = [
+const REPEATED: [&str; 23] = [
     MEASURE,
     archbuilder_commands::framing::TRUSS_CREATE,
     archbuilder_commands::foundation::FOOTING_CREATE,
@@ -129,6 +129,8 @@ const REPEATED: [&str; 21] = [
     archbuilder_commands::circulation::RAILING_CREATE,
     archbuilder_commands::circulation::RAMP_CREATE,
     archbuilder_commands::elevator::ELEVATOR_CREATE,
+    archbuilder_commands::elevator::ESCALATOR_CREATE,
+    archbuilder_commands::elevator::MOVING_WALK_CREATE,
     archbuilder_commands::spaces::SEPARATION_CREATE,
     archbuilder_commands::mass::MASS_CREATE,
     archbuilder_commands::spaces::AREA_CREATE,
@@ -140,7 +142,8 @@ const REPEATED: [&str; 21] = [
 ];
 
 /// The detail commands and those that draw a path of clicked points in the plan.
-pub(crate) const DETAILS: [&str; 13] = [
+pub(crate) const DETAILS: [&str; 14] = [
+    archbuilder_commands::travel::TRAVEL_PATH,
     archbuilder_commands::detail::DETAIL_COMPONENT,
     archbuilder_commands::detail::PLAN_REGION,
     archbuilder_commands::detail::MATCHLINE,
@@ -163,6 +166,12 @@ const DATUM_COMMANDS: [&str; 3] = [
     archbuilder_commands::model_view::VIEW_CREATE_SECTION,
 ];
 
+const ESCAPE_SAID: Message = Message {
+    message_id: "ab-escape-said",
+};
+const ACCESS_SAID: Message = Message {
+    message_id: "ab-access-said",
+};
 const OPENINGS_SAID: Message = Message {
     message_id: "ab-openings-said",
 };
@@ -4999,6 +5008,39 @@ impl WallInteraction {
 
     /// The notices of the project commands: what a purge removed, what a standards transfer
     /// copied.
+    /// The longest ways out of a storey, and how much the accessibility check found.
+    fn say_ways(&mut self, cx: &InteractionContext<'_>, command: &str, value: &serde_json::Value) {
+        use arc_base::error::Value as Argument;
+        let escape = command == archbuilder_commands::travel::TRAVEL_ESCAPE;
+        if !escape && command != archbuilder_io::issue::ISSUE_FROM_ACCESS {
+            return;
+        }
+        let list = |key: &str| {
+            let list = value.get(key).and_then(serde_json::Value::as_array);
+            list.map(Vec::as_slice).unwrap_or_default()
+        };
+        let Some(l) = self.localizer(cx.language()) else {
+            return;
+        };
+        let count = |key: &str| Argument::Int(i64::try_from(list(key).len()).unwrap_or(0));
+        let said = if escape {
+            l.message(ESCAPE_SAID.message_id, &[("over", count("over"))])
+        } else {
+            l.message(ACCESS_SAID.message_id, &[("count", count("issues"))])
+        };
+        let Some(text) = said else {
+            return;
+        };
+        let mut lines = vec![text];
+        lines.extend(list("rooms").iter().take(12).map(|room| {
+            let name = room.get("name").and_then(serde_json::Value::as_str);
+            let length = room.get("length").and_then(serde_json::Value::as_f64);
+            let length = length.map_or_else(|| "–".to_owned(), |m| format!("{m:.1} m"));
+            format!("{}: {length}", name.unwrap_or_default())
+        }));
+        self.push_notice(lines.join("\n"));
+    }
+
     fn say_project_outcome(
         &mut self,
         cx: &InteractionContext<'_>,
@@ -5176,6 +5218,7 @@ impl WallInteraction {
             }
         }
         self.say_project_outcome(cx, command, value);
+        self.say_ways(cx, command, value);
         if command == STATISTICS
             && let Some(localizer) = self.localizer(cx.language())
         {

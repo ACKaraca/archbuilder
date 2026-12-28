@@ -366,42 +366,56 @@ impl Mapper<'_> {
     /// and depth of the car in `Pset_TransportElementElevator`. The openings its shaft cuts in the
     /// floors, roofs and ceilings it passes are written too.
     fn elevator(&mut self, object: &Object, storey: ObjectId, level: f64) {
-        use archbuilder_model::elevator::{CAR_HEIGHT, derived, span};
+        use archbuilder_model::elevator::{CAR_HEIGHT, derived};
         let Some(lift) = derived(self.snapshot, object) else {
             return self.lose(reasons::NOT_EXPORTED, "IFCTRANSPORTELEMENT", object);
         };
         let (id, name) = (object.id.as_u128(), name_of(object));
         let type_id = derived_id(id, ELEVATOR_TYPE, 0);
         let mut kind = ElementType::new(type_id, ElementKind::TransportElement, &name);
-        kind.predefined_type = Some("ELEVATOR".to_owned());
+        let predefined = match lift.elevator.conveyor {
+            None => "ELEVATOR",
+            Some(c) if c.has_steps() => "ESCALATOR",
+            Some(_) => "MOVINGWALKWAY",
+        };
+        kind.predefined_type = Some(predefined.to_owned());
         self.types.push(kind);
         let mut element = Element::new(id, ElementKind::TransportElement, &name, storey.as_u128());
-        element.predefined_type = Some("ELEVATOR".to_owned());
+        element.predefined_type = Some(predefined.to_owned());
         element.element_type = Some(type_id);
         element.placement = Placement::new(
             Point3::new(0.0, 0.0, lift.base - level),
             Vector3::z(),
             Vector3::x(),
         );
-        element.body = Some(Body::Extrusion {
-            outer: profile(&lift.elevator.car_outline(), true),
-            holes: Vec::new(),
-            direction: Vector3::z(),
-            depth: CAR_HEIGHT,
-        });
-        psets::attach(
-            &mut element,
-            "Pset_TransportElementElevator",
-            vec![
-                psets::measure("ClearWidth", Measure::PositiveLength, lift.elevator.car[0]),
-                psets::measure("ClearDepth", Measure::PositiveLength, lift.elevator.car[1]),
-            ],
-        );
+        if lift.elevator.conveyor.is_some() {
+            element.body = lift
+                .solids()
+                .ok()
+                .and_then(|s| brep(&s, &WORLD, lift.base));
+        } else {
+            element.body = Some(Body::Extrusion {
+                outer: profile(&lift.elevator.car_outline(), true),
+                holes: Vec::new(),
+                direction: Vector3::z(),
+                depth: CAR_HEIGHT,
+            });
+            psets::attach(
+                &mut element,
+                "Pset_TransportElementElevator",
+                vec![
+                    psets::measure("ClearWidth", Measure::PositiveLength, lift.elevator.car[0]),
+                    psets::measure("ClearDepth", Measure::PositiveLength, lift.elevator.car[1]),
+                ],
+            );
+        }
         self.elements.push(element);
         self.exported += 1;
-        match span(self.snapshot, object) {
-            Some(span) => self.shaft_openings(object, &span, storey, level),
-            None => self.lose(reasons::NOT_EXPORTED, "IFCOPENINGELEMENT", object),
+        // A level moving walk cuts nothing.
+        if let Some(span) = archbuilder_model::elevator::span(self.snapshot, object)
+            && span.z.1 > span.z.0
+        {
+            self.shaft_openings(object, &span, storey, level);
         }
     }
 

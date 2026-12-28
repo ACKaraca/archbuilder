@@ -2230,6 +2230,12 @@ const ROOF_LABELS: [(&str, Message); 35] = [
         },
     ),
     (
+        "travel_width",
+        Message {
+            message_id: "ab-prop-travel-width",
+        },
+    ),
+    (
         "region_cut",
         Message {
             message_id: "ab-prop-region-cut",
@@ -2329,6 +2335,12 @@ const ROOF_LABELS: [(&str, Message); 35] = [
         "direction",
         Message {
             message_id: "ab-prop-direction",
+        },
+    ),
+    (
+        "incline",
+        Message {
+            message_id: "ab-prop-incline",
         },
     ),
     (
@@ -4753,6 +4765,17 @@ fn shown(
         // An elevator shows its sizes, the levels it stops at and the span of its shaft.
         types::ELEVATOR => {
             let derived = archbuilder_model::elevator::derived(snapshot, object);
+            let conveyor = archbuilder_model::elevator::Elevator::from_values(&values)
+                .and_then(|e| e.conveyor);
+            if let Some(conveyor) = conveyor {
+                // The width of a step, the incline and, on a level walk, the length.
+                use types::elevator as at;
+                let mut rows = vec![at::NAME, at::X, at::Y, at::DIRECTION, at::CAR_WIDTH];
+                rows.push(at::INCLINE);
+                rows.extend(conveyor.is_level().then_some(at::LENGTH));
+                fields = rows.iter().filter_map(|k| fields.get(*k).cloned()).collect();
+                values = rows.iter().filter_map(|k| values.get(*k).cloned()).collect();
+            }
             fields.truncate(types::elevator::TOP_LEVEL);
             values.truncate(types::elevator::TOP_LEVEL);
             for (name, value) in [
@@ -5069,6 +5092,7 @@ fn shown(
                     (types::annotation::WRAP, "wrap"),
                 ],
                 Some(Kind::Matchline) => &[(types::annotation::TEXT, "text")],
+                Some(Kind::TravelPath) => &[(types::annotation::OFFSET, "travel_width")],
                 Some(Kind::PlanRegion) => &[
                     (types::annotation::OFFSET, "region_cut"),
                     (types::annotation::WRAP, "region_below"),
@@ -5719,7 +5743,7 @@ pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
             ("wrap", v.filter(|v| v.is_number()).cloned())
         }
         (Some("component_turn"), v) => ("rotation", v.filter(|v| v.is_number()).cloned()),
-        (Some("region_cut" | "component_size"), v) => {
+        (Some("region_cut" | "component_size" | "travel_width"), v) => {
             ("offset", v.filter(|v| v.is_number()).cloned())
         }
         _ => return Vec::new(),

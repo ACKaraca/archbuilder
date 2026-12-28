@@ -699,8 +699,11 @@ impl PlanSource<'_> {
                 .filter(|o| {
                     o.header.owner == Some(self.storey)
                         || ours(o)
-                            && crate::elevator::span(s, o)
-                                .is_some_and(|sp| crate::opening::passes_level(sp.z, self.level))
+                            && crate::elevator::derived(s, o).is_some_and(|d| {
+                                crate::opening::passes_level(d.z(), self.level)
+                                    || d.elevator.conveyor.is_some()
+                                        && (d.top - self.level).abs() < 1.0e-6
+                            })
                 })
                 .map(|o| o.id),
         );
@@ -1369,6 +1372,16 @@ impl PlanSource<'_> {
         let shaft = d.elevator.shaft_outline();
         if let Some(c) = curve(&shaft, true) {
             out = out.with_symbol(Symbol::new(c, class, AREA_KEY));
+        }
+        if d.elevator.conveyor.is_some() {
+            let car = curve(&d.elevator.car_outline(), true);
+            let lines = d.step_lines();
+            let lines = lines.iter().filter_map(|l| curve(l, false));
+            for (k, c) in car.into_iter().chain(lines).enumerate() {
+                let key = 20 + u32::try_from(k).unwrap_or(0);
+                out = out.with_symbol(Symbol::new(c, class, key));
+            }
+            return Some(out);
         }
         let car = d.elevator.car_outline();
         if let Some(c) = curve(&car, true) {

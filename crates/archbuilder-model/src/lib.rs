@@ -142,6 +142,7 @@ pub mod texture;
 mod tidy;
 pub mod time;
 pub mod title_block;
+pub mod travel;
 pub mod topo;
 pub mod transform;
 pub mod types;
@@ -652,6 +653,36 @@ pub mod defaults {
             format!("Asansör {n}")
         } else {
             format!("Elevator {n}")
+        }
+    }
+
+    /// The name of the escalator or, without steps, the moving walk numbered `n` in `language`.
+    #[must_use]
+    pub fn conveyor(language: &str, steps: bool, n: usize) -> String {
+        let word = match (turkish(language), steps) {
+            (true, true) => "Yürüyen merdiven",
+            (true, false) => "Yürüyen bant",
+            (false, true) => "Escalator",
+            (false, false) => "Moving walk",
+        };
+        format!("{word} {n}")
+    }
+
+    /// The title of the issue the accessibility check makes of a finding.
+    #[must_use]
+    pub fn barrier(language: &str, barrier: crate::travel::Barrier) -> &'static str {
+        use crate::travel::Barrier;
+        match (turkish(language), barrier) {
+            (true, Barrier::Door) => "Erişim: dar kapı",
+            (true, Barrier::Way) => "Erişim: yeterli genişlikte yol yok",
+            (true, Barrier::Turning) => "Erişim: dönüş dairesi sığmıyor",
+            (true, Barrier::Slope) => "Erişim: dik rampa",
+            (true, Barrier::Car) => "Erişim: küçük asansör kabini",
+            (false, Barrier::Door) => "Access: narrow door",
+            (false, Barrier::Way) => "Access: no way wide enough",
+            (false, Barrier::Turning) => "Access: no room to turn",
+            (false, Barrier::Slope) => "Access: steep ramp",
+            (false, Barrier::Car) => "Access: small elevator car",
         }
     }
 
