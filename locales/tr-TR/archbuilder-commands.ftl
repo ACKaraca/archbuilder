@@ -1264,3 +1264,11 @@ ab-prompt-outline-point = { $shape ->
        *[second] Dikdörtgen: karşı köşeyi belirtin
     }
 }
+ab-cmd-annotation-chain-label = Zincir ölçü
+ab-cmd-annotation-chain-description = İstenen sayıda nokta arasında, tek çizgi üzerinde birbirini izleyen ölçüler çizer.
+ab-cmd-annotation-baseline-label = Kademeli ölçü
+ab-cmd-annotation-baseline-description = Her noktanın ilk noktadan uzaklığını üst üste dizilen çizgilerde ölçülendirir.
+ab-cmd-annotation-ordinate-label = Ordinat ölçü
+ab-cmd-annotation-ordinate-description = Her noktanın ilk noktadan uzaklığını uzatma çizgisinin ucuna yazar.
+ab-cmd-annotation-dimension-style-label = Ölçü stili
+ab-cmd-annotation-dimension-style-description = Bir görünümün, görünüm verilmezse bütün görünümlerin ölçülerinin uç işaretini, yazı yüksekliğini, ondalık sayısını ve birimini ayarlar.

@@ -388,6 +388,21 @@ impl UnitSettings {
             .unwrap_or_default()
     }
 
+    /// A length in meters with `decimals` decimals, zeros kept, and its unit when `symbol`.
+    #[must_use]
+    pub fn length_with(&self, meters: f64, separator: char, decimals: u8, symbol: bool) -> String {
+        let Some(mut format) = self.format(UnitKind::Length) else {
+            return String::new();
+        };
+        format.precision = decimals;
+        format.trailing_zeros = true;
+        format.show_symbol = symbol;
+        let dimension = arc_base::Dimension::LENGTH;
+        format
+            .format(arc_base::Quantity::new(meters, dimension), separator)
+            .unwrap_or_default()
+    }
+
     /// An area in square meters.
     #[must_use]
     pub fn area_text(&self, square_meters: f64, separator: char) -> String {

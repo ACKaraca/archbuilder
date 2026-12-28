@@ -6328,6 +6328,9 @@ fn annotation_mode(command: &str) -> Option<crate::annotation_tool::Mode> {
         a::RADIUS_DIMENSION => Some(Mode::RadiusDimension),
         a::DIAMETER_DIMENSION => Some(Mode::DiameterDimension),
         a::ARC_DIMENSION => Some(Mode::ArcLengthDimension),
+        a::CHAIN_DIMENSION => Some(Mode::ChainDimension),
+        a::BASELINE_DIMENSION => Some(Mode::BaselineDimension),
+        a::ORDINATE_DIMENSION => Some(Mode::OrdinateDimension),
         _ => None,
     }
 }
@@ -6393,6 +6396,13 @@ impl WallInteraction {
                 1 => point("point-1", "ab-prompt-annotation-dimension-second"),
                 _ => point("point-2", "ab-prompt-annotation-dimension-line"),
             },
+            Mode::ChainDimension | Mode::BaselineDimension | Mode::OrdinateDimension => {
+                match self.annotate.anchors().len() {
+                    0 => point("point-0", "ab-prompt-annotation-dimension-first"),
+                    1 => point("point-1", "ab-prompt-annotation-dimension-second"),
+                    _ => point("point-2", crate::chrome::running_prompt()),
+                }
+            }
             Mode::WallDimension => pick(
                 "ab-prompt-annotation-wall",
                 &[archbuilder_model::types::WALL],
@@ -6517,7 +6527,21 @@ impl WallInteraction {
                         dashed: false,
                     });
                 }
+                let running = self.annotate.running(&snapshot, at);
+                let shown = self.annotate.side_view(&snapshot).or(self.habits.plan);
                 match self.annotate.anchors() {
+                    _ if running.is_some() => {
+                        if let Some((view, a)) = shown.zip(running) {
+                            // The dimension is not stored yet, so it borrows the view's identifier.
+                            out.extend(crate::annotation_view::changed_overlays(
+                                &snapshot,
+                                view,
+                                view,
+                                a,
+                                cx.decimal_separator(),
+                            ));
+                        }
+                    }
                     [a] => out.push(ProductOverlay::Path {
                         points: vec![at3(a.at), at3(at)],
                         dashed: true,

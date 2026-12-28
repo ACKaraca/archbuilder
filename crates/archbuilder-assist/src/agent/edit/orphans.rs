@@ -43,11 +43,10 @@ pub(super) fn anchor(a: &Anchor) -> Option<Value> {
 
 /// The chain without the anchors that are gone, when two or more are left.
 fn rest(snapshot: &Snapshot, view: ObjectId, a: &Annotation) -> Option<Value> {
-    let style = match (a.kind, a.style) {
-        (Kind::Dimension, Style::Aligned) => "aligned",
-        (Kind::Dimension, Style::Linear) => "linear",
-        _ => return None,
-    };
+    if a.kind != Kind::Dimension || a.style.anchors().is_some() {
+        return None;
+    }
+    let style = a.style.name();
     let left: Vec<Value> = a
         .anchors
         .iter()
@@ -266,8 +265,8 @@ impl Toolbox<'_> {
                 corners.iter().map(at).collect()
             });
             if let Some(points) = points {
-                let style = if a.style == Style::Linear {
-                    "linear"
+                let style = if a.style.directed() {
+                    a.style.name()
                 } else {
                     "aligned"
                 };

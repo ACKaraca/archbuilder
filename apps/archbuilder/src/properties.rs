@@ -2364,7 +2364,103 @@ const ROOF_LABELS: [(&str, Message); 35] = [
 ];
 
 /// Labels of the fields and choices of model views (3D views, sections, elevations).
-const VIEW_LABELS: [(&str, Message); 27] = [
+const VIEW_LABELS: [(&str, Message); 43] = [
+    (
+        "decimals_project",
+        Message {
+            message_id: "ab-prop-dimension-decimals-project",
+        },
+    ),
+    (
+        "aligned",
+        Message {
+            message_id: "ab-prop-dimension-style-aligned",
+        },
+    ),
+    (
+        "linear",
+        Message {
+            message_id: "ab-prop-dimension-style-linear",
+        },
+    ),
+    (
+        "angular",
+        Message {
+            message_id: "ab-prop-dimension-style-angular",
+        },
+    ),
+    (
+        "radial",
+        Message {
+            message_id: "ab-prop-dimension-style-radial",
+        },
+    ),
+    (
+        "baseline",
+        Message {
+            message_id: "ab-prop-dimension-style-baseline",
+        },
+    ),
+    (
+        "ordinate",
+        Message {
+            message_id: "ab-prop-dimension-style-ordinate",
+        },
+    ),
+    (
+        "dimension_terminator",
+        Message {
+            message_id: "ab-prop-dimension-terminator",
+        },
+    ),
+    (
+        "dimension_text_height",
+        Message {
+            message_id: "ab-prop-dimension-text-height",
+        },
+    ),
+    (
+        "dimension_decimals",
+        Message {
+            message_id: "ab-prop-dimension-decimals",
+        },
+    ),
+    (
+        "dimension_units",
+        Message {
+            message_id: "ab-prop-dimension-units",
+        },
+    ),
+    (
+        "terminator_tick",
+        Message {
+            message_id: "ab-prop-terminator-tick",
+        },
+    ),
+    (
+        "terminator_arrow",
+        Message {
+            message_id: "ab-prop-terminator-arrow",
+        },
+    ),
+    (
+        "terminator_open",
+        Message {
+            message_id: "ab-prop-terminator-open",
+        },
+    ),
+    (
+        "terminator_dot",
+        Message {
+            message_id: "ab-prop-terminator-dot",
+        },
+    ),
+    (
+        "terminator_none",
+        Message {
+            message_id: "ab-prop-terminator-none",
+        },
+    ),
     (
         "view_template",
         Message {
@@ -3405,9 +3501,105 @@ fn view_rows(
             })
             .map(|f| f.name.clone()),
     );
+    dimension_rows(snapshot, object, fields, values);
+    if follows {
+        read_only.extend(DIMENSION_ROWS.iter().map(|row| (*row).to_owned()));
+    }
     fields.push(text_field("view_template"));
     values.push(Some(Value::String(template.unwrap_or_default())));
     read_only.push("view_template".to_owned());
+}
+
+/// The rows of the dimension style of a view; edits are
+/// `archbuilder.annotation.dimension_style` ([`dimension_edits`]).
+const DIMENSION_ROWS: [&str; 4] = [
+    archbuilder_model::annotation::DIMENSION_TERMINATOR,
+    archbuilder_model::annotation::DIMENSION_TEXT,
+    archbuilder_model::annotation::DIMENSION_DECIMALS,
+    archbuilder_model::annotation::DIMENSION_UNITS,
+];
+
+/// Adds the rows of the dimension style of a plan view, section or elevation.
+fn dimension_rows(
+    snapshot: &Snapshot,
+    object: &Object,
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+) {
+    use archbuilder_model::annotation::{DimensionStyle, MAX_DECIMALS, TERMINATORS, TEXT_RANGE};
+    // A 3D view has no dimensions.
+    if archbuilder_model::model_view::settings(snapshot, object.id).is_some_and(|s| !s.is_drawing())
+    {
+        return;
+    }
+    let style = DimensionStyle::of(snapshot, object.id);
+    let marks = (0_u32..)
+        .zip(TERMINATORS)
+        .map(|(code, key)| arc_doc::EnumVariant::new(format!("terminator_{key}"), code))
+        .collect();
+    // The decimals of the project's units first, then each number of them.
+    let places = std::iter::once(arc_doc::EnumVariant::new("decimals_project", 0))
+        .chain(
+            (0..=MAX_DECIMALS).map(|d| arc_doc::EnumVariant::new(d.to_string(), u32::from(d) + 1)),
+        )
+        .collect();
+    let [mark, text, decimals, units] = DIMENSION_ROWS;
+    for (field, value) in [
+        (
+            FieldDecl::new(mark, ValueType::Enum(marks)),
+            u32::try_from(style.terminator).ok().map(Value::Enum),
+        ),
+        (
+            FieldDecl::new(text, ValueType::F64).with_bound(Bound::Real {
+                min: TEXT_RANGE.0,
+                max: TEXT_RANGE.1,
+            }),
+            Some(Value::F64(style.text_height)),
+        ),
+        (
+            FieldDecl::new(decimals, ValueType::Enum(places)),
+            Some(Value::Enum(style.decimals.map_or(0, |d| u32::from(d) + 1))),
+        ),
+        (
+            FieldDecl::new(units, ValueType::Bool),
+            Some(Value::Bool(!style.plain)),
+        ),
+    ] {
+        fields.push(field.in_aspect("graphics"));
+        values.push(value);
+    }
+}
+
+/// The commands that make the grid edit `intent` of a view's dimension style, one per view; `None`
+/// for any other field.
+#[must_use]
+pub fn dimension_edits(intent: &Intent) -> Option<Vec<Intent>> {
+    let params = &intent.params;
+    let field = params.get("field")?.as_str()?;
+    let at = DIMENSION_ROWS.iter().position(|row| *row == field)?;
+    let value = params.get("value").cloned().unwrap_or_default();
+    let value = match at {
+        0 => value
+            .as_u64()
+            .and_then(|code| usize::try_from(code).ok())
+            .and_then(|code| archbuilder_model::annotation::TERMINATORS.get(code))
+            .map(|key| serde_json::Value::from(*key))?,
+        // The first choice, -1 for the command, is the decimals of the project's units.
+        2 => serde_json::Value::from(value.as_i64()? - 1),
+        _ => value,
+    };
+    let name = ["terminator", "text_height", "decimals", "units"].get(at)?;
+    let views = params.get("objects")?.as_array()?;
+    Some(
+        views
+            .iter()
+            .map(|view| {
+                Intent::new(archbuilder_commands::annotation::DIMENSION_STYLE)
+                    .with("view", view.clone())
+                    .with(name, value.clone())
+            })
+            .collect(),
+    )
 }
 
 /// The elevation field of a storey, with the range of a level's elevation, so a value outside it is
@@ -5728,7 +5920,9 @@ impl Panel for PropertiesPanel {
                     ),
                 None => intent,
             };
-            if first_key == types::ANNOTATION && !mixed {
+            if let Some(edits) = dimension_edits(&intent) {
+                cx.actions.extend(edits.into_iter().map(Action::Intent));
+            } else if first_key == types::ANNOTATION && !mixed {
                 cx.actions.extend(
                     annotation_edits(&intent, &snapshot)
                         .into_iter()

@@ -1265,3 +1265,11 @@ ab-prompt-outline-point = { $shape ->
        *[second] Rectangle: specify the opposite corner
     }
 }
+ab-cmd-annotation-chain-label = Chain dimension
+ab-cmd-annotation-chain-description = Dimensions between any number of anchors that continue each other on one line.
+ab-cmd-annotation-baseline-label = Baseline dimension
+ab-cmd-annotation-baseline-description = Dimensions of every anchor from the first one, on lines stacked above each other.
+ab-cmd-annotation-ordinate-label = Ordinate dimension
+ab-cmd-annotation-ordinate-description = Writes the distance of every anchor from the first one at the end of its extension line.
+ab-cmd-annotation-dimension-style-label = Dimension style
+ab-cmd-annotation-dimension-style-description = Sets the end mark, text height, decimals and unit of the dimensions of a view, or of every view when none is named.

@@ -141,6 +141,12 @@ coded! {
         /// The length of the counterclockwise arc about the first anchor from the second anchor
         /// to the direction of the third.
         ArcLength = 5, "arc_length";
+        /// The distance of every anchor from the first one along the rotation, each on a line of
+        /// its own.
+        Baseline = 6, "baseline";
+        /// The distance of every anchor from the first one along the rotation, written at the end
+        /// of its extension line.
+        Ordinate = 7, "ordinate";
     }
 }
 
@@ -150,15 +156,21 @@ impl Style {
     #[must_use]
     pub const fn anchors(self) -> Option<usize> {
         match self {
-            Self::Aligned | Self::Linear => None,
+            Self::Aligned | Self::Linear | Self::Baseline | Self::Ordinate => None,
             Self::Radial | Self::Diameter => Some(2),
             Self::Angular | Self::ArcLength => Some(3),
         }
     }
 
+    /// Whether a dimension of this style is measured along its rotation.
+    #[must_use]
+    pub const fn directed(self) -> bool {
+        matches!(self, Self::Linear | Self::Baseline | Self::Ordinate)
+    }
+
     const fn round_kind(self) -> Option<dimension::Kind> {
         match self {
-            Self::Aligned | Self::Linear => None,
+            Self::Aligned | Self::Linear | Self::Baseline | Self::Ordinate => None,
             Self::Angular => Some(dimension::Kind::AngularPoints),
             Self::Radial => Some(dimension::Kind::Radial),
             Self::Diameter => Some(dimension::Kind::Diameter),
@@ -1104,6 +1116,8 @@ struct Pen<'a> {
     arrow: f64,
     /// Dimensions without their unit ([`units_hidden`]).
     plain: bool,
+    /// The decimals of a length when the view sets them.
+    decimals: Option<u8>,
 }
 
 /// The segments of the parallel lines at `angle`, `spacing` apart, inside the loop `points`.
@@ -1140,6 +1154,65 @@ pub const DIMENSION_UNITS: &str = "dimension_units";
 #[must_use]
 pub fn units_hidden(snapshot: &Snapshot, view: ObjectId) -> bool {
     crate::view_settings::of_view(snapshot, view, DIMENSION_UNITS).as_deref() == Some("hidden")
+}
+
+/// The view setting of the mark at the ends of dimension lines: a key of [`TERMINATORS`].
+pub const DIMENSION_TERMINATOR: &str = "dimension_terminator";
+/// The view setting of the height of dimension texts on paper, in millimeters.
+pub const DIMENSION_TEXT: &str = "dimension_text_height";
+/// The view setting of the decimals of the lengths of dimensions.
+pub const DIMENSION_DECIMALS: &str = "dimension_decimals";
+/// The marks a dimension line can end with; the first is that of a view that names none.
+pub const TERMINATORS: [&str; 5] = ["tick", "arrow", "open", "dot", "none"];
+/// The heights a dimension text can have, in millimeters on paper.
+pub const TEXT_RANGE: (f64, f64) = (1.0, 20.0);
+/// The most decimals of the length of a dimension.
+pub const MAX_DECIMALS: u8 = 6;
+/// The distance between the lines of a baseline dimension, in text heights.
+const BASELINE_STEP: f64 = 2.6;
+
+/// How the dimensions of a view are drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DimensionStyle {
+    /// The position in [`TERMINATORS`].
+    pub terminator: usize,
+    /// The text height, in millimeters on paper.
+    pub text_height: f64,
+    /// The decimals of a length; `None` for those of the project's units.
+    pub decimals: Option<u8>,
+    /// Whether the unit is left to the title block.
+    pub plain: bool,
+}
+
+impl DimensionStyle {
+    /// The style of `view`; a setting that does not read as its kind counts as not set.
+    #[must_use]
+    pub fn of(snapshot: &Snapshot, view: ObjectId) -> Self {
+        let setting = |key| crate::view_settings::of_view(snapshot, view, key);
+        Self {
+            terminator: setting(DIMENSION_TERMINATOR)
+                .and_then(|v| TERMINATORS.iter().position(|t| *t == v))
+                .unwrap_or(0),
+            text_height: setting(DIMENSION_TEXT)
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|h| (TEXT_RANGE.0..=TEXT_RANGE.1).contains(h))
+                .unwrap_or(paper::TEXT),
+            decimals: setting(DIMENSION_DECIMALS)
+                .and_then(|v| v.parse().ok())
+                .filter(|d| *d <= MAX_DECIMALS),
+            plain: units_hidden(snapshot, view),
+        }
+    }
+
+    const fn arrow(self) -> Arrow {
+        match self.terminator {
+            1 => Arrow::ClosedFilled,
+            2 => Arrow::Open,
+            3 => Arrow::Dot,
+            4 => Arrow::None,
+            _ => Arrow::Tick,
+        }
+    }
 }
 
 /// The most hatch lines of one region and direction.
@@ -1558,11 +1631,23 @@ impl Pen<'_> {
 
     /// A measured length as this view writes it.
     fn length(&self, units: crate::units::UnitSettings, meters: f64) -> String {
-        if self.plain {
+        if let Some(decimals) = self.decimals {
+            units.length_with(meters, self.separator, decimals, !self.plain)
+        } else if self.plain {
             units.dimension_text(meters, self.separator)
         } else {
             units.length_text(meters, self.separator)
         }
+    }
+
+    /// The measured `value` as it is written, `replacement` put in its place, and its width.
+    fn value_text(&self, value: &str, replacement: Option<&str>) -> (String, f64) {
+        let text: String = dimension::text_runs(value, replacement, &ToleranceText::None)
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect();
+        let width = text_width(text.chars().count(), self.sizes.text_height);
+        (text, width)
     }
 
     fn dimension(&mut self, id: ObjectId, a: &Annotation, orphaned: bool) {
@@ -1579,15 +1664,112 @@ impl Pen<'_> {
             return;
         }
         let along = match a.style {
-            Style::Linear => Some(direction(a.rotation)),
+            style if style.directed() => Some(direction(a.rotation)),
             _ => unit(last - first),
         };
         let Some(u) = along else {
             return;
         };
+        match a.style {
+            Style::Ordinate => self.ordinates(id, a, (&points, u), orphaned),
+            Style::Baseline => {
+                let away = |p: &Point2| u.dot(&(p - first));
+                let step = perp(u) * (BASELINE_STEP * self.sizes.text_height).copysign(a.offset);
+                for (k, p) in points.iter().enumerate().skip(1) {
+                    // The nearest anchor on each side of the first has the innermost line.
+                    let nearer = points.iter().enumerate().skip(1).filter(|(n, q)| {
+                        (away(q) < 0.0) == (away(p) < 0.0)
+                            && (away(q).abs(), *n) < (away(p).abs(), k)
+                    });
+                    let line = first + perp(u) * a.offset + step * nearer.count() as f64;
+                    self.chain(id, a, (&[first, *p], u, line), orphaned);
+                }
+            }
+            _ => {
+                let line = first + perp(u) * a.offset;
+                self.chain(id, a, (&points, u, line), orphaned);
+            }
+        }
+    }
+
+    /// An extension line per point with its distance from the first along `u` at the end.
+    fn ordinates(
+        &mut self,
+        id: ObjectId,
+        a: &Annotation,
+        (points, u): (&[Point2], Vector2),
+        orphaned: bool,
+    ) {
+        let Some(first) = points.first().copied() else {
+            return;
+        };
+        let height = self.sizes.text_height;
+        let out = perp(u) * 1.0_f64.copysign(a.offset);
+        let mut rotation = angle_of(out);
+        // Text reads from the bottom or from the right.
+        let quarter = std::f64::consts::FRAC_PI_2;
+        if rotation > quarter + 1e-9 || rotation <= -quarter + 1e-9 {
+            rotation += std::f64::consts::PI;
+        }
+        let units = spatial::unit_settings(self.snapshot);
+        let mut order: Vec<(f64, usize)> = points
+            .iter()
+            .enumerate()
+            .map(|(k, p)| (u.dot(&(p - first)), k))
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut free = f64::NEG_INFINITY;
+        for (at, k) in order {
+            let Some(p) = points.get(k) else {
+                continue;
+            };
+            let value = if orphaned {
+                UNAVAILABLE.to_owned()
+            } else {
+                self.length(units, at.abs())
+            };
+            let replacement = a.text.as_deref().filter(|_| points.len() == 2 && k > 0);
+            let (text, width) = self.value_text(&value, replacement);
+            // Texts closer than their height are moved apart, with a bend in the line.
+            let shown = at.max(free);
+            free = shown + height * 1.3;
+            let across = out.dot(&(p - first));
+            let end = first + u * at + out * a.offset.abs();
+            let bend = first + u * shown + out * (a.offset.abs() + 2.0 * height);
+            let sign = (a.offset.abs() - across).signum();
+            let start = p + out * (sign * self.sizes.extension_offset);
+            let mut drawn = Drawn::default();
+            // A point on the line has no extension line before the bend.
+            let _ = drawn.polyline(Part::Extension, &[start, end, bend]);
+            self.add(id, drawn, orphaned);
+            let center = bend + out * (self.sizes.gap + width / 2.0);
+            if replacement.is_some() {
+                self.frame(id, center, rotation, (width, height), orphaned);
+            }
+            self.out.texts.push(Text {
+                annotation: id,
+                text,
+                at: [center.x, center.y],
+                align: Align::Center,
+                rotation,
+                height,
+                overridden: replacement.is_some(),
+                orphaned,
+            });
+        }
+    }
+
+    /// The segments between the `points` along `u`, on the line through `line_position`.
+    fn chain(
+        &mut self,
+        id: ObjectId,
+        a: &Annotation,
+        (points, u, line_position): (&[Point2], Vector2, Point2),
+        orphaned: bool,
+    ) {
         let rotation = angle_of(u);
-        let line_position = first + perp(u) * a.offset;
-        let replacement = a.text.as_deref().filter(|_| points.len() == 2);
+        let height = self.sizes.text_height;
+        let replacement = a.text.as_deref().filter(|_| a.anchors.len() == 2);
         let units = spatial::unit_settings(self.snapshot);
         // How far the last text was raised that did not fit between its lines.
         let mut raised = 0.0;
@@ -1607,11 +1789,7 @@ impl Pen<'_> {
             } else {
                 self.length(units, measured)
             };
-            let text: String = dimension::text_runs(&value, replacement, &ToleranceText::None)
-                .iter()
-                .map(|r| r.text.as_str())
-                .collect();
-            let width = text_width(text.chars().count(), self.height);
+            let (text, width) = self.value_text(&value, replacement);
             let Ok(drawn) =
                 dimension::geometry(&definition, &self.sizes, width, &Tolerance::DEFAULT)
             else {
@@ -1629,15 +1807,13 @@ impl Pen<'_> {
                     p.center = p.center + u * u.dot(&(middle - p.center));
                 }
                 raised = match fits {
-                    false if points.len() > 2 && raised <= self.height * 1.3 => {
-                        raised + self.height * 1.3
-                    }
+                    false if points.len() > 2 && raised <= height * 1.3 => raised + height * 1.3,
                     _ => 0.0,
                 };
                 p.center += perp(direction(p.rotation)) * raised;
                 let overridden = replacement.is_some();
                 if overridden {
-                    self.frame(id, p.center, p.rotation, (width, self.height), orphaned);
+                    self.frame(id, p.center, p.rotation, (width, height), orphaned);
                 }
                 self.out.texts.push(Text {
                     annotation: id,
@@ -1645,7 +1821,7 @@ impl Pen<'_> {
                     at: [p.center.x, p.center.y],
                     align: Align::Center,
                     rotation: p.rotation,
-                    height: self.height,
+                    height,
                     overridden,
                     orphaned,
                 });
@@ -1682,11 +1858,7 @@ impl Pen<'_> {
                 _ => format!("\u{2312} {}", self.length(units, measured)),
             }
         };
-        let text: String = dimension::text_runs(&value, a.text.as_deref(), &ToleranceText::None)
-            .iter()
-            .map(|r| r.text.as_str())
-            .collect();
-        let width = text_width(text.chars().count(), self.height);
+        let (text, width) = self.value_text(&value, a.text.as_deref());
         let Ok(drawn) = dimension::geometry(&definition, &self.sizes, width, &Tolerance::DEFAULT)
         else {
             return;
@@ -1700,7 +1872,7 @@ impl Pen<'_> {
                 at: [p.center.x, p.center.y],
                 align: Align::Center,
                 rotation: p.rotation,
-                height: self.height,
+                height: self.sizes.text_height,
                 overridden: a.text.is_some(),
                 orphaned,
             });
@@ -2056,11 +2228,13 @@ fn draw(
     };
     let mm = scale / 1000.0;
     let height = paper::TEXT * mm;
+    let style = DimensionStyle::of(snapshot, view);
     let sizes = Sizes {
-        text_height: height,
+        text_height: style.text_height * mm,
         gap: paper::GAP * mm,
-        arrow: Arrow::Tick,
-        arrow_size: paper::ARROW * mm,
+        arrow: style.arrow(),
+        // A mark stands in the same proportion to a larger or smaller text.
+        arrow_size: paper::ARROW * mm * style.text_height / paper::TEXT,
         extension_offset: paper::EXTENSION_OFFSET * mm,
         extension_beyond: paper::EXTENSION_BEYOND * mm,
         above: true,
@@ -2072,7 +2246,8 @@ fn draw(
         height,
         sizes,
         arrow: paper::ARROW * mm,
-        plain: units_hidden(snapshot, view),
+        plain: style.plain,
+        decimals: style.decimals,
     };
     for entry in entries {
         let orphaned = entry.state(snapshot) == State::Orphaned;
@@ -2231,11 +2406,18 @@ pub fn measured(snapshot: &Snapshot, annotation: &Annotation) -> Vec<f64> {
             .collect();
     }
     let Some(u) = (match annotation.style {
-        Style::Linear => Some(direction(annotation.rotation)),
+        style if style.directed() => Some(direction(annotation.rotation)),
         _ => unit(last - first),
     }) else {
         return Vec::new();
     };
+    if matches!(annotation.style, Style::Baseline | Style::Ordinate) {
+        return points
+            .iter()
+            .skip(1)
+            .map(|p| ((p - first) as Vector2).dot(&u).abs())
+            .collect();
+    }
     points
         .windows(2)
         .map(|w| ((w[1] - w[0]) as Vector2).dot(&u).abs())

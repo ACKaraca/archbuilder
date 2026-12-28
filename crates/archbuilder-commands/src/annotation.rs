@@ -423,10 +423,11 @@ pub struct MakeDimension {
     pub anchors: Vec<AnchorParam>,
     /// Aligned (along the line from the first to the last anchor; the default), linear (along
     /// `rotation`), angular (vertex and two points), radial or diameter (center and a point) or
-    /// arc length (center, start and end).
+    /// arc length (center, start and end); baseline or ordinate (every anchor from the first,
+    /// along `rotation`).
     #[serde(default)]
     pub style: Option<StyleParam>,
-    /// The direction of a linear dimension, in radians from the x axis.
+    /// The direction of a linear, baseline or ordinate dimension, in radians from the x axis.
     #[serde(default)]
     pub rotation: Option<f64>,
     /// How far the dimension line lies to the left of the measured line, in meters; 1 when absent.
@@ -454,6 +455,10 @@ pub enum StyleParam {
     Diameter,
     /// The length of an arc.
     ArcLength,
+    /// Every anchor from the first, on stacked lines.
+    Baseline,
+    /// Every anchor from the first, at the end of its extension line.
+    Ordinate,
 }
 
 impl From<StyleParam> for Style {
@@ -465,6 +470,8 @@ impl From<StyleParam> for Style {
             StyleParam::Radial => Self::Radial,
             StyleParam::Diameter => Self::Diameter,
             StyleParam::ArcLength => Self::ArcLength,
+            StyleParam::Baseline => Self::Baseline,
+            StyleParam::Ordinate => Self::Ordinate,
         }
     }
 }
@@ -495,6 +502,153 @@ fn dimension(ctx: &mut Context<'_>, p: MakeDimension) -> Result<Made> {
         annotation: IdParam(id),
         view: IdParam(view),
     })
+}
+
+/// Parameters of `archbuilder.annotation.chain_dimension`,
+/// `archbuilder.annotation.baseline_dimension` and `archbuilder.annotation.ordinate_dimension`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeRunningDimension {
+    /// The plan view, or a storey for its first view; else the plan view the application shows,
+    /// else the first view of the lowest storey.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The anchors, two or more; a baseline or ordinate dimension measures from the first.
+    #[schemars(length(min = 2, max = 64))]
+    pub anchors: Vec<AnchorParam>,
+    /// The measured direction, in radians from the x axis; from the first to the last anchor when
+    /// absent.
+    #[serde(default)]
+    pub rotation: Option<f64>,
+    /// How far the dimension line lies to the left of the first anchor, in meters; 1 when absent.
+    #[serde(default)]
+    pub offset: Option<f64>,
+}
+
+fn running(ctx: &mut Context<'_>, p: MakeRunningDimension, style: StyleParam) -> Result<Made> {
+    let made = dimension(
+        ctx,
+        MakeDimension {
+            view: p.view,
+            anchors: p.anchors,
+            style: Some(if p.rotation.is_some() {
+                style
+            } else {
+                StyleParam::Aligned
+            }),
+            rotation: p.rotation,
+            offset: p.offset,
+            text: None,
+        },
+    )?;
+    if p.rotation.is_none() && !matches!(style, StyleParam::Linear) {
+        set(
+            ctx,
+            SetAnnotation {
+                annotation: made.annotation,
+                style: Some(style),
+                text: None,
+                offset: None,
+                rotation: None,
+                wrap: None,
+                position: None,
+                shift: None,
+            },
+        )?;
+    }
+    Ok(made)
+}
+
+/// Parameters of `archbuilder.annotation.dimension_style`; what is absent is left as it is.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetDimensionStyle {
+    /// The plan view, section or elevation; every view of the project when absent.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The mark at the ends of dimension lines.
+    #[serde(default)]
+    pub terminator: Option<TerminatorParam>,
+    /// The text height on paper, in millimeters.
+    #[serde(default)]
+    #[schemars(range(min = 1.0, max = 20.0))]
+    pub text_height: Option<f64>,
+    /// The decimals of a length, or -1 for those of the project's units.
+    #[serde(default)]
+    #[schemars(range(min = -1, max = 6))]
+    pub decimals: Option<i8>,
+    /// Whether lengths are written with their unit.
+    #[serde(default)]
+    pub units: Option<bool>,
+}
+
+/// The mark at the ends of a dimension line, in a command's parameters.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminatorParam {
+    /// An oblique stroke.
+    Tick,
+    /// A filled triangle.
+    Arrow,
+    /// Two sides of a triangle.
+    Open,
+    /// A filled disc.
+    Dot,
+    /// Nothing.
+    None,
+}
+
+/// What `archbuilder.annotation.dimension_style` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct StyledViews {
+    /// How many views were set.
+    pub views: usize,
+}
+
+fn dimension_style(ctx: &mut Context<'_>, p: SetDimensionStyle) -> Result<StyledViews> {
+    let invalid = || Error::new(arc_command::error::codes::PARAMS_INVALID);
+    // A value `None` takes the setting back to the default.
+    let mut settings: Vec<(&str, Option<String>)> = Vec::new();
+    if let Some(mark) = p.terminator {
+        let key = model::TERMINATORS[mark as usize];
+        settings.push((model::DIMENSION_TERMINATOR, Some(key.to_owned())));
+    }
+    if let Some(height) = p.text_height {
+        if !(model::TEXT_RANGE.0..=model::TEXT_RANGE.1).contains(&height) {
+            return Err(invalid());
+        }
+        settings.push((model::DIMENSION_TEXT, Some(height.to_string())));
+    }
+    if let Some(decimals) = p.decimals {
+        if decimals > model::MAX_DECIMALS.cast_signed() || decimals < -1 {
+            return Err(invalid());
+        }
+        let value = (decimals >= 0).then(|| decimals.to_string());
+        settings.push((model::DIMENSION_DECIMALS, value));
+    }
+    if let Some(units) = p.units {
+        let value = (!units).then(|| "hidden".to_owned());
+        settings.push((model::DIMENSION_UNITS, value));
+    }
+    let views = match p.view {
+        Some(IdParam(view)) => vec![view],
+        None => [types::PLAN_VIEW, types::MODEL_VIEW]
+            .iter()
+            .flat_map(|key| spatial::objects(ctx.snapshot(), key))
+            .map(|view| view.id)
+            // A 3D view has no dimensions.
+            .filter(|view| {
+                spatial::type_of(ctx.snapshot(), *view).as_deref() == Some(types::PLAN_VIEW)
+                    || is_side(ctx.snapshot(), *view)
+            })
+            .collect(),
+    };
+    for view in &views {
+        for (key, value) in &settings {
+            crate::view::set_setting(ctx, *view, key, value.as_deref())?;
+        }
+    }
+    Ok(StyledViews { views: views.len() })
 }
 
 /// Parameters of `archbuilder.annotation.wall_dimension`.
@@ -832,6 +986,25 @@ pub struct SetAnnotation {
     pub shift: Option<[f64; 2]>,
 }
 
+/// Measures the dimension `a` in another way.
+fn restyle(snapshot: &Snapshot, a: &mut Annotation, style: Style) -> Result<()> {
+    if a.kind != Kind::Dimension {
+        return Err(Error::new(codes::KIND_MISMATCH));
+    }
+    let was = std::mem::replace(&mut a.style, style);
+    // The direction an aligned dimension had stays the measured one.
+    if was == Style::Aligned
+        && a.style.directed()
+        && let [first, .., last] = model::points(snapshot, a).as_slice()
+    {
+        a.rotation = (last[1] - first[1]).atan2(last[0] - first[0]);
+    }
+    if a.style.anchors().is_some_and(|n| n != a.anchors.len()) {
+        return Err(Error::new(codes::ANNOTATION_ANCHORS));
+    }
+    Ok(())
+}
+
 fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
     let id = p.annotation.0;
     let object = expect(ctx.snapshot(), id, ANNOTATION)?;
@@ -859,13 +1032,7 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
         }
     }
     if let Some(style) = p.style {
-        if a.kind != Kind::Dimension {
-            return Err(Error::new(codes::KIND_MISMATCH));
-        }
-        a.style = style.into();
-        if a.style.anchors().is_some_and(|n| n != a.anchors.len()) {
-            return Err(Error::new(codes::ANNOTATION_ANCHORS));
-        }
+        restyle(ctx.snapshot(), &mut a, style.into())?;
     }
     if let Some(offset) = p.offset {
         a.offset = offset_of(Some(offset))?;
@@ -1143,6 +1310,14 @@ pub const RADIUS_DIMENSION: &str = "archbuilder.annotation.radius_dimension";
 pub const DIAMETER_DIMENSION: &str = "archbuilder.annotation.diameter_dimension";
 /// The identifier of the command that dimensions the length of an arc wall.
 pub const ARC_DIMENSION: &str = "archbuilder.annotation.arc_length_dimension";
+/// Dimensions between three or more anchors that continue each other.
+pub const CHAIN_DIMENSION: &str = "archbuilder.annotation.chain_dimension";
+/// Dimensions of every anchor from the first, on stacked lines.
+pub const BASELINE_DIMENSION: &str = "archbuilder.annotation.baseline_dimension";
+/// The distance of every anchor from the first, at the end of its extension line.
+pub const ORDINATE_DIMENSION: &str = "archbuilder.annotation.ordinate_dimension";
+/// Sets how the dimensions of a view, or of all, are drawn.
+pub const DIMENSION_STYLE: &str = "archbuilder.annotation.dimension_style";
 
 /// Parameters of `archbuilder.annotation.angle_dimension`.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1478,6 +1653,46 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-annotation-arc-description",
         },
         |ctx: &mut Context<'_>, p| arc_dimension(ctx, p, Style::ArcLength),
+    ))?;
+    registry.register(spec(
+        CHAIN_DIMENSION,
+        Message {
+            message_id: "ab-cmd-annotation-chain-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-chain-description",
+        },
+        |ctx: &mut Context<'_>, p| running(ctx, p, StyleParam::Linear),
+    ))?;
+    registry.register(spec(
+        BASELINE_DIMENSION,
+        Message {
+            message_id: "ab-cmd-annotation-baseline-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-baseline-description",
+        },
+        |ctx: &mut Context<'_>, p| running(ctx, p, StyleParam::Baseline),
+    ))?;
+    registry.register(spec(
+        ORDINATE_DIMENSION,
+        Message {
+            message_id: "ab-cmd-annotation-ordinate-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-ordinate-description",
+        },
+        |ctx: &mut Context<'_>, p| running(ctx, p, StyleParam::Ordinate),
+    ))?;
+    registry.register(spec(
+        DIMENSION_STYLE,
+        Message {
+            message_id: "ab-cmd-annotation-dimension-style-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-dimension-style-description",
+        },
+        dimension_style,
     ))?;
     registry.register(
         spec(

@@ -635,3 +635,91 @@ fn two_clicked_walls_make_an_angle_and_a_clicked_curved_wall_a_radius() {
     assert_eq!(styles.len(), 2);
     assert!(styles.contains(&model::Style::Angular) && styles.contains(&model::Style::Radial));
 }
+
+#[test]
+fn running_dimensions_take_objects_until_a_click_beside_them_places_the_line() {
+    let mut rig = Rig::new();
+    for (mode, style, texts) in [
+        (
+            Mode::ChainDimension,
+            Style::Linear,
+            ["2.00", "8.00"].as_slice(),
+        ),
+        (Mode::BaselineDimension, Style::Baseline, &["8.00", "10.00"]),
+        (
+            Mode::OrdinateDimension,
+            Style::Ordinate,
+            &["0.00", "8.00", "10.00"],
+        ),
+    ] {
+        rig.tool.begin(mode, None);
+        // The far end, the near end and the door between them.
+        for at in [[10.0, 0.0], [0.0, 0.0], [2.0, 0.0]] {
+            assert!(rig.click(at).is_none());
+        }
+        // The same point again adds nothing.
+        assert!(rig.click([2.0, 0.0]).is_none());
+        assert_eq!(rig.tool.anchors().len(), 3);
+        // Far to the side of the middle, and still above the row: measured along the wall.
+        let annotation = id(&rig.click([1.0, 3.0]).unwrap(), "annotation");
+        assert!(rig.tool.anchors().is_empty());
+        let a = rig.annotations();
+        let a = &a.iter().find(|e| e.id == annotation).unwrap().annotation;
+        assert_eq!(a.style, style);
+        rig.invoke(
+            "archbuilder.annotation.dimension_style",
+            json!({"decimals": 2, "units": false, "terminator": "arrow", "text_height": 5.0}),
+        );
+        let drawing = model::drawing(&rig.snapshot(), rig.view(), '.');
+        let mut shown: Vec<_> = drawing
+            .texts
+            .iter()
+            .filter(|t| t.annotation == annotation)
+            .collect();
+        shown.sort_by(|a, b| a.text.len().cmp(&b.text.len()).then(a.text.cmp(&b.text)));
+        let read: Vec<&str> = shown.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(read, texts);
+        // 5 mm at 1:100 or the scale of the view.
+        let snapshot = rig.snapshot();
+        let view = spatial::get(&snapshot, rig.view()).unwrap();
+        let scale = archbuilder_model::view::settings_of(&snapshot, &view)
+            .unwrap()
+            .scale;
+        assert!((shown[0].height - scale * 0.005).abs() < 1e-9);
+        // The line lies above the wall, where the click was.
+        assert!(shown.iter().all(|t| t.at[1] > 2.5), "{shown:?}");
+    }
+}
+
+#[test]
+fn the_grid_edits_of_a_dimension_style_are_one_command_per_view() {
+    let rig = Rig::new();
+    let edit = |field: &str, value: Value| {
+        let intent = arc_ui::Intent::new("archbuilder.property.set")
+            .with("objects", json!([rig.view().to_string()]))
+            .with("field", field)
+            .with("value", value);
+        let edits = archbuilder::properties::dimension_edits(&intent)?;
+        assert_eq!(edits.len(), 1);
+        rig.invoke(&edits[0].command, Value::Object(edits[0].params.clone()));
+        Some(model::DimensionStyle::of(&rig.snapshot(), rig.view()))
+    };
+    assert_eq!(
+        edit(model::DIMENSION_TERMINATOR, json!(3))
+            .unwrap()
+            .terminator,
+        3
+    );
+    assert_eq!(
+        edit(model::DIMENSION_DECIMALS, json!(4)).unwrap().decimals,
+        Some(3)
+    );
+    assert_eq!(
+        edit(model::DIMENSION_DECIMALS, json!(0)).unwrap().decimals,
+        None
+    );
+    assert!(edit(model::DIMENSION_UNITS, json!(false)).unwrap().plain);
+    let style = edit(model::DIMENSION_TEXT, json!(3.5)).unwrap();
+    assert!((style.text_height - 3.5).abs() < 1e-12);
+    assert!(edit("name", json!("x")).is_none());
+}

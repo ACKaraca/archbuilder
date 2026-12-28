@@ -955,6 +955,15 @@ under it is hidden. Select one: **Height** and **Turn** change it in Properties.
 path with a corner, Enter. **Expect:** filled bars at even gaps, one at each end. Change **Spacing**: the count
 follows. With Brick along a line straight up, the bricks lie level.
 
+**T-5.37.3 Chain, baseline and ordinate.** In a plan, **Annotate > Chain**, click four grid lines, then an
+empty place above them. The dimensions follow each other on one line. The same with **Baseline**: every
+dimension starts at the first line, stacked. The same with **Ordinate**: the distances stand at the line ends.
+Move a grid line: all three follow.
+
+**T-5.37.4 Dimension style.** With nothing selected, in the Properties of the plan set **Dimension end mark**
+to Filled arrow, **Dim. text** to 4 and **Dimension decimals** to 1. All dimensions of this plan change; those of
+another plan do not.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
