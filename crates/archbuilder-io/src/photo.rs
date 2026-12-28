@@ -700,6 +700,71 @@ impl<'a> Tracer<'a> {
         (light, first)
     }
 
+    /// The color of the pixel whose ray goes from `from` along `d`, for [`shaded`].
+    fn plain(&self, mut from: V, d: V, shading: Shading) -> [u8; 4] {
+        let (mut color, mut left) = ([0.0; 3], 1.0);
+        for layer in 0..PANES {
+            let Some(hit) = self.hit(from, d, f64::INFINITY) else {
+                break;
+            };
+            let opacity = hit.skin.opacity.clamp(0.0, 1.0);
+            // The first face seen from behind belongs to a body the section box cut open.
+            let cut = layer == 0
+                && opacity >= 1.0
+                && self.scene.section.is_some()
+                && dot(hit.broad, d) > 0.0;
+            let light = if cut {
+                0.75
+            } else {
+                self.lit(&hit, d, shading)
+            };
+            color = add(color, mul(hit.color, light * opacity * left));
+            left *= 1.0 - opacity;
+            if left < 0.02 {
+                break;
+            }
+            from = add(hit.at, mul(d, LIFT));
+        }
+        let cover = 1.0 - left;
+        let out = color.map(|v| {
+            let v = v / cover.max(1.0e-6);
+            byte(if v <= 0.003_130_8 {
+                12.92 * v
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            })
+        });
+        [out[0], out[1], out[2], byte(cover)]
+    }
+
+    /// The part of its color the face at `hit` shows.
+    fn lit(&self, hit: &Hit<'_>, d: V, shading: Shading) -> f64 {
+        let sun = self.heaven.sun;
+        let slope = dot(hit.n, sun).max(0.0);
+        let open = || {
+            let from = add(hit.at, mul(hit.n, 10.0 * LIFT));
+            shading.shadow <= 0.0
+                || slope <= 0.0
+                || bright(self.passes(from, sun, f64::INFINITY, false)) > 0.0
+        };
+        match shading.sky {
+            Some([direct, around]) => {
+                // Faces that look up see more of the sky.
+                let sky = around * (0.45 + 0.1 * hit.n[2]);
+                let shade = if open() { 1.0 } else { 1.0 - shading.shadow };
+                sky + 0.6 * direct * slope * shade
+            }
+            None => {
+                let eye = 0.55 + 0.45 * dot(hit.n, d).abs();
+                eye * if open() {
+                    1.0
+                } else {
+                    1.0 - 0.6 * shading.shadow
+                }
+            }
+        }
+    }
+
     /// The glow of the shade of a lamp at `at`: that of the nearest lamp.
     fn shade(&self, at: V) -> V {
         self.scene
@@ -756,17 +821,21 @@ fn through(hit: &Hit<'_>, d: V) -> V {
     mul(tint(hit), (1.0 - 1.8 * gloss).max(0.0))
 }
 
+/// The place of `p` along and up a face with the normal `n`, as [`Cover::place`] reads it.
+pub(crate) fn on_face(p: V, n: V) -> [f64; 2] {
+    let level = n[0].hypot(n[1]);
+    if level > 0.03 {
+        let along = [-n[1] / level, n[0] / level, 0.0];
+        [dot(p, along), dot(p, cross(n, along))]
+    } else {
+        [p[0], p[1]]
+    }
+}
+
 impl Cover {
     /// The color of the picture at `at` on a face with the normal `n`.
     fn color(&self, at: V, n: V) -> V {
-        let p = sub(at, self.origin);
-        let level = n[0].hypot(n[1]);
-        let (x, y) = if level > 0.03 {
-            let along = [-n[1] / level, n[0] / level, 0.0];
-            (dot(p, along), dot(p, cross(n, along)))
-        } else {
-            (p[0], p[1])
-        };
+        let [x, y] = on_face(sub(at, self.origin), n);
         let [u, v] = self
             .place
             .map(|r| (r[0] * x + r[1] * y + r[2]).rem_euclid(1.0));
@@ -892,6 +961,65 @@ fn trace_row(
             out.spread = (squares - bright(out.light).powi(2)).max(0.0) / f64::from(count);
             out
         })
+        .collect()
+}
+
+/// How the faces of a plain picture are lit.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Shading {
+    /// The parts of the light that come from the sun and from everywhere; without them the light
+    /// comes from the eye.
+    pub sky: Option<[f64; 2]>,
+    /// How dark the shadow of the sun is, 0 to 1; 0 casts none.
+    pub shadow: f64,
+}
+
+/// The picture of `scene` without reflected light: each pixel follows one ray, given by its column
+/// and row, and takes the color of the first face as `shading` lights it. RGBA in sRGB,
+/// transparent where nothing is; what the section box cuts through is drawn solid.
+pub(crate) fn shaded(
+    scene: &Scene,
+    shading: Shading,
+    (width, height): (u32, u32),
+    ray: impl Fn(u32, u32) -> (V, V) + Sync,
+) -> Vec<u8> {
+    let tracer = Tracer {
+        scene,
+        tree: Tree::new(&scene.mesh),
+        panes: Panes {
+            all: Vec::new(),
+            area: None,
+        },
+        heaven: Heaven::new(unit(scene.sun)),
+    };
+    let row = |y: u32| -> Vec<u8> {
+        (0..width)
+            .flat_map(|x| {
+                let (from, d) = ray(x, y);
+                tracer.plain(from, d, shading)
+            })
+            .collect()
+    };
+    let rows: Vec<Mutex<Vec<u8>>> = (0..height).map(|_| Mutex::default()).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|threads| {
+        for _ in 0..std::thread::available_parallelism().map_or(2, usize::from) {
+            threads.spawn(|| {
+                loop {
+                    let y = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((slot, y)) = rows.get(y).zip(u32::try_from(y).ok()) else {
+                        break;
+                    };
+                    let done = row(y);
+                    if let Ok(mut slot) = slot.lock() {
+                        *slot = done;
+                    }
+                }
+            });
+        }
+    });
+    rows.into_iter()
+        .flat_map(|r| r.into_inner().unwrap_or_default())
         .collect()
 }
 

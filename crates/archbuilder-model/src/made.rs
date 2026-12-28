@@ -65,6 +65,8 @@ pub(crate) struct Made {
     pub active: Memo<ObjectId, bool>,
     /// The exact body of an element before joins and cuts.
     pub spaces: Memo<ObjectId, Arc<Vec<crate::bodies::Space>>>,
+    /// The bending schedule.
+    pub bar_list: OnceLock<Vec<crate::rebar::Position>>,
 }
 
 impl Made {
@@ -87,6 +89,7 @@ impl Made {
                 marks: OnceLock::new(),
                 active: Mutex::default(),
                 spaces: Mutex::default(),
+                bar_list: OnceLock::new(),
             })
         };
         let Ok(mut all) = MADE.lock() else {

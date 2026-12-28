@@ -618,7 +618,7 @@ fn made_labels(snapshot: &Snapshot, view: &Object, electrical: bool) -> Vec<Datu
     let hidden = &settings.hidden;
     labels
         .out
-        .retain(|t| crop.is_none_or(|c| c.contains(t.at)) && !hidden.contains(&t.source));
+        .retain(|t| crop.as_ref().is_none_or(|c| c.contains(t.at)) && !hidden.contains(&t.source));
     labels.out
 }
 

@@ -198,3 +198,114 @@ fn a_tag_outline_goes_to_the_tags_on_the_same_kind() {
         assert_eq!(a.text.as_deref(), Some("{mark}"));
     }
 }
+
+#[test]
+fn a_section_goes_along_a_path_and_an_outline_takes_round_corners() {
+    let env = Env::new();
+    let corner = json!([[0.0, 0.0], [4.0, 0.0], [4.0, 3.0]]);
+    let made = env
+        .run(
+            "archbuilder.family.sweep",
+            json!({"points": corner, "width": 0.2, "height": 0.3, "offset": 1.0}),
+        )
+        .unwrap()
+        .value;
+    let (volume, low, high) = placed(&env, &made["component"]);
+    assert!(near(volume, 7.0 * 0.06), "{volume}");
+    assert!(near(low[1], -0.1) && near(high[0], 4.1) && near(high[2], 1.3));
+    // A round handrail around a square, its corners bent.
+    let square = json!([[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
+    let ring = env
+        .run(
+            "archbuilder.family.sweep",
+            json!({"points": square, "closed": true, "round": true, "width": 0.05,
+                "corner_radius": 0.3}),
+        )
+        .unwrap()
+        .value;
+    let length = 8.0 - 0.6 * 4.0 + std::f64::consts::TAU * 0.3;
+    let area = std::f64::consts::PI * 0.025 * 0.025;
+    let volume = placed(&env, &ring["component"]).0;
+    assert!((volume / (length * area) - 1.0).abs() < 0.12, "{volume}");
+    let before = env.dump();
+    // Corners rounder than the path is long, and a section wider than its corner is far.
+    for params in [
+        json!({"points": square, "corner_radius": 1.5}),
+        json!({"points": [[0.0, 0.0], [1.0, 0.0], [1.0, 0.1], [0.0, 0.1]], "width": 0.5}),
+    ] {
+        assert!(env.run("archbuilder.family.sweep", params).is_err());
+    }
+    assert_eq!(env.dump(), before);
+    let body = env
+        .run(
+            "archbuilder.family.draw",
+            json!({"points": square, "height": 1.0, "corner_radius": 0.5}),
+        )
+        .unwrap()
+        .value;
+    let volume = placed(&env, &body["component"]).0;
+    assert!(
+        (volume - (4.0 - 0.25 * (4.0 - std::f64::consts::PI))).abs() < 0.01,
+        "{volume}"
+    );
+}
+
+#[test]
+fn the_parts_of_a_component_take_their_own_materials() {
+    let env = Env::new();
+    env.run(
+        "archbuilder.family.load_library",
+        json!({"category": "furniture"}),
+    )
+    .unwrap();
+    let ty = archbuilder_model::family::loaded::family_types(&env.snapshot())
+        .into_iter()
+        .find(|t| {
+            let family = families(&env.snapshot())
+                .into_iter()
+                .find(|f| f.record == t.family);
+            family.is_some_and(|f| f.name == "Dining table")
+        })
+        .unwrap();
+    let made = env
+        .run(
+            "archbuilder.component.place",
+            json!({"type": ty.id.to_string(), "point": [0.0, 0.0]}),
+        )
+        .unwrap()
+        .value;
+    let id: ObjectId = made["component"].as_str().unwrap().parse().unwrap();
+    let material = |slot: &str| {
+        let object = spatial::get(&env.snapshot(), id).unwrap();
+        archbuilder_model::material::part_material(&object, slot)
+    };
+    let slots: std::collections::BTreeSet<String> = {
+        let snapshot = env.snapshot();
+        let component = Component::of(&spatial::get(&snapshot, id).unwrap()).unwrap();
+        let made = place(&snapshot, &component).unwrap();
+        made.solids.iter().map(|s| s.material.clone()).collect()
+    };
+    assert_eq!(slots.into_iter().collect::<Vec<_>>(), ["legs", "top"]);
+    let set = |field: &str, value: &str| {
+        env.run(
+            "archbuilder.property.set",
+            json!({"objects": [id.to_string()], "field": field, "value": value}),
+        )
+        .unwrap();
+    };
+    set("material", "Oak");
+    set("part_materials", "legs: Steel");
+    assert_eq!(
+        (material("legs"), material("top")),
+        ("Steel".into(), "Oak".into())
+    );
+    // A renamed material keeps its parts.
+    env.run("archbuilder.material.create_missing", json!({}))
+        .unwrap();
+    env.run(
+        "archbuilder.material.set",
+        json!({"material": "Steel", "name": "Black steel"}),
+    )
+    .unwrap();
+    assert_eq!(material("legs"), "Black steel");
+}

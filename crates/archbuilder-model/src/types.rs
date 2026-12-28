@@ -661,6 +661,10 @@ pub mod component {
     pub const MIRROR: usize = 6;
     /// The instance values, keyed by parameter key.
     pub const VALUES: usize = 7;
+    /// The material of the whole element, by name; a late field.
+    pub const MATERIAL: usize = 12;
+    /// The materials of its parts ([`crate::material::parts_of`]); a late field.
+    pub const PART_MATERIALS: usize = 13;
 }
 
 /// Field positions of `archbuilder.family_insert`; the host is the header owner.
@@ -784,6 +788,8 @@ pub mod project {
     pub const PUBLISHING: usize = 47;
     /// The keynotes, as text ([`crate::keynote`]).
     pub const KEYNOTES: usize = 48;
+    /// The detail components of the project, as text ([`crate::detail_part`]).
+    pub const DETAIL_PARTS: usize = 49;
 }
 
 /// The longest project information text, in bytes.
@@ -1376,6 +1382,8 @@ pub mod column {
     pub const DROP_SIZE: usize = 21;
     /// The thickness of the drop panel.
     pub const DROP_DEPTH: usize = 22;
+    /// The material of the whole element, by name; a late field.
+    pub const MATERIAL: usize = 23;
 }
 
 /// Field positions of `archbuilder.beam`.
@@ -1416,6 +1424,8 @@ pub mod beam {
     pub const BEND: usize = 20;
     /// The holes through it.
     pub const HOLES: usize = 21;
+    /// The material of the whole element, by name; a late field.
+    pub const MATERIAL: usize = 22;
 }
 
 /// Field positions of `archbuilder.foundation`.
@@ -1462,6 +1472,8 @@ pub mod foundation {
     pub const STEM_BOTTOM: usize = 23;
     /// How far the base reaches in front of the stem.
     pub const TOE: usize = 24;
+    /// The material of the whole element, by name; a late field.
+    pub const MATERIAL: usize = 25;
 }
 
 /// Field positions of `archbuilder.beam_system`.
@@ -1554,6 +1566,10 @@ pub mod rebar {
     pub const EXTENSION: usize = 20;
     /// Whether the ties are one winding bar.
     pub const SPIRAL: usize = 21;
+    /// The length bars are delivered in (absent: 12 m).
+    pub const STOCK_LENGTH: usize = 22;
+    /// How far two pieces of a bar overlap (absent: by the diameter and the grade).
+    pub const LAP_LENGTH: usize = 23;
 }
 
 /// Field positions of `archbuilder.load_case`.
@@ -1658,6 +1674,10 @@ pub mod sheet_viewport {
     pub const TITLE: usize = 3;
     /// The order of placing on the sheet; the detail number is its rank.
     pub const ORDER: usize = 4;
+    /// How far the drawing is turned on the sheet, counterclockwise; absent, it is not.
+    pub const ROTATION: usize = 5;
+    /// Whether a 3D view has its colors under its lines; absent, it has lines only.
+    pub const COLORED: usize = 6;
 }
 
 /// Field positions of `archbuilder.sheet_item`.
@@ -2032,6 +2052,8 @@ pub mod stair {
     /// The radius of the inner edge of a spiral: a late field, behind the parameters, the phases
     /// and the option.
     pub const RADIUS: usize = 20;
+    /// The material of the whole element, by name; a late field.
+    pub const MATERIAL: usize = 21;
 }
 
 /// Field positions of `archbuilder.elevator`.
@@ -2473,6 +2495,8 @@ pub mod ramp {
     pub const RUNS: usize = 15;
     /// The boundary of a ramp by sketch (records of `x` and `y`).
     pub const BOUNDARY: usize = 16;
+    /// The material of the whole element, by name; a late field.
+    pub const MATERIAL: usize = 21;
 
     /// The fields of one entry of [`RUNS`].
     pub mod run {
@@ -4963,10 +4987,46 @@ fn room_fields() -> Vec<FieldDecl> {
     ]
 }
 
+/// The material of the whole element, by name.
+fn material_field() -> Vec<FieldDecl> {
+    vec![text_field("material", NAME_BYTES)]
+}
+
+/// The position of the field that names the one material of an element of the type `key`.
+#[must_use]
+pub fn material_slot(key: &str) -> Option<usize> {
+    Some(match key {
+        TERRAIN => terrain::MATERIAL,
+        SITE_REGION => site_region::MATERIAL,
+        FACE_REGION => face_region::MATERIAL,
+        STAIR => stair::MATERIAL,
+        RAMP => ramp::MATERIAL,
+        COLUMN => column::MATERIAL,
+        BEAM => beam::MATERIAL,
+        FOUNDATION => foundation::MATERIAL,
+        COMPONENT => component::MATERIAL,
+        _ => return None,
+    })
+}
+
+/// The types whose elements name one material ([`material_slot`]).
+pub const MATERIAL_KEYS: [&str; 9] = [
+    TERRAIN,
+    SITE_REGION,
+    FACE_REGION,
+    STAIR,
+    RAMP,
+    COLUMN,
+    BEAM,
+    FOUNDATION,
+    COMPONENT,
+];
+
 /// The fields a type got after the fields every element has, in the order they were added:
 /// each batch is appended behind everything the type had, with the next minor version, so that
 /// no field a document already holds changes its place or its version. A new field of an
 /// element goes here, never into the list of its own fields.
+#[allow(clippy::too_many_lines, reason = "one table")]
 fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
     match key {
         // The place of the label: absent, the label stands where the room's point and the fit
@@ -4991,6 +5051,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 text_field("publishing", crate::publish_setup::MAX_BYTES),
             ],
             vec![text_field("keynotes", crate::keynote::MAX_BYTES)],
+            vec![text_field("detail_parts", crate::detail_part::MAX_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5029,21 +5090,40 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                     .in_aspect("data"),
             ]]
         }
+        SHEET_VIEWPORT => vec![vec![
+            FieldDecl::new("rotation", ValueType::Quantity(Dimension::ANGLE))
+                .optional()
+                .with_bound(real(crate::sheet::ROTATION_RANGE))
+                .in_aspect("geometry"),
+            FieldDecl::new("colored", ValueType::Bool)
+                .optional()
+                .in_aspect("data"),
+        ]],
         ISSUE => vec![vec![text_field("source", 128)]],
         LINK => vec![vec![text_field("followed", 262_144)]],
-        STAIR => vec![vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)]],
+        STAIR => vec![
+            vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)],
+            material_field(),
+        ],
+        RAMP => vec![material_field()],
+        COMPONENT => vec![
+            material_field(),
+            vec![text_field("part_materials", crate::material::PARTS_BYTES)],
+        ],
         COLUMN => vec![
             vec![
                 optional_length("lean_x", crate::structural::LEAN_RANGE),
                 optional_length("lean_y", crate::structural::LEAN_RANGE),
             ],
             crate::structural::capital_fields(),
+            material_field(),
         ],
         BEAM => vec![
             vec![optional_length("bend", crate::structural::BEND_RANGE)],
             vec![crate::structural::holes_field()],
+            material_field(),
         ],
-        FOUNDATION => vec![crate::foundation::stem_fields()],
+        FOUNDATION => vec![crate::foundation::stem_fields(), material_field()],
         MASS => vec![crate::mass::late_fields()],
         ANNOTATION => vec![crate::annotation::late_fields()],
         BEAM_SYSTEM => vec![vec![
@@ -5552,6 +5632,17 @@ mod tests {
     }
 
     #[test]
+    fn the_material_of_an_element_is_where_its_position_says() {
+        let mut registry = TypeRegistry::new();
+        register(&mut registry).unwrap();
+        for key in MATERIAL_KEYS {
+            let fields = &registry.get(key).unwrap().schema.fields;
+            let at = fields.iter().position(|f| f.name == "material");
+            assert_eq!(at, material_slot(key), "{key}");
+        }
+    }
+
+    #[test]
     #[allow(clippy::too_many_lines, reason = "one table of every type")]
     fn field_positions_match_the_declarations() {
         let mut registry = TypeRegistry::new();
@@ -5570,7 +5661,19 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 32] = [
+        let expect: [(&str, &[(&str, usize)]); 33] = [
+            (
+                SHEET_VIEWPORT,
+                &[
+                    ("view", sheet_viewport::VIEW),
+                    ("x", sheet_viewport::X),
+                    ("y", sheet_viewport::Y),
+                    ("title", sheet_viewport::TITLE),
+                    ("order", sheet_viewport::ORDER),
+                    ("rotation", sheet_viewport::ROTATION),
+                    ("colored", sheet_viewport::COLORED),
+                ],
+            ),
             (
                 NODE_GRAPH,
                 &[
@@ -5644,6 +5747,7 @@ mod tests {
                     ("runs", stair::RUNS),
                     ("headroom", stair::HEADROOM),
                     ("inner_radius", stair::RADIUS),
+                    ("material", stair::MATERIAL),
                 ],
             ),
             (
@@ -5917,6 +6021,7 @@ mod tests {
                     ("electric", project::ELECTRIC),
                     ("publishing", project::PUBLISHING),
                     ("keynotes", project::KEYNOTES),
+                    ("detail_parts", project::DETAIL_PARTS),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

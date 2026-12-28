@@ -25,6 +25,14 @@ pub const END_LENGTH_RANGE: (f64, f64) = (0.0, 10.0);
 pub const HOOK_LENGTH_RANGE: (f64, f64) = (0.04, 3.0);
 /// The range of the length bars run past their host, in meters.
 pub const EXTENSION_RANGE: (f64, f64) = (0.0, 5.0);
+/// The range of the length bars are delivered in, in meters.
+pub const STOCK_RANGE: (f64, f64) = (2.0, 30.0);
+/// The length bars are delivered in when a set names none, in meters.
+pub const STOCK_LENGTH: f64 = 12.0;
+/// The range of a lap, in meters.
+pub const LAP_RANGE: (f64, f64) = (0.1, 5.0);
+/// The step in which a curved bar is drawn, in radians.
+const CURVE_STEP: f64 = 0.1;
 /// The most longitudinal bars on one face.
 pub const MAX_PER_FACE: i64 = 12;
 /// The bars a set stays under: one that reaches this is refused, as bars would be missing.
@@ -53,6 +61,10 @@ coded! {
         First = 0, "first_face";
         /// The top of a floor or foundation, the other face of a wall.
         Second = 1, "second_face";
+        /// The front of the stem of a retaining wall.
+        StemFront = 2, "stem_front";
+        /// The back of the stem of a retaining wall, toward the ground it holds.
+        StemBack = 3, "stem_back";
     }
 }
 
@@ -117,6 +129,10 @@ pub struct Rebar {
     pub extension: f64,
     /// Whether the ties are one winding bar.
     pub spiral: bool,
+    /// The length bars are delivered in: longer ones are made of pieces; `None` for 12 m.
+    pub stock_length: Option<f64>,
+    /// How far two pieces overlap; `None` takes it from the diameter and the grade.
+    pub lap_length: Option<f64>,
 }
 
 /// One derived bar: its center line and its cut length with hooks and bends.
@@ -175,6 +191,8 @@ impl Rebar {
             hook_length: None,
             extension: 0.0,
             spiral: false,
+            stock_length: None,
+            lap_length: None,
         }
     }
 
@@ -205,6 +223,8 @@ impl Rebar {
             hook_length: types::meters(values, f::HOOK_LENGTH),
             extension: m(f::EXTENSION, 0.0),
             spiral: values.get(f::SPIRAL) == Some(&Some(Value::Bool(true))),
+            stock_length: types::meters(values, f::STOCK_LENGTH),
+            lap_length: types::meters(values, f::LAP_LENGTH),
         })
     }
 
@@ -235,8 +255,81 @@ impl Rebar {
             self.hook_length.map(types::length),
             (self.extension > 0.0).then(|| types::length(self.extension)),
             self.spiral.then_some(Value::Bool(true)),
+            self.stock_length.map(types::length),
+            self.lap_length.map(types::length),
         ]);
         out
+    }
+
+    /// How far two bars overlap where one carries on the other: the lap of the set, else one and a
+    /// half times the anchorage length of a ribbed bar in C25/30 concrete with good bond, as in
+    /// EN 1992-1-1, 8.4 and 8.7, with all bars lapped at one place; in whole centimeters.
+    #[must_use]
+    pub fn lap(&self) -> f64 {
+        self.lap_length.unwrap_or_else(|| {
+            let yield_strength = match self.grade {
+                Grade::B420c => 420.0,
+                Grade::B500b | Grade::B500c => 500.0,
+            };
+            // The design bond strength is 2.25 times the design tensile strength, 1.2 MPa.
+            let anchorage = self.diameter / 4.0 * (yield_strength / 1.15) / 2.7;
+            let least = (15.0 * self.diameter).max(0.2);
+            ((1.5 * anchorage).max(least) * 100.0 - 1.0e-6).ceil() / 100.0
+        })
+    }
+
+    /// The stretches a bar of the length `straight` between bends that take `ends` is made of;
+    /// the pieces of a `flipped` bar are counted from its end, so that laps do not line up.
+    fn pieces(&self, straight: f64, ends: [f64; 2], flipped: bool) -> Vec<[f64; 2]> {
+        let stock = self.stock_length.unwrap_or(STOCK_LENGTH);
+        let lap = self.lap();
+        let [first, last] = if flipped { [ends[1], ends[0]] } else { ends };
+        let mut out = Vec::new();
+        let (mut from, mut room) = (0.0, stock - first);
+        // A piece that holds little more than its lap would not end.
+        while from + room < straight + last - 1.0e-6 && room > 1.5 * lap && out.len() < MAX_BARS {
+            let to = (from + room).min(straight);
+            out.push([from, to]);
+            from = to - lap;
+            room = stock;
+        }
+        out.push([from, straight]);
+        if flipped {
+            for p in &mut out {
+                *p = [straight - p[1], straight - p[0]];
+            }
+        }
+        out
+    }
+
+    /// The bars along `line`, which has a radius when it is curved, with the bends of the set at
+    /// its ends: one, or the pieces of a longer one than bars are delivered in.
+    fn laid(&self, line: &[Point3], curve: Option<f64>, bends: &Bends, flipped: bool) -> Vec<Bar> {
+        let straight: f64 = line.windows(2).map(|w| (w[1] - w[0]).norm()).sum();
+        let extra = [0, 1].map(|k| self.extra(self.hooks[k], self.leg(self.hooks[k], bends.room)));
+        let pieces = self.pieces(straight, extra, flipped);
+        if pieces.len() == 1 {
+            return vec![self.bent(line, curve, self.hooks, bends)];
+        }
+        pieces
+            .into_iter()
+            .map(|[a, b]| {
+                let ends = [a <= 1.0e-9, b >= straight - 1.0e-9];
+                let hooks = [0, 1].map(|k| if ends[k] { self.hooks[k] } else { Hook::None });
+                self.bent(&stretch(line, a, b), curve, hooks, bends)
+            })
+            .collect()
+    }
+
+    /// What a bend adds to the length of the straight part: a square or acute one saves two
+    /// diameters, a half circle is its arc.
+    fn extra(&self, hook: Hook, leg: f64) -> f64 {
+        let turn = 5.0 * self.diameter;
+        match hook {
+            Hook::None => 0.0,
+            Hook::Right | Hook::Acute => leg - 2.0 * self.diameter,
+            Hook::Half => leg + std::f64::consts::PI * turn / 2.0 - turn,
+        }
     }
 
     /// The length of the bent leg of `hook`, at most `room`.
@@ -256,41 +349,45 @@ impl Rebar {
         }
     }
 
-    /// The bar from `a` to `b` with the bends of the set at its ends, toward `inward`, which has
-    /// `room` meters to the far cover.
-    fn bent(&self, a: Point3, b: Point3, inward: Vector3, room: f64) -> Bar {
+    /// The bar along `line` with `hooks` at its ends.
+    fn bent(&self, line: &[Point3], curve: Option<f64>, hooks: [Hook; 2], bends: &Bends) -> Bar {
         let d = self.diameter;
-        let straight = (b - a).norm();
-        let along = (b - a) / straight.max(f64::MIN_POSITIVE);
+        let straight: f64 = line.windows(2).map(|w| (w[1] - w[0]).norm()).sum();
+        let unit = |v: Vector3| v / v.norm().max(f64::MIN_POSITIVE);
         // The inside of a half circle is four diameters wide.
         let turn = 5.0 * d;
-        let legs = self.hooks.map(|h| self.leg(h, room));
-        let bend = |hook: Hook, leg: f64, at: Point3, back: Vector3| -> Vec<Point3> {
-            match hook {
-                Hook::None => Vec::new(),
-                Hook::Right => vec![at + inward * leg],
-                Hook::Acute => {
-                    vec![at + (inward + back) * (leg * std::f64::consts::FRAC_1_SQRT_2)]
-                }
-                Hook::Half => vec![at + inward * turn, at + inward * turn + back * leg],
+        let legs = hooks.map(|h| self.leg(h, bends.room));
+        let bend = |hook: Hook, leg: f64, at: Point3, back: Vector3, inward: Vector3| match hook {
+            Hook::None => Vec::new(),
+            Hook::Right => vec![at + inward * leg],
+            Hook::Acute => {
+                vec![at + (inward + back) * (leg * std::f64::consts::FRAC_1_SQRT_2)]
             }
+            Hook::Half => vec![at + inward * turn, at + inward * turn + back * leg],
         };
-        let mut path = bend(self.hooks[0], legs[0], a, along);
-        path.reverse();
-        path.extend([a, b]);
-        path.extend(bend(self.hooks[1], legs[1], b, -along));
-        // A square or acute bend saves two diameters; a half circle is its arc.
-        let extra = |hook: Hook, leg: f64| match hook {
-            Hook::None => 0.0,
-            Hook::Right | Hook::Acute => leg - 2.0 * d,
-            Hook::Half => leg + std::f64::consts::PI * turn / 2.0 - turn,
-        };
-        let length = straight + extra(self.hooks[0], legs[0]) + extra(self.hooks[1], legs[1]);
+        let mut path = Vec::with_capacity(line.len() + 4);
+        if let [a, next, ..] = line {
+            path.extend(bend(hooks[0], legs[0], *a, unit(next - a), bends.inward[0]));
+            path.reverse();
+        }
+        path.extend_from_slice(line);
+        if let [.., before, b] = line {
+            path.extend(bend(
+                hooks[1],
+                legs[1],
+                *b,
+                unit(before - b),
+                bends.inward[1],
+            ));
+        }
+        let length = straight + self.extra(hooks[0], legs[0]) + self.extra(hooks[1], legs[1]);
         // The outside of the bar at a bent end.
         let half = |h: Hook| if h == Hook::None { 0.0 } else { d / 2.0 };
-        let long = straight + half(self.hooks[0]) + half(self.hooks[1]);
+        let long = straight + half(hooks[0]) + half(hooks[1]);
         let one = legs[0].max(legs[1]) + d / 2.0;
-        let (code, sizes) = match self.hooks {
+        let (code, sizes) = match hooks {
+            [Hook::None, Hook::None] if curve.is_some() => ("67", [Some(long), curve, None]),
+            _ if curve.is_some() => ("99", [Some(long), curve, Some(legs[0].max(legs[1]))]),
             [Hook::None, Hook::None] => ("00", [Some(long), None, None]),
             [Hook::Right, Hook::None] | [Hook::None, Hook::Right] => {
                 ("11", [Some(one), Some(long), None])
@@ -331,9 +428,48 @@ impl Rebar {
             && self
                 .hook_length
                 .is_none_or(|l| within(l, HOOK_LENGTH_RANGE))
+            && self.stock_length.is_none_or(|l| within(l, STOCK_RANGE))
+            && self.lap_length.is_none_or(|l| within(l, LAP_RANGE))
             && (2..=MAX_PER_FACE).contains(&self.count_x)
             && (2..=MAX_PER_FACE).contains(&self.count_y)
     }
+}
+
+/// Where the bends at the ends of a bar go: toward the inside at each end, with `room` meters to
+/// the far cover.
+struct Bends {
+    inward: [Vector3; 2],
+    room: f64,
+}
+
+impl Bends {
+    /// The same direction at both ends.
+    fn to(inward: Vector3, room: f64) -> Self {
+        Self {
+            inward: [inward; 2],
+            room: room.max(0.0),
+        }
+    }
+}
+
+/// The part of `line` from `from` to `to` meters along it.
+fn stretch(line: &[Point3], from: f64, to: f64) -> Vec<Point3> {
+    let mut out = Vec::new();
+    let mut at = 0.0;
+    for pair in line.windows(2) {
+        let &[a, b] = pair else { continue };
+        let length = (b - a).norm();
+        let (low, high) = (from.max(at), to.min(at + length));
+        if high - low > 1.0e-9 {
+            let point = |s: f64| a + (b - a) * ((s - at) / length);
+            if out.is_empty() {
+                out.push(point(low));
+            }
+            out.push(point(high));
+        }
+        at += length;
+    }
+    out
 }
 
 /// `n` positions from `-half` to `half`.
@@ -404,7 +540,8 @@ fn cage(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
         };
         return spots
             .into_iter()
-            .map(|(x, y)| {
+            .enumerate()
+            .flat_map(|(k, (x, y))| {
                 // The bars at a face bend away from it, those of a circle to its middle.
                 let (inward, room) = if round {
                     ((u * -x + v * -y) / hu, 2.0 * hu)
@@ -413,7 +550,8 @@ fn cage(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
                 } else {
                     (u * -x.signum(), 2.0 * hu)
                 };
-                d.bent(at(x, y, d.cover), at(x, y, end), inward, room)
+                let line = [at(x, y, d.cover), at(x, y, end)];
+                d.laid(&line, None, &Bends::to(inward, room), k % 2 == 1)
             })
             .collect();
     }
@@ -512,9 +650,14 @@ fn ties(
 /// The straight bars of two crossing layers filling `loops` (even-odd), in the plane of the loops:
 /// each bar as its ends and the layer, 0 along x and 1 along y.
 fn grid(d: &Rebar, loops: &[Vec<[f64; 2]>]) -> Vec<([[f64; 2]; 2], u8)> {
+    spaced(d, loops, [d.spacing; 2])
+}
+
+/// [`grid`] with the spacing of the bars along x and of those along y.
+fn spaced(d: &Rebar, loops: &[Vec<[f64; 2]>], spacing: [f64; 2]) -> Vec<([[f64; 2]; 2], u8)> {
     let mut out = Vec::new();
     let inset = d.cover + d.diameter / 2.0;
-    for axis in 0..2 {
+    for (axis, spacing) in spacing.into_iter().enumerate() {
         let flipped: Vec<Vec<[f64; 2]>> = loops
             .iter()
             .map(|l| l.iter().map(|p| [p[axis], p[1 - axis]]).collect())
@@ -529,8 +672,8 @@ fn grid(d: &Rebar, loops: &[Vec<[f64; 2]>]) -> Vec<([[f64; 2]; 2], u8)> {
         if !span.is_finite() || span < 0.0 {
             continue;
         }
-        let bays = (span / d.spacing + 1.0e-9).floor();
-        let mut at = lo + inset + (span - bays * d.spacing) / 2.0;
+        let bays = (span / spacing + 1.0e-9).floor();
+        let mut at = lo + inset + (span - bays * spacing) / 2.0;
         while at <= hi - inset + 1.0e-9 && out.len() < MAX_BARS {
             for [a, z] in crate::framing::scan(&flipped, at) {
                 let (a, z) = (a + d.cover, z - d.cover);
@@ -539,7 +682,7 @@ fn grid(d: &Rebar, loops: &[Vec<[f64; 2]>]) -> Vec<([[f64; 2]; 2], u8)> {
                     out.push(([point(a), point(z)], u8::from(axis == 1)));
                 }
             }
-            at += d.spacing;
+            at += spacing;
         }
     }
     out.truncate(MAX_BARS);
@@ -559,6 +702,9 @@ fn foundation_mesh(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
     else {
         return Vec::new();
     };
+    if matches!(d.face, MeshFace::StemFront | MeshFace::StemBack) {
+        return stem_mesh(snapshot, d, host, &footing);
+    }
     let rings = match footing.kind {
         FoundationKind::Pile => 0,
         // The rings behind the first of a cap are its piles.
@@ -596,52 +742,90 @@ fn foundation_mesh(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
                 [c * x + s * y, c * y - s * x]
             })
             .collect();
-        for ([p, q], layer) in grid(d, &[local]) {
-            let (z, inward) = match d.face {
-                MeshFace::First => (top - footing.thickness + depth_of(d, layer), Vector3::z()),
-                MeshFace::Second => (top - depth_of(d, layer), -Vector3::z()),
+        for (k, ([p, q], layer)) in grid(d, &[local]).into_iter().enumerate() {
+            let (z, inward) = if d.face == MeshFace::First {
+                (top - footing.thickness + depth_of(d, layer), Vector3::z())
+            } else {
+                (top - depth_of(d, layer), -Vector3::z())
             };
             let point = |p: [f64; 2]| {
                 Point3::new(a[0] + c * p[0] - s * p[1], a[1] + s * p[0] + c * p[1], z)
             };
-            out.push(d.bent(point(p), point(q), inward, room));
+            let line = [point(p), point(q)];
+            out.extend(d.laid(&line, None, &Bends::to(inward, room), k % 2 == 1));
+        }
+    }
+    out
+}
+
+/// The mesh at one face of the stem of a retaining wall. Its upright bars start in the base.
+fn stem_mesh(
+    snapshot: &Snapshot,
+    d: &Rebar,
+    host: &Object,
+    footing: &crate::foundation::Foundation,
+) -> Vec<Bar> {
+    let front = d.face == MeshFace::StemFront;
+    let room = footing.stem_top - 2.0 * d.cover - 2.0 * d.diameter;
+    if footing.kind != crate::foundation::FoundationKind::RetainingWall || room <= 0.0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    // Each layer lies deeper than the one before.
+    for layer in 0..2_u8 {
+        for face in
+            crate::foundation::stem_faces(snapshot, host, footing, front, depth_of(d, layer))
+        {
+            let [[a, b], [c, e]] = face.lines;
+            let side = [b[0] - a[0], b[1] - a[1]];
+            let length = side[0].hypot(side[1]);
+            if length <= 0.0 {
+                continue;
+            }
+            let (u, height) = ([side[0] / length, side[1] / length], footing.length);
+            let along = |p: [f64; 2]| (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1];
+            // The back leans, so its line at the top is another one than at the base.
+            let across = (c[0] - a[0]) * -u[1] + (c[1] - a[1]) * u[0];
+            let (low, high) = (along(c).max(0.0), along(e).min(length));
+            let foot = -footing.thickness;
+            let ring = vec![[low, foot], [high, foot], [high, height], [low, height]];
+            let inward = Vector3::new(-u[1], u[0], 0.0) * if front { -1.0 } else { 1.0 };
+            let bars = grid(d, &[ring]).into_iter().filter(|(ends, l)| {
+                // The bars along the wall start above the base.
+                *l == layer && (*l == 1 || ends[0][1] >= d.cover)
+            });
+            for (k, (ends, _)) in bars.enumerate() {
+                let line = ends.map(|p| {
+                    let off = across * p[1] / height;
+                    Point3::new(
+                        a[0] + u[0] * p[0] - u[1] * off,
+                        a[1] + u[1] * p[0] + u[0] * off,
+                        face.top + p[1],
+                    )
+                });
+                out.extend(d.laid(&line, None, &Bends::to(inward, room), k % 2 == 1));
+            }
         }
     }
     out
 }
 
 fn mesh(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
+    let near = match d.face {
+        MeshFace::First => true,
+        MeshFace::Second => false,
+        MeshFace::StemFront | MeshFace::StemBack => return Vec::new(),
+    };
     if crate::spatial::type_of(snapshot, host.id).as_deref() == Some(FLOOR) {
-        // shortcut: level floors only; follow the slope plane when sloped slabs are reinforced.
-        let Some(floor) = crate::floor::Derived::of(snapshot, host).filter(|f| f.arrow.is_none())
-        else {
-            return Vec::new();
-        };
-        let thickness = floor.floor.thickness;
-        let room = thickness - 2.0 * d.cover - 2.0 * d.diameter;
-        return grid(d, &floor.boundary.loops)
-            .into_iter()
-            .map(|([a, b], layer)| {
-                let (z, inward) = match d.face {
-                    MeshFace::First => (floor.top - thickness + depth_of(d, layer), Vector3::z()),
-                    MeshFace::Second => (floor.top - depth_of(d, layer), -Vector3::z()),
-                };
-                let at = |p: [f64; 2]| Point3::new(p[0], p[1], z);
-                d.bent(at(a), at(b), inward, room.max(0.0))
-            })
-            .collect();
+        return floor_mesh(snapshot, d, host, near);
     }
-    // shortcut: straight walls only; bend the bars when curved walls are reinforced.
-    let Some(wall) = crate::wall::Wall::of(snapshot, host).filter(|w| !w.is_arc()) else {
+    let Some(wall) = crate::wall::Wall::of(snapshot, host) else {
         return Vec::new();
     };
     let length = wall.length();
     let base = structural::level_of(snapshot, host).unwrap_or(0.0) + wall.base_offset;
-    let along = [
-        (wall.end[0] - wall.start[0]) / length,
-        (wall.end[1] - wall.start[1]) / length,
-    ];
     let (first, last) = wall.extent();
+    let arc = wall.arc();
     // The face in elevation: along the wall and up, with the openings as holes.
     let rect = |a: f64, b: f64, lo: f64, hi: f64| vec![[a, lo], [b, lo], [b, hi], [a, hi]];
     let mut loops = vec![rect(0.0, length, 0.0, wall.height)];
@@ -657,27 +841,80 @@ fn mesh(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
                 )
             }),
     );
+    let across = |s: f64| {
+        let t = wall.tangent_at(s);
+        Vector3::new(-t[1], t[0], 0.0)
+    };
+    let room = last - first - 2.0 * d.cover - 2.0 * d.diameter;
     grid(d, &loops)
         .into_iter()
-        .map(|([a, b], layer)| {
-            let offset = match d.face {
-                MeshFace::First => first + depth_of(d, layer),
-                MeshFace::Second => last - depth_of(d, layer),
+        .enumerate()
+        .flat_map(|(k, ([a, b], layer))| {
+            let offset = if near {
+                first + depth_of(d, layer)
+            } else {
+                last - depth_of(d, layer)
             };
-            let point = |p: [f64; 2]| {
-                Point3::new(
-                    wall.start[0] + along[0] * p[0] - along[1] * offset,
-                    wall.start[1] + along[1] * p[0] + along[0] * offset,
-                    base + p[1],
-                )
+            let point = |s: f64, z: f64| {
+                let p = wall.point_at(s);
+                Point3::new(p[0], p[1], base + z) + across(s) * offset
             };
-            let across = Vector3::new(-along[1], along[0], 0.0);
-            let inward = match d.face {
-                MeshFace::First => across,
-                MeshFace::Second => -across,
+            // A level bar in a curved wall runs around its middle.
+            let curve = arc.as_ref().filter(|_| layer == 0).map(|c| {
+                // The left of an arc that turns left is its inside.
+                (c.radius - offset * c.sweep.signum()).abs()
+            });
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a full turn at most"
+            )]
+            let steps = arc.as_ref().filter(|_| layer == 0).map_or(1, |c| {
+                ((b[0] - a[0]) / c.radius / CURVE_STEP).ceil().max(1.0) as u32
+            });
+            let line: Vec<Point3> = (0..=steps)
+                .map(|n| f64::from(n) / f64::from(steps))
+                .map(|t| point(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+                .collect();
+            let side = if near { 1.0 } else { -1.0 };
+            let bends = Bends {
+                inward: [across(a[0]) * side, across(b[0]) * side],
+                room: room.max(0.0),
             };
-            let room = last - first - 2.0 * d.cover - 2.0 * d.diameter;
-            d.bent(point(a), point(b), inward, room.max(0.0))
+            d.laid(&line, curve, &bends, k % 2 == 1)
+        })
+        .collect()
+}
+
+/// The mesh in the slab `host`, which may slope, at its underside or its top.
+fn floor_mesh(snapshot: &Snapshot, d: &Rebar, host: &Object, under: bool) -> Vec<Bar> {
+    let Some(floor) = crate::floor::Derived::of(snapshot, host) else {
+        return Vec::new();
+    };
+    let [gx, gy] = floor.plane.grad;
+    // The slab is as thick upright as its record says; cover counts square to its faces.
+    let slant = 1.0_f64.hypot(gx.hypot(gy));
+    let thickness = floor.floor.thickness;
+    let room = thickness / slant - 2.0 * d.cover - 2.0 * d.diameter;
+    let normal = Vector3::new(-gx, -gy, 1.0) / slant;
+    // Bars stand as far apart on the slope as the set says.
+    let spacing = [d.spacing / 1.0_f64.hypot(gy), d.spacing / 1.0_f64.hypot(gx)];
+    spaced(d, &floor.boundary.loops, spacing)
+        .into_iter()
+        .enumerate()
+        .flat_map(|(k, (ends, layer))| {
+            let depth = depth_of(d, layer) * slant;
+            let line = ends.map(|p| {
+                let top = floor.plane.z(p);
+                let z = if under {
+                    top - thickness + depth
+                } else {
+                    top - depth
+                };
+                Point3::new(p[0], p[1], z)
+            });
+            let inward = if under { normal } else { -normal };
+            d.laid(&line, None, &Bends::to(inward, room), k % 2 == 1)
         })
         .collect()
 }
@@ -776,7 +1013,8 @@ pub(crate) fn fields() -> Vec<FieldDecl> {
     ]
 }
 
-/// The fields a set got later: its bends, how far its bars run past the host, and the spiral.
+/// The fields a set got later: its bends, how far its bars run past the host, the spiral, the length
+/// bars are delivered in and their lap.
 pub(crate) fn late_fields() -> Vec<FieldDecl> {
     let hook = |name: &str| {
         coded_field(name, Hook::ALL.map(|v| (v.name(), v.code())), 0)
@@ -792,6 +1030,8 @@ pub(crate) fn late_fields() -> Vec<FieldDecl> {
         FieldDecl::new("spiral", ValueType::Bool)
             .optional()
             .in_aspect("geometry"),
+        size("stock_length", STOCK_RANGE),
+        size("lap_length", LAP_RANGE),
     ]
 }
 
@@ -812,6 +1052,8 @@ pub struct Position {
     pub bars: usize,
     /// The sets the bars belong to.
     pub sets: Vec<ObjectId>,
+    /// How many of the bars are in each of `sets`.
+    pub counts: Vec<usize>,
     /// The elements the bars are in.
     pub hosts: Vec<ObjectId>,
 }
@@ -844,14 +1086,19 @@ pub fn positions(snapshot: &Snapshot) -> Vec<Position> {
                 bend: bar.bend,
                 bars: 0,
                 sets: Vec::new(),
+                counts: Vec::new(),
                 hosts: Vec::new(),
             });
             line.bars += 1;
             if line.sets.last() != Some(&object.id) {
                 line.sets.push(object.id);
+                line.counts.push(0);
                 if !line.hosts.contains(&d.host) {
                     line.hosts.push(d.host);
                 }
+            }
+            if let Some(count) = line.counts.last_mut() {
+                *count += 1;
             }
         }
     }
@@ -860,6 +1107,51 @@ pub fn positions(snapshot: &Snapshot) -> Vec<Position> {
         line.number = number;
     }
     out
+}
+
+/// The most positions a label names one by one.
+const MAX_NAMED: usize = 3;
+
+/// What the tag of the set `object` says: for each position in it the number, how many bars, their
+/// diameter in millimeters, the spacing in centimeters and the cut length in meters. A set of
+/// many lengths, like a mesh around openings, has the range of its numbers in one line.
+#[must_use]
+pub fn label_of(snapshot: &Snapshot, object: &Object, separator: char) -> Option<String> {
+    if crate::spatial::type_of(snapshot, object.id).as_deref() != Some(types::REBAR) {
+        return None;
+    }
+    let d = Rebar::from_values(&object.values)?;
+    let made = crate::made::Made::of(snapshot);
+    let all = made.bar_list.get_or_init(|| positions(snapshot));
+    let own: Vec<(&Position, usize)> = all
+        .iter()
+        .filter_map(|p| {
+            let at = p.sets.iter().position(|s| *s == object.id)?;
+            Some((p, *p.counts.get(at)?))
+        })
+        .collect();
+    let decimal = |v: f64, digits: usize| {
+        format!("{v:.digits$}").replace('.', separator.encode_utf8(&mut [0; 4]))
+    };
+    let whole = |v: f64| (v * 1000.0).round() / 10.0;
+    let spacing = match d.layout {
+        BarLayout::Longitudinal => String::new(),
+        BarLayout::Ties if d.end_length > 0.0 && d.end_spacing != d.spacing => {
+            format!("/{}/{}", whole(d.end_spacing), whole(d.spacing))
+        }
+        BarLayout::Ties | BarLayout::Mesh => format!("/{}", whole(d.spacing)),
+    };
+    let bars = |count: usize| format!("{count}ø{}{spacing}", (d.diameter * 1000.0).round());
+    let (first, last) = (own.first()?.0.number, own.last()?.0.number);
+    if own.len() > MAX_NAMED {
+        let count = own.iter().map(|(_, n)| n).sum();
+        return Some(format!("{first}…{last}: {}", bars(count)));
+    }
+    let lines: Vec<String> = own
+        .iter()
+        .map(|(p, n)| format!("{}: {} L={}", p.number, bars(*n), decimal(p.length, 2)))
+        .collect();
+    Some(lines.join("\n"))
 }
 
 impl Bend {
@@ -885,6 +1177,14 @@ impl Bend {
                 .chain([(0.5, 0.0), (0.42, 0.2)])
                 .map(|(x, y)| [1.5 + x, 0.5 + y])
                 .collect(),
+            // Curved over its whole length.
+            "67" => vec![
+                [0.0, 0.2],
+                [0.75, 0.65],
+                [1.5, 0.8],
+                [2.25, 0.65],
+                [3.0, 0.2],
+            ],
             "77" => (0..=8_u8)
                 .map(|k| [f64::from(k) * 0.375, f64::from(k % 2)])
                 .collect(),

@@ -124,13 +124,16 @@ fn align_view(ctx: &mut Context<'_>, p: AlignView) -> Result<()> {
         let view = expect(ctx.snapshot(), viewport.view, PLAN_VIEW)?;
         let drawing = drawing::view_drawing(ctx.snapshot(), &Arc::new(view), &Cancel::new());
         let drawing = drawing.ok_or_else(mismatch)?;
-        let (lo, hi) = drawing.bounds().ok_or_else(mismatch)?;
+        let (lo, hi) = drawing
+            .bounds_turned(viewport.turn(ctx.snapshot()))
+            .ok_or_else(mismatch)?;
         let middle = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
         Ok((viewport, middle, drawing.scale))
     };
     let (mut moved, middle, scale) = extent(ctx, p.viewport)?;
     let (fixed, anchor, fixed_scale) = extent(ctx, p.with)?;
-    if (scale - fixed_scale).abs() > 1.0e-9 || scale <= 0.0 {
+    let turned = (moved.turn(ctx.snapshot()) - fixed.turn(ctx.snapshot())).abs();
+    if (scale - fixed_scale).abs() > 1.0e-9 || scale <= 0.0 || turned > 1.0e-9 {
         return Err(Error::new(codes::VALUE_INVALID));
     }
     moved.x = fixed.x + (middle[0] - anchor[0]) * 1000.0 / scale;
@@ -331,6 +334,13 @@ pub struct SetView {
     #[serde(default)]
     #[schemars(length(max = 256))]
     pub title: Option<String>,
+    /// How far the drawing is turned on the sheet, counterclockwise, in radians.
+    #[serde(default)]
+    #[schemars(range(min = -3.2, max = 3.2))]
+    pub rotation: Option<f64>,
+    /// Whether a 3D view has its colors under its lines.
+    #[serde(default)]
+    pub colored: Option<bool>,
 }
 
 /// Parameters of `archbuilder.sheet.remove_view`.
@@ -533,6 +543,8 @@ pub(crate) fn place_view(ctx: &mut Context<'_>, p: PlaceView) -> Result<ViewPlac
         y: p.y.unwrap_or(default_y),
         title: p.title.unwrap_or_default().trim().to_owned(),
         order: sheet::next_order(ctx.snapshot(), p.sheet.0),
+        rotation: 0.0,
+        colored: false,
     };
     let id = create(ctx, SHEET_VIEWPORT, Some(p.sheet.0), viewport.values())?;
     ensure_valid(ctx)?;
@@ -555,11 +567,21 @@ fn set_view(ctx: &mut Context<'_>, p: SetView) -> Result<()> {
     if let Some(title) = p.title {
         value.title = title.trim().to_owned();
     }
-    if !(value.x.is_finite() && value.y.is_finite()) {
+    let (least, most) = sheet::ROTATION_RANGE;
+    if let Some(rotation) = p.rotation {
+        // A tenth of a millionth of a turn is none; past half a turn it goes on from the other side.
+        value.rotation = if rotation.abs() < 1.0e-9 {
+            0.0
+        } else {
+            (rotation - least).rem_euclid(most - least) + least
+        };
+    }
+    value.colored = p.colored.unwrap_or(value.colored);
+    if !(value.x.is_finite() && value.y.is_finite() && value.rotation.is_finite()) {
         return Err(Error::new(codes::VALUE_INVALID));
     }
     let txn = ctx.txn()?;
-    for (name, v) in ["x", "y", "title"]
+    for (name, v) in ["x", "y", "title", "order", "rotation", "colored"]
         .into_iter()
         .zip(value.values().into_iter().skip(1))
     {

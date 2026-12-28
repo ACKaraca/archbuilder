@@ -5,7 +5,7 @@
 
 mod common;
 
-use archbuilder::component_picker;
+use archbuilder::component_picker::{self, Kind};
 use archbuilder_commands::family_project::COMPONENT_PLACE;
 use archbuilder_model::types::{COMPONENT, FAMILY};
 use common::{Ui, center, click_at};
@@ -25,11 +25,14 @@ fn an_unknown_type_is_refused_at_the_prompt_and_a_choice_places() {
     assert_eq!(ui.prompt(), asked);
     let tab = ui.app.active().unwrap();
     let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
-    let found = component_picker::entries(&snapshot, false, "double bed", false);
+    let found = component_picker::entries(&snapshot, false, "double bed", Kind::All);
     assert_eq!(found.len(), 1);
-    assert!(component_picker::entries(&snapshot, false, "double bed", true).is_empty());
+    assert!(
+        component_picker::entries(&snapshot, false, "double bed", Kind::Group("services"))
+            .is_empty()
+    );
     assert_eq!(
-        component_picker::entries(&snapshot, false, "ball valve", true).len(),
+        component_picker::entries(&snapshot, false, "ball valve", Kind::Group("services")).len(),
         1
     );
     assert_eq!(found[0].param, "library:bed_double");

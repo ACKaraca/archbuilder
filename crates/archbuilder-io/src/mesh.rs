@@ -21,15 +21,16 @@ use arc_doc::{Object, Snapshot};
 use arc_geom::Polyhedron;
 use arc_io_common::loss::{Argument, LossItem, LossReport, Reason};
 use arc_io_mesh::{
-    AlphaMode, Encoding, Material, MeshGroup, MeshPart, MeshScene, Node, Preserved, Transform,
-    WriteOptions, gltf, obj, stl,
+    AlphaMode, Encoding, ImageSource, Material, MeshGroup, MeshPart, MeshScene, Node, Preserved,
+    TextureMap, Transform, WriteOptions, gltf, obj, stl,
 };
-use arc_mesh::TriMesh;
+use arc_mesh::{AttributeKey, Channel, NormalWeighting, TriMesh};
 use archbuilder_model::cleanup::{self, PieceClass};
 use archbuilder_model::element_type::{Layers, TypeKind, type_of};
 use archbuilder_model::family::def::{Detail, ViewKind};
 use archbuilder_model::insert::{self, Insert, Role};
-use archbuilder_model::material::Library;
+use archbuilder_model::material::{Library, element_material, part_material};
+use archbuilder_model::texture::{self, Covering};
 use archbuilder_model::types::{
     BEAM, BEAM_SYSTEM, CEILING, COLUMN, COMPONENT, CONNECTION, DOOR, DORMER, ELEVATOR, FLOOR,
     FLOOR_EDGE, FOUNDATION, RAILING, RAMP, REBAR, REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION,
@@ -166,6 +167,8 @@ pub struct MeshExport {
     pub bytes: Vec<u8>,
     /// The bytes of the MTL library of an OBJ file with materials.
     pub mtl: Option<Vec<u8>>,
+    /// The images the MTL library names, by their file names; a glTF file holds its own.
+    pub images: Vec<(String, Vec<u8>)>,
     /// The elements written.
     pub elements: usize,
     /// The triangles written.
@@ -668,8 +671,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
             out.extend(derived.solids()?.into_iter().map(|s| ("railing".into(), s)));
         }
         COMPONENT => {
-            // The solids a family shows in 3D, one material for all: the slots are the family's
-            // own names.
+            // The solids a family shows in 3D, each named by its slot until `dress`.
             let Some(component) = archbuilder_model::family::loaded::Component::of(object) else {
                 return Ok(None);
             };
@@ -683,7 +685,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     .into_iter()
                     .chain(shared)
                     .filter(|s| s.shown.at(Detail::High, ViewKind::ThreeD))
-                    .map(|s| ("family.component".into(), s.solid)),
+                    .map(|s| (Cow::Owned(s.material), s.solid)),
             );
         }
         COLUMN | BEAM | FOUNDATION | BEAM_SYSTEM | TRUSS | REBAR | CONNECTION => {
@@ -725,8 +727,31 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
 }
 
 /// The materials a file can name besides [`MATERIALS`]: the document's materials, by the name
-/// written in the file, with their shading color and opacity.
-type Shades = BTreeMap<String, ([f32; 3], f32)>;
+/// written in the file.
+type Shades = BTreeMap<String, Look>;
+
+/// How a material looks: its shading color, its opacity and the texture over it.
+#[derive(Clone)]
+pub(crate) struct Look {
+    pub(crate) color: [f32; 3],
+    pub(crate) opacity: f32,
+    pub(crate) covering: Option<Covering>,
+}
+
+/// The look of the material `name` of a file.
+fn look_of(name: &str, shades: &Shades) -> Look {
+    shades.get(name).cloned().unwrap_or_else(|| {
+        let (color, opacity) = MATERIALS
+            .iter()
+            .find(|(n, _, _)| *n == name)
+            .map_or(([0.7; 3], 1.0), |&(_, c, a)| (c, a));
+        Look {
+            color,
+            opacity,
+            covering: None,
+        }
+    })
+}
 
 /// The name a material of the document takes in the file (no spaces, which OBJ cannot hold).
 fn material_name(name: &str) -> String {
@@ -745,7 +770,7 @@ fn material_name(name: &str) -> String {
 
 /// Renames the parts of a layered element to the materials of its layers, where the document has
 /// a material of that name: each piece of a wall by its own layer, a floor, roof or ceiling by
-/// the outer layer of its type.
+/// the outer layer of its type. An element of one material takes that, but for its railings.
 fn dress(
     snapshot: &Snapshot,
     key: &str,
@@ -759,10 +784,32 @@ fn dress(
             return;
         };
         let name = material_name(&material.name);
-        let c = material.shade();
-        shades.insert(name.clone(), ([c.r, c.g, c.b], c.a));
+        shades.entry(name.clone()).or_insert_with(|| {
+            let c = material.shade();
+            Look {
+                color: [c.r, c.g, c.b],
+                opacity: c.a,
+                covering: library
+                    .id(layer)
+                    .and_then(|id| texture::covering(snapshot, id)),
+            }
+        });
         *part = Cow::Owned(name);
     };
+    if key == COMPONENT {
+        for (part, _) in bodies.iter_mut() {
+            let slot = std::mem::replace(part, "family.component".into());
+            named(part, &part_material(object, &slot));
+        }
+        return;
+    }
+    if types::material_slot(key).is_some() {
+        let own = element_material(snapshot, key, object);
+        for (part, _) in bodies.iter_mut().filter(|(p, _)| p != "railing") {
+            named(part, &own);
+        }
+        return;
+    }
     let kind = match key {
         WALL => {
             // The pieces come in the order of `bodies`: one part for each cleaned piece.
@@ -782,7 +829,7 @@ fn dress(
             return;
         }
         FLOOR => TypeKind::Floor,
-        ROOF => TypeKind::Roof,
+        ROOF | ROOF_EXTRUSION => TypeKind::Roof,
         CEILING => TypeKind::Ceiling,
         _ => return,
     };
@@ -805,6 +852,61 @@ fn mesh_of(solid: &Polyhedron, scale: f64, limits: &Limits) -> Result<TriMesh> {
         .map(|p| Point3::new(p.x * scale, p.y * scale, p.z * scale))
         .collect();
     TriMesh::new(positions, mesh.triangles().to_vec(), limits)
+}
+
+/// `mesh`, with its lengths multiplied by `scale`, with the places of `covering` on its faces.
+fn laid(mesh: &TriMesh, scale: f64, covering: &Covering, limits: &Limits) -> Result<TriMesh> {
+    let mesh = mesh.with_normals(NormalWeighting::Flat, 0.0, &Tolerance::DEFAULT, limits)?;
+    let place = covering.place.map(|row| row.map(f64::from));
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "places on an image are in single precision"
+    )]
+    let places = mesh
+        .positions()
+        .iter()
+        .zip(mesh.normals().unwrap_or_default())
+        .map(|(p, n)| {
+            let at = [p.x, p.y, p.z].map(|v| v / scale);
+            let [x, y] = crate::photo::on_face(at, n.map(f64::from));
+            place.map(|r| (r[0] * x + r[1] * y + r[2]) as f32)
+        })
+        .collect();
+    mesh.into_builder()
+        .channel(AttributeKey::Uv(0), Channel::Vec2(places))
+        .build(limits)
+}
+
+/// The images over the materials of `shades`, as PNG files by the name of their material.
+fn images_of(shades: &Shades) -> Result<BTreeMap<&str, Vec<u8>>> {
+    let covered = shades
+        .iter()
+        .filter_map(|(name, look)| Some((name.as_str(), look.covering.as_ref()?)));
+    covered
+        .map(|(name, c)| {
+            let p = &c.pixels;
+            Ok((name, crate::picture::png(p.rgba(), p.width(), p.height())?))
+        })
+        .collect()
+}
+
+/// `bytes` in base 64 with padding.
+fn base64(bytes: &[u8]) -> String {
+    const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for three in bytes.chunks(3) {
+        let byte = |k: usize| u32::from(three.get(k).copied().unwrap_or(0));
+        let bits = byte(0) << 16 | byte(1) << 8 | byte(2);
+        for k in 0..4_u32 {
+            let sign = usize::try_from(bits >> (18 - 6 * k) & 63).unwrap_or(0);
+            if usize::try_from(k).is_ok_and(|k| k <= three.len()) {
+                out.push(SIGNS.get(sign).map_or('=', |s| char::from(*s)));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// One mesh of `meshes`, which share a material.
@@ -835,13 +937,18 @@ fn srgb(linear: f32) -> f32 {
     }
 }
 
-fn material_of(name: &str, gltf_file: bool, shades: &Shades) -> Material {
-    let (color, alpha) = shades.get(name).copied().unwrap_or_else(|| {
-        MATERIALS
-            .iter()
-            .find(|(n, _, _)| *n == name)
-            .map_or(([0.7, 0.7, 0.7], 1.0), |&(_, c, a)| (c, a))
-    });
+/// The material `name` as the file writes it, under the image `image`: a file name for an MTL
+/// library, a data URI for glTF.
+fn material_of(name: &str, gltf_file: bool, shades: &Shades, image: Option<String>) -> Material {
+    let Look {
+        mut color,
+        opacity: alpha,
+        ..
+    } = look_of(name, shades);
+    if image.is_some() {
+        // The readers multiply the image by the color.
+        color = [1.0; 3];
+    }
     if gltf_file {
         Material {
             name: name.to_owned(),
@@ -854,6 +961,7 @@ fn material_of(name: &str, gltf_file: bool, shades: &Shades) -> Material {
                 AlphaMode::Opaque
             }),
             double_sided: true,
+            base_color_texture: image.map(ImageSource::Uri),
             ..Material::default()
         }
     } else {
@@ -864,6 +972,13 @@ fn material_of(name: &str, gltf_file: bool, shades: &Shades) -> Material {
             ambient: Some(encoded.map(|c| c * 0.4)),
             specular: Some([0.1; 3]),
             opacity: Some(alpha),
+            textures: image
+                .map(|file| TextureMap {
+                    slot: "map_Kd".to_owned(),
+                    value: file,
+                })
+                .into_iter()
+                .collect(),
             ..Material::default()
         }
     }
@@ -886,6 +1001,7 @@ fn scene_of(
     options: &MeshOptions,
     project: &str,
     shades: &Shades,
+    images: &BTreeMap<&str, String>,
 ) -> Result<MeshScene> {
     let gltf_file = options.format.is_gltf();
     let mut scene = MeshScene::default();
@@ -896,7 +1012,7 @@ fn scene_of(
     if options.materials {
         scene.materials = used
             .iter()
-            .map(|m| material_of(m, gltf_file, shades))
+            .map(|m| material_of(m, gltf_file, shades, images.get(m).cloned()))
             .collect();
     }
     let material = |name: &str| options.materials.then(|| name.to_owned());
@@ -911,7 +1027,7 @@ fn scene_of(
         }
         let mut parts = Vec::new();
         for (m, meshes) in by_material {
-            parts.push((m, join(&meshes, &options.limits)?));
+            parts.push((m, TriMesh::merge(meshes, &options.limits)?));
         }
         merged = [Entry {
             id: None,
@@ -1053,6 +1169,26 @@ pub(crate) fn element_meshes_of(
     Ok(out)
 }
 
+/// The meshes of the element `id` in meters, each with the look of its material;
+/// `None` for an element without a body of its own kind.
+pub(crate) fn colored(
+    snapshot: &Snapshot,
+    library: &Library,
+    id: ObjectId,
+) -> Option<Vec<(TriMesh, Look)>> {
+    let object = spatial::get(snapshot, id)?;
+    let key = spatial::type_of(snapshot, id)?;
+    let key = *BODY_KINDS.iter().find(|k| ***k == *key)?;
+    let mut parts = bodies(snapshot, key, &object).ok()??;
+    let mut shades = Shades::new();
+    dress(snapshot, key, &object, library, &mut shades, &mut parts);
+    let meshes = parts.into_iter().filter_map(|(name, solid)| {
+        let mesh = mesh_of(&solid, 1.0, &Limits::DEFAULT).ok()?;
+        Some((mesh, look_of(&name, &shades)))
+    });
+    Some(meshes.collect())
+}
+
 /// Everything of `snapshot` that has a shape but its links, as one mesh in meters.
 ///
 /// # Errors
@@ -1086,6 +1222,7 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
     let mut inserts = 0_i64;
     let library = Library::of(snapshot);
     let mut shades = Shades::new();
+    let textured = options.materials && options.format != MeshFormat::Stl;
     for key in BODY_KINDS {
         for object in spatial::objects(snapshot, key) {
             options.cancel.check()?;
@@ -1106,7 +1243,15 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
                     .map(|parts| {
                         parts
                             .into_iter()
-                            .map(|(m, solid)| Ok((m, mesh_of(&solid, scale, &options.limits)?)))
+                            .map(|(m, solid)| {
+                                let mesh = mesh_of(&solid, scale, &options.limits)?;
+                                let look = shades.get(m.as_ref()).filter(|_| textured);
+                                let mesh = match look.and_then(|l| l.covering.as_ref()) {
+                                    Some(c) => laid(&mesh, scale, c, &options.limits)?,
+                                    None => mesh,
+                                };
+                                Ok((m, mesh))
+                            })
                             .collect::<Result<Vec<_>>>()
                     })
                     .transpose()
@@ -1238,7 +1383,24 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
         .map(|p| name_of(&p))
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "ArchBuilder".to_owned());
-    let scene = scene_of(&entries, options, &project, &shades)?;
+    let images = if textured {
+        images_of(&shades)?
+    } else {
+        BTreeMap::new()
+    };
+    let stem = options.mtl_name.trim_end_matches(".mtl");
+    let named: BTreeMap<&str, String> = (1..)
+        .zip(&images)
+        .map(|(n, (material, png))| {
+            let place = if options.format.is_gltf() {
+                format!("data:image/png;base64,{}", base64(png))
+            } else {
+                format!("{stem}_{n}.png")
+            };
+            (*material, place)
+        })
+        .collect();
+    let scene = scene_of(&entries, options, &project, &shades, &named)?;
     let (triangles, bounds) = measure(&scene);
     let mut write_options = WriteOptions {
         cancel: options.cancel.clone(),
@@ -1266,6 +1428,11 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
     add_losses(&mut report, &losses);
     Ok(MeshExport {
         bytes: written.bytes,
+        images: if options.format == MeshFormat::Obj && written.mtl.is_some() {
+            named.into_values().zip(images.into_values()).collect()
+        } else {
+            Vec::new()
+        },
         mtl: written.mtl,
         elements: if options.merge { 1 } else { entries.len() },
         triangles,
@@ -1309,6 +1476,19 @@ fn add_losses(report: &mut LossReport, losses: &[Loss]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bytes_become_base_64() {
+        for (bytes, text) in [
+            (&b""[..], ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(bytes), text);
+        }
+    }
 
     #[test]
     fn a_label_is_a_name_an_obj_file_can_hold() {

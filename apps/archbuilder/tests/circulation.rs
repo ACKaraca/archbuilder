@@ -246,19 +246,33 @@ fn the_tool_previews_the_railing_path_the_ramp_outline_and_the_sketch_as_the_poi
     let mut rig = Rig::new("en-US");
     // Nothing to draw before the first point.
     rig.step(|t, env, run| t.begin(env, run, RAILING_CREATE));
-    assert!(rig.tool.sketch([1.0, 1.0]).is_none());
+    assert!(
+        rig.tool
+            .sketch(&rig.document.snapshot(), [1.0, 1.0])
+            .is_none()
+    );
     rig.step(|t, env, run| t.click(env, run, [1.0, 1.0]));
     rig.step(|t, env, run| t.click(env, run, [4.0, 1.0]));
     // The path so far and the pointer.
-    let sketch = rig.tool.sketch([4.0, 3.0]).unwrap();
+    let sketch = rig
+        .tool
+        .sketch(&rig.document.snapshot(), [4.0, 3.0])
+        .unwrap();
     assert_eq!(sketch.lines, vec![vec![[1.0, 1.0], [4.0, 1.0], [4.0, 3.0]]]);
     rig.step(|t, env, run| t.text(env, run, ""));
     rig.step(|t, env, run| t.text(env, run, ""));
     // A ramp: after the foot, its outline (1.2 m wide) and walking line to the pointer.
     rig.step(|t, env, run| t.begin(env, run, RAMP_CREATE));
-    assert!(rig.tool.sketch([1.0, 1.0]).is_none());
+    assert!(
+        rig.tool
+            .sketch(&rig.document.snapshot(), [1.0, 1.0])
+            .is_none()
+    );
     rig.step(|t, env, run| t.click(env, run, [1.0, 1.0]));
-    let sketch = rig.tool.sketch([7.0, 1.0]).unwrap();
+    let sketch = rig
+        .tool
+        .sketch(&rig.document.snapshot(), [7.0, 1.0])
+        .unwrap();
     assert_eq!(sketch.lines.len(), 2);
     let outline = &sketch.lines[0];
     assert_eq!(outline.first(), outline.last());
@@ -268,18 +282,30 @@ fn the_tool_previews_the_railing_path_the_ramp_outline_and_the_sketch_as_the_poi
     assert!((hi - lo - 1.2).abs() < 1.0e-9 && (lo - 0.4).abs() < 1.0e-9);
     assert_eq!(sketch.lines[1], vec![[1.0, 1.0], [7.0, 1.0]]);
     // Too close to the foot, there is no ramp to draw.
-    assert!(rig.tool.sketch([1.0, 1.02]).is_none());
+    assert!(
+        rig.tool
+            .sketch(&rig.document.snapshot(), [1.0, 1.02])
+            .is_none()
+    );
     // The sketch: the run line, then the boundary with the pointer, closed.
     rig.step(|t, env, run| t.begin(env, run, RAMP_CREATE));
     rig.step(|t, env, run| t.text(env, run, "sketch"));
     rig.step(|t, env, run| t.click(env, run, [1.0, 2.0]));
     rig.step(|t, env, run| t.click(env, run, [7.0, 2.0]));
     rig.step(|t, env, run| t.click(env, run, [1.0, 1.0]));
-    let sketch = rig.tool.sketch([8.0, 1.0]).unwrap();
+    let sketch = rig
+        .tool
+        .sketch(&rig.document.snapshot(), [8.0, 1.0])
+        .unwrap();
     assert_eq!(sketch.lines[0], vec![[1.0, 2.0], [7.0, 2.0]]);
     assert_eq!(sketch.lines[1], vec![[1.0, 1.0], [8.0, 1.0], [1.0, 1.0]]);
     rig.step(|t, env, run| t.text(env, run, ""));
-    assert!(rig.tool.sketch([8.0, 1.0]).is_none() || !rig.tool.running());
+    assert!(
+        rig.tool
+            .sketch(&rig.document.snapshot(), [8.0, 1.0])
+            .is_none()
+            || !rig.tool.running()
+    );
 }
 
 #[test]

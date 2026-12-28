@@ -138,7 +138,7 @@ fn pages(snapshot: &Snapshot) -> Vec<Page> {
                     let v = &p.viewport;
                     let drawn = *sizes
                         .entry(v.view)
-                        .or_insert_with(|| layout::drawn(snapshot, v.view));
+                        .or_insert_with(|| layout::drawn(snapshot, v));
                     let (size, scale, past) = drawn.unwrap_or(([0.0; 2], 0.0, 0.0));
                     View {
                         viewport: p.object.id,

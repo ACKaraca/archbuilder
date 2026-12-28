@@ -229,7 +229,9 @@ pub(crate) fn north_arrow_items(
     } else {
         sheet::DEFAULT_ARROW_HEIGHT
     };
-    let angle = sheet::north_angle(snapshot);
+    let angle = spatial::get(snapshot, source)
+        .and_then(|o| o.header.owner)
+        .map_or(0.0, |on| sheet::north_angle(snapshot, on));
     let at = (item.x, item.y);
     let outline: Vec<(f64, f64)> = [(0.0, 0.5), (-0.15, -0.5), (0.0, -0.25), (0.15, -0.5)]
         .iter()

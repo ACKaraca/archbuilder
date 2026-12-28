@@ -128,6 +128,7 @@ impl Out {
             }
             self.stored("dv", v.dv.as_ref());
             self.stored("bulge", v.bulge.as_ref());
+            self.stored("radius", v.radius.as_ref());
         }
     }
 }
@@ -243,6 +244,9 @@ impl Definition {
             o.stored("taper", f.taper.as_ref());
             if f.turned {
                 o.word("turned", "true");
+            }
+            if let Some(p) = &f.path {
+                o.word("path", p);
             }
         }
         let mut symbols: Vec<&SymbolDef> = self.symbols.iter().collect();
@@ -635,6 +639,7 @@ impl Reader {
             let v = l.opt_string("v")?;
             let dv = l.stored("dv")?;
             let bulge = l.stored("bulge")?;
+            let radius = l.stored("radius")?;
             l.finish()?;
             out.push(Vertex {
                 u,
@@ -642,6 +647,7 @@ impl Reader {
                 v,
                 dv,
                 bulge,
+                radius,
             });
         }
         Ok(out)
@@ -786,6 +792,7 @@ impl Reader {
                 cut_host: l.opt_string("cut_host")?.is_some_and(|v| v == "true"),
                 taper: l.stored("taper")?,
                 turned: l.opt_string("turned")?.is_some_and(|v| v == "true"),
+                path: l.opt_string("path")?,
             };
             l.finish()?;
             def.forms.push(form);

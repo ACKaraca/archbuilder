@@ -40,6 +40,8 @@ pub const DEFAULT_FOV: f64 = 0.872_664_625_997_164_8;
 pub const FOV_RANGE: (f64, f64) = (0.01, 3.0);
 /// The key of the view setting that steps a section: `length:offset` pairs joined by `;`.
 pub const STEPS_SETTING: &str = "section.steps";
+/// The key of the view setting that names the section or elevation a callout was made from.
+pub const CALLOUT_SETTING: &str = "callout.of";
 /// The most steps of a section.
 pub const MAX_STEPS: usize = 32;
 /// The range of a section's far clip distance, in meters.
@@ -393,6 +395,123 @@ impl ModelView {
             .collect()
     }
 
+    /// The point of the plan `at` as the length along the line and the distance beyond it.
+    #[must_use]
+    pub fn local(&self, at: [f64; 2]) -> Option<[f64; 2]> {
+        let ((a, _), look) = (self.line?, self.looking());
+        let d = [at[0] - a[0], at[1] - a[1]];
+        (self.width() > 0.0).then(|| {
+            [
+                d[0] * look[1] - d[1] * look[0],
+                d[0] * look[0] + d[1] * look[1],
+            ]
+        })
+    }
+
+    /// The point of the plan `along` the line and `beyond` it: the inverse of [`Self::local`].
+    fn at(&self, [along, beyond]: [f64; 2]) -> Option<[f64; 2]> {
+        let ((a, _), look) = (self.line?, self.looking());
+        Some([
+            a[0] + look[1] * along + look[0] * beyond,
+            a[1] - look[0] * along + look[1] * beyond,
+        ])
+    }
+
+    /// The places in plan the cut of a section or elevation is changed at.
+    #[must_use]
+    pub fn grips(&self) -> Vec<(Grip, [f64; 2])> {
+        let stretches = self.stretches();
+        let mut local = Vec::new();
+        for (k, &(from, to, offset)) in stretches.iter().enumerate() {
+            if k == 0 {
+                local.push((Grip::Start, [from, offset]));
+                local.push((Grip::Depth, [f64::midpoint(from, to), self.depth]));
+            }
+            local.push((Grip::Stretch(k), [f64::midpoint(from, to), offset]));
+            match stretches.get(k + 1) {
+                Some((.., next)) => {
+                    local.push((Grip::Jog(k), [to, f64::midpoint(offset, *next)]));
+                }
+                None => local.push((Grip::End, [to, offset])),
+            }
+        }
+        local
+            .into_iter()
+            .filter_map(|(grip, p)| Some((grip, self.at(p)?)))
+            .collect()
+    }
+
+    /// The corners of the cut and the far clip distance after `grip` is taken to `to`; `None` when
+    /// it cannot go there. An end of a cut without steps goes anywhere; the rest moves along the
+    /// line or across it, by whole centimeters.
+    #[must_use]
+    pub fn regripped(&self, grip: Grip, to: [f64; 2]) -> Option<(Vec<[f64; 2]>, f64)> {
+        let gap = crate::types::MIN_WALL_LENGTH;
+        let [x, y] = self.local(to)?.map(|v| (v * 100.0).round() / 100.0);
+        let mut stretches = self.stretches();
+        let mut depth = self.depth;
+        let single = stretches.len() == 1;
+        match grip {
+            Grip::Start | Grip::End if single => {
+                let (a, b) = self.line?;
+                let (a, b) = if grip == Grip::Start {
+                    (to, b)
+                } else {
+                    (a, to)
+                };
+                return ((b[0] - a[0]).hypot(b[1] - a[1]) >= gap).then(|| (vec![a, b], depth));
+            }
+            Grip::Start => stretches.first_mut()?.0 = x,
+            Grip::End => stretches.last_mut()?.1 = x,
+            Grip::Stretch(k) => stretches.get_mut(k)?.2 = y,
+            Grip::Jog(k) => {
+                stretches.get_mut(k)?.1 = x;
+                stretches.get_mut(k + 1)?.0 = x;
+            }
+            Grip::Depth => depth = y,
+        }
+        let first = stretches.first()?.2;
+        let clear = |(from, to, offset): &(f64, f64, f64)| {
+            to - from >= gap && offset - first <= depth - DEPTH_RANGE.0
+        };
+        if !(stretches.iter().all(clear) && (DEPTH_RANGE.0..=DEPTH_RANGE.1).contains(&depth)) {
+            return None;
+        }
+        let points = stretches
+            .iter()
+            .flat_map(|&(from, to, offset)| [[from, offset], [to, offset]])
+            .map(|p| self.at(p))
+            .collect::<Option<Vec<_>>>()?;
+        Some((points, depth))
+    }
+
+    /// The part of this section or elevation between the corners `low` and `high` of its drawing,
+    /// as a view of its own at 1:`scale`.
+    #[must_use]
+    pub fn part(&self, low: [f64; 2], high: [f64; 2], scale: f64) -> Option<Self> {
+        let stretches = self.stretches();
+        let base = stretches
+            .iter()
+            .rev()
+            .find(|(from, ..)| *from <= low[0])
+            .or_else(|| stretches.first())?
+            .2;
+        Some(Self {
+            line: Some((self.at([low[0], base])?, self.at([high[0], base])?)),
+            depth: (self.depth - base).max(DEPTH_RANGE.0),
+            steps: stretches
+                .iter()
+                .filter(|(from, ..)| *from > low[0] && *from < high[0])
+                .map(|(from, _, offset)| (from - low[0], offset - base))
+                .collect(),
+            crop: true,
+            bottom: Some(low[1]),
+            top: Some(high[1]),
+            scale,
+            ..self.clone()
+        })
+    }
+
     /// The orthographic frame of a section or elevation: view x along the line from its start,
     /// view y up (world z, from elevation 0), view z toward the viewer, so the cut plane is view
     /// z = 0 and the view looks to the left of the line.
@@ -417,6 +536,54 @@ impl ModelView {
             _ => [0.0, 0.0],
         }
     }
+}
+
+/// A place of the cut of a section or elevation in plan that is taken to change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grip {
+    /// The start of the line.
+    Start,
+    /// The end of the line.
+    End,
+    /// The middle of the stretch of this number: across the line.
+    Stretch(usize),
+    /// The step after the stretch of this number: along the line.
+    Jog(usize),
+    /// The far clip.
+    Depth,
+}
+
+/// The section or elevation the callout `view` was made from, while it exists.
+#[must_use]
+pub fn callout_of(snapshot: &Snapshot, view: ObjectId) -> Option<ObjectId> {
+    crate::view_settings::of_view(snapshot, view, CALLOUT_SETTING)?
+        .parse()
+        .ok()
+        .filter(|id| *id != view && settings(snapshot, *id).is_some())
+}
+
+/// The callouts of the section or elevation `of`, each with the corners of its part in the drawing
+/// of `of`; one that no longer looks the same way has none.
+#[must_use]
+pub fn callouts(snapshot: &Snapshot, of: ObjectId) -> Vec<(Arc<Object>, [[f64; 2]; 2])> {
+    let Some((parent, owner)) =
+        settings(snapshot, of).zip(spatial::get(snapshot, of).and_then(|v| v.header.owner))
+    else {
+        return Vec::new();
+    };
+    let look = parent.looking();
+    spatial::children(snapshot, MODEL_VIEW, owner)
+        .into_iter()
+        .filter(|v| callout_of(snapshot, v.id) == Some(of))
+        .filter_map(|v| {
+            let part = ModelView::from_values(&v.values)?;
+            let its = part.looking();
+            let (low, high) = (part.bottom?, part.top?);
+            let from = parent.local(part.line?.0)?[0];
+            (look[0] * its[0] + look[1] * its[1] > 1.0 - 1.0e-9)
+                .then(|| (v, [[from, low], [from + part.width(), high]]))
+        })
+        .collect()
 }
 
 /// The rule of a model view: a section or elevation has a line of some length and a positive
@@ -499,7 +666,8 @@ pub fn markers(
     let set_of = |view| crate::selection::of_view(snapshot, view).map(|(set, _)| set);
     let set = plan.and_then(set_of);
     let mut views = spatial::children(snapshot, MODEL_VIEW, building);
-    views.retain(|v| set_of(v.id) == set);
+    // The part of a section that is drawn larger is marked in that section.
+    views.retain(|v| set_of(v.id) == set && callout_of(snapshot, v.id).is_none());
     views
 }
 

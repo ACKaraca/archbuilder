@@ -1333,6 +1333,67 @@ does not show the inner layers.
 4. Add `07.21` with a text in **Keynotes** and place the key in a plan. Put the plan on a sheet, right-click the sheet in the project
    browser and add its keynotes. **Expect:** the list on the sheet shows 07.21 with its text, and no key that no view shows.
 
+### 5.56 Turned and colored drawings on sheets
+
+1. Open a sheet with a plan and right-click the plan in the sheet window. Press **Turn left**. **Expect:** the plan stands on its side,
+   its title stays level under it, and the texts can be read. Set **Rotation** to 30. **Expect:** the plan turns by 30°, room names
+   stay level, and the north arrow of the sheet turns with it. One undo goes one step back.
+2. Set a true north angle in the project location and orient the plan to **True north** in the Properties panel. **Expect:** the plan
+   on the sheet turns by that angle and the north arrow points straight up.
+3. Place a 3D view on a sheet, right-click it and press **Colors**. **Expect:** its faces have their colors under the lines, also in
+   the PDF. Switch on shadows in the display of that view. **Expect:** the sheet shows them.
+
+### 5.57 Materials of stairs, structure, terrain and furniture
+
+1. In the Materials panel give a material a texture, for example wood boards. Select a stair, choose that material at **Material** in
+   the Properties panel. **Expect:** treads and sides show the boards, the railings stay dark. One undo takes them off.
+2. Do the same for a column, a beam, a terrain and a piece of furniture. **Expect:** each shows the texture; with no material chosen
+   it has its former color.
+3. Rename the material. **Expect:** the elements keep it. Try to delete it. **Expect:** it is refused.
+4. Export the model as OBJ and as GLB. **Expect:** PNG files stand beside the OBJ, and both files show the textures in a viewer.
+
+### 5.58 Polygon crops, section lines and callouts of sections
+
+1. In a plan, choose **Draw crop** on the View tab, click the six corners of an L around a part of the building and press Enter: only
+   what lies in the L is drawn. **Remove crop** in the Visibility panel shows the whole plan again.
+2. Draw a stepped section through the plan, then click its line. Drag the square at an end, the diamond on the step along the line,
+   the diamond in the middle of a stretch across it, and the far one to change the depth. Open the section: the drawing follows. Undo
+   takes each drag back.
+3. Open the section, click a window and choose **Callout** in the Visibility panel. A new view opens or appears in the project browser
+   at twice the scale; the section shows its frame and its name. The plans do not mark it.
+
+### 5.59 What follows a door or a duct
+
+1. Put a lintel over a door, then drag the door along its wall and change the height in its type: the lintel follows. One undo takes
+   both back.
+2. Split a layered wall with a door into its layers and drag the door: the holes of all layers follow. Delete the door: the holes
+   go too.
+3. Cut the openings of a duct through a wall, then move the duct sideways and make it wider: the opening follows. Move the duct away
+   from the wall: the opening goes.
+
+### 5.60 Families with parts and paths
+
+1. Press Component: pictures of the families appear. Choose Furniture as the kind, hold the pointer over a table to read its size
+   and click it. Place it, then give its top and its legs different materials in Properties: 3D and an exported GLB show both.
+2. Press Body along path and click an L in the plan, then Enter. Change Width and Height in the family's type: the body follows.
+3. Type `archbuilder.family.sweep round=true width=0.05 corner_radius=0.3 offset=0.9` and click a few points: a bent handrail.
+4. Type `archbuilder.family.draw corner_radius=0.2 height=0.75` and draw a rectangle: its upright edges are round.
+
+### 5.61 Detail components of the project
+
+1. Draw a few detail lines and a region in a plan and select them. In the Details window type a name and press Keep selection as
+   component. Open the component window: it is at the end of the list. Place it once, and once along a path.
+2. Press Change…, click a free place, add a line, select it all and keep it under the same name: every place changes.
+3. Select a placed one and a wall, press Follow element, then move and rotate the wall: the detail goes along. Undo restores both.
+
+### 5.62 Reinforcement: laps, curved and sloped hosts, tags
+
+1. Draw a 20 m beam of concrete and give it a cage: the bending schedule lists pieces of 12 m and a rest. Change Bar length and Lap
+   of the set in Properties: the pieces change.
+2. Give a curved wall and a sloped floor a mesh: the bars follow. Cut a section to see the cover.
+3. Give a retaining wall a mesh: four sets appear, two in its stem.
+4. Type `archbuilder.annotation.tag_all category=rebar` in a plan: tags with position numbers like those of the bending schedule.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
@@ -1529,8 +1590,7 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
 - **One building per project** for the tools; fixture A (two buildings, eight storeys) is not
   built.
 - **The acceptance `build` scenario is flaky** (T-4.2).
-- **Sheets and PDF:** a view goes on one sheet only; legends and viewport rotation or
-  clipping are not on sheets yet, there is one PDF for all sheets or one sheet, no title block
+- **Sheets and PDF:** a view goes on one sheet only and is clipped by its own crop, there is one PDF for all sheets or one sheet, no title block
   types. Annotations are dimensions of walls and points, text notes and door and
   window tags: angular, radial and spot dimensions and rich text are not built.
 - Not built: space program comparison, writing DWG.

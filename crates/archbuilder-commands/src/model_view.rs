@@ -27,6 +27,8 @@ pub const VIEW_CREATE_3D: &str = "archbuilder.view.create_3d";
 pub const VIEW_CREATE_SECTION: &str = "archbuilder.view.create_section";
 /// The identifier of the command that makes a section whose cut has steps.
 pub const VIEW_CREATE_STEPPED: &str = "archbuilder.view.create_stepped_section";
+/// The identifier of the command that changes the cut of a section or elevation.
+pub const VIEW_SET_LINE: &str = "archbuilder.view.set_line";
 /// The identifier of the command that makes the four elevations of a building.
 pub const VIEW_CREATE_ELEVATIONS: &str = "archbuilder.view.create_elevations";
 /// The identifier of the command that sets the camera of a 3D view.
@@ -233,6 +235,10 @@ fn stepped(points: &[[f64; 2]]) -> Option<Stepped> {
             d[0] * along[0] + d[1] * along[1],
             d[1] * along[0] - d[0] * along[1],
         );
+        // A step of no size, as a stretch taken in line with its neighbor leaves.
+        if (x - s).abs() < 1.0e-6 && (y - offset).abs() < 1.0e-6 {
+            continue;
+        }
         if (x - s).abs() >= (y - offset).abs() {
             if x <= s {
                 return None;
@@ -277,6 +283,79 @@ fn create_stepped(ctx: &mut Context<'_>, p: CreateStepped) -> Result<ViewMade> {
     let text = mv::steps_text(&steps);
     crate::view::set_setting(ctx, made.view.0, mv::STEPS_SETTING, text.as_deref())?;
     Ok(made)
+}
+
+/// Parameters of `archbuilder.view.set_line`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetLine {
+    /// The section or elevation.
+    pub view: IdParam,
+    /// The corners of its cut in plan, from its start to its end, as in
+    /// `archbuilder.view.create_stepped_section`; an elevation has two.
+    #[schemars(length(min = 2, max = 64))]
+    pub points: Vec<[f64; 2]>,
+    /// The far clip distance behind the first stretch, in meters; else as it is.
+    #[serde(default)]
+    pub depth: Option<f64>,
+}
+
+fn set_line(ctx: &mut Context<'_>, p: SetLine) -> Result<()> {
+    for at in &p.points {
+        point(*at)?;
+    }
+    let invalid = || Error::new(codes::VALUE_INVALID);
+    let id = p.view.0;
+    let object = expect(ctx.snapshot(), id, MODEL_VIEW)?;
+    let old = ModelView::from_values(&object.values)
+        .filter(ModelView::is_drawing)
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let start = *p.points.first().ok_or_else(invalid)?;
+    let (end, steps) = stepped(&p.points)
+        .filter(|(_, steps)| {
+            steps.len() <= mv::MAX_STEPS && (old.kind == ViewKind::Section || steps.is_empty())
+        })
+        .ok_or_else(invalid)?;
+    let depth = p.depth.unwrap_or(old.depth);
+    if !(DEPTH_RANGE.0..=DEPTH_RANGE.1).contains(&depth)
+        || steps.iter().any(|(_, o)| *o > depth - DEPTH_RANGE.0)
+    {
+        return Err(invalid());
+    }
+    let new = ModelView {
+        line: Some((start, end)),
+        depth,
+        ..old.clone()
+    };
+    replace(ctx, id, &new)?;
+    let text = mv::steps_text(&steps);
+    crate::view::set_setting(ctx, id, mv::STEPS_SETTING, text.as_deref())?;
+    // What is drawn over the view is measured from the start of its line, so it stays where it is
+    // on the building while the view looks the same way.
+    let (a, b) = (old.looking(), new.looking());
+    let shift = old.local(start).map_or(0.0, |p| p[0]);
+    if a[0] * b[0] + a[1] * b[1] > 1.0 - 1.0e-9 && shift.abs() > 1.0e-9 {
+        for entry in archbuilder_model::annotation::of_view(ctx.snapshot(), id) {
+            let mut a = entry.annotation.clone();
+            for at in a
+                .anchors
+                .iter_mut()
+                .map(|n| &mut n.at)
+                .chain(&mut a.position)
+            {
+                at[0] -= shift;
+            }
+            for (field, at) in [
+                ("anchors", types::annotation::ANCHORS),
+                ("x", types::annotation::X),
+            ] {
+                let value = a.values().into_iter().nth(at).flatten();
+                ctx.txn()?
+                    .modify(entry.id, arc_doc::FieldPath::new(field), value)?;
+            }
+        }
+    }
+    ensure_valid(ctx)
 }
 
 /// Parameters of `archbuilder.view.create_elevations`.
@@ -467,6 +546,7 @@ fn stepped_spec() -> CommandSpec {
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one list of commands")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     for s in [
         CommandSpec::new(
@@ -517,6 +597,18 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                 )),
         ),
         stepped_spec(),
+        CommandSpec::new(
+            VIEW_SET_LINE,
+            Message {
+                message_id: "ab-cmd-view-set-line-label",
+            }
+            .message_id,
+            Message {
+                message_id: "ab-cmd-view-set-line-description",
+            }
+            .message_id,
+            set_line,
+        ),
         CommandSpec::new(
             VIEW_CREATE_ELEVATIONS,
             Message {

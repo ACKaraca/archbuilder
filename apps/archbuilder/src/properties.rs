@@ -1143,6 +1143,84 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "colored",
+        Message {
+            message_id: "ab-prop-colored",
+        },
+    ),
+    (
+        "mirror",
+        Message {
+            message_id: "ab-prop-mirror",
+        },
+    ),
+    (
+        "profile",
+        Message {
+            message_id: "ab-prop-profile",
+        },
+    ),
+    (
+        "origin_x",
+        Message {
+            message_id: "ab-prop-origin-x",
+        },
+    ),
+    (
+        "origin_y",
+        Message {
+            message_id: "ab-prop-origin-y",
+        },
+    ),
+    (
+        "category",
+        Message {
+            message_id: "ab-prop-category",
+        },
+    ),
+    (
+        "hosting",
+        Message {
+            message_id: "ab-prop-hosting",
+        },
+    ),
+    (
+        "ifc_entity",
+        Message {
+            message_id: "ab-prop-ifc-entity",
+        },
+    ),
+    (
+        "ifc_type",
+        Message {
+            message_id: "ab-prop-ifc-type",
+        },
+    ),
+    (
+        "license",
+        Message {
+            message_id: "ab-prop-license",
+        },
+    ),
+    (
+        "version",
+        Message {
+            message_id: "ab-prop-version",
+        },
+    ),
+    (
+        "title",
+        Message {
+            message_id: "ab-prop-title",
+        },
+    ),
+    (
+        "order",
+        Message {
+            message_id: "ab-prop-order",
+        },
+    ),
+    (
         "railing_left",
         Message {
             message_id: "ab-prop-stair-railing-left",
@@ -1230,6 +1308,12 @@ const LABELS: &[(&str, Message)] = &[
         "stair_storey",
         Message {
             message_id: "ab-prop-stair-storey",
+        },
+    ),
+    (
+        "material_none",
+        Message {
+            message_id: "ab-prop-material-none",
         },
     ),
     (
@@ -2140,6 +2224,18 @@ const KINDS: &[(&str, Message)] = &[
         types::UNDERLAY,
         Message {
             message_id: "ab-kind-underlay",
+        },
+    ),
+    (
+        types::SHEET,
+        Message {
+            message_id: "ab-kind-sheet",
+        },
+    ),
+    (
+        types::SHEET_VIEWPORT,
+        Message {
+            message_id: "ab-kind-sheet-viewport",
         },
     ),
     (
@@ -3256,6 +3352,18 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "stock_length",
+        Message {
+            message_id: "ab-prop-struct-stock-length",
+        },
+    ),
+    (
+        "lap_length",
+        Message {
+            message_id: "ab-prop-struct-lap-length",
+        },
+    ),
+    (
         "no_hook",
         Message {
             message_id: "ab-prop-struct-no-hook",
@@ -3409,6 +3517,18 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
         "second_face",
         Message {
             message_id: "ab-prop-struct-second-face",
+        },
+    ),
+    (
+        "stem_front",
+        Message {
+            message_id: "ab-prop-struct-stem-front",
+        },
+    ),
+    (
+        "stem_back",
+        Message {
+            message_id: "ab-prop-struct-stem-back",
         },
     ),
     (
@@ -3833,6 +3953,9 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
     ),
 ];
 
+const PART_MATERIAL_LABEL: Message = Message {
+    message_id: "ab-prop-part-material",
+};
 const UNDERLAY_LAYER_LABEL: Message = Message {
     message_id: "ab-prop-underlay-layer",
 };
@@ -3850,9 +3973,20 @@ pub(crate) fn label_text(localize: &dyn Localize, name: &str) -> String {
         message_id: "ab-prop-roof-edge-overhang",
     };
     if let Some(shape) = name.strip_prefix(SHAPE_NAME) {
+        if let Some(own) = archbuilder_model::detail_part::name_of(shape) {
+            return own.to_owned();
+        }
         return crate::detail_picker::name_of(shape)
             .and_then(|id| localize.message(id, &[]))
             .unwrap_or_else(|| shape.to_owned());
+    }
+    if let Some(part) = name.strip_prefix(PART_MATERIAL) {
+        return localize
+            .message(
+                PART_MATERIAL_LABEL.message_id,
+                &[("name", arc_base::error::Value::Text(part.into()))],
+            )
+            .unwrap_or_else(|| part.to_owned());
     }
     if let Some(layer) = name.strip_prefix(UNDERLAY_LAYER) {
         return localize
@@ -3878,6 +4012,9 @@ pub(crate) fn label_text(localize: &dyn Localize, name: &str) -> String {
                 )
                 .unwrap_or_else(|| name.to_owned());
         }
+    }
+    if let Some(key) = name.strip_prefix(FAMILY_VALUE_FIELD) {
+        return key.to_owned();
     }
     LABELS
         .iter()
@@ -4060,6 +4197,54 @@ fn length_field() -> FieldDecl {
     FieldDecl::new("elevation", ValueType::Quantity(Dimension::LENGTH))
         .with_bound(Bound::Real { min, max })
         .in_aspect("geometry")
+}
+
+/// The fields of a kind that the application keeps for itself, not shown as rows.
+const KEPT: &[(&str, &str)] = &[
+    (types::LINK, "followed"),
+    (types::FAMILY, "family"),
+    (types::FAMILY, "checksum"),
+    (types::GROUP, "levels"),
+    (types::GROUP, "member_levels"),
+    (types::GROUP, "origin_x"),
+    (types::GROUP, "origin_y"),
+    (types::GROUP, "revision"),
+    (types::GROUP_INSTANCE, "checks"),
+    (types::GROUP_INSTANCE, "definition"),
+    (types::GROUP_INSTANCE, "exclusions"),
+    (types::GROUP_INSTANCE, "level_map"),
+    (types::GROUP_INSTANCE, "mirror"),
+    (types::GROUP_INSTANCE, "offset_exceptions"),
+    (types::GROUP_INSTANCE, "text_exceptions"),
+    (types::PROJECT, "detail_parts"),
+    (types::PROJECT, "electric"),
+    (types::PROJECT, "key_tables"),
+    (types::PROJECT, "keynotes"),
+    (types::PROJECT, "performance"),
+    (types::PROJECT, "publishing"),
+    (types::PROJECT, "targets"),
+    (types::PROJECT, "template_source"),
+];
+
+/// The rows of the object `id` that would show the name of a field instead of a label.
+#[doc(hidden)]
+#[must_use]
+pub fn rows_without_label(snapshot: &Snapshot, id: arc_base::ObjectId) -> Vec<String> {
+    let localize = crate::messages("en-US");
+    let Some((localize, object)) = localize.zip(spatial::get(snapshot, id)) else {
+        return Vec::new();
+    };
+    let Some(key) = spatial::type_of(snapshot, id) else {
+        return Vec::new();
+    };
+    let label = |name: &str| label_text(&*localize, name);
+    shown(snapshot, &key, &object, &label)
+        .into_iter()
+        .flat_map(|s| s.fields)
+        .map(|f| f.name)
+        .filter(|n| label(n) == **n && parameter_label(snapshot, &*localize, n).is_none())
+        .map(|n| n.to_string())
+        .collect()
 }
 
 /// The fields of `object` as the grid shows them. A storey's fields are its name and its level's
@@ -5471,6 +5656,7 @@ fn shown(
         &mut values,
         &mut read_only,
     );
+    material_row(snapshot, (key, object), &mut fields, &mut values);
     phase_rows(snapshot, &mut fields, &mut values, &mut read_only);
     // Every element shows its pinned flag last, whatever the arms above kept of its record.
     if let Some(at) = types::pinned_slot(key)
@@ -5483,12 +5669,139 @@ fn shown(
     if matches!(key, types::PLAN_VIEW | types::MODEL_VIEW) {
         view_rows(snapshot, object, &mut fields, &mut values, &mut read_only);
     }
+    // What the application keeps for itself is not a property to read or change.
+    for (_, name) in KEPT.iter().filter(|(kind, _)| *kind == key) {
+        if let Some(at) = fields.iter().position(|f| f.name == *name) {
+            fields.remove(at);
+            if at < values.len() {
+                values.remove(at);
+            }
+        }
+    }
     Some(Shown {
         key: key.to_owned(),
         fields,
         values,
         read_only,
     })
+}
+
+/// The names an element can take its material from: none, then every material of the document and
+/// every name an element or a layer uses, in name order.
+fn material_choices(snapshot: &Snapshot) -> Vec<String> {
+    use archbuilder_model::material::{Library, used_names};
+    let mut names: std::collections::BTreeMap<String, String> = used_names(snapshot)
+        .into_iter()
+        .map(|n| (archbuilder_model::names::fold(&n), n))
+        .collect();
+    for (_, m) in Library::of(snapshot).iter() {
+        names.insert(archbuilder_model::names::fold(&m.name), m.name.clone());
+    }
+    std::iter::once(MATERIAL_NONE.to_owned())
+        .chain(names.into_values())
+        .collect()
+}
+
+/// The one material of an element as a choice among [`material_choices`].
+fn material_row(
+    snapshot: &Snapshot,
+    (key, object): (&str, &Object),
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+) {
+    let Some(at) = types::material_slot(key) else {
+        return;
+    };
+    for name in ["material", "part_materials"] {
+        if let Some(shown) = fields.iter().position(|f| f.name == name) {
+            fields.remove(shown);
+            if shown < values.len() {
+                values.remove(shown);
+            }
+        }
+    }
+    let own = types::text(&object.values, at).unwrap_or_default();
+    let choices = material_choices(snapshot);
+    let mut row = |field: &str, own: &str| {
+        let current = (0_u32..)
+            .zip(&choices)
+            .find(|(_, name)| archbuilder_model::names::same(name, own))
+            .map_or(0, |(code, _)| code);
+        let variants = (0_u32..)
+            .zip(&choices)
+            .map(|(code, name)| arc_doc::EnumVariant::new(name, code))
+            .collect();
+        fields.push(FieldDecl::new(field, ValueType::Enum(variants)).in_aspect("data"));
+        values.push(Some(Value::Enum(current)));
+    };
+    row("material", own);
+    if key != types::COMPONENT {
+        return;
+    }
+    // One row for each part, by the material slots of the family; a single slot is the whole.
+    let slots: std::collections::BTreeSet<String> =
+        archbuilder_model::family::loaded::Component::of(object)
+            .and_then(|c| archbuilder_model::family::loaded::place(snapshot, &c).ok())
+            .into_iter()
+            .flat_map(|p| p.solids)
+            .map(|s| s.material)
+            .collect();
+    let text = types::text(&object.values, types::component::PART_MATERIALS).unwrap_or_default();
+    let parts = archbuilder_model::material::parts_of(text);
+    for slot in slots.iter().filter(|_| slots.len() > 1) {
+        let own = parts.iter().find(|(p, _)| p == slot).map_or("", |p| p.1);
+        row(&format!("{PART_MATERIAL}{slot}"), own);
+    }
+}
+
+/// The grid edit `intent` with the name of the chosen material in place of its number.
+/// The material of a part is one edit for each component, as each keeps the other parts.
+fn material_edits(mut intent: Intent, snapshot: &Snapshot) -> Vec<Intent> {
+    let field = intent.params.get("field").and_then(|f| f.as_str());
+    let part = field.and_then(|f| f.strip_prefix(PART_MATERIAL));
+    if intent.command != PROPERTY_SET || (part.is_none() && field != Some("material")) {
+        return vec![intent];
+    }
+    let part = part.map(str::to_owned);
+    let chosen = intent
+        .params
+        .get("value")
+        .and_then(serde_json::Value::as_u64);
+    if let Some(code) = chosen.and_then(|c| usize::try_from(c).ok()) {
+        let name = material_choices(snapshot)
+            .into_iter()
+            .nth(code)
+            .filter(|_| code > 0)
+            .unwrap_or_default();
+        intent = intent.with("value", name);
+    }
+    let Some(part) = part else {
+        return vec![intent];
+    };
+    let name = intent.params.get("value").and_then(|v| v.as_str());
+    let name = name.unwrap_or_default();
+    let objects = intent.params.get("objects").and_then(|o| o.as_array());
+    objects
+        .into_iter()
+        .flatten()
+        .filter_map(|id| {
+            let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;
+            let text = types::text(&object.values, types::component::PART_MATERIALS);
+            Some(
+                Intent::new(PROPERTY_SET)
+                    .with("objects", vec![id.clone()])
+                    .with("field", "part_materials")
+                    .with(
+                        "value",
+                        archbuilder_model::material::with_part(
+                            text.unwrap_or_default(),
+                            &part,
+                            name,
+                        ),
+                    ),
+            )
+        })
+        .collect()
 }
 
 /// The phases of an element as read-only names (the phases panel changes them); nothing in a
@@ -5537,6 +5850,10 @@ fn phase_rows(
 
 /// The row of a layer of an underlay: whether it is drawn. Its label is the name after the colon.
 const UNDERLAY_LAYER: &str = "underlay_layer:";
+/// The choice of no material of its own: that of the section, or the color of the kind.
+const MATERIAL_NONE: &str = "material_none";
+/// Before the material slot of a part of a component.
+const PART_MATERIAL: &str = "part_material:";
 /// Before the key of the shape of a detail component whose name is asked for.
 const SHAPE_NAME: &str = "component_shape:";
 /// The most layers of an underlay with a row; `archbuilder.underlay.set` takes every one.
@@ -6610,6 +6927,12 @@ impl Panel for PropertiesPanel {
                     ),
                 None => intent,
             };
+            let edits = material_edits(intent, &snapshot);
+            let [intent] = edits.as_slice() else {
+                cx.actions.extend(edits.into_iter().map(Action::Intent));
+                return;
+            };
+            let intent = intent.clone();
             if let Some(edits) = dimension_edits(&intent) {
                 cx.actions.extend(edits.into_iter().map(Action::Intent));
             } else if first_key == types::ANNOTATION && !mixed {

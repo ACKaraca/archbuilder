@@ -205,6 +205,31 @@ fn levels_shown(
         .collect()
 }
 
+/// The frames and names of the callouts of `view`; `m` is a millimeter on paper.
+fn callout_marks(snapshot: &Snapshot, view: ObjectId, (m, height): (f64, f64), out: &mut Datums) {
+    for (object, [low, high]) in crate::model_view::callouts(snapshot, view) {
+        let corners = [low, [high[0], low[1]], high, [low[0], high[1]], low];
+        for side in corners.windows(2) {
+            if let [a, b] = side {
+                out.primitives.extend(dash_dot(object.id, *a, *b, m));
+            }
+        }
+        out.texts.push(DatumText {
+            source: object.id,
+            at: [low[0], high[1] + 0.8 * m],
+            height,
+            name: crate::sheet::reference_label(snapshot, object.id)
+                .or_else(|| types::text(&object.values, 0).map(str::to_owned))
+                .unwrap_or_default(),
+            elevation: None,
+            centered: false,
+            right: false,
+            rotation: 0.0,
+            muted: false,
+        });
+    }
+}
+
 /// The datums of the section or elevation record `view` with settings `settings`. `drawn` is the
 /// box of what the view already draws (min, max), so the level lines cover all of it; `None` for
 /// an empty drawing, which draws the span of the view's line.
@@ -272,6 +297,7 @@ pub fn datums(
             });
         }
     }
+    callout_marks(snapshot, view.id, (m, height), &mut out);
     let Some(building) = building else {
         return out;
     };
@@ -321,7 +347,7 @@ pub fn datums(
 pub(crate) fn clipped(
     a: [f64; 2],
     b: [f64; 2],
-    crop: Crop,
+    crop: &Crop,
 ) -> Option<([f64; 2], [f64; 2], bool, bool)> {
     let d = [b[0] - a[0], b[1] - a[1]];
     let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
@@ -384,7 +410,7 @@ pub fn plan_grids(
             let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
                 continue;
             };
-            let part = match crop {
+            let part = match &crop {
                 Some(crop) => clipped(a, b, crop),
                 None => Some((a, b, false, false)),
             };

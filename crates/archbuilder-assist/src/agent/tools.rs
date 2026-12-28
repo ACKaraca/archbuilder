@@ -508,15 +508,13 @@ impl Toolbox<'_> {
                 let description = texts::text(spec.description());
                 let hay = format!("{} {}", spec.id(), description).to_lowercase();
                 let hit = words.iter().all(|w| hay.contains(w));
-                // Without a search the short label keeps the whole list in one answer.
+                // Without a search the identifiers alone keep the whole list in one answer.
                 hit.then(|| {
-                    let text = if words.is_empty() {
-                        texts::text(spec.label())
-                    } else {
-                        description
-                    };
+                    if words.is_empty() {
+                        return (false, json!(spec.id()));
+                    }
                     let named = words.iter().all(|w| spec.id().contains(w.as_str()));
-                    (!named, json!([spec.id(), text]))
+                    (!named, json!([spec.id(), description]))
                 })
             })
             .collect();

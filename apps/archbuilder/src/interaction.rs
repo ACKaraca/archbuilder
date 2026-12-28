@@ -116,9 +116,10 @@ const PROMPTED: [&str; 23] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 34] = [
+const REPEATED: [&str; 35] = [
     archbuilder_commands::in_place::FAMILY_DRAW,
     archbuilder_commands::in_place::FAMILY_TURN,
+    archbuilder_commands::in_place::FAMILY_SWEEP,
     archbuilder_commands::in_place::FAMILY_DRAW_ADD,
     archbuilder_commands::in_place::FAMILY_DRAW_CUT,
     archbuilder_commands::in_place::COMPONENT_SPAN,
@@ -193,7 +194,8 @@ pub(crate) const NO_STOREY: [&str; 8] = [
 ];
 
 /// The detail commands and those that draw a path of clicked points in the plan.
-pub(crate) const DETAILS: [&str; 15] = [
+pub(crate) const DETAILS: [&str; 16] = [
+    archbuilder_commands::crop::VIEW_DRAW_CROP,
     archbuilder_commands::detail_set::DETAIL_INSERT,
     archbuilder_commands::travel::TRAVEL_PATH,
     archbuilder_commands::detail::DETAIL_COMPONENT,
@@ -4735,10 +4737,12 @@ impl WallInteraction {
                 .habits
                 .plan
                 .and_then(|v| archbuilder_model::plan::discipline(&snapshot, v));
-            crate::component_picker::open(matches!(
-                discipline.as_deref(),
-                Some("mechanical" | "electrical")
-            ));
+            crate::component_picker::open(match discipline.as_deref() {
+                Some("mechanical" | "electrical") => {
+                    crate::component_picker::Kind::Group("services")
+                }
+                _ => crate::component_picker::Kind::All,
+            });
             let picked = crate::tool_type::current_param(
                 &snapshot,
                 archbuilder_model::element_type::TypeKind::Family,
@@ -7026,19 +7030,20 @@ impl WallInteraction {
                     .map(|stair| stair_ghost(&snapshot, storey, z, &stair))
                     .or_else(|| {
                         // A railing or a ramp: the path or the outline it would make.
-                        at.and_then(|at| self.stairs.sketch(at)).map(|sketch| {
-                            sketch
-                                .lines
-                                .iter()
-                                .map(|line| ProductOverlay::Path {
-                                    points: line
-                                        .iter()
-                                        .map(|p| Point3::new(p[0], p[1], z))
-                                        .collect(),
-                                    dashed: true,
-                                })
-                                .collect()
-                        })
+                        at.and_then(|at| self.stairs.sketch(&snapshot, at))
+                            .map(|sketch| {
+                                sketch
+                                    .lines
+                                    .iter()
+                                    .map(|line| ProductOverlay::Path {
+                                        points: line
+                                            .iter()
+                                            .map(|p| Point3::new(p[0], p[1], z))
+                                            .collect(),
+                                        dashed: true,
+                                    })
+                                    .collect()
+                            })
                     })
                     .unwrap_or_default();
                 if self.stairs.command() == MEASURE

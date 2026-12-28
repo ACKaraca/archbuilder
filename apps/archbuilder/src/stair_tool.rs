@@ -164,7 +164,7 @@ impl StairTool {
     /// of the ramp from its foot to the pointer; the run line and the boundary so far for a ramp by sketch.
     /// `None` for the stair, or before the first point.
     #[must_use]
-    pub fn sketch(&self, at: [f64; 2]) -> Option<Sketch> {
+    pub fn sketch(&self, snapshot: &arc_doc::Snapshot, at: [f64; 2]) -> Option<Sketch> {
         let session = self.line.active()?;
         let points = self.points();
         let sketching = session
@@ -172,7 +172,7 @@ impl StairTool {
             .iter()
             .any(|a| matches!(&a.input, PromptInput::Keyword(k) if k == "sketch"));
         match self.command {
-            DETAIL_COMPONENT => self.shapes(points, at),
+            DETAIL_COMPONENT => self.shapes(snapshot, points, at),
             archbuilder_commands::detail_set::DETAIL_INSERT => self.items(at),
             c if !points.is_empty()
                 && ([
@@ -206,21 +206,21 @@ impl StairTool {
     }
 
     /// The detail components the pointer at `at` would place after `points`.
-    fn shapes(&self, points: Vec<[f64; 2]>, at: [f64; 2]) -> Option<Sketch> {
-        use archbuilder_model::detail_shape::{along, of_key, pieces};
+    fn shapes(
+        &self,
+        snapshot: &arc_doc::Snapshot,
+        points: Vec<[f64; 2]>,
+        at: [f64; 2],
+    ) -> Option<Sketch> {
+        use archbuilder_model::detail_part::{look, places};
         let preset = self.once.as_ref()?;
-        let shape = of_key(preset.get("shape")?.as_str()?)?;
+        let shape = look(snapshot, preset.get("shape")?.as_str()?)?;
         let number = |key: &str| preset.get(key).and_then(Value::as_f64);
         let size = number("size").unwrap_or(shape.size);
         let mut path = points;
         path.push(at);
-        let places = if path.len() < 2 {
-            vec![(at, 0.0)]
-        } else {
-            let spacing = number("spacing").unwrap_or(shape.spacing * size);
-            along(&path, spacing, shape.stacked)
-        };
-        let lines = pieces(shape.key, size);
+        let places = places(&shape, &path, size, number("spacing"));
+        let lines = shape.at(size);
         let mut out = Vec::new();
         // A long repeat shows its first places only.
         for (at, angle) in places.into_iter().take(100) {

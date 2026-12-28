@@ -339,6 +339,7 @@ pub(crate) fn refuses_always(txn: &arc_doc::Txn, error: &arc_base::Error) -> boo
 /// The first rule it breaks.
 pub fn ensure_valid(ctx: &mut Context<'_>) -> Result<()> {
     crate::room::keep(ctx)?;
+    crate::followers::follow(ctx)?;
     crate::annotation::refresh_anchors(ctx)?;
     let txn = ctx.txn()?;
     if let Some(error) = validate::pin_refusal(txn.base(), txn.snapshot(), txn.touched()) {

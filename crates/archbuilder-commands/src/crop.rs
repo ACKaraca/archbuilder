@@ -9,19 +9,21 @@ use arc_doc::{FieldPath, Object, Value};
 use archbuilder_model::crop::{self, Crop};
 use archbuilder_model::defaults;
 use archbuilder_model::drawing::ViewDrawing;
-use archbuilder_model::model_view::{ModelView, ViewKind};
+use archbuilder_model::model_view::{self, ModelView, ViewKind};
 use archbuilder_model::plan::{self, Filter};
 use archbuilder_model::types::{self, MODEL_VIEW, PLAN_VIEW, ROOM, plan_view as f};
-use archbuilder_model::{names, room, spatial, view};
+use archbuilder_model::{annotation, names, room, spatial, view};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::codes;
 use crate::structure::{create, ensure_valid, expect, language};
-use crate::view::{ViewMade, real_view};
+use crate::view::{ViewMade, real_view, set_setting};
 
 /// The identifier of the command that sets or removes the crop of a plan view.
 pub const VIEW_SET_CROP: &str = "archbuilder.view.set_crop";
+/// The identifier of the command that draws the crop of a plan view through its corners.
+pub const VIEW_DRAW_CROP: &str = "archbuilder.view.draw_crop";
 /// The identifier of the create-callout command.
 pub const VIEW_CREATE_CALLOUT: &str = "archbuilder.view.create_callout";
 /// The identifier of the create-dependent-view command.
@@ -71,13 +73,26 @@ pub struct SetCrop {
     pub remove: bool,
 }
 
+/// Parameters of `archbuilder.view.draw_crop`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawCrop {
+    /// The plan view, or a storey for its first view; else the open one.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The corners of the crop, in order; its edges do not cross.
+    #[schemars(length(min = 3, max = 64))]
+    pub points: Vec<[f64; 2]>,
+}
+
 /// Parameters of `archbuilder.view.create_callout`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateCallout {
-    /// The plan view the callout is drawn in, or a storey for its first view.
+    /// The plan view the callout is drawn in, a storey for its first view, or a section or
+    /// elevation.
     pub view: IdParam,
-    /// One corner.
+    /// One corner; in a section or elevation the length along its line and the height.
     #[serde(default)]
     pub from: Option<[f64; 2]>,
     /// The opposite corner.
@@ -172,7 +187,11 @@ fn around(ctx: &Context<'_>, of: &Arc<Object>, elements: &[IdParam]) -> Option<C
         texts: Vec::new(),
     };
     let (min, max) = drawing.bounds()?;
-    Some(Crop { min, max })
+    Some(Crop {
+        min,
+        max,
+        outline: Vec::new(),
+    })
 }
 
 /// The rectangle of the corners `from` and `to`, or around `elements` with `margin`; `None` when
@@ -208,14 +227,25 @@ fn rectangle(
 fn set_crop(ctx: &mut Context<'_>, p: SetCrop) -> Result<()> {
     let view = plan_view(ctx, p.view.0)?;
     let rect = rectangle(ctx, &view, (p.from, p.to), &p.elements, p.margin)?;
-    let value = match (rect, p.remove) {
-        (Some(rect), false) => Some(rect.value()),
-        (None, true) => None,
-        _ => return Err(Error::new(codes::VIEW_CROP)),
-    };
+    if rect.is_some() == p.remove {
+        return Err(Error::new(codes::VIEW_CROP));
+    }
+    write_crop(ctx, view.id, rect.as_ref())
+}
+
+/// Gives the plan view `view` the crop `new`, or none.
+fn write_crop(ctx: &mut Context<'_>, view: ObjectId, new: Option<&Crop>) -> Result<()> {
     ctx.txn()?
-        .modify(view.id, FieldPath::new("crop_box"), value)?;
+        .modify(view, FieldPath::new("crop_box"), new.map(Crop::value))?;
+    let outline = new.and_then(Crop::outline_text);
+    set_setting(ctx, view, crop::OUTLINE_SETTING, outline.as_deref())?;
     ensure_valid(ctx)
+}
+
+fn draw_crop(ctx: &mut Context<'_>, p: DrawCrop) -> Result<()> {
+    let view = crate::annotation::view_of(ctx, p.view)?;
+    let new = Crop::polygon(&p.points).ok_or_else(|| Error::new(codes::VIEW_CROP))?;
+    write_crop(ctx, view, Some(&new))
 }
 
 /// A plan view made from `parent`: its record with the given name, crop and parent.
@@ -263,7 +293,77 @@ fn part_of(
     Ok(ViewMade { view: IdParam(id) })
 }
 
+/// The rectangle of a callout in the drawing of the section or elevation `view`.
+fn side_rectangle(ctx: &Context<'_>, view: ObjectId, p: &CreateCallout) -> Option<Crop> {
+    let margin = p.margin.unwrap_or(DEFAULT_MARGIN);
+    if !(0.0..=1_000.0).contains(&margin) || p.elements.len() > MAX_ELEMENTS {
+        return None;
+    }
+    match (p.from, p.to, p.elements.is_empty()) {
+        (Some(a), Some(b), true) => Crop::new(a, b),
+        (None, None, false) => {
+            let (low, high) = p
+                .elements
+                .iter()
+                .filter_map(|e| annotation::side_extent(ctx.snapshot(), view, e.0))
+                .reduce(|(a, b), (c, d)| {
+                    (
+                        [a[0].min(c[0]), a[1].min(c[1])],
+                        [b[0].max(d[0]), b[1].max(d[1])],
+                    )
+                })?;
+            Crop::new(low.map(|v| v - margin), high.map(|v| v + margin))
+        }
+        _ => None,
+    }
+}
+
+/// A callout of a section or elevation: the part of it inside the rectangle as a view of its own.
+fn side_callout(ctx: &mut Context<'_>, p: CreateCallout) -> Result<ViewMade> {
+    let parent = expect(ctx.snapshot(), p.view.0, MODEL_VIEW)?;
+    let view = model_view::effective(ctx.snapshot(), &parent)
+        .filter(ModelView::is_drawing)
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let rect = side_rectangle(ctx, parent.id, &p).ok_or_else(|| Error::new(codes::VIEW_CROP))?;
+    let (low, high) = types::VIEW_SCALE_RANGE;
+    let scale = p.scale.unwrap_or((view.scale / 2.0).clamp(low, high));
+    if !(low..=high).contains(&scale) {
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
+    let owner = parent
+        .header
+        .owner
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let used = spatial::children(ctx.snapshot(), MODEL_VIEW, owner);
+    let tongue = language(ctx);
+    let name = crate::model_view::name_or(p.name, || {
+        crate::model_view::free_name(&used, 1, |n| {
+            defaults::part_view(&tongue, &view.name, false, n)
+        })
+    });
+    let part = ModelView {
+        name,
+        ..view
+            .part(rect.min, rect.max, scale)
+            .ok_or_else(|| Error::new(codes::VIEW_CROP))?
+    };
+    let made = crate::model_view::made(ctx, owner, &part)?;
+    let steps = model_view::steps_text(&part.steps);
+    set_setting(
+        ctx,
+        made.view.0,
+        model_view::STEPS_SETTING,
+        steps.as_deref(),
+    )?;
+    let of = parent.id.to_string();
+    set_setting(ctx, made.view.0, model_view::CALLOUT_SETTING, Some(&of))?;
+    Ok(made)
+}
+
 fn create_callout(ctx: &mut Context<'_>, p: CreateCallout) -> Result<ViewMade> {
+    if model_view::is_model_view(ctx.snapshot(), p.view.0) {
+        return side_callout(ctx, p);
+    }
     let parent = plan_view(ctx, p.view.0)?;
     let rect = rectangle(ctx, &parent, (p.from, p.to), &p.elements, p.margin)?
         .ok_or_else(|| Error::new(codes::VIEW_CROP))?;
@@ -475,6 +575,22 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         },
         create_callout,
     ))?;
+    registry.register(
+        spec(
+            VIEW_DRAW_CROP,
+            Msg {
+                message_id: "ab-cmd-draw-crop-label",
+            },
+            Msg {
+                message_id: "ab-cmd-draw-crop-description",
+            },
+            draw_crop,
+        )
+        .with_prompt(Arc::new(crate::detail::PathPrompt {
+            least: 3,
+            most: crop::MAX_CORNERS,
+        })),
+    )?;
     registry.register(spec(
         VIEW_CREATE_DEPENDENT,
         Msg {

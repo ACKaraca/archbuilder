@@ -7,10 +7,11 @@ use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
 use arc_gpu::{
-    Extraction, LineItem, LinePath, LineStyle, LineWidth, MeshInstance, MeshItem, RenderItem,
+    Extraction, ImageItem, LineItem, LinePath, LineStyle, LineWidth, MeshInstance, MeshItem,
+    RenderItem,
 };
 use arc_mesh::TriMesh;
-use archbuilder_model::material::Library;
+use archbuilder_model::material::{Library, element_material};
 use archbuilder_model::road::{CURB, Road};
 use archbuilder_model::site_region::{self, Region};
 use archbuilder_model::spatial;
@@ -78,15 +79,23 @@ pub fn extract_terrain(
         .unwrap_or_else(|| Point3::new(0.0, 0.0, 0.0));
     let mesh = TriMesh::from_polyhedron(&solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
     let mut extraction = Extraction::default();
-    let geometry = extraction.add_geometry(mesh, origin);
-    let mut earth = MeshInstance::new(EARTH);
+    crate::material_panel::cover(
+        &mut extraction,
+        snapshot,
+        &Library::of(snapshot),
+        &element_material(snapshot, TERRAIN, object),
+        EARTH,
+        (mesh, origin),
+    )?;
     // Pavements and floors lie in its plane and show whole.
-    earth.flags |= arc_gpu::draft::GROUND;
-    extraction.items.push(RenderItem::Mesh(MeshItem {
-        geometry,
-        origin,
-        instances: vec![earth],
-    }));
+    for item in &mut extraction.items {
+        let (RenderItem::Mesh(mesh) | RenderItem::Surface(ImageItem { mesh, .. })) = item else {
+            continue;
+        };
+        for instance in &mut mesh.instances {
+            instance.flags |= arc_gpu::draft::GROUND;
+        }
+    }
     Ok(extraction)
 }
 

@@ -6,8 +6,9 @@ use arc_base::math::Point3;
 use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
-use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
+use arc_gpu::Extraction;
 use arc_mesh::TriMesh;
+use archbuilder_model::material::{Library, element_material};
 use archbuilder_model::profile::Material;
 use archbuilder_model::spatial;
 use archbuilder_model::structural::{self, KINDS};
@@ -36,16 +37,21 @@ pub fn extract_structure(
     let Some(body) = structural::body(snapshot, object) else {
         return Ok(extraction);
     };
+    let key = spatial::type_of(snapshot, object.id).unwrap_or_default();
+    let material = element_material(snapshot, &key, object);
+    let (library, fallback) = (Library::of(snapshot), color(body.section.class));
     for solid in &body.solids {
         let b = solid.bounding_box();
         let origin = Point3::new(b.min().x, b.min().y, b.min().z);
         let mesh = TriMesh::from_polyhedron(solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
-        let geometry = extraction.add_geometry(mesh, origin);
-        extraction.items.push(RenderItem::Mesh(MeshItem {
-            geometry,
-            origin,
-            instances: vec![MeshInstance::new(color(body.section.class))],
-        }));
+        crate::material_panel::cover(
+            &mut extraction,
+            snapshot,
+            &library,
+            &material,
+            fallback,
+            (mesh, origin),
+        )?;
     }
     Ok(extraction)
 }

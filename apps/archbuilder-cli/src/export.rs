@@ -211,6 +211,9 @@ fn export_mesh_file(args: MeshArgs<'_>, product: &Product) -> Result<serde_json:
     export_file::write_path(args.out, &export.bytes)?;
     if let Some(mtl) = &export.mtl {
         export_file::write_path(&mtl_out, mtl)?;
+        for (name, bytes) in &export.images {
+            export_file::write_path(&args.out.with_file_name(name), bytes)?;
+        }
     }
     Ok(json!({
         "file": args.out.display().to_string(),

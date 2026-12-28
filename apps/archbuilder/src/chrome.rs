@@ -1304,6 +1304,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-body-sweep",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-body-sweep-hint",
+                            }),
+                            archbuilder_commands::in_place::FAMILY_SWEEP,
+                            "body-sweep",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-span",
                             },
                             Some(Message {
@@ -2321,6 +2332,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::model_view::VIEW_CREATE_STEPPED,
                             "section-stepped",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-draw-crop",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-draw-crop-hint",
+                            }),
+                            archbuilder_commands::crop::VIEW_DRAW_CROP,
+                            "crop-draw",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -4032,6 +4054,7 @@ pub fn icons() -> Vec<(String, String)> {
         "mass-wall",
         "mass-curtain",
         "body-draw",
+        "body-sweep",
         "body-turn",
         "body-add",
         "body-cut",
@@ -4116,6 +4139,7 @@ pub fn icons() -> Vec<(String, String)> {
         "section",
         "section-stepped",
         "plan-region",
+        "crop-draw",
         "matchline",
         "travel-path",
         "escape-route",

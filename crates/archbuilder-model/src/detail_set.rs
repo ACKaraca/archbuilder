@@ -182,6 +182,19 @@ pub fn copied(snapshot: &Snapshot, ids: &[ObjectId]) -> Vec<Item> {
         .filter_map(|id| spatial::get(snapshot, *id))
         .filter_map(|o| Annotation::from_values(&o.values))
         .filter_map(|a| Item::of(snapshot, &a))
+        // Another project does not have the components of this one.
+        .flat_map(|i| {
+            let own = i.kind == Kind::Component.name()
+                && i.text
+                    .as_deref()
+                    .and_then(crate::detail_part::name_of)
+                    .is_some();
+            if own {
+                crate::detail_part::loose(snapshot, &i)
+            } else {
+                vec![i]
+            }
+        })
         .take(MAX_ITEMS)
         .collect();
     let low = items

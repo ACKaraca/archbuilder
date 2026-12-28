@@ -304,7 +304,8 @@ impl Role {
 pub struct Anchor {
     /// What it is on its element.
     pub role: Role,
-    /// The element; `None` for a free point, and for an anchor whose element was deleted.
+    /// The element; a free point of a detail item with one goes along with it. `None` for any
+    /// other free point, and for an anchor whose element was deleted.
     pub object: Option<ObjectId>,
     /// The second element of a [`Role::Crossing`].
     pub other: Option<ObjectId>,
@@ -1069,6 +1070,27 @@ fn middle_of(snapshot: &Snapshot, id: ObjectId) -> Option<[f64; 2]> {
     ])
 }
 
+/// Where the element `id` stands in the drawing of `view` and which way: what a detail item that
+/// follows it goes with. A wall stands at its start, anything else at its middle.
+#[must_use]
+pub fn stand(snapshot: &Snapshot, view: ObjectId, id: ObjectId) -> Option<([f64; 2], f64)> {
+    let side = crate::model_view::settings(snapshot, view).is_some_and(|s| s.line.is_some());
+    if side {
+        let (low, high) = side_extent(snapshot, view, id)?;
+        let middle = [0, 1].map(|k| f64::midpoint(low[k], high[k]));
+        return Some((middle, 0.0));
+    }
+    if let Some((_, wall)) = wall_of(snapshot, id) {
+        let u = wall.tangent_at(0.0);
+        return Some((wall.start, u[1].atan2(u[0])));
+    }
+    if spatial::type_of(snapshot, id).as_deref() == Some(crate::types::COMPONENT) {
+        let c = crate::family::loaded::Component::of(&*spatial::get(snapshot, id)?)?;
+        return Some((c.origin, c.rotation));
+    }
+    Some((middle_of(snapshot, id)?, 0.0))
+}
+
 /// The element types a tag can name. Rooms carry their own labels.
 pub const TAGGABLE: &[&str] = &[
     DOOR,
@@ -1087,6 +1109,7 @@ pub const TAGGABLE: &[&str] = &[
     crate::types::COLUMN,
     crate::types::BEAM,
     crate::types::FOUNDATION,
+    crate::types::REBAR,
     crate::types::RUN,
 ];
 
@@ -1117,9 +1140,14 @@ pub fn tag_text(
     let kind = element_type
         .as_ref()
         .and_then(|t| types::text(&t.values, 0).map(str::to_owned))
+        .or_else(|| crate::rebar::label_of(snapshot, &object, separator))
         .or_else(|| structural_size(snapshot, &object));
     let Some(template) = template else {
         return Some(match kind {
+            // Reinforcement goes by its position numbers.
+            Some(kind) if spatial::type_of(snapshot, element).as_deref() == Some(types::REBAR) => {
+                kind
+            }
             Some(kind) => format!("{mark}\n{kind}"),
             None => mark,
         });
@@ -1227,6 +1255,8 @@ struct Pen<'a> {
     plain: bool,
     /// The decimals of a length when the view sets them.
     decimals: Option<u8>,
+    /// What the shapes of the detail components drawn so far look like.
+    looks: std::collections::HashMap<String, Option<crate::detail_part::Look>>,
 }
 
 /// The segments of the parallel lines at `angle`, `spacing` apart, inside the loop `points`.
@@ -1472,21 +1502,22 @@ impl Pen<'_> {
 
     /// A detail component: its shape at its point, or at each place along its points.
     fn component(&mut self, id: ObjectId, a: &Annotation) {
-        use crate::detail_shape::{Inside, along, of_key, pieces};
-        let Some(shape) = a.text.as_deref().and_then(of_key) else {
+        use crate::detail_part::{Look, look, places};
+        use crate::detail_shape::Inside;
+        let Some(key) = a.text.clone() else {
+            return;
+        };
+        let snapshot = self.snapshot;
+        let found: &Option<Look> = self
+            .looks
+            .entry(key)
+            .or_insert_with_key(|key| look(snapshot, key));
+        let Some(shape) = found else {
             return;
         };
         let points: Vec<[f64; 2]> = a.anchors.iter().map(|n| n.at).collect();
-        let places = match points.as_slice() {
-            [] => return,
-            [at] => vec![(*at, 0.0)],
-            path => along(
-                path,
-                a.wrap.unwrap_or(shape.spacing * a.offset.abs()),
-                shape.stacked,
-            ),
-        };
-        let lines = pieces(shape.key, a.offset.abs());
+        let places = places(shape, &points, a.offset, a.wrap);
+        let lines = shape.at(a.offset.abs());
         let mut drawn = Drawn::default();
         for (at, angle) in places {
             let (sin, cos) = (angle + a.rotation).sin_cos();
@@ -1724,7 +1755,7 @@ impl Pen<'_> {
 
     /// A matchline inside `crop`: heavy dashes and dots, with its text at the middle of its
     /// longest stretch.
-    fn matchline(&mut self, id: ObjectId, a: &Annotation, crop: Option<Crop>) {
+    fn matchline(&mut self, id: ObjectId, a: &Annotation, crop: Option<&Crop>) {
         let h = self.height;
         let from = self.out.strokes.len();
         let mut longest: Option<(f64, Point2, Vector2)> = None;
@@ -2400,7 +2431,7 @@ pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing 
         .into_iter()
         .flat_map(|v| of_view(snapshot, v))
         .collect();
-    if let Some(crop) = crop {
+    if let Some(crop) = &crop {
         entries.retain(|e| {
             let a = &e.annotation;
             a.kind == Kind::Matchline
@@ -2409,7 +2440,7 @@ pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing 
                     .is_some_and(|p| a.kind == Kind::Text && crop.contains(p))
         });
     }
-    let mut out = draw(snapshot, view, separator, (&entries, crop));
+    let mut out = draw(snapshot, view, separator, (&entries, crop.as_ref()));
     out.texts.extend(callout_names(snapshot, view));
     out
 }
@@ -2598,7 +2629,7 @@ fn draw(
     snapshot: &Snapshot,
     view: ObjectId,
     separator: char,
-    (entries, crop): (&[Entry], Option<Crop>),
+    (entries, crop): (&[Entry], Option<&Crop>),
 ) -> Drawing {
     let out = Drawing {
         source_revision: snapshot.revision(),
@@ -2638,6 +2669,7 @@ fn draw(
         arrow: paper::ARROW * mm,
         plain: style.plain,
         decimals: style.decimals,
+        looks: std::collections::HashMap::new(),
     };
     for entry in entries {
         let orphaned = entry.state(snapshot) == State::Orphaned;

@@ -281,6 +281,9 @@ pub(crate) fn export_mesh_command(
     let materials_file = match &export.mtl {
         Some(mtl) => {
             export_file::write(ctx, &mtl_path, mtl)?;
+            for (name, bytes) in &export.images {
+                export_file::write(ctx, &path.with_file_name(name), bytes)?;
+            }
             Some(options.mtl_name.clone())
         }
         None => None,

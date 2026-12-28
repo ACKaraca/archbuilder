@@ -4,6 +4,7 @@
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
+use archbuilder_model::foundation::{Foundation, FoundationKind};
 use archbuilder_model::rebar::{BarLayout, Grade, Hook, MeshFace, Rebar, bars};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{BEAM, COLUMN, FLOOR, FOUNDATION, REBAR, WALL};
@@ -60,8 +61,9 @@ pub struct RebarParams {
     /// `B420C` (default), `B500B` or `B500C`.
     #[serde(default)]
     pub grade: Option<String>,
-    /// `first_face` (the bottom of a floor or foundation), `second_face` (its top) or `both`; else the
-    /// bottom of a floor or foundation and both faces of a wall.
+    /// `first_face` (the bottom of a floor or foundation), `second_face` (its top) or `both`;
+    /// `stem_front` and `stem_back` for the stem of a retaining wall. Else the bottom of a floor or
+    /// foundation, both faces of a wall and all four of a retaining wall.
     #[serde(default)]
     pub face: Option<String>,
     /// The bends at both ends of the longitudinal or mesh bars, toward the inside: `no_hook`
@@ -77,6 +79,16 @@ pub struct RebarParams {
     /// Whether the ties are one winding bar.
     #[serde(default)]
     pub spiral: bool,
+    /// The length bars are delivered in; longer ones are made of pieces that overlap. 12 m.
+    #[serde(default)]
+    pub stock_length: Option<QuantityParam>,
+    /// How far two pieces overlap; else by the diameter and the grade.
+    #[serde(default)]
+    pub lap_length: Option<QuantityParam>,
+    /// Whether the longitudinal bars run past the top of a column by their lap, for the bars of the
+    /// column above; `extension` then stays away.
+    #[serde(default)]
+    pub starter: bool,
 }
 
 fn hosts(ctx: &Context<'_>, p: &RebarParams, kinds: &[&str]) -> Result<Vec<(ObjectId, String)>> {
@@ -121,7 +133,10 @@ fn set_of(ctx: &Context<'_>, p: &RebarParams, host: ObjectId, layout: BarLayout)
     let ties = layout == BarLayout::Ties;
     let hook = if ties { Hook::None } else { hook };
     let diameter = if ties { &p.tie } else { &p.bar };
-    Ok(Rebar {
+    let optional = |q: &Option<QuantityParam>| -> Result<Option<f64>> {
+        q.as_ref().map(|_| meters(q, 0.0)).transpose()
+    };
+    let mut set = Rebar {
         diameter: meters(diameter, d.diameter)?,
         cover: meters(&p.cover, d.cover)?,
         spacing: meters(&p.spacing, d.spacing)?,
@@ -141,8 +156,17 @@ fn set_of(ctx: &Context<'_>, p: &RebarParams, host: ObjectId, layout: BarLayout)
             0.0
         },
         spiral: ties && p.spiral,
+        stock_length: optional(&p.stock_length)?.filter(|_| !ties),
+        lap_length: optional(&p.lap_length)?.filter(|_| !ties),
         ..d
-    })
+    };
+    if p.starter && layout == BarLayout::Longitudinal {
+        if p.extension.is_some() {
+            return Err(invalid());
+        }
+        set.extension = set.lap();
+    }
+    Ok(set)
 }
 
 /// Creates the sets on the storeys of their hosts; refused when one would hold no bar.
@@ -192,17 +216,24 @@ fn cage(ctx: &mut Context<'_>, p: &RebarParams) -> Result<MembersCreated> {
 fn area(ctx: &mut Context<'_>, p: &RebarParams) -> Result<MembersCreated> {
     let mut sets = Vec::new();
     for (host, kind) in hosts(ctx, p, &[FLOOR, WALL, FOUNDATION])? {
-        let faces: &[MeshFace] = match p.face.as_deref() {
-            None if kind == WALL => &MeshFace::ALL,
-            None => &[MeshFace::First],
-            Some("both") => &MeshFace::ALL,
-            Some("first_face") => &[MeshFace::First],
-            Some("second_face") => &[MeshFace::Second],
-            Some(_) => return Err(invalid()),
+        let retaining = kind == FOUNDATION
+            && spatial::get(ctx.snapshot(), host)
+                .and_then(|o| Foundation::from_values(&o.values))
+                .is_some_and(|f| f.kind == FoundationKind::RetainingWall);
+        let both = [MeshFace::First, MeshFace::Second];
+        let faces = match p.face.as_deref() {
+            None if retaining => MeshFace::ALL.to_vec(),
+            None if kind == WALL => both.to_vec(),
+            None => vec![MeshFace::First],
+            Some("both") => both.to_vec(),
+            Some(name) => {
+                let named = MeshFace::ALL.iter().find(|f| f.name() == name);
+                vec![*named.ok_or_else(invalid)?]
+            }
         };
         for face in faces {
             let mut set = set_of(ctx, p, host, BarLayout::Mesh)?;
-            set.face = *face;
+            set.face = face;
             if p.bar.is_none() {
                 set.diameter = 0.01;
             }

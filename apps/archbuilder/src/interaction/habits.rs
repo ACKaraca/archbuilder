@@ -1912,7 +1912,7 @@ fn plan_framing(snapshot: &arc_doc::Snapshot, view: ObjectId) -> ViewRequest {
     let Some((storey, level)) = crate::plan_state::storey_of(snapshot, view) else {
         return ViewRequest::Extents;
     };
-    let turn = super::views::plan_rotation(snapshot, view);
+    let turn = archbuilder_model::coordinates::plan_rotation(snapshot, view);
     let (a, b) = plan_content(snapshot, view, storey).map_or(EMPTY_PLAN, padded);
     if turn.abs() < 1e-9 {
         ViewRequest::Plan { a, b, z: level }

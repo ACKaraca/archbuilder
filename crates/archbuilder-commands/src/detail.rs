@@ -242,7 +242,7 @@ pub struct MakeComponent {
     pub points: Vec<[f64; 2]>,
     /// The shape: `i_section` (default), `h_section`, `channel`, `angle`, `square_tube`,
     /// `round_tube`, `rebar`, `stirrup`, `bolt`, `anchor`, `timber`, `board`, `brick`, `block`,
-    /// `roof_tile` or `gutter`.
+    /// `roof_tile` or `gutter`; or `own:` and the name of a component of the project.
     #[serde(default)]
     pub shape: Option<String>,
     /// Its height, in meters (0.002 to 20); the usual size of the shape by default.
@@ -261,12 +261,10 @@ pub struct MakeComponent {
 }
 
 fn component(ctx: &mut Context<'_>, p: MakeComponent) -> Result<DetailMade> {
-    use archbuilder_model::detail_shape::{SHAPES, SIZE_RANGE, of_key};
+    use archbuilder_model::detail_shape::{SHAPES, SIZE_RANGE};
     let invalid = || Error::new(arc_command::error::codes::PARAMS_INVALID);
-    let shape = match p.shape.as_deref() {
-        Some(key) => of_key(key).ok_or_else(invalid)?,
-        None => &SHAPES[0],
-    };
+    let key = p.shape.unwrap_or_else(|| SHAPES[0].key.to_owned());
+    let shape = archbuilder_model::detail_part::look(ctx.snapshot(), &key).ok_or_else(invalid)?;
     let size = p.size.unwrap_or(shape.size);
     let most = if p.repeat == Some(false) {
         1
@@ -300,7 +298,7 @@ fn component(ctx: &mut Context<'_>, p: MakeComponent) -> Result<DetailMade> {
         style: Style::Aligned,
         rotation: p.rotation.unwrap_or(0.0),
         offset: size,
-        text: Some(shape.key.to_owned()),
+        text: Some(key),
         wrap: repeats.then(|| {
             p.spacing
                 .unwrap_or(shape.spacing * size)

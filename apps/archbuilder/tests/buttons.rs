@@ -596,7 +596,7 @@ fn the_join_cut_corner_and_paint_buttons_start_their_tools_and_fit_the_window() 
 
 #[test]
 fn the_detail_buttons_draw_through_points_in_the_plan() {
-    use archbuilder_commands::{detail, model_view};
+    use archbuilder_commands::{crop, detail, model_view};
     use archbuilder_model::types::{ANNOTATION, MODEL_VIEW};
     let mut ui = Ui::new("detail-buttons");
     ui.draw_walls();
@@ -623,4 +623,16 @@ fn the_detail_buttons_draw_through_points_in_the_plan() {
         let made = ui.count(ANNOTATION) + ui.count(MODEL_VIEW) - before;
         assert_eq!(made, k + 1, "{command}: {}", ui.labels());
     }
+    // The crop of the plan is drawn the same way, and makes no element.
+    ui.line(crop::VIEW_DRAW_CROP);
+    for point in ["-1,1", "4,1", "4,2", "-1,8"] {
+        ui.line(point);
+    }
+    ui.key(egui::Key::Enter);
+    let snapshot = ui.snapshot();
+    let plan = archbuilder_model::spatial::objects(&snapshot, archbuilder_model::types::PLAN_VIEW);
+    let cropped = plan
+        .iter()
+        .filter_map(|v| archbuilder_model::crop::of(&v.values));
+    assert_eq!(cropped.map(|c| c.outline.len()).collect::<Vec<_>>(), [4]);
 }

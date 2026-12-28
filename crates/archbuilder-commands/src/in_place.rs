@@ -1,6 +1,6 @@
 //! Bodies drawn in the project: `archbuilder.family.draw` makes a family from an outline drawn in
 //! the plan and places it there, `archbuilder.family.turn` one from a half section turned about its
-//! left side, `archbuilder.family.draw_add` and `archbuilder.family.draw_cut` add a body to, or cut
+//! left side, `archbuilder.family.sweep` one from a section carried along a path, `archbuilder.family.draw_add` and `archbuilder.family.draw_cut` add a body to, or cut
 //! one through, the family of a placed component. `archbuilder.component.span` places a component
 //! between each two points and gives the distance to its instance parameter `Length`. Every result
 //! is an ordinary family that the family editor opens.
@@ -32,6 +32,8 @@ use crate::structure::{create, ensure_valid, language};
 pub const FAMILY_DRAW: &str = "archbuilder.family.draw";
 /// The identifier of the command that draws a turned body in place.
 pub const FAMILY_TURN: &str = "archbuilder.family.turn";
+/// The identifier of the command that carries a section along a path.
+pub const FAMILY_SWEEP: &str = "archbuilder.family.sweep";
 /// The identifier of the command that adds a body to a placed component's family.
 pub const FAMILY_DRAW_ADD: &str = "archbuilder.family.draw_add";
 /// The identifier of the command that cuts an outline through a placed component's family.
@@ -41,6 +43,8 @@ pub const COMPONENT_SPAN: &str = "archbuilder.component.span";
 
 /// The height of a drawn body when none is given, in meters.
 const DEFAULT_HEIGHT: f64 = 1.0;
+/// The width and the height of a section carried along a path when none are given, in meters.
+const DEFAULT_SECTION: f64 = 0.1;
 /// The heights a drawn body may have, in meters.
 const HEIGHTS: (f64, f64) = (0.001, 1000.0);
 /// How far a cut reaches past the bodies it goes through, in meters.
@@ -76,6 +80,10 @@ pub struct DrawBody {
     /// The size of the top against the outline, 0.01 to 100; straight when absent.
     #[serde(default)]
     pub top_size: Option<f64>,
+    /// The radius the corners of the outline are rounded with (a bare number is meters); sharp
+    /// when absent.
+    #[serde(default)]
+    pub corner_radius: Option<QuantityParam>,
     /// The category of the family, such as `furniture`; `generic_model` when absent.
     #[serde(default)]
     #[schemars(length(max = 64))]
@@ -110,6 +118,47 @@ pub struct TurnBody {
     pub name: Option<String>,
 }
 
+/// Parameters of `archbuilder.family.sweep`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SweepBody {
+    /// The storey; else the storey of the selection, else the lowest storey.
+    #[serde(default)]
+    pub storey: Option<IdParam>,
+    /// The path `[x, y]` in meters, in order; the section stands on its middle.
+    #[schemars(length(min = 2, max = 512))]
+    pub points: Vec<[f64; 2]>,
+    /// Whether the path goes on from the last point back to the first.
+    #[serde(default)]
+    pub closed: bool,
+    /// The width of the section, or the diameter of a round one (a bare number is meters); 0.1 m
+    /// when absent. It is a parameter of the family.
+    #[serde(default)]
+    pub width: Option<QuantityParam>,
+    /// The height of the section (a bare number is meters); 0.1 m when absent. It is a parameter
+    /// of the family.
+    #[serde(default)]
+    pub height: Option<QuantityParam>,
+    /// Whether the section is a circle.
+    #[serde(default)]
+    pub round: bool,
+    /// The radius the corners of the path are rounded with (a bare number is meters); mitred when
+    /// absent.
+    #[serde(default)]
+    pub corner_radius: Option<QuantityParam>,
+    /// The base above the storey's level (a bare number is meters).
+    #[serde(default)]
+    pub offset: Option<QuantityParam>,
+    /// The category of the family, such as `furniture`; `generic_model` when absent.
+    #[serde(default)]
+    #[schemars(length(max = 64))]
+    pub category: Option<String>,
+    /// The name of the family; `Body n` when absent.
+    #[serde(default)]
+    #[schemars(length(max = 256))]
+    pub name: Option<String>,
+}
+
 /// Parameters of `archbuilder.family.draw_add`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -129,6 +178,10 @@ pub struct AddBody {
     /// The size of the top against the outline, 0.01 to 100; straight when absent.
     #[serde(default)]
     pub top_size: Option<f64>,
+    /// The radius the corners of the outline are rounded with (a bare number is meters); sharp
+    /// when absent.
+    #[serde(default)]
+    pub corner_radius: Option<QuantityParam>,
 }
 
 /// Parameters of `archbuilder.family.draw_cut`.
@@ -204,8 +257,8 @@ fn meters(ctx: &Context<'_>, q: Option<&QuantityParam>, or: f64) -> Result<f64> 
     }
 }
 
-fn height_of(ctx: &Context<'_>, q: Option<&QuantityParam>) -> Result<f64> {
-    let v = meters(ctx, q, DEFAULT_HEIGHT)?;
+fn height_of(ctx: &Context<'_>, q: Option<&QuantityParam>, or: f64) -> Result<f64> {
+    let v = meters(ctx, q, or)?;
     if (HEIGHTS.0..=HEIGHTS.1).contains(&v) {
         Ok(v)
     } else {
@@ -241,15 +294,29 @@ fn profile(key: String, axis: Axis, mut points: Vec<P>) -> ProfileDef {
         key,
         axis,
         open: false,
-        vertices: points
-            .into_iter()
-            .map(|[u, v]| Vertex {
-                du: Some(number(u)),
-                dv: Some(number(v)),
-                ..Vertex::default()
-            })
-            .collect(),
+        vertices: vertices(points, None),
     }
+}
+
+/// Fixed corners in their order, rounded with `radius`.
+fn vertices(points: Vec<P>, radius: Option<f64>) -> Vec<Vertex> {
+    points
+        .into_iter()
+        .map(|[u, v]| Vertex {
+            du: Some(number(u)),
+            dv: Some(number(v)),
+            radius: radius.map(number),
+            ..Vertex::default()
+        })
+        .collect()
+}
+
+fn radius_of(ctx: &Context<'_>, q: Option<&QuantityParam>) -> Result<Option<f64>> {
+    let r = meters(ctx, q, 0.0)?;
+    if r < 0.0 {
+        return Err(value_invalid());
+    }
+    Ok((r > 0.0).then_some(r))
 }
 
 fn form(key: String, profile: String, from: &str) -> FormDef {
@@ -266,6 +333,7 @@ fn form(key: String, profile: String, from: &str) -> FormDef {
         cut_host: false,
         taper: None,
         turned: false,
+        path: None,
     }
 }
 
@@ -277,16 +345,26 @@ fn free(base: &str, taken: impl Fn(&str) -> bool) -> String {
         .unwrap_or_else(|| base.to_owned())
 }
 
-/// Adds a parameter for the height of a body and gives its key.
-fn height_parameter(ctx: &mut Context<'_>, def: &mut Definition, height: f64) -> String {
+/// The key of a length parameter and its Turkish name.
+type Name = (&'static str, &'static str);
+const HEIGHT: Name = ("Height", "Yükseklik");
+const WIDTH: Name = ("Width", "Genişlik");
+
+/// Adds a parameter for a length of a body and gives its key.
+fn length_parameter(
+    ctx: &mut Context<'_>,
+    def: &mut Definition,
+    (base, tr): Name,
+    value: f64,
+) -> String {
     let turkish = turkish(ctx);
-    let key = if def.parameter("Height").is_none() {
-        "Height".to_owned()
+    let key = if def.parameter(base).is_none() {
+        base.to_owned()
     } else {
-        free("Height", |k| def.parameter(k).is_some())
+        free(base, |k| def.parameter(k).is_some())
     };
-    let number_of = key.trim_start_matches("Height");
-    let name = if turkish { "Yükseklik" } else { "Height" };
+    let number_of = key.trim_start_matches(base);
+    let name = if turkish { tr } else { base };
     let name = format!("{name} {number_of}").trim().to_owned();
     def.parameters.push(ParamDef {
         id: ctx.new_id(),
@@ -297,7 +375,7 @@ fn height_parameter(ctx: &mut Context<'_>, def: &mut Definition, height: f64) ->
         role: Role::Driving,
         group: if turkish { "Boyutlar" } else { "Dimensions" }.to_owned(),
         order: i64::try_from(def.parameters.len()).unwrap_or(0),
-        default: Some(number(height)),
+        default: Some(number(value)),
         minimum: Some(HEIGHTS.0),
         maximum: Some(HEIGHTS.1),
         allowed: Vec::new(),
@@ -311,9 +389,9 @@ fn add_body(
     def: &mut Definition,
     points: Vec<P>,
     (height, offset): (f64, f64),
-    top_size: Option<f64>,
+    (top_size, radius): (Option<f64>, Option<f64>),
 ) -> Result<()> {
-    let height = height_parameter(ctx, def, height);
+    let height = length_parameter(ctx, def, HEIGHT, height);
     let from = if offset == 0.0 {
         origin_key(Axis::Z).to_owned()
     } else {
@@ -329,7 +407,10 @@ fn add_body(
         key
     };
     let outline = free("outline", |k| def.profiles.iter().any(|p| p.key == k));
-    def.profiles.push(profile(outline.clone(), Axis::Z, points));
+    def.profiles.push(ProfileDef {
+        vertices: vertices(points, radius),
+        ..profile(outline.clone(), Axis::Z, Vec::new())
+    });
     let key = free("body", |k| def.forms.iter().any(|f| f.key == k));
     def.forms.push(FormDef {
         depth: Some(Stored::Formula(Formula::new(
@@ -471,13 +552,20 @@ fn put(
 fn draw(ctx: &mut Context<'_>, p: DrawBody) -> Result<Drawn> {
     checked(&p.points)?;
     let storey = crate::wall::storey_for(ctx, p.storey)?;
-    let height = height_of(ctx, p.height.as_ref())?;
+    let height = height_of(ctx, p.height.as_ref(), DEFAULT_HEIGHT)?;
     let offset = meters(ctx, p.offset.as_ref(), 0.0)?;
+    let radius = radius_of(ctx, p.corner_radius.as_ref())?;
     let mut def = empty(ctx, p.category.as_deref(), p.name)?;
     let (low, high) = low_and_high(&p.points);
     let at = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
     let points = p.points.iter().map(|q| [q[0] - at[0], q[1] - at[1]]);
-    add_body(ctx, &mut def, points.collect(), (height, 0.0), p.top_size)?;
+    add_body(
+        ctx,
+        &mut def,
+        points.collect(),
+        (height, 0.0),
+        (p.top_size, radius),
+    )?;
     put(ctx, &def, storey.id, at, offset)
 }
 
@@ -500,6 +588,78 @@ fn turn(ctx: &mut Context<'_>, p: TurnBody) -> Result<Drawn> {
         )
     });
     put(ctx, &def, storey.id, low, offset)
+}
+
+/// The section of [`sweep`]: `width` and `height` are parameters of the family.
+fn section(width: &str, height: Option<&str>) -> Result<Vec<Vertex>> {
+    let at = |text: &str| -> Result<Stored> {
+        Ok(Stored::Formula(Formula::new(
+            text,
+            Unit::by_symbol("m").ok(),
+        )?))
+    };
+    let corner = |u: Option<&str>, v: Option<&str>, bulge: Option<f64>| -> Result<Vertex> {
+        Ok(Vertex {
+            du: Some(u.map_or(Ok(number(0.0)), at)?),
+            dv: Some(v.map_or(Ok(number(0.0)), at)?),
+            bulge: bulge.map(number),
+            ..Vertex::default()
+        })
+    };
+    let (left, right) = (format!("{width} * -0.5"), format!("{width} * 0.5"));
+    let (left, right) = (Some(left.as_str()), Some(right.as_str()));
+    if let Some(height) = height {
+        return Ok(vec![
+            corner(left, None, None)?,
+            corner(right, None, None)?,
+            corner(right, Some(height), None)?,
+            corner(left, Some(height), None)?,
+        ]);
+    }
+    let quarter = Some(std::f64::consts::FRAC_PI_8.tan());
+    Ok(vec![
+        corner(None, None, quarter)?,
+        corner(right, right, quarter)?,
+        corner(None, Some(width), quarter)?,
+        corner(left, right, quarter)?,
+    ])
+}
+
+fn sweep(ctx: &mut Context<'_>, p: SweepBody) -> Result<Drawn> {
+    checked(&p.points)?;
+    let storey = crate::wall::storey_for(ctx, p.storey)?;
+    let offset = meters(ctx, p.offset.as_ref(), 0.0)?;
+    let radius = radius_of(ctx, p.corner_radius.as_ref())?;
+    let width = height_of(ctx, p.width.as_ref(), DEFAULT_SECTION)?;
+    let mut def = empty(ctx, p.category.as_deref(), p.name)?;
+    let width = length_parameter(ctx, &mut def, WIDTH, width);
+    let height = if p.round {
+        None
+    } else {
+        let height = height_of(ctx, p.height.as_ref(), DEFAULT_SECTION)?;
+        Some(length_parameter(ctx, &mut def, HEIGHT, height))
+    };
+    let (low, high) = low_and_high(&p.points);
+    let at = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
+    let points = p.points.iter().map(|q| [q[0] - at[0], q[1] - at[1]]);
+    def.profiles.push(ProfileDef {
+        open: !p.closed,
+        vertices: vertices(points.collect(), radius),
+        ..profile("path1".to_owned(), Axis::Z, Vec::new())
+    });
+    def.profiles.push(ProfileDef {
+        vertices: section(&width, height.as_deref())?,
+        ..profile("section1".to_owned(), Axis::X, Vec::new())
+    });
+    def.forms.push(FormDef {
+        path: Some("path1".to_owned()),
+        ..form(
+            "body1".to_owned(),
+            "section1".to_owned(),
+            origin_key(Axis::Z),
+        )
+    });
+    put(ctx, &def, storey.id, at, offset)
 }
 
 /// The component a body is added to or cut from, with its family and definition.
@@ -562,10 +722,17 @@ fn change(
 fn draw_add(ctx: &mut Context<'_>, p: AddBody) -> Result<Drawn> {
     checked(&p.points)?;
     let (component, family, mut def) = target(ctx, p.component)?;
-    let height = height_of(ctx, p.height.as_ref())?;
+    let height = height_of(ctx, p.height.as_ref(), DEFAULT_HEIGHT)?;
     let offset = meters(ctx, p.offset.as_ref(), 0.0)?;
+    let radius = radius_of(ctx, p.corner_radius.as_ref())?;
     let points = inside(&component, &p.points);
-    add_body(ctx, &mut def, points, (height, offset), p.top_size)?;
+    add_body(
+        ctx,
+        &mut def,
+        points,
+        (height, offset),
+        (p.top_size, radius),
+    )?;
     change(ctx, &component, &family, &def)
 }
 
@@ -706,6 +873,7 @@ fn outline(first: &Msg, keep: &'static [&'static str]) -> Arc<PointsPrompts> {
 ///
 /// # Errors
 /// The errors of the registry.
+#[allow(clippy::too_many_lines, reason = "one list of commands")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     let label = |m: Msg| m.message_id;
     registry.register(
@@ -723,8 +891,50 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             &Msg {
                 message_id: "ab-prompt-family-draw-first",
             },
-            &["storey", "height", "offset", "top_size", "category", "name"],
+            &[
+                "storey",
+                "height",
+                "offset",
+                "top_size",
+                "corner_radius",
+                "category",
+                "name",
+            ],
         )),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            FAMILY_SWEEP,
+            label(Msg {
+                message_id: "ab-cmd-family-sweep-label",
+            }),
+            label(Msg {
+                message_id: "ab-cmd-family-sweep-description",
+            }),
+            sweep,
+        )
+        .with_prompt(Arc::new(PointsPrompts {
+            first: Msg {
+                message_id: "ab-prompt-family-sweep-first",
+            }
+            .message_id,
+            next: Msg {
+                message_id: "ab-prompt-mass-next",
+            }
+            .message_id,
+            least: 2,
+            keep: &[
+                "storey",
+                "width",
+                "height",
+                "round",
+                "corner_radius",
+                "offset",
+                "category",
+                "name",
+            ],
+            shapes: true,
+        })),
     )?;
     registry.register(
         CommandSpec::new(
@@ -759,7 +969,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             &Msg {
                 message_id: "ab-prompt-family-draw-add-first",
             },
-            &["component", "height", "offset", "top_size"],
+            &["component", "height", "offset", "top_size", "corner_radius"],
         )),
     )?;
     registry.register(

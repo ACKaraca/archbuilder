@@ -188,6 +188,15 @@ impl Coordinates {
     }
 }
 
+/// How far the plan view `view` is turned from the internal axes, counterclockwise in radians: by
+/// the true north angle for a view oriented to true north; any other view is not.
+#[must_use]
+pub fn plan_rotation(snapshot: &Snapshot, view: arc_base::ObjectId) -> f64 {
+    crate::spatial::get(snapshot, view)
+        .and_then(|o| crate::view::settings_of(snapshot, &o))
+        .map_or(0.0, |v| Coordinates::of(snapshot).view_rotation(v.north))
+}
+
 /// The most elements the far-geometry check looks at.
 const MAX_CHECKED: usize = 200_000;
 /// The most elements one finding lists.

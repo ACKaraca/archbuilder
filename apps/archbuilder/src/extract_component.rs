@@ -8,10 +8,11 @@ use arc_base::math::Point3;
 use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
-use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
+use arc_gpu::Extraction;
 use arc_mesh::TriMesh;
 use archbuilder_model::family::def::{Detail, ViewKind};
 use archbuilder_model::family::loaded::{Component, place};
+use archbuilder_model::material::{Library, part_material};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{COMPONENT, FAMILY, FAMILY_TYPE, LEVEL, STOREY, VARIABLE};
 
@@ -19,6 +20,15 @@ use archbuilder_model::types::{COMPONENT, FAMILY, FAMILY_TYPE, LEVEL, STOREY, VA
 /// the slots of one family differ and a slot has the same color everywhere.
 #[must_use]
 pub fn color(slot: &str) -> Color {
+    // Glass is seen through, in the two languages of the library.
+    if matches!(slot, "glass" | "cam") {
+        return Color {
+            r: 0.35,
+            g: 0.5,
+            b: 0.55,
+            a: 0.35,
+        };
+    }
     let h = slot
         .bytes()
         .fold(7_u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
@@ -55,6 +65,7 @@ pub fn extract_component(
         component.origin[1],
         elevation + component.offset,
     );
+    let library = Library::of(snapshot);
     let mut extraction = Extraction::default();
     for solid in placed
         .solids
@@ -62,12 +73,14 @@ pub fn extract_component(
         .filter(|s| s.shown.at(Detail::High, ViewKind::ThreeD))
     {
         let mesh = TriMesh::from_polyhedron(&solid.solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
-        let geometry = extraction.add_geometry(mesh, origin);
-        extraction.items.push(RenderItem::Mesh(MeshItem {
-            geometry,
-            origin,
-            instances: vec![MeshInstance::new(color(&solid.material))],
-        }));
+        crate::material_panel::cover(
+            &mut extraction,
+            snapshot,
+            &library,
+            &part_material(object, &solid.material),
+            color(&solid.material),
+            (mesh, origin),
+        )?;
     }
     Ok(extraction)
 }

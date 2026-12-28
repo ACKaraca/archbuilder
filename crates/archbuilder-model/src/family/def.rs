@@ -453,6 +453,9 @@ pub struct Vertex {
     pub dv: Option<Stored>,
     /// The bulge of the edge starting here (a number formula or literal; 0 is straight).
     pub bulge: Option<Stored>,
+    /// The radius the corner is rounded with, a length; sharp when absent. Both edges at the
+    /// corner are straight.
+    pub radius: Option<Stored>,
 }
 
 /// A loop of vertices in a plane perpendicular to `axis`; closed unless `open`.
@@ -508,6 +511,10 @@ pub struct FormDef {
     /// The profile, in a vertical plane through the origin, is turned once about the vertical
     /// axis through the origin; the form then has no extent of its own.
     pub turned: bool,
+    /// The profile that the form's own is carried along: an open one gives a body with two ends,
+    /// a closed one a ring. `from` is then the plane the path lies on, and the form has no extent
+    /// of its own.
+    pub path: Option<String>,
 }
 
 /// A position along one axis: a reference plane (the origin without one) plus an offset.
@@ -855,6 +862,9 @@ impl Definition {
             if let Some(b) = &v.bulge {
                 self.check_stored(part, b, DataType::Number)?;
             }
+            if let Some(r) = &v.radius {
+                self.check_stored(part, r, DataType::Length)?;
+            }
         }
         Ok(())
     }
@@ -892,7 +902,19 @@ impl Definition {
             if profile.open {
                 return Err(invalid("form", "open_profile"));
             }
-            self.plane_ok("form", Some(&f.from), profile.axis)?;
+            if let Some(path) = &f.path {
+                let path = self
+                    .profiles
+                    .iter()
+                    .find(|p| p.key == *path && p.key != f.profile)
+                    .ok_or_else(|| invalid("form", "path"))?;
+                self.plane_ok("form", Some(&f.from), path.axis)?;
+                if f.kind == FormKind::Void || f.turned || f.taper.is_some() {
+                    return Err(invalid("form", "path"));
+                }
+            } else {
+                self.plane_ok("form", Some(&f.from), profile.axis)?;
+            }
             if f.kind == FormKind::Void && (f.turned || f.taper.is_some()) {
                 return Err(invalid("form", "void_shape"));
             }
@@ -907,8 +929,8 @@ impl Definition {
                 return Err(invalid("form", "turned"));
             }
             match (&f.to, &f.depth) {
-                (None, None) if f.turned => {}
-                _ if f.turned => return Err(invalid("form", "extent")),
+                (None, None) if f.turned || f.path.is_some() => {}
+                _ if f.turned || f.path.is_some() => return Err(invalid("form", "extent")),
                 (Some(to), None) => {
                     self.plane_ok("form", Some(to), profile.axis)?;
                     if *to == f.from {
