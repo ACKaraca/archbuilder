@@ -61,6 +61,7 @@ pub(crate) fn face(style: VisualStyle) -> (&'static str, &'static str) {
 pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     let shown = crate::interaction::shown_3d().filter(|s| cx.tab == Some(s.tab));
     crate::display_dialog::show(ui, cx, shown.as_ref());
+    crate::film_window::show(ui, cx, shown.as_ref());
     let Some(shown) = shown else {
         return;
     };

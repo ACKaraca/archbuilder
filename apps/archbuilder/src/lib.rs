@@ -74,6 +74,7 @@ pub mod extract_topo;
 pub mod extract_view;
 pub mod extract_wall;
 pub mod family_editor;
+mod film_window;
 pub mod floor_sketch;
 pub mod floor_tool;
 pub mod geometry_tools;
@@ -350,6 +351,48 @@ fn picture_dialog() -> PathDialog {
     }
 }
 
+/// The save dialog of picture.
+fn save_picture_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-film-picture-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-film-picture-filter",
+            }
+            .message_id
+            .into(),
+            extensions: ["png", "jpg"].map(Into::into).into(),
+        }],
+        default_name: Some("{document}.png".into()),
+    }
+}
+
+/// The save dialog of video.
+fn save_video_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-film-video-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-film-video-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["avi".into()],
+        }],
+        default_name: Some("{document}.avi".into()),
+    }
+}
+
 /// The save dialog of File > Export > IFC.
 fn export_ifc_dialog() -> PathDialog {
     PathDialog {
@@ -528,6 +571,8 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
         archbuilder_io::material::MATERIAL_SET_PICTURE,
         picture_dialog(),
     );
+    add(archbuilder_io::picture::SAVE_IMAGE, save_picture_dialog());
+    add(archbuilder_io::picture::SAVE_VIDEO, save_video_dialog());
     add(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
     add(archbuilder_io::issue::ISSUE_FROM_COMPARE, compare_dialog());
     add(archbuilder_io::cobie::EXPORT_COBIE, cobie_dialog());
@@ -1305,7 +1350,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             let planned = app
                 .tab(tab)
                 .is_ok_and(|t| plan_state::current_in(tab, &t.document().snapshot()).is_some());
-            let mut out = if planned {
+            let mut out = if planned || film_window::playing() {
                 Vec::new()
             } else {
                 labels::overlays(app, tab, language)

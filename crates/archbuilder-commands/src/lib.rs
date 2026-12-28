@@ -101,6 +101,7 @@ pub mod sun;
 pub mod transfer;
 pub mod vault;
 pub mod view;
+pub mod walk;
 pub mod wall;
 pub mod wall_band;
 pub mod wall_draw;
@@ -258,6 +259,7 @@ pub fn registry() -> Result<Registry> {
     site::register(&mut registry)?;
     annotation::register(&mut registry)?;
     model_view::register(&mut registry)?;
+    walk::register(&mut registry)?;
     selection::register(&mut registry)?;
     sheet::register(&mut registry)?;
     schedule::register(&mut registry)?;

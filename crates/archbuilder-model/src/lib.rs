@@ -148,6 +148,7 @@ pub mod variable;
 pub mod view;
 pub mod view_look;
 pub mod view_settings;
+pub mod walk;
 pub mod wall;
 pub mod wall_shape;
 
@@ -287,6 +288,16 @@ pub mod defaults {
             ["North", "East", "South", "West"]
         };
         format!("{room} {}", sides[side % 4])
+    }
+
+    /// The name of the walkthrough numbered `n` in `language`: `Walkthrough 2`, `Yürüyüş 2`.
+    #[must_use]
+    pub fn walkthrough(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Yürüyüş {n}")
+        } else {
+            format!("Walkthrough {n}")
+        }
     }
 
     /// The text of a new matchline in `language`.

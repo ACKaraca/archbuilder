@@ -4,7 +4,7 @@
 //! - A **3D view** keeps a camera (eye, target, perspective or orthographic, field of view), a
 //!   visual style, an optional section box that crops the model to an axis-aligned box, and the
 //!   per-view visibility a plan view has (category flags and the elements hidden in the view). It
-//!   is owned by the project.
+//!   is owned by the project. It may keep a walk through the building ([`crate::walk`]).
 //! - A **section** is a vertical cut along a line in plan, from `start` to `end`, looking to the
 //!   left of that direction; what lies within the far clip distance (`depth`) behind the cut is
 //!   drawn beyond it, what lies in front of the cut is not drawn. With `crop` on, the drawing is
@@ -135,6 +135,8 @@ pub struct ModelView {
     /// the direction the section looks (negative: nearer). Kept in the named settings, so
     /// [`ModelView::values`] leaves them out.
     pub steps: Vec<(f64, f64)>,
+    /// The walk of a 3D view through its cameras; a named setting too.
+    pub walk: Option<crate::walk::Walk>,
 }
 
 /// The value of [`STEPS_SETTING`] for `steps`; `None` without any.
@@ -203,6 +205,7 @@ impl ModelView {
             bottom: None,
             top: None,
             steps: Vec::new(),
+            walk: None,
         }
     }
 
@@ -262,6 +265,8 @@ impl ModelView {
             steps: crate::view_settings::get(values, f::SETTINGS, STEPS_SETTING)
                 .map(steps_of)
                 .unwrap_or_default(),
+            walk: crate::view_settings::get(values, f::SETTINGS, crate::walk::WALK_SETTING)
+                .and_then(crate::walk::Walk::read),
         })
     }
 

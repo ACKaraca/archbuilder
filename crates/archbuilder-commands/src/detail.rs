@@ -255,7 +255,7 @@ impl PromptMachine for PathPrompt {
             let mut params = Map::new();
             params.insert("points".into(), Json::Array(points));
             for key in [
-                "view", "pattern", "width", "revision", "cut", "below", "text", "depth",
+                "view", "pattern", "width", "revision", "cut", "below", "text", "depth", "storey",
             ] {
                 if let Some(v) = state.preset.get(key) {
                     params.insert(key.into(), v.clone());

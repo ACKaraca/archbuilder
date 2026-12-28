@@ -76,6 +76,24 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-picture-unreadable",
     };
+    /// A picture or a video of a view is drawn by the window; a session without one has none.
+    pub const PICTURE_NEEDS_WINDOW: ErrorCode = ErrorCode {
+        code: "ab.io.picture_needs_window",
+        category: Category::Unsupported,
+        message_id: "ab-io-picture-needs-window",
+    };
+    /// A size, a background, a rate or a file extension that a picture or a video cannot have.
+    pub const PICTURE_INVALID: ErrorCode = ErrorCode {
+        code: "ab.io.picture_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-io-picture-invalid",
+    };
+    /// A video would be larger than its file format allows (2 GB).
+    pub const VIDEO_TOO_LONG: ErrorCode = ErrorCode {
+        code: "ab.io.video_too_long",
+        category: Category::InvalidInput,
+        message_id: "ab-io-video-too-long",
+    };
     /// An underlay file cannot be read as a DXF or DWG drawing.
     pub const UNDERLAY_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.underlay_unreadable",
