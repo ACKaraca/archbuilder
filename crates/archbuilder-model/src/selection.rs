@@ -2,6 +2,7 @@
 //! identifiers, which never change; a deleted element leaves the set when the element is deleted
 //! (the reference clears). Rule-based sets are not part of this record.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use arc_base::ObjectId;
@@ -56,6 +57,43 @@ pub fn all(snapshot: &Snapshot) -> Vec<Arc<Object>> {
             .then(a.id.cmp(&b.id))
     });
     found
+}
+
+/// The named setting of a view that shows the members of one set and nothing else.
+pub const SETTING: &str = "set";
+
+/// The members of `set`, or of every set, each once.
+#[must_use]
+pub fn listed(snapshot: &Snapshot, set: Option<ObjectId>) -> Vec<Arc<Object>> {
+    let mut seen = BTreeSet::new();
+    all(snapshot)
+        .iter()
+        .filter(|s| set.is_none_or(|id| id == s.id))
+        .flat_map(|s| members(&s.values))
+        .filter(|id| seen.insert(*id))
+        .filter_map(|id| spatial::get(snapshot, id))
+        .collect()
+}
+
+/// The set `view` is limited to (see [`SETTING`]) with its members; `None` for a view of the whole
+/// model and when the set is gone.
+#[must_use]
+pub fn of_view(snapshot: &Snapshot, view: ObjectId) -> Option<(ObjectId, BTreeSet<ObjectId>)> {
+    let id = crate::view_settings::of_view(snapshot, view, SETTING)?
+        .parse()
+        .ok()?;
+    let set = spatial::get(snapshot, id)
+        .filter(|_| spatial::type_of(snapshot, id).as_deref() == Some(SELECTION_SET))?;
+    Some((id, members(&set.values).into_iter().collect()))
+}
+
+/// Whether `id` belongs to `members`: it is one, or it stands in one, as a door in its wall.
+#[must_use]
+pub fn holds(snapshot: &Snapshot, members: &BTreeSet<ObjectId>, id: ObjectId) -> bool {
+    members.contains(&id)
+        || spatial::get(snapshot, id)
+            .and_then(|o| o.header.owner)
+            .is_some_and(|owner| members.contains(&owner))
 }
 
 #[cfg(test)]

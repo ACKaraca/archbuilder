@@ -47,12 +47,11 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 43] = [
+const HEADERS: [(&str, &str, &str); 53] = [
     ("keynote", "Keynote", "Açıklama anahtarı"),
     ("description", "Description", "Açıklama"),
     ("material", "Material", "Malzeme"),
     ("class", "Class", "Sınıf"),
-    ("mass", "Mass (kg)", "Kütle (kg)"),
     ("cost", "Cost", "Maliyet"),
     ("carbon", "Carbon (kg CO2e)", "Karbon (kg CO2e)"),
     ("scheme", "Area scheme", "Alan şeması"),
@@ -90,6 +89,17 @@ const HEADERS: [(&str, &str, &str); 43] = [
     ("current", "Current (A)", "Akım (A)"),
     ("breaker", "Breaker (A)", "Sigorta (A)"),
     ("wire", "Wire (mm2)", "Kesit (mm2)"),
+    ("kind", "Kind", "Tür"),
+    ("scale", "Scale", "Ölçek"),
+    ("sheet", "Sheet", "Pafta"),
+    ("date", "Date", "Tarih"),
+    ("paper", "Paper", "Kâğıt"),
+    ("revision", "Revision", "Revizyon"),
+    ("title_block", "Title block", "Antet"),
+    ("issued", "Issued", "Yayımlandı"),
+    ("section", "Section", "Kesit"),
+    ("set", "Set", "Küme"),
+    ("mass", "Mass (kg)", "Kütle (kg)"),
     ("drop", "Voltage drop (%)", "Gerilim düşümü (%)"),
 ];
 

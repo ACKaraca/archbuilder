@@ -70,11 +70,16 @@ pub(crate) fn schedule_items(
     let width: f64 = g.widths.iter().sum();
     let (thin, thick) = (ink(0.0, 0.1), ink(0.0, 0.35));
     let mut left = item.x;
-    for body in &g.blocks {
+    let per = rows_per_block(height);
+    for (b, body) in g.blocks.iter().enumerate() {
         let top = item.y - TITLE;
         // Rows are counted for the header and the body, in whole row heights.
         #[expect(clippy::cast_precision_loss, reason = "a count of rows")]
         let bottom = top - ROW * (body.len() + 1) as f64;
+        // The colors lie under the lines; the total row has none.
+        let rows = table.rows.get(b * per..).unwrap_or_default();
+        let rows = rows.get(..body.len()).unwrap_or(rows);
+        items.extend(backgrounds(source, (left, top - ROW), &g.widths, rows)?);
         items.push(rectangle(
             source,
             (left, left + width),
@@ -106,14 +111,21 @@ pub(crate) fn schedule_items(
                 )?);
             }
             let mut x = left;
-            for (text, w) in row.iter().zip(&g.widths) {
+            for (column, (text, w)) in row.iter().zip(&g.widths).enumerate() {
+                let row = n.checked_sub(1).and_then(|n| rows.get(n));
+                let look = row.and_then(|r| r.looks.get(column).copied());
+                let look = look.unwrap_or_default();
+                let mut pen = ink(0.0, 0.1);
+                if let Some(color) = look.text.or_else(|| look.background.and_then(over)) {
+                    pen.color = color;
+                }
                 items.extend(text_items(
                     fonts,
                     source,
                     &cut(text),
                     TEXT,
                     (x + PAD / 2.0, row_top - ROW + 1.4),
-                    ink(0.0, 0.1),
+                    pen,
                     notes,
                 )?);
                 x += w;
@@ -122,6 +134,56 @@ pub(crate) fn schedule_items(
         left += width + GAP;
     }
     Ok(items)
+}
+
+/// The colored cells of `rows`, the first of which starts at `(left, top)`.
+fn backgrounds(
+    source: ObjectId,
+    (left, mut top): (f64, f64),
+    widths: &[f64],
+    rows: &[archbuilder_model::schedule::Row],
+) -> Result<Vec<Item>> {
+    let mut out = Vec::new();
+    for row in rows {
+        let mut x = left;
+        for (look, w) in row.looks.iter().zip(widths) {
+            if let Some(color) = look.background {
+                out.extend(filled(source, (x, x + w), (top - ROW, top), color)?);
+            }
+            x += w;
+        }
+        top -= ROW;
+    }
+    Ok(out)
+}
+
+/// White for text over a dark `background`; black, the usual color, reads on the others.
+fn over(background: Color) -> Option<Color> {
+    let luminance = 0.2126 * background.r + 0.7152 * background.g + 0.0722 * background.b;
+    // At this luminance black and white have the same contrast.
+    (luminance < 0.179).then_some(Color::WHITE)
+}
+
+/// A rectangle filled with the color `color`.
+fn filled(
+    source: ObjectId,
+    (x0, x1): (f64, f64),
+    (y0, y1): (f64, f64),
+    color: Color,
+) -> Result<Option<Item>> {
+    let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+    let arc_geom::Curve2::Polyline(region) = polyline(&corners, true)? else {
+        return Ok(None);
+    };
+    let mut pen = ink(0.0, 0.0);
+    pen.color = color;
+    Ok(Some(Item {
+        source,
+        part: 0,
+        layer: None,
+        clip: None,
+        kind: ItemKind::Fill { region, pen },
+    }))
 }
 
 fn turned(center: (f64, f64), angle: f64, p: (f64, f64)) -> (f64, f64) {

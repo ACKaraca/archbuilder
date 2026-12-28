@@ -167,6 +167,18 @@ pub mod codes {
         category: Category::NotFound,
         message_id: "ab-cmd-no-building",
     };
+    /// The members of a selection set have no body to draw.
+    pub const SET_NO_BODY: ErrorCode = ErrorCode {
+        code: "ab.cmd.set_no_body",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-set-no-body",
+    };
+    /// The run is too short where an accessory should stand.
+    pub const ACCESSORY_NO_ROOM: ErrorCode = ErrorCode {
+        code: "ab.cmd.accessory_no_room",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-accessory-no-room",
+    };
     /// Without the deleted wall a door or window of another wall would no longer fit.
     pub const DELETE_UNFITS: ErrorCode = ErrorCode {
         code: "ab.cmd.delete_unfits",

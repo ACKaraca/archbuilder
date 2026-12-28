@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
 
-use crate::family::def::{Category, ConnectorDef};
+use crate::family::def::{Category, ConnectorDef, Header};
 use crate::family::loaded::{self, Component};
 use crate::spatial;
 use crate::wall::Wall;
@@ -47,7 +47,97 @@ pub enum Sign {
     Drain,
     /// A sprinkler head.
     Sprinkler,
+    /// A ball valve.
+    BallValve,
+    /// A check valve.
+    CheckValve,
+    /// A valve that sets the flow by hand.
+    BalancingValve,
+    /// A motorized valve.
+    ControlValve,
+    /// A pressure reducing valve.
+    Reducer,
+    /// A strainer.
+    Strainer,
+    /// A water or heat meter.
+    Meter,
+    /// A volume damper.
+    Damper,
+    /// A fire or smoke damper.
+    FireDamper,
+    /// A duct silencer.
+    Silencer,
+    /// A fan.
+    Fan,
+    /// A filter or a heater in a duct.
+    DuctUnit,
+    /// A wall light.
+    WallLight,
+    /// An emergency light.
+    EmergencyLight,
+    /// An exit sign.
+    ExitSign,
+    /// A motion sensor.
+    MotionSensor,
+    /// A thermostat.
+    Thermostat,
+    /// A television outlet.
+    TvOutlet,
+    /// A wireless access point.
+    AccessPoint,
+    /// A camera.
+    Camera,
+    /// An intercom.
+    Intercom,
+    /// A smoke detector.
+    SmokeDetector,
+    /// A heat detector.
+    HeatDetector,
+    /// A call point.
+    CallPoint,
+    /// A siren.
+    Siren,
+    /// A fire alarm panel.
+    AlarmPanel,
+    /// A fire hose cabinet.
+    HoseReel,
+    /// A fire extinguisher.
+    Extinguisher,
 }
+
+/// The symbols told apart by the predefined type a family names for exchange files.
+const BY_TYPE: [(&str, Sign); 30] = [
+    ("PULLBOX", Sign::Junction),
+    ("STOPCOCK", Sign::BallValve),
+    ("CHECK", Sign::CheckValve),
+    ("REGULATING", Sign::BalancingValve),
+    ("DIVERTING", Sign::ControlValve),
+    ("PRESSUREREDUCING", Sign::Reducer),
+    ("STRAINER", Sign::Strainer),
+    ("WATERMETER", Sign::Meter),
+    ("ENERGYMETER", Sign::Meter),
+    ("BALANCINGDAMPER", Sign::Damper),
+    ("FIREDAMPER", Sign::FireDamper),
+    ("SMOKEDAMPER", Sign::FireDamper),
+    ("RECTANGULAR", Sign::Silencer),
+    ("TUBEAXIAL", Sign::Fan),
+    ("PROPELLORAXIAL", Sign::Fan),
+    ("WATERHEATINGCOIL", Sign::DuctUnit),
+    ("AIRPARTICLEFILTER", Sign::DuctUnit),
+    ("WALLLIGHT", Sign::WallLight),
+    ("SECURITYLIGHTING", Sign::EmergencyLight),
+    ("EXITSIGN", Sign::ExitSign),
+    ("MOVEMENTSENSOR", Sign::MotionSensor),
+    ("THERMOSTAT", Sign::Thermostat),
+    ("AUDIOVISUALOUTLET", Sign::TvOutlet),
+    ("NETWORKAPPLIANCE", Sign::AccessPoint),
+    ("CAMERA", Sign::Camera),
+    ("INTERCOM", Sign::Intercom),
+    ("SMOKESENSOR", Sign::SmokeDetector),
+    ("HEATSENSOR", Sign::HeatDetector),
+    ("MANUALPULLBOX", Sign::CallPoint),
+    ("SIREN", Sign::Siren),
+];
 
 /// A vertex of a stroke: x, y and the bulge of the segment to the next one.
 pub type Vertex = [f64; 3];
@@ -67,11 +157,178 @@ fn circle([x, y]: [f64; 2], r: f64) -> Stroke {
     (vec![[x - r, y, 1.0], [x + r, y, 1.0]], true)
 }
 
+const BOW: [[f64; 2]; 4] = [[-2.0, -1.2], [2.0, 1.2], [2.0, -1.2], [-2.0, 1.2]];
+
+/// The true outline of an accessory of a duct and the lines that tell it apart.
+fn in_duct(sign: Sign, w: f64, d: f64) -> Vec<Stroke> {
+    let mut out = vec![closed(&[[-w, -d], [w, -d], [w, d], [-w, d]])];
+    match sign {
+        Sign::Damper => out.push(line(&[[-w, -d], [w, d]])),
+        Sign::FireDamper => out.extend([
+            line(&[[-w, -d], [w, d]]),
+            line(&[[-w, d], [w, -d]]),
+            line(&[[0.0, -d], [0.0, d]]),
+        ]),
+        // The lining along both sides.
+        Sign::Silencer => out.extend([
+            line(&[[-w, -0.6 * d], [w, -0.6 * d]]),
+            line(&[[-w, 0.6 * d], [w, 0.6 * d]]),
+        ]),
+        _ => {
+            let zigzag: Vec<[f64; 2]> = (0..=6)
+                .map(|k: u32| {
+                    let x = if k.is_multiple_of(2) {
+                        -0.5 * w
+                    } else {
+                        0.5 * w
+                    };
+                    [x, -d + f64::from(k) * d / 3.0]
+                })
+                .collect();
+            out.push(line(&zigzag));
+        }
+    }
+    out
+}
+
+/// The strokes of the accessories and small devices, in millimeters of paper.
+fn device_strokes(sign: Sign) -> Vec<Stroke> {
+    let bow = || closed(&BOW);
+    let ring = || circle([0.0, 0.0], 1.8);
+    match sign {
+        Sign::BallValve => vec![bow(), circle([0.0, 0.0], 0.6)],
+        Sign::CheckValve => vec![
+            closed(&[[-1.6, -1.2], [1.2, 0.0], [-1.6, 1.2]]),
+            line(&[[1.2, -1.2], [1.2, 1.2]]),
+        ],
+        Sign::BalancingValve => vec![
+            bow(),
+            line(&[[0.0, 0.0], [0.0, 1.8]]),
+            line(&[[-0.8, 1.8], [0.8, 1.8]]),
+        ],
+        Sign::ControlValve => vec![
+            bow(),
+            line(&[[0.0, 0.0], [0.0, 1.4]]),
+            circle([0.0, 2.2], 0.8),
+        ],
+        Sign::Reducer => vec![
+            closed(&[[-2.0, -1.2], [2.0, -0.4], [2.0, 0.4], [-2.0, 1.2]]),
+            line(&[[0.0, 0.8], [0.0, 1.8]]),
+        ],
+        Sign::Strainer => vec![
+            closed(&[[-1.6, -0.8], [1.6, -0.8], [1.6, 0.8], [-1.6, 0.8]]),
+            line(&[[0.0, 0.0], [1.4, -2.2]]),
+        ],
+        Sign::Meter => vec![
+            ring(),
+            line(&[
+                [-0.9, -0.8],
+                [-0.9, 0.8],
+                [0.0, -0.2],
+                [0.9, 0.8],
+                [0.9, -0.8],
+            ]),
+        ],
+        Sign::Fan => vec![
+            ring(),
+            closed(&[[0.0, 0.0], [-0.6, 1.5], [0.6, 1.5]]),
+            closed(&[[0.0, 0.0], [-0.6, -1.5], [0.6, -1.5]]),
+        ],
+        _ => small_strokes(sign),
+    }
+}
+
+/// The strokes of lamps, sensors, outlets, alarm devices and firefighting equipment.
+fn small_strokes(sign: Sign) -> Vec<Stroke> {
+    let boxed = || closed(&[[-1.6, 0.0], [1.6, 0.0], [1.6, 3.2], [-1.6, 3.2]]);
+    let ring = || circle([0.0, 0.0], 1.8);
+    match sign {
+        Sign::WallLight => vec![
+            circle([0.0, 1.6], 1.4),
+            line(&[[-1.0, 0.6], [1.0, 2.6]]),
+            line(&[[-1.0, 2.6], [1.0, 0.6]]),
+        ],
+        Sign::EmergencyLight => vec![
+            boxed(),
+            line(&[[-1.6, 0.0], [1.6, 3.2]]),
+            line(&[[-1.6, 3.2], [1.6, 0.0]]),
+        ],
+        Sign::ExitSign => vec![
+            closed(&[[-2.2, 0.0], [2.2, 0.0], [2.2, 2.4], [-2.2, 2.4]]),
+            line(&[[-1.4, 1.2], [1.4, 1.2]]),
+            line(&[[0.7, 0.6], [1.4, 1.2], [0.7, 1.8]]),
+        ],
+        Sign::MotionSensor => vec![
+            circle([0.0, 0.0], 0.6),
+            (vec![[-1.4, -0.6, -0.4], [-1.4, 0.6, 0.0]], false),
+            (vec![[1.4, -0.6, 0.4], [1.4, 0.6, 0.0]], false),
+        ],
+        Sign::Thermostat => vec![
+            circle([0.0, 1.6], 1.5),
+            line(&[[-0.7, 2.3], [0.7, 2.3]]),
+            line(&[[0.0, 2.3], [0.0, 0.8]]),
+        ],
+        Sign::TvOutlet => vec![
+            boxed(),
+            line(&[[-0.8, 2.5], [0.8, 2.5]]),
+            line(&[[0.0, 2.5], [0.0, 0.8]]),
+        ],
+        Sign::AccessPoint => vec![
+            circle([0.0, -0.9], 0.3),
+            (vec![[0.9, -0.2, 0.4], [-0.9, -0.2, 0.0]], false),
+            (vec![[1.6, 0.5, 0.4], [-1.6, 0.5, 0.0]], false),
+        ],
+        Sign::Camera => vec![
+            closed(&[[-1.0, -1.6], [1.0, -1.6], [1.0, 0.6], [-1.0, 0.6]]),
+            closed(&[[-0.5, 0.6], [0.5, 0.6], [1.2, 1.8], [-1.2, 1.8]]),
+        ],
+        Sign::Intercom => vec![
+            boxed(),
+            circle([0.0, 2.1], 0.6),
+            line(&[[-0.8, 0.8], [0.8, 0.8]]),
+        ],
+        Sign::SmokeDetector => vec![
+            ring(),
+            line(&[[-1.0, -0.3], [-0.3, 0.5], [0.3, -0.5], [1.0, 0.3]]),
+        ],
+        Sign::HeatDetector => vec![
+            ring(),
+            line(&[[-0.6, -0.9], [-0.6, 0.9]]),
+            line(&[[0.6, -0.9], [0.6, 0.9]]),
+            line(&[[-0.6, 0.0], [0.6, 0.0]]),
+        ],
+        Sign::CallPoint => vec![boxed(), circle([0.0, 1.6], 0.7)],
+        Sign::Siren => vec![
+            closed(&[[-0.6, 0.0], [0.6, 0.0], [1.7, 3.0], [-1.7, 3.0]]),
+            line(&[[-1.0, 1.2], [1.0, 1.2]]),
+        ],
+        Sign::AlarmPanel => vec![
+            closed(&[[-4.0, 0.0], [4.0, 0.0], [4.0, 3.0], [-4.0, 3.0]]),
+            line(&[[-4.0, 1.5], [4.0, 1.5]]),
+            circle([0.0, 2.25], 0.5),
+        ],
+        Sign::HoseReel => vec![boxed(), circle([0.0, 1.6], 1.2), circle([0.0, 1.6], 0.4)],
+        Sign::Extinguisher => vec![closed(&[[-1.4, 0.0], [1.4, 0.0], [0.0, 2.8]])],
+        _ => Vec::new(),
+    }
+}
+
 impl Sign {
-    /// The symbol of a family of `category` with these connectors; `None` for one that is drawn
-    /// as it is.
+    /// The symbol of a family with these connectors; `None` for one that is drawn as it is.
     #[must_use]
-    pub fn of(category: Category, connectors: &[ConnectorDef]) -> Option<Self> {
+    pub fn of(header: &Header, connectors: &[ConnectorDef]) -> Option<Self> {
+        let named = header.ifc_type.trim().to_ascii_uppercase();
+        match named.as_str() {
+            "ALARMPANEL" => return Some(Self::AlarmPanel),
+            "HOSEREEL" => return Some(Self::HoseReel),
+            "FIREEXTINGUISHER" => return Some(Self::Extinguisher),
+            "MANIFOLD" => return None,
+            _ => {}
+        }
+        if let Some((_, sign)) = BY_TYPE.iter().find(|(name, _)| *name == named) {
+            return Some(*sign);
+        }
+        let category = header.category;
         let has = |domain: &str, flow: &str| {
             connectors
                 .iter()
@@ -122,7 +379,24 @@ impl Sign {
     /// Whether the symbol stands on a wall face.
     #[must_use]
     pub const fn on_wall(self) -> bool {
-        matches!(self, Self::Socket | Self::Switch | Self::Board | Self::Data)
+        matches!(
+            self,
+            Self::Socket
+                | Self::Switch
+                | Self::Board
+                | Self::Data
+                | Self::TvOutlet
+                | Self::WallLight
+                | Self::EmergencyLight
+                | Self::ExitSign
+                | Self::Thermostat
+                | Self::Intercom
+                | Self::CallPoint
+                | Self::Siren
+                | Self::AlarmPanel
+                | Self::HoseReel
+                | Self::Extinguisher
+        )
     }
 
     /// Whether the symbol adds lines to the true outline instead of standing for it.
@@ -130,7 +404,13 @@ impl Sign {
     pub const fn true_size(self) -> bool {
         matches!(
             self,
-            Self::Radiator | Self::SupplyTerminal | Self::ExtractTerminal
+            Self::Radiator
+                | Self::SupplyTerminal
+                | Self::ExtractTerminal
+                | Self::Damper
+                | Self::FireDamper
+                | Self::Silencer
+                | Self::DuctUnit
         )
     }
 
@@ -146,6 +426,7 @@ impl Sign {
             Self::Junction => (0.0, 1.1),
             Self::Data => (1.8, 1.8),
             Self::Alarm => (0.0, 2.0),
+            sign if sign.on_wall() => (1.6, 1.8),
             _ => (0.0, 1.5),
         }
     }
@@ -223,6 +504,9 @@ impl Sign {
                 }
                 return out;
             }
+            Self::Damper | Self::FireDamper | Self::Silencer | Self::DuctUnit => {
+                return in_duct(self, w, d);
+            }
             Self::SupplyTerminal => {
                 return vec![
                     closed(&[[-w, -d], [w, -d], [w, d], [-w, d]]),
@@ -236,6 +520,7 @@ impl Sign {
                     line(&[[-w, -d], [w, d]]),
                 ];
             }
+            other => device_strokes(other),
         };
         mm.into_iter()
             .map(|(points, close)| {
@@ -344,7 +629,7 @@ impl Signs {
             .iter()
             .filter_map(|f| {
                 let d = f.definition().ok()?;
-                Some((f.record, Sign::of(d.header.category, &d.connectors)?))
+                Some((f.record, Sign::of(&d.header, &d.connectors)?))
             })
             .collect();
         let types = loaded::family_types(snapshot)
@@ -484,6 +769,14 @@ mod tests {
             ("pump", Some(Sign::Pump)),
             ("floor_drain", Some(Sign::Drain)),
             ("sprinkler", Some(Sign::Sprinkler)),
+            ("check_valve", Some(Sign::CheckValve)),
+            ("fire_damper", Some(Sign::FireDamper)),
+            ("smoke_detector", Some(Sign::SmokeDetector)),
+            ("fire_alarm_panel", Some(Sign::AlarmPanel)),
+            ("fire_extinguisher", Some(Sign::Extinguisher)),
+            ("pull_box", Some(Sign::Junction)),
+            ("manifold", None),
+            ("flexible_connector", None),
             ("boiler", None),
             ("fan_coil", None),
             ("air_handling_unit", None),
@@ -493,7 +786,7 @@ mod tests {
         for (key, sign) in cases {
             let found = library::definition(key, false).ok().flatten();
             assert!(found.is_some(), "{key}");
-            let found = found.and_then(|d| Sign::of(d.header.category, &d.connectors));
+            let found = found.and_then(|d| Sign::of(&d.header, &d.connectors));
             assert_eq!(found, sign, "{key}");
         }
     }

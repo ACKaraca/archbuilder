@@ -1251,6 +1251,18 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "offset",
+        Message {
+            message_id: "ab-prop-offset",
+        },
+    ),
+    (
+        "family_name",
+        Message {
+            message_id: "ab-prop-type",
+        },
+    ),
+    (
         "location_line",
         Message {
             message_id: "ab-prop-location-line",
@@ -5200,6 +5212,21 @@ fn family_value_rows(
         if at < values.len() {
             values.remove(at);
         }
+    }
+    // The type is named as the list of components names it, not by its identifier.
+    if let Some(at) = fields.iter().position(|f| f.name == "family_type")
+        && let Some(slot) = values.get_mut(at)
+    {
+        let family = archbuilder_model::family::loaded::families(snapshot)
+            .into_iter()
+            .find(|f| f.record == resolved.ty.family)
+            .map(|f| f.name)
+            .unwrap_or_default();
+        *slot = Some(Value::String(format!("{family}: {}", resolved.ty.name)));
+        if let Some(field) = fields.get_mut(at) {
+            *field = FieldDecl::new("family_name", ValueType::String).in_aspect("identity");
+        }
+        read_only.push("family_name".to_owned());
     }
     for p in &resolved.definition.parameters {
         let name = format!("{FAMILY_VALUE_FIELD}{}", p.key);

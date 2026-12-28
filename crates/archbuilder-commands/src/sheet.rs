@@ -512,7 +512,7 @@ fn delete(ctx: &mut Context<'_>, p: DeleteSheet) -> Result<()> {
     ensure_valid(ctx)
 }
 
-fn place_view(ctx: &mut Context<'_>, p: PlaceView) -> Result<ViewPlaced> {
+pub(crate) fn place_view(ctx: &mut Context<'_>, p: PlaceView) -> Result<ViewPlaced> {
     let object = expect(ctx.snapshot(), p.sheet.0, SHEET)?;
     let paper =
         Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
@@ -577,7 +577,7 @@ fn remove_view(ctx: &mut Context<'_>, p: RemoveView) -> Result<()> {
     ensure_valid(ctx)
 }
 
-fn place_item(ctx: &mut Context<'_>, p: PlaceItem) -> Result<ItemPlaced> {
+pub(crate) fn place_item(ctx: &mut Context<'_>, p: PlaceItem) -> Result<ItemPlaced> {
     let object = expect(ctx.snapshot(), p.sheet.0, SHEET)?;
     let paper =
         Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;

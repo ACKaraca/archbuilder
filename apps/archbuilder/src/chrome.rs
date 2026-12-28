@@ -584,17 +584,30 @@ fn services_tab() -> CommandTab {
                 Message {
                     message_id: "ab-group-equipment",
                 },
-                vec![icon_button(
-                    Message {
-                        message_id: "ab-tool-services-families",
-                    },
-                    Some(Message {
-                        message_id: "ab-tool-services-families-hint",
-                    }),
-                    archbuilder_commands::family_project::FAMILY_LOAD_SERVICES,
-                    "component",
-                    ButtonSize::Large,
-                )],
+                vec![
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-services-place",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-services-place-hint",
+                        }),
+                        archbuilder_commands::family_project::COMPONENT_PLACE,
+                        "accessory",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-services-families",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-services-families-hint",
+                        }),
+                        archbuilder_commands::family_project::FAMILY_LOAD_SERVICES,
+                        "component",
+                        ButtonSize::Large,
+                    ),
+                ],
             ),
         ],
         context: None,
@@ -2611,6 +2624,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "select",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-set-draw",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-set-draw-hint",
+                            }),
+                            archbuilder_commands::set_drawings::SET_DRAW,
+                            "set-draw",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -3404,9 +3428,11 @@ pub fn icons() -> Vec<(String, String)> {
         "area",
         "area-plan",
         "set",
+        "set-draw",
         "statistics",
         "variables",
         "parameters",
+        "accessory",
         "component",
         "library",
         "load-family",

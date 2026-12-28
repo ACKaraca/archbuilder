@@ -61,6 +61,26 @@ pub(super) enum Entity {
     Pump,
     /// `IfcBoiler`.
     Boiler,
+    /// `IfcAudioVisualAppliance`.
+    AudioVisualAppliance,
+    /// `IfcCableCarrierFitting`.
+    CableCarrierFitting,
+    /// `IfcCoil`.
+    Coil,
+    /// `IfcCommunicationsAppliance`.
+    CommunicationsAppliance,
+    /// `IfcDuctFitting`.
+    DuctFitting,
+    /// `IfcDuctSilencer`.
+    DuctSilencer,
+    /// `IfcFan`.
+    Fan,
+    /// `IfcFilter`.
+    Filter,
+    /// `IfcFlowMeter`.
+    FlowMeter,
+    /// `IfcUnitaryControlElement`.
+    UnitaryControlElement,
     /// `IfcDoor`.
     Door,
     /// `IfcWindow`.
@@ -74,7 +94,17 @@ pub(super) enum Entity {
 }
 
 impl Entity {
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 31] = [
+        Self::AudioVisualAppliance,
+        Self::CableCarrierFitting,
+        Self::Coil,
+        Self::CommunicationsAppliance,
+        Self::DuctFitting,
+        Self::DuctSilencer,
+        Self::Fan,
+        Self::Filter,
+        Self::FlowMeter,
+        Self::UnitaryControlElement,
         Self::AirTerminal,
         Self::Damper,
         Self::Valve,
@@ -117,6 +147,16 @@ impl Entity {
             Self::ElectricDistributionBoard => "IFCELECTRICDISTRIBUTIONBOARD",
             Self::Pump => "IFCPUMP",
             Self::Boiler => "IFCBOILER",
+            Self::AudioVisualAppliance => "IFCAUDIOVISUALAPPLIANCE",
+            Self::CableCarrierFitting => "IFCCABLECARRIERFITTING",
+            Self::Coil => "IFCCOIL",
+            Self::CommunicationsAppliance => "IFCCOMMUNICATIONSAPPLIANCE",
+            Self::DuctFitting => "IFCDUCTFITTING",
+            Self::DuctSilencer => "IFCDUCTSILENCER",
+            Self::Fan => "IFCFAN",
+            Self::Filter => "IFCFILTER",
+            Self::FlowMeter => "IFCFLOWMETER",
+            Self::UnitaryControlElement => "IFCUNITARYCONTROLELEMENT",
             Self::Door => "IFCDOOR",
             Self::Window => "IFCWINDOW",
             Self::Column => "IFCCOLUMN",
@@ -144,6 +184,16 @@ impl Entity {
             Self::ElectricDistributionBoard => ElementKind::ElectricDistributionBoard,
             Self::Pump => ElementKind::Pump,
             Self::Boiler => ElementKind::Boiler,
+            Self::AudioVisualAppliance => ElementKind::AudioVisualAppliance,
+            Self::CableCarrierFitting => ElementKind::CableCarrierFitting,
+            Self::Coil => ElementKind::Coil,
+            Self::CommunicationsAppliance => ElementKind::CommunicationsAppliance,
+            Self::DuctFitting => ElementKind::DuctFitting,
+            Self::DuctSilencer => ElementKind::DuctSilencer,
+            Self::Fan => ElementKind::Fan,
+            Self::Filter => ElementKind::Filter,
+            Self::FlowMeter => ElementKind::FlowMeter,
+            Self::UnitaryControlElement => ElementKind::UnitaryControlElement,
             Self::Door => ElementKind::Door,
             Self::Window => ElementKind::Window,
             Self::Column => ElementKind::Column,

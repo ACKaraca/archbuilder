@@ -59,6 +59,21 @@ const ELEVATIONS: Message = Message {
 const SCHEDULES: Message = Message {
     message_id: "ab-outliner-schedules",
 };
+const SETS: Message = Message {
+    message_id: "ab-browser-sets",
+};
+const SET_DRAW: Message = Message {
+    message_id: "ab-browser-set-draw",
+};
+const SET_ADD: Message = Message {
+    message_id: "ab-browser-set-add",
+};
+const SET_REMOVE: Message = Message {
+    message_id: "ab-browser-set-remove",
+};
+const SET_DELETE: Message = Message {
+    message_id: "ab-browser-set-delete",
+};
 const SYSTEMS: Message = Message {
     message_id: "ab-group-systems",
 };
@@ -564,6 +579,84 @@ impl OutlinerPanel {
         self.branch(ui, cx, &SCHEDULES, "schedule", rows);
     }
 
+    /// The Selection sets branch: a click selects the members; the menu draws the set and changes
+    /// what is in it.
+    fn sets(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot) {
+        use archbuilder_commands::selection as sc;
+        let filter = self.filter.trim();
+        let sets: Vec<_> = archbuilder_model::selection::all(snapshot)
+            .into_iter()
+            .map(|s| {
+                let name = types::text(&s.values, 0).unwrap_or_default().to_owned();
+                (
+                    s.id,
+                    name,
+                    archbuilder_model::selection::members(&s.values).len(),
+                )
+            })
+            .filter(|(_, name, _)| matches_filter(name, filter, cx.language))
+            .collect();
+        if sets.is_empty() {
+            return;
+        }
+        let head = Row {
+            label: &say(cx.localize, &SETS),
+            note: &sets.len().to_string(),
+            strong: true,
+            tree: true,
+            ..Row::default()
+        };
+        if !kit::group(ui, SETS.message_id, head, !filter.is_empty(), |_| {}).0 {
+            return;
+        }
+        let selection: Vec<String> = cx.view.as_deref().map_or_else(Vec::new, |v| {
+            let ids = v.selection().iter();
+            ids.map(ToString::to_string).collect()
+        });
+        for (id, name, count) in sets {
+            let row = Row {
+                label: &name,
+                note: &count.to_string(),
+                icon: Some("set"),
+                depth: 2,
+                tree_item: true,
+                ..Row::default()
+            };
+            let r = kit::row(ui, &row, |_| {});
+            let of_set = |command: &str| Intent::new(command).with("set", id.to_string());
+            if r.clicked() {
+                cx.actions.push(Action::Intent(of_set(sc::SET_SELECT)));
+            }
+            r.context_menu(|ui| {
+                let changes = !selection.is_empty();
+                for (label, intent, enabled) in [
+                    (
+                        &SET_DRAW,
+                        of_set(archbuilder_commands::set_drawings::SET_DRAW),
+                        count > 0,
+                    ),
+                    (
+                        &SET_ADD,
+                        of_set(sc::SET_UPDATE).with("add", selection.clone()),
+                        changes,
+                    ),
+                    (
+                        &SET_REMOVE,
+                        of_set(sc::SET_UPDATE).with("remove", selection.clone()),
+                        changes,
+                    ),
+                    (&SET_DELETE, of_set(sc::SET_DELETE), true),
+                ] {
+                    let button = egui::Button::new(say(cx.localize, label));
+                    if ui.add_enabled(enabled, button).clicked() {
+                        cx.actions.push(Action::Intent(intent));
+                        ui.close();
+                    }
+                }
+            });
+        }
+    }
+
     /// The Systems branch: a click selects the runs of the system.
     fn systems(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot) {
         let all: Vec<_> = spatial::objects(snapshot, archbuilder_model::types::SYSTEM)
@@ -813,6 +906,7 @@ impl Panel for OutlinerPanel {
                 self.views(ui, cx, tab_id, &snapshot);
                 self.sheets.show(ui, cx, &snapshot, self.filter.trim());
                 self.schedules(ui, cx, &snapshot);
+                self.sets(ui, cx, &snapshot);
                 self.systems(ui, cx, &snapshot);
                 self.families(ui, cx, &snapshot);
                 self.model(ui, cx, &snapshot);

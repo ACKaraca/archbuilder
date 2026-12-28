@@ -1,0 +1,434 @@
+//! `archbuilder.set.draw`: the shop drawing of a selection set, such as a wall panel or a stair. A
+//! plan, an elevation of its long side, a section across it and a 3D view show the members and
+//! nothing else; the drawings stand on a sheet with a parts list.
+
+use arc_base::{Error, ObjectId, Result};
+use arc_command::{CommandSpec, Context, IdParam, Registry};
+use arc_doc::Snapshot;
+use archbuilder_model::crop::Crop;
+use archbuilder_model::model_view::{Camera, DEFAULT_FOV, ModelView, ViewKind};
+use archbuilder_model::schedule::{Category as Listed, Schedule};
+use archbuilder_model::sheet_layout::{BLOCK_HEIGHT, BORDER};
+use archbuilder_model::types::{self, MODEL_VIEW, PLAN_VIEW, SCHEDULE, SELECTION_SET, SHEET};
+use archbuilder_model::view::{Category, PlanView};
+use archbuilder_model::{defaults, plan, selection, sheet, spatial, structural};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::error::codes;
+use crate::model_view::free_name;
+use crate::selection::{CreateSet, make};
+use crate::sheet::{CreateSheet, PlaceItem, PlaceView, place_item, place_view};
+use crate::structure::{create, ensure_valid, expect, language};
+use crate::view::set_setting;
+
+/// The identifier of the draw-set command.
+pub const SET_DRAW: &str = "archbuilder.set.draw";
+
+/// The space around the members in their drawings, in meters.
+const AROUND: f64 = 0.2;
+/// The scales a drawing takes, the largest that fits.
+const SCALES: [f64; 8] = [1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0];
+/// The paper.
+const PAPER: &str = "A3";
+/// How much of the paper's width the plan and the elevation take.
+const LEFT: f64 = 0.62;
+/// The room a title takes under its drawing, in millimeters.
+const TITLE: f64 = 16.0;
+/// The room the level heads take on both sides of a drawing together, in millimeters.
+const HEADS: f64 = 70.0;
+
+struct MessageId {
+    message_id: &'static str,
+}
+
+/// Parameters of `archbuilder.set.draw`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawSet {
+    /// The selection set; without it the selected elements become a new one.
+    #[serde(default)]
+    pub set: Option<IdParam>,
+    /// The name of a new set; else the first free `Assembly <n>` in the interface language.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub name: Option<String>,
+}
+
+/// What `archbuilder.set.draw` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SetDrawn {
+    /// The selection set.
+    pub set: IdParam,
+    /// The plan, the elevation, the section and the 3D view.
+    pub views: Vec<IdParam>,
+    /// The parts list.
+    pub schedule: IdParam,
+    /// The sheet.
+    pub sheet: IdParam,
+}
+
+/// The box around the members, turned so that its long side runs along `along`.
+struct Frame {
+    along: [f64; 2],
+    /// The extents along, across (to the left of along) and up, in meters.
+    lo: [f64; 3],
+    hi: [f64; 3],
+}
+
+impl Frame {
+    /// The frame of the least area around `points`; `None` without any.
+    fn around(points: &[[f64; 3]]) -> Option<Self> {
+        let hull = structural::convex_hull(points.iter().map(|p| [p[0], p[1]]).collect());
+        let mut best: Option<(f64, Self)> = None;
+        for (a, b) in hull.iter().zip(hull.iter().cycle().skip(1)) {
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let length = d[0].hypot(d[1]);
+            if length < 1.0e-6 {
+                continue;
+            }
+            let along = [d[0] / length, d[1] / length];
+            let mut frame = Self::along(along, points);
+            if frame.size(1) > frame.size(0) {
+                frame = Self::along([-along[1], along[0]], points);
+            }
+            // The elevation reads from left to right, or from the bottom of the plan up.
+            let [x, y] = frame.along;
+            if x < -1.0e-9 || (x.abs() <= 1.0e-9 && y < 0.0) {
+                frame = Self::along([-x, -y], points);
+            }
+            let area = frame.size(0) * frame.size(1);
+            if best.as_ref().is_none_or(|(least, _)| area < least - 1.0e-9) {
+                best = Some((area, frame));
+            }
+        }
+        best.map(|(_, f)| f)
+    }
+
+    fn along(along: [f64; 2], points: &[[f64; 3]]) -> Self {
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in points {
+            let local = [
+                p[0] * along[0] + p[1] * along[1],
+                p[1] * along[0] - p[0] * along[1],
+                p[2],
+            ];
+            for ((l, h), v) in lo.iter_mut().zip(&mut hi).zip(local) {
+                *l = l.min(v);
+                *h = h.max(v);
+            }
+        }
+        Self { along, lo, hi }
+    }
+
+    fn size(&self, axis: usize) -> f64 {
+        self.hi
+            .get(axis)
+            .zip(self.lo.get(axis))
+            .map_or(0.0, |(h, l)| h - l)
+    }
+
+    /// A camera that sees all of it, from the front left and above.
+    fn camera(&self) -> Camera {
+        let half = |k| self.size(k) / 2.0;
+        let radius = half(0).hypot(half(1)).hypot(half(2)).max(0.5);
+        let [u, v, z]: [f64; 3] =
+            std::array::from_fn(|k| self.lo.get(k).copied().unwrap_or_default() + half(k));
+        let away = 1.9 * radius;
+        let ([x, y], [ex, ey]) = (self.at(u, v), self.at(u - away, v - 1.5 * away));
+        Camera {
+            eye: [ex, ey, z + away],
+            target: [x, y, z],
+            perspective: true,
+            fov: DEFAULT_FOV,
+        }
+    }
+
+    /// The point of the plan `u` along and `v` across.
+    fn at(&self, u: f64, v: f64) -> [f64; 2] {
+        let [x, y] = self.along;
+        [u * x - v * y, u * y + v * x]
+    }
+}
+
+/// The first of [`SCALES`] at which every drawing `(size in meters, room in millimeters)` fits.
+fn scale_for(drawings: &[(f64, f64)]) -> f64 {
+    SCALES
+        .into_iter()
+        .find(|s| {
+            drawings
+                .iter()
+                .all(|(size, room)| size * 1000.0 / s <= *room)
+        })
+        .unwrap_or(100.0)
+}
+
+/// The members with their storey and building; the storey is the lowest one of them.
+fn places(snapshot: &Snapshot, members: &[ObjectId]) -> Option<(ObjectId, ObjectId)> {
+    let mut storeys: Vec<(f64, ObjectId, ObjectId)> = members
+        .iter()
+        .filter_map(|id| {
+            let mut at = *id;
+            // A door is owned by its wall, the wall by the storey.
+            for _ in 0..4 {
+                let object = spatial::get(snapshot, at)?;
+                if spatial::type_of(snapshot, at).as_deref() == Some(types::STOREY) {
+                    let level = spatial::storey_elevation(snapshot, &object);
+                    return Some((level, at, object.header.owner?));
+                }
+                at = object.header.owner?;
+            }
+            None
+        })
+        .collect();
+    storeys.sort_by(|a, b| a.0.total_cmp(&b.0));
+    storeys.first().map(|(_, s, b)| (*s, *b))
+}
+
+fn draw(ctx: &mut Context<'_>, p: DrawSet) -> Result<SetDrawn> {
+    let tongue = language(ctx);
+    let set = match p.set {
+        Some(set) => expect(ctx.snapshot(), set.0, SELECTION_SET)?.id,
+        None => {
+            let used = selection::all(ctx.snapshot());
+            let name = crate::model_view::name_or(p.name, || {
+                free_name(&used, 1, |n| defaults::assembly(&tongue, n))
+            });
+            let made = make(
+                ctx,
+                CreateSet {
+                    name,
+                    objects: None,
+                },
+            )?;
+            if made.members == 0 {
+                return Err(Error::new(codes::NOTHING_SELECTED));
+            }
+            made.set.0
+        }
+    };
+    let object = expect(ctx.snapshot(), set, SELECTION_SET)?;
+    let name = types::text(&object.values, 0)
+        .unwrap_or_default()
+        .to_owned();
+    let members = selection::members(&object.values);
+    let empty = || Error::new(codes::SET_NO_BODY).with_arg("set", name.clone());
+    let (storey, building) = places(ctx.snapshot(), &members).ok_or_else(empty)?;
+    let points = plan::corners(ctx.snapshot(), building, &members);
+    let frame = Frame::around(&points).ok_or_else(empty)?;
+
+    let (width, height) =
+        sheet::paper(PAPER).ok_or_else(|| Error::new(codes::SHEET_SIZE_INVALID))?;
+    // The space above the title block, in two columns and two rows.
+    let (columns, rows) = (width - 2.0 * BORDER, height - 2.0 * BORDER - BLOCK_HEIGHT);
+    let (left, right) = (columns * LEFT, columns * (1.0 - LEFT));
+    let crop = plan_crop(&points).ok_or_else(empty)?;
+    let room = rows / 2.0 - TITLE;
+    let scale = scale_for(&[
+        (frame.size(0), left - HEADS),
+        (frame.size(2), room),
+        (frame.size(1), right - HEADS),
+        (crop.max[0] - crop.min[0], left - TITLE),
+        (crop.max[1] - crop.min[1], room),
+    ]);
+
+    let plan = plan_of(ctx, storey, &name, scale, (&crop, &frame))?;
+    let [front, across, solid] = model_views(ctx, building, &name, scale, &frame)?;
+    let views = [plan, front, across, solid];
+    for view in views {
+        set_setting(ctx, view, selection::SETTING, Some(&set.to_string()))?;
+    }
+    let schedule = parts_list(ctx, set, &name)?;
+    let sheet = sheet_of(ctx, &tongue, &name)?;
+    let (upper, lower) = (
+        BORDER + BLOCK_HEIGHT + rows * 0.75 + TITLE / 4.0,
+        BORDER + BLOCK_HEIGHT + rows * 0.25 + TITLE / 4.0,
+    );
+    let (west, east) = (BORDER + left / 2.0, BORDER + left + right / 2.0);
+    for (view, x, y) in [
+        (front, west, upper),
+        (plan, west, lower),
+        (across, east, upper),
+    ] {
+        let at = PlaceView {
+            sheet: IdParam(sheet),
+            view: IdParam(view),
+            x: Some(x),
+            y: Some(y),
+            title: None,
+        };
+        place_view(ctx, at)?;
+    }
+    let list = PlaceItem {
+        sheet: IdParam(sheet),
+        kind: "schedule".to_owned(),
+        schedule: Some(IdParam(schedule)),
+        viewport: None,
+        x: Some(BORDER + left + TITLE / 4.0),
+        y: Some(BORDER + BLOCK_HEIGHT + rows / 2.0),
+        size: Some(rows / 2.0 - TITLE / 2.0),
+    };
+    place_item(ctx, list)?;
+    ensure_valid(ctx)?;
+    ctx.set_selection_after(vec![sheet]);
+    Ok(SetDrawn {
+        set: IdParam(set),
+        views: views.into_iter().map(IdParam).collect(),
+        schedule: IdParam(schedule),
+        sheet: IdParam(sheet),
+    })
+}
+
+/// The crop of the plan: the members with the space around them.
+fn plan_crop(points: &[[f64; 3]]) -> Option<Crop> {
+    let whole = Frame::along([1.0, 0.0], points);
+    let [x0, y0, _] = whole.lo;
+    let [x1, y1, _] = whole.hi;
+    Crop::new([x0 - AROUND, y0 - AROUND], [x1 + AROUND, y1 + AROUND])
+}
+
+/// The plan of the members: cut at the usual height, or seen from above when that is not inside
+/// them.
+fn plan_of(
+    ctx: &mut Context<'_>,
+    storey: ObjectId,
+    name: &str,
+    scale: f64,
+    (crop, frame): (&Crop, &Frame),
+) -> Result<ObjectId> {
+    let tongue = language(ctx);
+    let level = spatial::get(ctx.snapshot(), storey)
+        .map_or(0.0, |s| spatial::storey_elevation(ctx.snapshot(), &s));
+    let used = spatial::children(ctx.snapshot(), PLAN_VIEW, storey);
+    let title = free_name(&used, 1, |n| {
+        defaults::assembly_view(&tongue, name, "plan", n)
+    });
+    let mut view = PlanView::new(&title);
+    view.scale = scale;
+    let (low, high) = (frame.lo[2] - level, frame.hi[2] - level);
+    if !(low < view.cut && view.cut < high) {
+        view.cut = high + AROUND;
+        view.top = Some(high + 2.0 * AROUND);
+    }
+    view.bottom = low.min(0.0);
+    view.depth = view.bottom;
+    if let Some(at) = Category::ALL.iter().position(|c| *c == Category::Room)
+        && let Some(rooms) = view.shown.get_mut(at)
+    {
+        *rooms = false;
+    }
+    let mut values = view.values();
+    values.resize(values.len().max(types::plan_view::CROP + 1), None);
+    if let Some(slot) = values.get_mut(types::plan_view::CROP) {
+        *slot = Some(crop.value());
+    }
+    create(ctx, PLAN_VIEW, Some(storey), values)
+}
+
+/// The elevation of the long side, the section across the middle and the 3D view.
+fn model_views(
+    ctx: &mut Context<'_>,
+    building: ObjectId,
+    name: &str,
+    scale: f64,
+    frame: &Frame,
+) -> Result<[ObjectId; 3]> {
+    let tongue = language(ctx);
+    let project =
+        spatial::project(ctx.snapshot()).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let [u0, v0, z0] = frame.lo;
+    let [u1, v1, z1] = frame.hi;
+    let middle = f64::midpoint(u0, u1);
+    let mut out = [building; 3];
+    for (slot, (kind, key, line, depth)) in out.iter_mut().zip([
+        (
+            ViewKind::Elevation,
+            "elevation",
+            // Views look to the left of their line.
+            Some((
+                frame.at(u0 - AROUND, v0 - AROUND),
+                frame.at(u1 + AROUND, v0 - AROUND),
+            )),
+            v1 - v0 + 2.0 * AROUND,
+        ),
+        (
+            ViewKind::Section,
+            "section",
+            Some((frame.at(middle, v0 - AROUND), frame.at(middle, v1 + AROUND))),
+            middle - u0 + AROUND,
+        ),
+        (ViewKind::ThreeD, "3d", None, 0.0),
+    ]) {
+        let owner = if line.is_some() { building } else { project.id };
+        let used = spatial::children(ctx.snapshot(), MODEL_VIEW, owner);
+        let title = free_name(&used, 1, |n| defaults::assembly_view(&tongue, name, key, n));
+        let mut view = ModelView::new(&title, kind);
+        view.scale = scale;
+        if line.is_some() {
+            view.line = line;
+            view.depth = depth;
+            view.crop = true;
+            view.bottom = Some(z0 - AROUND);
+            view.top = Some(z1 + AROUND);
+        } else {
+            view.camera = Some(frame.camera());
+        }
+        *slot = create(ctx, MODEL_VIEW, Some(owner), view.values())?;
+    }
+    Ok(out)
+}
+
+fn parts_list(ctx: &mut Context<'_>, set: ObjectId, name: &str) -> Result<ObjectId> {
+    let tongue = language(ctx);
+    let project =
+        spatial::project(ctx.snapshot()).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let used = spatial::objects(ctx.snapshot(), SCHEDULE);
+    let title = free_name(&used, 1, |n| {
+        defaults::assembly_view(&tongue, name, "parts", n)
+    });
+    let mut schedule = Schedule::new(&title, Listed::Members);
+    schedule.set = Some(set);
+    create(ctx, SCHEDULE, Some(project.id), schedule.values())
+}
+
+/// A new sheet named after the set, with the first free number.
+fn sheet_of(ctx: &mut Context<'_>, tongue: &str, name: &str) -> Result<ObjectId> {
+    let used = spatial::objects(ctx.snapshot(), SHEET);
+    let number = (1..100_000)
+        .map(|n| defaults::assembly_sheet(tongue, n))
+        .find(|n| {
+            !used
+                .iter()
+                .any(|s| types::text(&s.values, types::sheet::NUMBER) == Some(n))
+        })
+        .unwrap_or_default();
+    let sheet = CreateSheet {
+        number,
+        name: Some(name.to_owned()),
+        paper: Some(PAPER.to_owned()),
+        width: None,
+        height: None,
+        portrait: false,
+        date: None,
+    };
+    Ok(crate::sheet::make(ctx, sheet)?.sheet.0)
+}
+
+/// Registers the command of this module.
+///
+/// # Errors
+/// `cmd.duplicate` when an identifier is already registered.
+pub fn register(registry: &mut Registry) -> Result<()> {
+    registry.register(CommandSpec::new(
+        SET_DRAW,
+        MessageId {
+            message_id: "ab-cmd-set-draw-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-set-draw-description",
+        }
+        .message_id,
+        draw,
+    ))
+}

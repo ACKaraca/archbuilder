@@ -6,6 +6,8 @@
 //! shortcut: the shapes are boxes and upright or level cylinders; richer forms (sweeps,
 //! revolves) can replace them later without changing a family identifier.
 
+mod devices;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::id::Identifier;
@@ -39,7 +41,7 @@ pub const GROUPS: [&str; 9] = [
 ];
 
 /// The families: key, group, English name, Turkish name.
-pub const FAMILIES: [(&str, &str, &str, &str); 65] = [
+pub const FAMILIES: [(&str, &str, &str, &str); 105] = [
     ("bed_single", "furniture", "Single bed", "Tek kişilik yatak"),
     (
         "bed_double",
@@ -160,6 +162,146 @@ pub const FAMILIES: [(&str, &str, &str, &str); 65] = [
     ("luminaire", "services", "Luminaire", "Armatür"),
     ("panel_board", "services", "Panelboard", "Elektrik panosu"),
     ("junction_box", "services", "Junction box", "Buat"),
+    ("ball_valve", "services", "Ball valve", "Küresel vana"),
+    ("check_valve", "services", "Check valve", "Çekvalf"),
+    (
+        "balancing_valve",
+        "services",
+        "Balancing valve",
+        "Balans vanası",
+    ),
+    (
+        "control_valve",
+        "services",
+        "Motorized valve",
+        "Motorlu vana",
+    ),
+    (
+        "pressure_reducer",
+        "services",
+        "Pressure reducing valve",
+        "Basınç düşürücü vana",
+    ),
+    ("strainer", "services", "Strainer", "Pislik tutucu"),
+    ("water_meter", "services", "Water meter", "Su sayacı"),
+    ("energy_meter", "services", "Heat meter", "Isı sayacı"),
+    (
+        "volume_damper",
+        "services",
+        "Volume damper",
+        "Hava ayar damperi",
+    ),
+    ("fire_damper", "services", "Fire damper", "Yangın damperi"),
+    ("smoke_damper", "services", "Smoke damper", "Duman damperi"),
+    ("silencer", "services", "Duct silencer", "Kanal susturucusu"),
+    (
+        "flexible_connector",
+        "services",
+        "Flexible connector",
+        "Esnek kanal bağlantısı",
+    ),
+    ("duct_fan", "services", "Duct fan", "Kanal tipi fan"),
+    ("duct_heater", "services", "Duct heater", "Kanal ısıtıcısı"),
+    ("air_filter", "services", "Air filter", "Hava filtresi"),
+    ("pull_box", "services", "Pull box", "Kablo çekme kutusu"),
+    ("data_outlet", "services", "Data outlet", "Veri prizi"),
+    ("tv_outlet", "services", "TV outlet", "TV prizi"),
+    (
+        "access_point",
+        "services",
+        "Wireless access point",
+        "Kablosuz erişim noktası",
+    ),
+    ("camera", "services", "Security camera", "Güvenlik kamerası"),
+    ("intercom", "services", "Intercom", "Görüntülü diyafon"),
+    ("thermostat", "services", "Thermostat", "Oda termostatı"),
+    (
+        "motion_sensor",
+        "services",
+        "Motion sensor",
+        "Hareket sensörü",
+    ),
+    ("wall_light", "services", "Wall light", "Aplik"),
+    (
+        "emergency_light",
+        "services",
+        "Emergency light",
+        "Acil aydınlatma armatürü",
+    ),
+    ("exit_sign", "services", "Exit sign", "Acil çıkış levhası"),
+    (
+        "smoke_detector",
+        "services",
+        "Smoke detector",
+        "Duman dedektörü",
+    ),
+    (
+        "heat_detector",
+        "services",
+        "Heat detector",
+        "Isı dedektörü",
+    ),
+    (
+        "fire_alarm_button",
+        "services",
+        "Fire alarm call point",
+        "Yangın ihbar butonu",
+    ),
+    ("siren", "services", "Fire alarm siren", "Yangın sireni"),
+    (
+        "fire_alarm_panel",
+        "services",
+        "Fire alarm panel",
+        "Yangın alarm santrali",
+    ),
+    (
+        "ev_charger",
+        "services",
+        "Vehicle charger",
+        "Araç şarj ünitesi",
+    ),
+    (
+        "fire_hose_cabinet",
+        "services",
+        "Fire hose cabinet",
+        "Yangın dolabı",
+    ),
+    (
+        "fire_extinguisher",
+        "services",
+        "Fire extinguisher",
+        "Yangın söndürücü",
+    ),
+    (
+        "split_indoor",
+        "services",
+        "Split indoor unit",
+        "Klima iç ünitesi",
+    ),
+    (
+        "split_outdoor",
+        "services",
+        "Split outdoor unit",
+        "Klima dış ünitesi",
+    ),
+    (
+        "extract_fan",
+        "services",
+        "Extract fan",
+        "Havalandırma aspiratörü",
+    ),
+    (
+        "water_heater",
+        "services",
+        "Electric water heater",
+        "Termosifon",
+    ),
+    (
+        "manifold",
+        "services",
+        "Heating manifold",
+        "Isıtma kolektörü",
+    ),
 ];
 
 /// Whether the family is a library family that stands outside a building: planting, parking
@@ -302,6 +444,7 @@ fn walls(x: (C, C), y: (C, C), t: f64, z: (C, C)) -> [Part; 4] {
 /// The full width, depth and height.
 const FW: (C, C) = (l(0.0), w(1.0, 0.0));
 const FD: (C, C) = (l(0.0), d(1.0, 0.0));
+const FH: (C, C) = (l(0.0), h(1.0, 0.0));
 
 /// A cabinet: a carcass behind `doors` front panels, from `z0` to `z1`.
 fn cabinet(z0: C, z1: C, doors: u32) -> Vec<Part> {
@@ -475,7 +618,7 @@ const fn s(default: f64, min: f64, max: f64) -> Option<Size> {
 fn services_of(key: &str) -> Option<Spec> {
     use Category::{
         AirTerminal, ElectricalEquipment, ElectricalFixture, LightingDevice, LightingFixture,
-        MechanicalEquipment, PipeAccessory, PlumbingFixture, Sprinkler,
+        MechanicalEquipment, PlumbingFixture, Sprinkler,
     };
     let (category, [width, depth, height]) = match key {
         "supply_diffuser" | "return_grille" => (AirTerminal, [0.6, 0.6, 0.25]),
@@ -485,7 +628,6 @@ fn services_of(key: &str) -> Option<Spec> {
         "boiler" => (MechanicalEquipment, [0.6, 0.45, 0.85]),
         "pump" => (MechanicalEquipment, [0.35, 0.25, 0.25]),
         "floor_drain" => (PlumbingFixture, [0.15, 0.15, 0.08]),
-        "valve" => (PipeAccessory, [0.12, 0.08, 0.1]),
         "sprinkler" => (Sprinkler, [0.06, 0.06, 0.08]),
         "socket" => (ElectricalFixture, [0.08, 0.04, 0.08]),
         "light_switch" => (LightingDevice, [0.08, 0.04, 0.08]),
@@ -572,7 +714,7 @@ fn joints(key: &str) -> Vec<Joint> {
                 "hot_water",
             ),
         ],
-        "pump" | "valve" => vec![
+        "pump" => vec![
             ("pipe", "in", "x-", left, 0.022, ""),
             ("pipe", "out", "x+", right, 0.022, ""),
         ],
@@ -605,13 +747,16 @@ fn joints(key: &str) -> Vec<Joint> {
         "light_switch" | "luminaire" => vec![("cable", "in", "z+", top, 0.02, "lighting")],
         "panel_board" => vec![("cable", "out", "z+", top, 0.05, "")],
         "junction_box" => vec![("cable", "both", "z+", top, 0.02, "")],
-        _ => Vec::new(),
+        _ => devices::joints(key),
     }
 }
 
+/// A value of a family: its key, its name in English and Turkish, and the usual value.
+type Rating = (&'static str, &'static str, &'static str, f64);
+
 /// The values of a services family a person edits per instance: air or water flow in litres per
 /// second, or the electrical load in volt-amperes with its voltage and poles.
-fn ratings(key: &str) -> &'static [(&'static str, &'static str, &'static str, f64)] {
+fn ratings(key: &str) -> &'static [Rating] {
     macro_rules! flow {
         ($v:literal) => {
             &[("flow", "Flow (l/s)", "Debi (l/s)", $v)]
@@ -664,7 +809,7 @@ fn ratings(key: &str) -> &'static [(&'static str, &'static str, &'static str, f6
         "luminaire" => load!(40.0, 230.0, 1.0),
         "light_switch" => load!(0.0, 230.0, 1.0),
         "pump" => load!(150.0, 230.0, 1.0),
-        _ => &[],
+        _ => devices::ratings(key),
     }
 }
 
@@ -1651,7 +1796,12 @@ fn connector_defs(key: &str) -> Result<Vec<ConnectorDef>> {
                 flow: flow.to_owned(),
                 direction: direction.to_owned(),
                 at: [stored(x)?, stored(y)?, stored(z)?],
-                size: Stored::Literal(Evaluated::Number(size)),
+                // An accessory of a run has the size of the run.
+                size: if devices::is_in_line(key) {
+                    stored(d(1.0, 0.0))?
+                } else {
+                    Stored::Literal(Evaluated::Number(size))
+                },
                 class: class.to_owned(),
             })
         })
@@ -1665,7 +1815,9 @@ fn connector_defs(key: &str) -> Result<Vec<ConnectorDef>> {
 pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
     let (Some((_, group, en, tr)), Some(spec)) = (
         FAMILIES.into_iter().find(|f| f.0 == key),
-        of(key).or_else(|| services_of(key)),
+        of(key)
+            .or_else(|| services_of(key))
+            .or_else(|| devices::of(key)),
     ) else {
         return Ok(None);
     };
@@ -1682,9 +1834,9 @@ pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
         ifc_entity: if proxy {
             "IfcBuildingElementProxy".to_owned()
         } else {
-            String::new()
+            devices::ifc(key).0.to_owned()
         },
-        ifc_type: String::new(),
+        ifc_type: devices::ifc(key).1.to_owned(),
         functions: (1, 0),
         source: "ArchBuilder starter".to_owned(),
         license: "Apache-2.0".to_owned(),
@@ -1699,7 +1851,11 @@ pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
             key: PARAMS[at].0.to_owned(),
             name: length_name(at, turkish).to_owned(),
             data: DataType::Length,
-            scope: Scope::Type,
+            scope: if devices::is_in_line(key) {
+                Scope::Instance
+            } else {
+                Scope::Type
+            },
             role: Role::Driving,
             group: if turkish { "Boyutlar" } else { "Dimensions" }.to_owned(),
             order: i64::try_from(at).unwrap_or(0),
@@ -1711,7 +1867,16 @@ pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
     }
     let first = [0, 1, 2].map(|i| spec.sizes[i].map_or(0.0, |s| s.0));
     let mut types = Vec::new();
-    for sizes in std::iter::once(&first).chain(spec.types) {
+    if devices::is_in_line(key) {
+        // Its sizes come from the run it stands in.
+        types.push(TypeDef {
+            id: stable_id(key, "standard"),
+            values: BTreeMap::new(),
+            name: if turkish { "Standart" } else { "Standard" }.to_owned(),
+        });
+    }
+    let sized = (!devices::is_in_line(key)).then_some(&first);
+    for sizes in sized.into_iter().chain(spec.types) {
         let used: Vec<usize> = (0..3).filter(|i| spec.sizes[*i].is_some()).collect();
         let name = used
             .iter()

@@ -3331,7 +3331,7 @@ fn model_view_fields() -> Vec<FieldDecl> {
 }
 
 /// An optional reference that clears when its target is deleted.
-fn clearing_reference(target: &str) -> ValueType {
+pub(crate) fn clearing_reference(target: &str) -> ValueType {
     let mut spec = reference_to(target);
     spec.rule.on_delete = OnDelete::Clear;
     spec.rule.cardinality = Cardinality::Optional;
@@ -4773,6 +4773,10 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             optional_length("label_y", COORDINATE_RANGE),
         ]],
         MATERIAL => vec![crate::material::texture_fields()],
+        SCHEDULE => vec![
+            crate::schedule::rule_fields(),
+            crate::schedule::set_fields(),
+        ],
         SHEET => {
             let mut block = reference_to(TITLE_BLOCK);
             block.rule.on_delete = OnDelete::Clear;

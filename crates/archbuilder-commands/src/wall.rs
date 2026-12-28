@@ -375,6 +375,7 @@ fn delete_set(
     // Floor edges that follow a deleted wall keep their last position.
     let frozen_edges =
         crate::floor::freeze_edges(ctx, &walls)? + crate::roof::freeze_edges(ctx, &walls)?;
+    crate::run_accessory::heal(ctx, &floors)?;
     // Walls attached to a deleted roof or floor go back to their own top.
     let detached = crate::roof::detach_from(ctx, &floors)?;
     // The inserts of a deleted wall go with it; the others named are deleted by themselves.

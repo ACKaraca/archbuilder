@@ -11,16 +11,18 @@ use arc_app::shell::{Action, Panel, PanelContext};
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use arc_ui::egui::{self, Ui};
-use arc_ui::{ColumnInfo, Intent, Localize, Sort, TableCommands, TableSource, TableView};
+use arc_ui::{CellLook, ColumnInfo, Intent, Localize, Sort, TableCommands, TableSource, TableView};
 use archbuilder_commands::schedules::{SCHEDULE_CREATE, SCHEDULE_SELECT, SCHEDULE_SET_CELL};
-use archbuilder_model::schedule::{self as sched, Category, Cell, Measure, Table};
+use archbuilder_model::schedule::{self as sched, Category, Cell, Measure, Schedule, Table};
 use archbuilder_model::units::{UnitKind, UnitSettings};
 
 use crate::properties::kit::{self, Row};
+use crate::schedule_settings::{self, Settings};
+use crate::sheet_panel::tint_color;
 
 /// A message of the application.
-struct Message {
-    message_id: &'static str,
+pub(crate) struct Message {
+    pub(crate) message_id: &'static str,
 }
 
 const NONE: Message = Message {
@@ -38,7 +40,31 @@ const SAVE_XLSX: Message = Message {
 const ADD: Message = Message {
     message_id: "ab-schedules-add",
 };
-const NEW: [(Category, Message); 20] = [
+const NEW: [(Category, Message); 24] = [
+    (
+        Category::Members,
+        Message {
+            message_id: "ab-schedules-new-members",
+        },
+    ),
+    (
+        Category::Sheets,
+        Message {
+            message_id: "ab-schedules-new-sheets",
+        },
+    ),
+    (
+        Category::Views,
+        Message {
+            message_id: "ab-schedules-new-views",
+        },
+    ),
+    (
+        Category::Revisions,
+        Message {
+            message_id: "ab-schedules-new-revisions",
+        },
+    ),
     (
         Category::Masses,
         Message {
@@ -170,7 +196,55 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 47] = [
+const COLUMNS: [(&str, Message); 57] = [
+    (
+        "kind",
+        Message {
+            message_id: "ab-schedule-col-kind",
+        },
+    ),
+    (
+        "scale",
+        Message {
+            message_id: "ab-schedule-col-scale",
+        },
+    ),
+    (
+        "sheet",
+        Message {
+            message_id: "ab-schedule-col-sheet",
+        },
+    ),
+    (
+        "date",
+        Message {
+            message_id: "ab-schedule-col-date",
+        },
+    ),
+    (
+        "paper",
+        Message {
+            message_id: "ab-schedule-col-paper",
+        },
+    ),
+    (
+        "revision",
+        Message {
+            message_id: "ab-schedule-col-revision",
+        },
+    ),
+    (
+        "title_block",
+        Message {
+            message_id: "ab-schedule-col-title-block",
+        },
+    ),
+    (
+        "issued",
+        Message {
+            message_id: "ab-schedule-col-issued",
+        },
+    ),
     (
         "material",
         Message {
@@ -346,6 +420,18 @@ const COLUMNS: [(&str, Message); 47] = [
         },
     ),
     (
+        "building",
+        Message {
+            message_id: "ab-schedule-col-building",
+        },
+    ),
+    (
+        "set",
+        Message {
+            message_id: "ab-schedule-col-set",
+        },
+    ),
+    (
         "wall",
         Message {
             message_id: "ab-schedule-col-wall",
@@ -455,7 +541,15 @@ const COLUMNS: [(&str, Message); 47] = [
     ),
 ];
 
-fn say(localize: &dyn Localize, id: &str) -> String {
+/// The name of the column `key`; the key itself for a calculated one.
+pub(crate) fn column_name(localize: &dyn Localize, key: &str) -> String {
+    COLUMNS
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map_or_else(|| key.to_owned(), |(_, m)| say(localize, m.message_id))
+}
+
+pub(crate) fn say(localize: &dyn Localize, id: &str) -> String {
     localize.message(id, &[]).unwrap_or_else(|| id.to_owned())
 }
 
@@ -573,6 +667,14 @@ impl TableSource for Shown {
         })
         .collect()
     }
+    fn look(&self, row: usize, column: usize) -> CellLook {
+        let look = self.table.rows.get(row).and_then(|r| r.looks.get(column));
+        look.map_or_else(CellLook::default, |l| CellLook {
+            text: l.text.map(tint_color),
+            background: l.background.map(tint_color),
+            strong: l.bold,
+        })
+    }
     fn sorted(&self) -> Option<Sort> {
         None
     }
@@ -602,6 +704,8 @@ pub struct SchedulePanel {
     windowed: Option<ObjectId>,
     /// Whether the table window is open: it opens when another schedule is chosen.
     window_open: bool,
+    /// The open settings window.
+    settings: Option<Settings>,
     view: TableView,
     /// The row the elements of which were last selected.
     row: Option<usize>,
@@ -634,10 +738,7 @@ impl SchedulePanel {
                         .columns
                         .iter()
                         .map(|c| {
-                            let name = COLUMNS.iter().find(|(k, _)| *k == c.key).map_or_else(
-                                || c.key.clone(),
-                                |(_, m)| say(localize, m.message_id),
-                            );
+                            let name = column_name(localize, &c.key);
                             match sched::unit_of(&units, c.measure) {
                                 Some(u) => format!("{name} ({})", u.symbol),
                                 None => name,
@@ -753,11 +854,17 @@ impl Panel for SchedulePanel {
             self.windowed = Some(id);
             self.window_open = true;
         }
-        let Some(title) = all.iter().find(|s| s.id == id).map(|s| s.name.clone()) else {
+        let Some(schedule) = all.iter().find(|s| s.id == id) else {
             return;
         };
+        if let Some(settings) = &mut self.settings {
+            let units = archbuilder_model::spatial::unit_settings(&snapshot);
+            if !settings.show(ui, cx, &units, schedule) {
+                self.settings = None;
+            }
+        }
         let mut open = self.window_open;
-        egui::Window::new(title)
+        egui::Window::new(schedule.name.as_str())
             .open(&mut open)
             .resizable(true)
             .default_size(egui::Vec2::new(WINDOW_WIDTH, WINDOW_HEIGHT))
@@ -765,17 +872,36 @@ impl Panel for SchedulePanel {
             .default_pos(
                 ui.max_rect().left_top() + egui::Vec2::new(LEFT_COLUMN, -WINDOW_HEIGHT - 40.0),
             )
-            .show(ui.ctx(), |ui| self.table(ui, cx, &snapshot, id));
+            .show(ui.ctx(), |ui| self.table(ui, cx, &snapshot, schedule));
         self.window_open = open;
     }
 }
 
 impl SchedulePanel {
     /// The table of the schedule `id`, editable in place.
-    fn table(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot, id: ObjectId) {
+    fn table(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut PanelContext<'_>,
+        snapshot: &Snapshot,
+        schedule: &Schedule,
+    ) {
+        let id = schedule.id;
         let localize = cx.localize;
         let language = cx.language.to_owned();
-        let Some(shown) = self.shown(snapshot, id, localize, &language) else {
+        // The settings come first: they also repair a schedule that has no table.
+        let label = say(localize, schedule_settings::TITLE.message_id);
+        let mut settings = false;
+        let mut button =
+            |ui: &mut Ui| settings = kit::action(ui, "settings", &label, true).clicked();
+        if self.shown(snapshot, id, localize, &language).is_none() {
+            button(ui);
+            if settings {
+                self.settings = Some(Settings::new(schedule));
+            }
+            return;
+        }
+        let Some((_, _, Some(shown))) = self.cache.as_ref() else {
             return;
         };
         let totals = shown.table.total.count;
@@ -783,6 +909,7 @@ impl SchedulePanel {
         let table = shown.table.clone();
         ui.horizontal(|ui| {
             kit::muted(ui, format!("{}: {totals}", say(localize, TOTAL.message_id)));
+            button(ui);
             if kit::action(
                 ui,
                 "export-data",
@@ -797,6 +924,9 @@ impl SchedulePanel {
                 ));
             }
         });
+        if settings {
+            self.settings = Some(Settings::new(schedule));
+        }
         let separator = archbuilder_model::units::decimal_separator(&language);
         self.view.language = language;
         self.view.edit = Some("archbuilder.schedule.edit".to_owned());
@@ -837,24 +967,10 @@ impl SchedulePanel {
         if let Some(intent) = intent
             && intent.command == "archbuilder.schedule.edit"
         {
-            let at = |k: &str| {
-                intent
-                    .params
-                    .get(k)
-                    .and_then(serde_json::Value::as_u64)
-                    .and_then(|v| usize::try_from(v).ok())
-            };
-            let text = intent
-                .params
-                .get("value")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            if let Some(edit) = at("row")
-                .zip(at("column"))
-                .and_then(|(r, c)| edit_intent(&units, id, &table, r, c, text, separator))
-            {
-                cx.actions.push(Action::Intent(edit));
-            }
+            let edit = edited(&intent, |r, c, text| {
+                edit_intent(&units, id, &table, r, c, text, separator)
+            });
+            cx.actions.extend(edit.map(Action::Intent));
         }
         // Moving to another row selects its elements.
         let row = self.view.cursor().map(|c| c.row);
@@ -869,6 +985,16 @@ impl SchedulePanel {
             }
         }
     }
+}
+
+/// What `edit` makes of the row, the column and the text of an edited cell.
+fn edited(
+    intent: &Intent,
+    edit: impl FnOnce(usize, usize, &str) -> Option<Intent>,
+) -> Option<Intent> {
+    let at = |k: &str| usize::try_from(intent.params.get(k)?.as_u64()?).ok();
+    let text = intent.params.get("value").and_then(|v| v.as_str());
+    edit(at("row")?, at("column")?, text.unwrap_or_default())
 }
 
 /// The first name `base`, `base 2`, ... that no schedule has.
@@ -928,6 +1054,7 @@ mod tests {
                 elements: Vec::new(),
                 group: None,
                 cells: vec![Cell::Number(0.9)],
+                looks: Vec::new(),
             }],
             groups: Vec::new(),
             total: sched::Totals {

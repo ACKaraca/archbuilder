@@ -2690,6 +2690,7 @@ impl Interaction for WallInteraction {
                     || text.trim() == archbuilder_commands::wall::WALL_CREATE_ARC
                     || text.trim() == STATISTICS
                     || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
+                    || text.trim() == archbuilder_commands::set_drawings::SET_DRAW
                     || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
                     || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE
                     || text.trim() == archbuilder_commands::loads::SPACE_LOADS
@@ -4632,8 +4633,16 @@ impl WallInteraction {
             && intent.params.is_empty()
         {
             // The list of types opens beside the prompt, which still takes a typed name.
-            crate::component_picker::open();
             let snapshot = cx.document()?.snapshot();
+            // A mechanical or electrical plan wants accessories first.
+            let discipline = self
+                .habits
+                .plan
+                .and_then(|v| archbuilder_model::plan::discipline(&snapshot, v));
+            crate::component_picker::open(matches!(
+                discipline.as_deref(),
+                Some("mechanical" | "electrical")
+            ));
             let picked = crate::tool_type::current_param(
                 &snapshot,
                 archbuilder_model::element_type::TypeKind::Family,
@@ -4745,6 +4754,15 @@ impl WallInteraction {
         };
         self.after_command(cx);
         self.say_outcome(cx, command, &outcome.value);
+        // An assembly shows itself: its sheet and views wait in the browser.
+        if command == archbuilder_commands::set_drawings::SET_DRAW
+            && let Some(view) = outcome.value.pointer("/views/3").and_then(|v| v.as_str())
+        {
+            return self.open_view(
+                cx,
+                &Intent::new(crate::shortcuts::ui::OPEN_VIEW).with("view", view),
+            );
+        }
         Ok(())
     }
 

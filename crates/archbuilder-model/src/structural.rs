@@ -586,7 +586,9 @@ pub fn level_of(snapshot: &Snapshot, object: &Object) -> Option<f64> {
     Some(spatial::storey_elevation(snapshot, &storey))
 }
 
-fn convex_hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+/// The corners of the convex hull of `points`, counterclockwise.
+#[must_use]
+pub fn convex_hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     points.dedup();
     if points.len() < 3 {

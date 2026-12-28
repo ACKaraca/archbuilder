@@ -525,7 +525,7 @@ pub fn changes(id: ObjectId, saved: &Material, draft: &Material) -> Option<Inten
 }
 
 /// An sRGB color button over a linear color.
-fn color_button(ui: &mut Ui, color: &mut Color) {
+pub(crate) fn color_button(ui: &mut Ui, color: &mut Color) {
     let hex = color_text(*color);
     let byte = |at: usize| {
         hex.get(at..at + 2)

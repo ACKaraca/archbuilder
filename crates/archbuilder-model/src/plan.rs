@@ -262,11 +262,12 @@ pub const DISCIPLINE_VIEW: &str = "discipline";
 
 /// Whether a callout is a drawing of its own, not marked on the plan it was made from.
 pub(crate) fn unmarked(snapshot: &Snapshot, view: ObjectId) -> bool {
-    discipline_of(snapshot, view).is_some_and(|d| d != "architecture")
+    discipline(snapshot, view).is_some_and(|d| d != "architecture")
 }
 
 /// `site` for a site plan, else the discipline of the view, if it has one.
-fn discipline_of(snapshot: &Snapshot, view: ObjectId) -> Option<String> {
+#[must_use]
+pub fn discipline(snapshot: &Snapshot, view: ObjectId) -> Option<String> {
     if crate::view_settings::of_view(snapshot, view, SITE_VIEW).is_some() {
         return Some("site".to_owned());
     }
@@ -356,7 +357,7 @@ pub fn outside_discipline(snapshot: &Snapshot, discipline: &str) -> BTreeSet<Obj
 /// The rule of the view's discipline; services plans draw the architecture pale. The services
 /// bring their own lines.
 fn apply_discipline(def: &mut ViewDef, snapshot: &Snapshot, view: ObjectId) {
-    let Some(discipline) = discipline_of(snapshot, view) else {
+    let Some(discipline) = discipline(snapshot, view) else {
         return;
     };
     if discipline == "mechanical" || discipline == "electrical" {
@@ -629,7 +630,7 @@ impl PlanSource<'_> {
             && let Some(building) = spatial::get(s, self.storey).and_then(|o| o.header.owner)
         {
             out.extend(
-                crate::model_view::markers(s, building)
+                crate::model_view::markers(s, building, self.view)
                     .iter()
                     .filter(|v| {
                         crate::model_view::ModelView::from_values(&v.values)
@@ -2434,6 +2435,34 @@ impl ViewSource for VerticalSource<'_> {
                 (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
             }))
     }
+}
+
+/// The corners of the solids of the elements `ids` of `building`, in model coordinates; an element
+/// without a body has none.
+#[must_use]
+pub fn corners(snapshot: &Snapshot, building: ObjectId, ids: &[ObjectId]) -> Vec<[f64; 3]> {
+    let source = VerticalSource {
+        snapshot,
+        building,
+        scale: crate::view::DEFAULT_SCALE,
+        materials: std::cell::OnceCell::new(),
+        phased: BTreeMap::new(),
+    };
+    let def = ViewDef::plan(PlanRange::new(1.0, 0.0, Some(2.0)));
+    let mut out = Vec::new();
+    for object in ids
+        .iter()
+        .filter_map(|id| source.object(*id, &def).ok().flatten())
+    {
+        for part in &object.parts {
+            match &part.geometry {
+                Geometry::Solid(s) => out.extend(s.vertices().iter().map(|p| [p.x, p.y, p.z])),
+                Geometry::Mesh(m) => out.extend(m.positions().iter().map(|p| [p.x, p.y, p.z])),
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 static VERTICAL: Store<ViewResult> = Mutex::new(Vec::new());

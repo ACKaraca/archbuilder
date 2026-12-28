@@ -25,8 +25,13 @@ fn an_unknown_type_is_refused_at_the_prompt_and_a_choice_places() {
     assert_eq!(ui.prompt(), asked);
     let tab = ui.app.active().unwrap();
     let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
-    let found = component_picker::entries(&snapshot, false, "double bed");
+    let found = component_picker::entries(&snapshot, false, "double bed", false);
     assert_eq!(found.len(), 1);
+    assert!(component_picker::entries(&snapshot, false, "double bed", true).is_empty());
+    assert_eq!(
+        component_picker::entries(&snapshot, false, "ball valve", true).len(),
+        1
+    );
     assert_eq!(found[0].param, "library:bed_double");
     ui.invoke(COMPONENT_PLACE, json!({"type": found[0].param}));
     assert_eq!(ui.count(FAMILY), 1);
