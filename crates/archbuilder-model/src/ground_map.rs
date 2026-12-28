@@ -340,16 +340,17 @@ pub fn fills(snapshot: &Snapshot, view: &Object, paint: impl Fn(Color) -> Color)
         return Vec::new();
     };
     let view = crop::effective(snapshot, view);
-    let window = crop::of(&view.values).map(|c| {
-        let (a, b) = (c.min, c.max);
-        [a, [b[0], a[1]], b, [a[0], b[1]]]
-    });
+    let window = crop::of(&view.values).map(|c| c.corners());
     let mut out = Vec::new();
     for class in classes(snapshot, &terrains(snapshot, &view), &map, '.') {
         let color = paint(class.color);
-        for piece in class.pieces {
+        for mut piece in class.pieces {
+            if crate::terrain::double_area(&piece.points) < 0.0 {
+                piece.points.reverse();
+            }
             let points = match &window {
-                Some(w) => clip_convex(&piece.points, w),
+                // The piece is convex, the crop need not be.
+                Some(w) => clip_convex(w, &piece.points),
                 None => piece.points,
             };
             if points.len() < 3 {

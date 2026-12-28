@@ -1724,7 +1724,7 @@ impl Pen<'_> {
 
     /// A matchline inside `crop`: heavy dashes and dots, with its text at the middle of its
     /// longest stretch.
-    fn matchline(&mut self, id: ObjectId, a: &Annotation, crop: Option<Crop>) {
+    fn matchline(&mut self, id: ObjectId, a: &Annotation, crop: Option<&Crop>) {
         let h = self.height;
         let from = self.out.strokes.len();
         let mut longest: Option<(f64, Point2, Vector2)> = None;
@@ -2400,7 +2400,7 @@ pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing 
         .into_iter()
         .flat_map(|v| of_view(snapshot, v))
         .collect();
-    if let Some(crop) = crop {
+    if let Some(crop) = &crop {
         entries.retain(|e| {
             let a = &e.annotation;
             a.kind == Kind::Matchline
@@ -2409,7 +2409,7 @@ pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing 
                     .is_some_and(|p| a.kind == Kind::Text && crop.contains(p))
         });
     }
-    let mut out = draw(snapshot, view, separator, (&entries, crop));
+    let mut out = draw(snapshot, view, separator, (&entries, crop.as_ref()));
     out.texts.extend(callout_names(snapshot, view));
     out
 }
@@ -2598,7 +2598,7 @@ fn draw(
     snapshot: &Snapshot,
     view: ObjectId,
     separator: char,
-    (entries, crop): (&[Entry], Option<Crop>),
+    (entries, crop): (&[Entry], Option<&Crop>),
 ) -> Drawing {
     let out = Drawing {
         source_revision: snapshot.revision(),

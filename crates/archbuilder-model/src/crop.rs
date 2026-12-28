@@ -1,6 +1,7 @@
 //! The crop of a plan view and the views made from a part of another one.
 //!
-//! A plan view may carry a crop rectangle: only what lies inside it is drawn. A **callout** is a
+//! A plan view may carry a crop: only what lies inside it is drawn. It is a rectangle, or the polygon
+//! of the view setting [`OUTLINE_SETTING`] with that rectangle around it. A **callout** is a
 //! plan view with a `parent` and its own crop and scale; the parent shows its rectangle. A
 //! **dependent view** is a plan view with a `parent` that takes every setting from it and shows
 //! its annotations, through a crop of its own.
@@ -18,14 +19,21 @@ use crate::types::{self, PLAN_VIEW, plan_view as f};
 
 /// The smallest side of a crop rectangle, in meters.
 pub const MIN_SIDE: f64 = 0.1;
+/// The key of the view setting with the corners of a crop that is a polygon: `x,y` pairs joined by
+/// `;`. It counts only while the crop rectangle is the box around it.
+pub const OUTLINE_SETTING: &str = "crop.outline";
+/// The most corners of a crop.
+pub const MAX_CORNERS: usize = 64;
 
-/// A crop rectangle in plan coordinates, in meters.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A crop in plan coordinates, in meters: a rectangle, or a polygon with the box around it.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Crop {
     /// The lower left corner.
     pub min: [f64; 2],
     /// The upper right corner.
     pub max: [f64; 2],
+    /// The corners of a crop that is a polygon; empty for a rectangle.
+    pub outline: Vec<[f64; 2]>,
 }
 
 impl Crop {
@@ -39,18 +47,73 @@ impl Crop {
         }
         let min = [a[0].min(b[0]), a[1].min(b[1])];
         let max = [a[0].max(b[0]), a[1].max(b[1])];
-        (max[0] - min[0] >= MIN_SIDE && max[1] - min[1] >= MIN_SIDE).then_some(Self { min, max })
+        (max[0] - min[0] >= MIN_SIDE && max[1] - min[1] >= MIN_SIDE).then_some(Self {
+            min,
+            max,
+            outline: Vec::new(),
+        })
     }
 
-    /// Whether `p` lies in the rectangle.
+    /// The crop with the corners `points`, to the micrometer; `None` for fewer than three corners
+    /// or more than [`MAX_CORNERS`], edges that cross, or a box [`Crop::new`] refuses.
+    #[must_use]
+    pub fn polygon(points: &[[f64; 2]]) -> Option<Self> {
+        let outline: Vec<[f64; 2]> = points
+            .iter()
+            .map(|p| p.map(|v| (v * 1.0e6).round() / 1.0e6))
+            .collect();
+        if !(3..=MAX_CORNERS).contains(&outline.len()) || !crate::wall::simple(&outline) {
+            return None;
+        }
+        let edge = |by: fn(f64, f64) -> f64, start: f64| {
+            [0, 1].map(|k| outline.iter().map(|p| p[k]).fold(start, by))
+        };
+        let bounds = Self::new(
+            edge(f64::min, f64::INFINITY),
+            edge(f64::max, f64::NEG_INFINITY),
+        )?;
+        let crop = Self { outline, ..bounds };
+        crop.region().is_some().then_some(crop)
+    }
+
+    /// Its corners, in order.
+    #[must_use]
+    pub fn corners(&self) -> Vec<[f64; 2]> {
+        if self.outline.is_empty() {
+            let (a, b) = (self.min, self.max);
+            vec![a, [b[0], a[1]], b, [a[0], b[1]]]
+        } else {
+            self.outline.clone()
+        }
+    }
+
+    /// The value of [`OUTLINE_SETTING`]; `None` for a rectangle.
+    #[must_use]
+    pub fn outline_text(&self) -> Option<String> {
+        let pairs: Vec<String> = self
+            .outline
+            .iter()
+            .map(|p| format!("{},{}", p[0], p[1]))
+            .collect();
+        (!pairs.is_empty()).then(|| pairs.join(";"))
+    }
+
+    /// Whether `p` lies in the crop.
     #[must_use]
     pub fn contains(&self, p: [f64; 2]) -> bool {
-        (self.min[0]..=self.max[0]).contains(&p[0]) && (self.min[1]..=self.max[1]).contains(&p[1])
+        (self.min[0]..=self.max[0]).contains(&p[0])
+            && (self.min[1]..=self.max[1]).contains(&p[1])
+            && (self.outline.is_empty() || crate::floor::inside(&self.outline, p))
     }
 
-    /// The rectangle as a region.
+    /// The crop as a region.
     #[must_use]
     pub fn region(&self) -> Option<Region> {
+        if !self.outline.is_empty() {
+            return crate::floor::Boundary::polygons(vec![self.outline.clone()])
+                .region()
+                .ok();
+        }
         arc_view::crop_rectangle(
             Point2::new(self.min[0], self.min[1]),
             Point2::new(self.max[0], self.max[1]),
@@ -82,10 +145,28 @@ impl Crop {
 /// The crop of the plan view record `values`, when it has one.
 #[must_use]
 pub fn of(values: &[Option<Value>]) -> Option<Crop> {
-    match values.get(f::CROP) {
-        Some(Some(Value::Record(r))) => Crop::read(r),
-        _ => None,
-    }
+    let Some(Some(Value::Record(r))) = values.get(f::CROP) else {
+        return None;
+    };
+    let rectangle = Crop::read(r)?;
+    let near = |a: [f64; 2], b: [f64; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1.0e-6);
+    let outline = crate::view_settings::get(values, f::SETTINGS, OUTLINE_SETTING)
+        .and_then(outline_of)
+        .filter(|o| near(o.min, rectangle.min) && near(o.max, rectangle.max));
+    Some(outline.unwrap_or(rectangle))
+}
+
+/// The crop the text of [`OUTLINE_SETTING`] gives.
+fn outline_of(text: &str) -> Option<Crop> {
+    let points = text
+        .split(';')
+        .take(MAX_CORNERS + 1)
+        .map(|pair| {
+            let (x, y) = pair.split_once(',')?;
+            Some([x.parse().ok()?, y.parse().ok()?])
+        })
+        .collect::<Option<Vec<[f64; 2]>>>()?;
+    Crop::polygon(&points)
 }
 
 /// The plan view that `view` was made from, when it still exists.
@@ -134,6 +215,12 @@ pub fn effective<'a>(snapshot: &Snapshot, view: &'a Object) -> Cow<'a, Object> {
         if let Some(slot) = values.get_mut(at) {
             *slot = view.values.get(at).cloned().flatten();
         }
+    }
+    // Its crop is its own, and so is the outline of it.
+    let outline = crate::view_settings::get(&view.values, f::SETTINGS, OUTLINE_SETTING);
+    let settings = crate::view_settings::with(&values, f::SETTINGS, OUTLINE_SETTING, outline);
+    if let Some(slot) = values.get_mut(f::SETTINGS) {
+        *slot = settings;
     }
     let mut out = view.clone();
     out.values = values;

@@ -1280,7 +1280,7 @@ fn orient(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
 }
 
 /// Whether the closed polygon `l` has no crossing or touching edges that are not neighbors.
-fn simple(l: &[[f64; 2]]) -> bool {
+pub(crate) fn simple(l: &[[f64; 2]]) -> bool {
     let n = l.len();
     for i in 0..n {
         for j in i + 1..n {

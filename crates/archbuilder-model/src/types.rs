@@ -5651,6 +5651,10 @@ mod tests {
             (
                 SHEET_VIEWPORT,
                 &[
+                    ("view", sheet_viewport::VIEW),
+                    ("x", sheet_viewport::X),
+                    ("y", sheet_viewport::Y),
+                    ("title", sheet_viewport::TITLE),
                     ("order", sheet_viewport::ORDER),
                     ("rotation", sheet_viewport::ROTATION),
                     ("colored", sheet_viewport::COLORED),

@@ -1650,12 +1650,14 @@ impl PlanSource<'_> {
         .with_part(Part::new(0, Geometry::Mesh(mesh)).with_fill(Some(CutFill::solid(gray(v)))))
     }
 
-    /// The dashed rectangle of a callout in the plan it was made from.
+    /// The dashed outline of a callout in the plan it was made from.
     fn callout_object(&self, object: &Object) -> Option<SourceObject> {
         let crop = crate::crop::of(&object.values)?;
-        let (a, b) = (crop.min, crop.max);
-        let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];
-        let symbol = Symbol::new(curve(&corners, true)?, VisibilityClass::Overhead, AREA_KEY);
+        let symbol = Symbol::new(
+            curve(&crop.corners(), true)?,
+            VisibilityClass::Overhead,
+            AREA_KEY,
+        );
         Some(SourceObject::new(MARKER_CATEGORY, styles(self.scale, self.tone)).with_symbol(symbol))
     }
 

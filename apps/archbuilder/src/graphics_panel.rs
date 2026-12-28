@@ -230,6 +230,9 @@ const PARTS: Message = Message {
 const PARTS_HINT: Message = Message {
     message_id: "ab-graphics-parts-hint",
 };
+const PARTS_SIDE: Message = Message {
+    message_id: "ab-graphics-parts-side",
+};
 const CROP: Message = Message {
     message_id: "ab-graphics-crop",
 };
@@ -679,6 +682,15 @@ fn parts(
             .with("view", view.id.to_string())
             .with("elements", elements.clone())
     };
+    // A section or elevation has callouts, made around the elements like those of a plan.
+    if archbuilder_model::model_view::is_model_view(snapshot, view.id) {
+        kit::note(ui, &say(localize, PARTS_SIDE.message_id));
+        let label = say(localize, CALLOUT.message_id);
+        if kit::action(ui, "search", &label, !elements.is_empty()).clicked() {
+            actions.push(fitted(archbuilder_commands::crop::VIEW_CREATE_CALLOUT));
+        }
+        return;
+    }
     let room = selection
         .iter()
         .find(|id| spatial::type_of(snapshot, **id).as_deref() == Some(types::ROOM));
@@ -811,7 +823,8 @@ impl Panel for GraphicsPanel {
                         });
                         return;
                     }
-                    if plan {
+                    let drawing = archbuilder_model::drawing::is_drawable(&snapshot, view.id);
+                    if plan || drawing {
                         kit::section(
                             ui,
                             "graphics-parts",

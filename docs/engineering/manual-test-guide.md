@@ -1352,6 +1352,16 @@ does not show the inner layers.
 3. Rename the material. **Expect:** the elements keep it. Try to delete it. **Expect:** it is refused.
 4. Export the model as OBJ and as GLB. **Expect:** PNG files stand beside the OBJ, and both files show the textures in a viewer.
 
+### 5.58 Polygon crops, section lines and callouts of sections
+
+1. In a plan, choose **Draw crop** on the View tab, click the six corners of an L around a part of the building and press Enter: only
+   what lies in the L is drawn. **Remove crop** in the Visibility panel shows the whole plan again.
+2. Draw a stepped section through the plan, then click its line. Drag the square at an end, the diamond on the step along the line,
+   the diamond in the middle of a stretch across it, and the far one to change the depth. Open the section: the drawing follows. Undo
+   takes each drag back.
+3. Open the section, click a window and choose **Callout** in the Visibility panel. A new view opens or appears in the project browser
+   at twice the scale; the section shows its frame and its name. The plans do not mark it.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

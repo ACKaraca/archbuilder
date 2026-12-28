@@ -545,7 +545,7 @@ pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<MarkerLabel> {
             })
         })
         .flatten()
-        .filter(|l| crop.is_none_or(|c| c.contains(l.at)))
+        .filter(|l| crop.as_ref().is_none_or(|c| c.contains(l.at)))
         .collect()
 }
 

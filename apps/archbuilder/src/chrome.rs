@@ -2325,6 +2325,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-draw-crop",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-draw-crop-hint",
+                            }),
+                            archbuilder_commands::crop::VIEW_DRAW_CROP,
+                            "crop-draw",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-plan-region",
                             },
                             Some(Message {
@@ -4116,6 +4127,7 @@ pub fn icons() -> Vec<(String, String)> {
         "section",
         "section-stepped",
         "plan-region",
+        "crop-draw",
         "matchline",
         "travel-path",
         "escape-route",

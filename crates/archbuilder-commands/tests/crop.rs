@@ -5,7 +5,7 @@
 mod common;
 
 use arc_base::ObjectId;
-use archbuilder_commands::crop as commands;
+use archbuilder_commands::{crop as commands, model_view as model_view_commands};
 use archbuilder_model::model_view::{ModelView, ViewKind};
 use archbuilder_model::plan::{self, Filter};
 use archbuilder_model::types::{GRID, MODEL_VIEW, PLAN_VIEW, ROOM, STOREY};
@@ -572,4 +572,144 @@ fn a_matchline_shows_in_the_views_on_both_sides_of_it() {
     assert_eq!(drawing.texts.len(), 1);
     assert_eq!(drawing.texts[0].text, "Matchline");
     assert!(drawing.texts[0].at[1].abs() < 1.0e-6);
+}
+
+#[test]
+fn a_drawn_crop_is_a_polygon_until_a_rectangle_or_nothing_takes_its_place() {
+    let env = Env::new();
+    let left = wall(&env, [0.0, 0.0], [0.0, 8.0]);
+    let right = wall(&env, [9.0, 5.0], [9.0, 8.0]);
+    let view = view::of_storey(&env.snapshot(), storey(&env))[0].id;
+    let draw = |points: Json| {
+        env.run(
+            commands::VIEW_DRAW_CROP,
+            json!({"view": view.to_string(), "points": points}),
+        )
+    };
+    // An L: the upper right corner, where the second wall stands, is left out of its box.
+    let l = [
+        [-1.0, -1.0],
+        [10.0, -1.0],
+        [10.0, 4.0],
+        [2.0, 4.0],
+        [2.0, 9.0],
+        [-1.0, 9.0],
+    ];
+    draw(json!(l)).unwrap();
+    let of = || {
+        let snapshot = env.snapshot();
+        crop::of(&spatial::get(&snapshot, view).unwrap().values)
+    };
+    let shape = of().unwrap();
+    assert_eq!(shape.outline, l);
+    assert_eq!((shape.min, shape.max), ([-1.0, -1.0], [10.0, 9.0]));
+    assert!(shape.contains([1.0, 8.0]) && !shape.contains([9.0, 6.0]));
+    assert!(drawn(&env, view, left) > 0);
+    assert_eq!(drawn(&env, view, right), 0);
+    // Edges that cross and too few corners are refused.
+    assert!(draw(json!([[0.0, 0.0], [5.0, 5.0], [5.0, 0.0], [0.0, 5.0]])).is_err());
+    assert!(draw(json!([[0.0, 0.0], [5.0, 5.0]])).is_err());
+
+    // A dependent view keeps its own crop beside the polygon of its parent.
+    let made = env
+        .run(
+            commands::VIEW_CREATE_DEPENDENT,
+            json!({"view": view.to_string(), "from": [0.0, 0.0], "to": [10.0, 9.0]}),
+        )
+        .unwrap();
+    assert!(drawn(&env, id_of(&made.value, "view"), right) > 0);
+
+    env.run(
+        commands::VIEW_SET_CROP,
+        json!({"view": view.to_string(), "from": [-1.0, -1.0], "to": [10.0, 9.0]}),
+    )
+    .unwrap();
+    assert!(of().unwrap().outline.is_empty());
+    assert!(drawn(&env, view, right) > 0);
+    undo(&env);
+    assert_eq!(of().unwrap().outline.len(), 6);
+    env.run(
+        commands::VIEW_SET_CROP,
+        json!({"view": view.to_string(), "remove": true}),
+    )
+    .unwrap();
+    assert!(of().is_none());
+}
+
+#[test]
+fn the_line_of_a_section_is_changed_and_its_part_is_drawn_larger() {
+    use archbuilder_model::model_view::{self, Grip};
+    let env = Env::new();
+    let w = wall(&env, [0.0, 2.0], [10.0, 2.0]);
+    let made = env
+        .run(
+            "archbuilder.view.create_stepped_section",
+            json!({"points": [[0.0, 0.0], [4.0, 0.0], [4.0, 1.0], [10.0, 1.0]]}),
+        )
+        .unwrap();
+    let view = id_of(&made.value, "view");
+    let of = |id| model_view::settings(&env.snapshot(), id).unwrap();
+    let old = of(view);
+    let grips = old.grips();
+    let place = |g| grips.iter().find(|(k, _)| *k == g).unwrap().1;
+    assert_eq!(place(Grip::Start), [0.0, 0.0]);
+    assert_eq!(place(Grip::End), [10.0, 1.0]);
+    assert_eq!(place(Grip::Jog(0)), [4.0, 0.5]);
+    let set = |(points, depth): (Vec<[f64; 2]>, f64)| {
+        env.run(
+            model_view_commands::VIEW_SET_LINE,
+            json!({"view": view.to_string(), "points": points, "depth": depth}),
+        )
+    };
+    env.run(
+        "archbuilder.annotation.text",
+        json!({"view": view.to_string(), "at": [3.0, 1.0], "text": "here"}),
+    )
+    .unwrap();
+
+    set(old.regripped(Grip::Jog(0), [6.0, 3.0]).unwrap()).unwrap();
+    assert_eq!(of(view).steps, vec![(6.0, 1.0)]);
+    set(of(view).regripped(Grip::Depth, [2.0, 5.0]).unwrap()).unwrap();
+    assert!((of(view).depth - 5.0).abs() < 1.0e-9);
+    // The start goes back along the line, and the note stays over the same place.
+    set(of(view).regripped(Grip::Start, [-1.0, 0.3]).unwrap()).unwrap();
+    let now = of(view);
+    assert_eq!(now.line, Some(([-1.0, 0.0], [10.0, 0.0])));
+    assert_eq!(now.steps, vec![(7.0, 1.0)]);
+    let note = annotation::of_view(&env.snapshot(), view)[0].clone();
+    let at = note.annotation.position.unwrap();
+    assert!((at[0] - 4.0).abs() < 1.0e-9 && (at[1] - 1.0).abs() < 1.0e-9);
+    // A stretch in line with its neighbor leaves no step.
+    set(now.regripped(Grip::Stretch(1), [8.0, 0.0]).unwrap()).unwrap();
+    assert!(of(view).steps.is_empty());
+    undo(&env);
+    // The step does not pass the end, and the far clip not the cut.
+    assert!(now.regripped(Grip::Jog(0), [12.0, 0.0]).is_none());
+    assert!(now.regripped(Grip::Depth, [2.0, 0.5]).is_none());
+
+    let part = env
+        .run(
+            commands::VIEW_CREATE_CALLOUT,
+            json!({"view": view.to_string(), "from": [5.0, 0.0], "to": [9.0, 2.0]}),
+        )
+        .unwrap();
+    let part = id_of(&part.value, "view");
+    let settings = of(part);
+    assert_eq!(settings.line, Some(([4.0, 0.0], [8.0, 0.0])));
+    assert_eq!(settings.steps, vec![(2.0, 1.0)]);
+    assert_eq!((settings.bottom, settings.top), (Some(0.0), Some(2.0)));
+    let (a, b) = along(&env, part, w).unwrap();
+    assert!(a >= -1.0e-6 && b <= 4.0 + 1.0e-6, "{a} {b}");
+    // The section marks it, no plan does.
+    let snapshot = env.snapshot();
+    let drawing = drawing::view_drawing(
+        &snapshot,
+        &spatial::get(&snapshot, view).unwrap(),
+        &arc_base::Cancel::new(),
+    )
+    .unwrap();
+    let name = &settings.name;
+    assert!(drawing.texts.iter().any(|t| &t.name == name), "{name}");
+    let building = spatial::buildings(&snapshot)[0].id;
+    assert_eq!(model_view::markers(&snapshot, building, None).len(), 1);
 }

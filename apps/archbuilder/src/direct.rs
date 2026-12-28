@@ -75,6 +75,7 @@ use archbuilder_commands::wall_shape::WALL_SET_ARC;
 use archbuilder_model::datum::{Grid, RefPlane};
 use archbuilder_model::floor::Floor;
 use archbuilder_model::insert::{self, Insert};
+use archbuilder_model::model_view::Grip;
 use archbuilder_model::spatial;
 use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{
@@ -286,6 +287,13 @@ pub enum HandleKind {
         /// The point.
         vertex: usize,
     },
+    /// A place of the cut of a section or elevation.
+    Cut {
+        /// The view.
+        view: ObjectId,
+        /// The place.
+        grip: Grip,
+    },
     /// A point of a roof's footprint.
     RoofVertex {
         /// The roof.
@@ -421,6 +429,10 @@ enum What {
     RampWidth {
         ramp: ObjectId,
     },
+    Cut {
+        view: ObjectId,
+        grip: Grip,
+    },
     RailingPoint {
         railing: ObjectId,
         vertex: usize,
@@ -434,6 +446,8 @@ struct Out {
     delta: V2,
     to: V2,
     height: f64,
+    /// The corners a dragged section line gets.
+    path: Vec<V2>,
     angle: f64,
     copy: bool,
     ghost: Vec<ProductOverlay>,
@@ -911,6 +925,15 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
                 }
             }
             Some(RAMP) => out.extend(ramp_handles(snapshot, *id)),
+            // The line of a section is drawn in the plans only.
+            Some(types::MODEL_VIEW) if frame.top => {
+                let cut = archbuilder_model::model_view::settings(snapshot, *id)
+                    .filter(archbuilder_model::model_view::ModelView::is_drawing);
+                out.extend(cut.iter().flat_map(|v| v.grips()).map(|(grip, p)| Handle {
+                    kind: HandleKind::Cut { view: *id, grip },
+                    at: [p[0], p[1], 0.0],
+                }));
+            }
             Some(RAILING) => {
                 let derived = spatial::get(snapshot, *id)
                     .and_then(|o| archbuilder_model::railing::Derived::of(snapshot, &o).ok());
@@ -2219,6 +2242,7 @@ impl Direct {
             Hit::Handle(HandleKind::RampStart(ramp)) => What::RampEnd { ramp, end: false },
             Hit::Handle(HandleKind::RampEnd(ramp)) => What::RampEnd { ramp, end: true },
             Hit::Handle(HandleKind::RampWidth(ramp)) => What::RampWidth { ramp },
+            Hit::Handle(HandleKind::Cut { view, grip }) => What::Cut { view, grip },
             Hit::Handle(HandleKind::RailingPoint { railing, vertex }) => {
                 What::RailingPoint { railing, vertex }
             }
@@ -2661,6 +2685,28 @@ impl Direct {
                 );
                 out.label = Some((p3(at, drag.z), length_text(width, i.unit, i.separator)));
             }
+            What::Cut { view, grip } => {
+                let Some(old) = archbuilder_model::model_view::settings(snapshot, *view) else {
+                    return;
+                };
+                let free = matches!(grip, Grip::Start | Grip::End);
+                let scene = level_scene(i, &[], &[], at);
+                let hit = land(i, &scene, at, None, None, false).filter(|_| free);
+                let to = hit.as_ref().map_or(at, |h| h.point);
+                out.to = to;
+                out.snap = hit.as_ref().map(|h| (h.kind, h.point));
+                let new = old.regripped(*grip, to);
+                out.valid = new.is_some();
+                if let Some((points, depth)) = new {
+                    out.height = depth;
+                    if *grip == Grip::Depth {
+                        let text = length_text(depth, i.unit, i.separator);
+                        out.label = Some((p3(to, drag.z), text));
+                    }
+                    out.ghost = vec![path_ghost(&points, drag.z)];
+                    out.path = points;
+                }
+            }
             What::RailingPoint { railing, vertex } => {
                 let Some(d) = spatial::get(snapshot, *railing)
                     .and_then(|o| archbuilder_model::railing::Derived::of(snapshot, &o).ok())
@@ -2955,6 +3001,12 @@ impl Direct {
                     "objects": [ramp.to_string()], "field": "width", "value": out.height
                 }),
             },
+            What::Cut { view, .. } => Command {
+                name: archbuilder_commands::model_view::VIEW_SET_LINE,
+                params: json!({
+                    "view": view.to_string(), "points": out.path, "depth": out.height
+                }),
+            },
             What::RailingPoint { railing, vertex } => Command {
                 name: archbuilder_commands::circulation::RAILING_MOVE_POINT,
                 params: json!({"railing": railing.to_string(), "vertex": vertex, "to": out.to}),
@@ -3177,6 +3229,7 @@ impl Direct {
                 | What::RoofEdge { roof: wall, .. }
                 | What::RampEnd { ramp: wall, .. }
                 | What::RampWidth { ramp: wall }
+                | What::Cut { view: wall, .. }
                 | What::RailingPoint { railing: wall, .. },
             ) => std::slice::from_ref(wall),
             _ => &[],
@@ -3459,7 +3512,13 @@ fn shape(frame: &Frame, h: &Handle) -> Vec<Point3> {
         | HandleKind::RampStart(_)
         | HandleKind::RampEnd(_)
         | HandleKind::RailingPoint { .. } => vec![[-r, -r], [r, -r], [r, r], [-r, r]],
-        HandleKind::RampWidth(_) => vec![[0.0, -r], [r, 0.0], [0.0, r], [-r, 0.0]],
+        HandleKind::Cut {
+            grip: Grip::Start | Grip::End,
+            ..
+        } => vec![[-r, -r], [r, -r], [r, r], [-r, r]],
+        HandleKind::RampWidth(_) | HandleKind::Cut { .. } => {
+            vec![[0.0, -r], [r, 0.0], [0.0, r], [-r, 0.0]]
+        }
         HandleKind::RoofEdge { .. } => vec![[0.0, -r], [r, 0.0], [0.0, r], [-r, 0.0]],
     };
     offsets

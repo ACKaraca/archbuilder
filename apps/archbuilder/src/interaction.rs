@@ -193,7 +193,8 @@ pub(crate) const NO_STOREY: [&str; 8] = [
 ];
 
 /// The detail commands and those that draw a path of clicked points in the plan.
-pub(crate) const DETAILS: [&str; 15] = [
+pub(crate) const DETAILS: [&str; 16] = [
+    archbuilder_commands::crop::VIEW_DRAW_CROP,
     archbuilder_commands::detail_set::DETAIL_INSERT,
     archbuilder_commands::travel::TRAVEL_PATH,
     archbuilder_commands::detail::DETAIL_COMPONENT,
