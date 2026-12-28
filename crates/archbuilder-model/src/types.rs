@@ -788,6 +788,8 @@ pub mod project {
     pub const PUBLISHING: usize = 47;
     /// The keynotes, as text ([`crate::keynote`]).
     pub const KEYNOTES: usize = 48;
+    /// The detail components of the project, as text ([`crate::detail_part`]).
+    pub const DETAIL_PARTS: usize = 49;
 }
 
 /// The longest project information text, in bytes.
@@ -5044,6 +5046,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 text_field("publishing", crate::publish_setup::MAX_BYTES),
             ],
             vec![text_field("keynotes", crate::keynote::MAX_BYTES)],
+            vec![text_field("detail_parts", crate::detail_part::MAX_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -6013,6 +6016,7 @@ mod tests {
                     ("electric", project::ELECTRIC),
                     ("publishing", project::PUBLISHING),
                     ("keynotes", project::KEYNOTES),
+                    ("detail_parts", project::DETAIL_PARTS),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

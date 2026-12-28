@@ -1,5 +1,6 @@
 //! The window of the detail components: the shapes with a picture of the chosen one, its size, and
-//! whether it repeats along a path. **Place** sends `archbuilder.detail.component` without points,
+//! whether it repeats along a path; the components the project made itself stand below them.
+//! **Place** sends `archbuilder.detail.component` without points,
 //! which the drawing area then asks for.
 
 use std::cell::RefCell;
@@ -8,7 +9,10 @@ use arc_app::shell::{Action, PanelContext};
 use arc_ui::Intent;
 use arc_ui::egui::{self, Color32, Sense, Shape as Paint, Stroke, Ui, Vec2};
 use archbuilder_commands::detail::DETAIL_COMPONENT;
-use archbuilder_model::detail_shape::{Inside, SHAPES, SIZE_RANGE, Shape, pieces};
+use archbuilder_commands::detail_part::COMPONENT_DELETE;
+use archbuilder_commands::detail_set::DETAIL_INSERT;
+use archbuilder_model::detail_part::{self, Look, Part, look};
+use archbuilder_model::detail_shape::{Inside, SHAPES, SIZE_RANGE};
 
 use crate::properties::kit;
 
@@ -30,6 +34,15 @@ const SPACING: Message = Message {
 };
 const PLACE: Message = Message {
     message_id: "ab-detail-shape-place",
+};
+const EDIT: Message = Message {
+    message_id: "ab-detail-shape-edit",
+};
+const EDIT_HINT: Message = Message {
+    message_id: "ab-detail-shape-edit-hint",
+};
+const DELETE: Message = Message {
+    message_id: "ab-detail-shape-delete",
 };
 /// The names of the shapes.
 const NAMES: [(&str, Message); 16] = [
@@ -150,7 +163,7 @@ struct Choice {
 
 impl Choice {
     /// The shape at `at` with its usual size and spacing.
-    fn take(&mut self, at: usize, shape: &Shape) {
+    fn take(&mut self, at: usize, shape: &Look) {
         self.shape = at;
         self.size = shape.size * 1000.0;
         self.spacing = shape.size * shape.spacing * 1000.0;
@@ -174,14 +187,14 @@ pub fn close() {
 }
 
 /// Draws the shape as large as the space takes.
-fn draw(ui: &mut Ui, shape: &Shape) {
+fn draw(ui: &mut Ui, shape: &Look) {
     let t = arc_ui::theme::tokens(ui);
     let size = Vec2::new(ui.available_width(), PREVIEW + t.metrics.margin);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
     let ground = t.colors.viewport;
     ui.painter()
         .rect_filled(area, t.metrics.radius_control, ground);
-    let lines = pieces(shape.key, 1.0);
+    let lines = shape.at(1.0);
     let reach = lines
         .iter()
         .flat_map(|p| p.points.iter())
@@ -221,6 +234,26 @@ fn length(ui: &mut Ui, name: &str, value: &mut f64, range: (f64, f64)) {
     });
 }
 
+/// The buttons that place the lines of a component of the project to be changed, and delete it.
+fn change(ui: &mut Ui, part: &Part, say: &dyn Fn(&str) -> String) -> Option<Action> {
+    ui.horizontal(|ui| {
+        if ui
+            .button(say(EDIT.message_id))
+            .on_hover_text(say(EDIT_HINT.message_id))
+            .clicked()
+        {
+            let items = serde_json::to_value(part.items()).ok()?;
+            return Some(Action::Start(
+                Intent::new(DETAIL_INSERT).with("items", items),
+            ));
+        }
+        kit::danger(ui, &say(DELETE.message_id))
+            .clicked()
+            .then(|| Action::Intent(Intent::new(COMPONENT_DELETE).with("name", part.name.as_str())))
+    })
+    .inner
+}
+
 /// Draws the window while it is open.
 pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     CHOICE.with_borrow_mut(|choice| {
@@ -229,8 +262,27 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
         }
         let localize = cx.localize;
         let say = |id: &str| localize.message(id, &[]).unwrap_or_else(|| id.to_owned());
+        let Some(tab) = cx.tab.and_then(|t| cx.app.tab(t).ok()) else {
+            return;
+        };
+        let snapshot = tab.document().snapshot();
+        let own = detail_part::all(&snapshot);
+        let count = SHAPES.len() + own.len();
+        if choice.shape >= count {
+            choice.shape = 0;
+        }
+        let key = |at: usize| {
+            SHAPES.get(at).map_or_else(
+                || {
+                    own.get(at - SHAPES.len())
+                        .map_or_else(String::new, |p| detail_part::key_of(&p.name))
+                },
+                |s| s.key.to_owned(),
+            )
+        };
         let mut stays = true;
         let mut place = false;
+        let mut edited = None;
         egui::Window::new(say(TITLE.message_id))
             .id(egui::Id::unique("ab-detail-shapes"))
             .open(&mut stays)
@@ -244,22 +296,33 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                     .max_height(200.0)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        for (at, shape) in SHAPES.iter().enumerate() {
-                            let label = say(name_of(shape.key).unwrap_or(shape.key));
+                        for at in 0..count {
+                            let key = key(at);
+                            let label = detail_part::name_of(&key).map_or_else(
+                                || say(name_of(&key).unwrap_or_default()),
+                                str::to_owned,
+                            );
                             let row = kit::Row {
                                 label: &label,
                                 icon: Some("detail-component"),
                                 selected: at == choice.shape,
                                 ..kit::Row::default()
                             };
-                            if kit::row(ui, &row, |_| {}).clicked() {
-                                choice.take(at, shape);
+                            if kit::row(ui, &row, |_| {}).clicked()
+                                && let Some(shape) = look(&snapshot, &key)
+                            {
+                                choice.take(at, &shape);
                             }
                         }
                     });
-                if let Some(shape) = SHAPES.get(choice.shape) {
-                    draw(ui, shape);
+                if let Some(shape) = look(&snapshot, &key(choice.shape)) {
+                    draw(ui, &shape);
                 }
+                edited = choice
+                    .shape
+                    .checked_sub(SHAPES.len())
+                    .and_then(|k| own.get(k))
+                    .and_then(|part| change(ui, part, &say));
                 length(ui, &say(SIZE.message_id), &mut choice.size, SIZE_RANGE);
                 ui.checkbox(&mut choice.repeat, say(REPEAT.message_id));
                 if choice.repeat {
@@ -272,9 +335,10 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 }
                 place = kit::primary(ui, &say(PLACE.message_id), true).clicked();
             });
-        if place && let Some(shape) = SHAPES.get(choice.shape) {
+        cx.actions.extend(edited);
+        if place {
             let mut intent = Intent::new(DETAIL_COMPONENT)
-                .with("shape", shape.key)
+                .with("shape", key(choice.shape))
                 .with("size", choice.size / 1000.0)
                 .with("repeat", choice.repeat);
             if choice.repeat {

@@ -70,6 +70,7 @@ pub mod curtain;
 pub mod datum;
 pub mod design_option;
 pub mod detail_library;
+pub mod detail_part;
 pub mod detail_set;
 pub mod detail_shape;
 pub mod dormer;

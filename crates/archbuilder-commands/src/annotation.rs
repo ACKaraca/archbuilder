@@ -144,6 +144,13 @@ pub(crate) fn refresh_anchors(ctx: &mut Context<'_>) -> Result<()> {
         let Some(mut a) = Annotation::from_values(&object.values) else {
             continue;
         };
+        if a.anchors
+            .iter()
+            .any(|n| n.role == Role::Free && n.object.is_some())
+        {
+            go_along(txn, &snapshot, &object, a)?;
+            continue;
+        }
         let mut moved = false;
         for anchor in &mut a.anchors {
             if let Some(now) = model::resolve(&snapshot, anchor)
@@ -156,6 +163,51 @@ pub(crate) fn refresh_anchors(ctx: &mut Context<'_>) -> Result<()> {
         if moved {
             let list = arc_doc::Value::List(a.anchors.iter().map(Anchor::value).collect());
             txn.modify(object.id, FieldPath::new("anchors"), Some(list))?;
+        }
+    }
+    Ok(())
+}
+
+/// Moves and turns the detail item `a` as its element went since before the transaction.
+fn go_along(
+    txn: &mut arc_doc::Txn,
+    now: &arc_doc::Snapshot,
+    object: &arc_doc::Object,
+    a: Annotation,
+) -> Result<()> {
+    let (Some(view), Some(element)) =
+        (object.header.owner, a.anchors.iter().find_map(|n| n.object))
+    else {
+        return Ok(());
+    };
+    let (Some((from, was)), Some((to, is))) = (
+        model::stand(txn.base(), view, element),
+        model::stand(now, view, element),
+    ) else {
+        return Ok(());
+    };
+    if from == to && was == is {
+        return Ok(());
+    }
+    let (sin, cos) = (is - was).sin_cos();
+    let moved = |p: [f64; 2]| {
+        let d = [p[0] - from[0], p[1] - from[1]];
+        [
+            to[0] + d[0] * cos - d[1] * sin,
+            to[1] + d[0] * sin + d[1] * cos,
+        ]
+    };
+    let mut new = a.clone();
+    for n in &mut new.anchors {
+        n.at = moved(n.at);
+    }
+    new.position = a.position.map(moved);
+    new.rotation = a.rotation + (is - was);
+    let decl = now.registry().get(ANNOTATION);
+    let names = decl.iter().flat_map(|d| d.schema.fields.iter());
+    for ((field, value), old) in names.zip(new.values()).zip(a.values()) {
+        if value != old {
+            txn.modify(object.id, FieldPath::new(field.name.as_str()), value)?;
         }
     }
     Ok(())
@@ -1274,9 +1326,9 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
             // Without a text the tag says what it says by itself.
             Kind::Tag => a.text = text,
             Kind::Component
-                if text
-                    .as_deref()
-                    .is_some_and(|t| archbuilder_model::detail_shape::of_key(t).is_some()) =>
+                if text.as_deref().is_some_and(|t| {
+                    archbuilder_model::detail_part::look(ctx.snapshot(), t).is_some()
+                }) =>
             {
                 a.text = text;
             }

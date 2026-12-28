@@ -7030,19 +7030,20 @@ impl WallInteraction {
                     .map(|stair| stair_ghost(&snapshot, storey, z, &stair))
                     .or_else(|| {
                         // A railing or a ramp: the path or the outline it would make.
-                        at.and_then(|at| self.stairs.sketch(at)).map(|sketch| {
-                            sketch
-                                .lines
-                                .iter()
-                                .map(|line| ProductOverlay::Path {
-                                    points: line
-                                        .iter()
-                                        .map(|p| Point3::new(p[0], p[1], z))
-                                        .collect(),
-                                    dashed: true,
-                                })
-                                .collect()
-                        })
+                        at.and_then(|at| self.stairs.sketch(&snapshot, at))
+                            .map(|sketch| {
+                                sketch
+                                    .lines
+                                    .iter()
+                                    .map(|line| ProductOverlay::Path {
+                                        points: line
+                                            .iter()
+                                            .map(|p| Point3::new(p[0], p[1], z))
+                                            .collect(),
+                                        dashed: true,
+                                    })
+                                    .collect()
+                            })
                     })
                     .unwrap_or_default();
                 if self.stairs.command() == MEASURE

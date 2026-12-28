@@ -1379,6 +1379,13 @@ does not show the inner layers.
 3. Type `archbuilder.family.sweep round=true width=0.05 corner_radius=0.3 offset=0.9` and click a few points: a bent handrail.
 4. Type `archbuilder.family.draw corner_radius=0.2 height=0.75` and draw a rectangle: its upright edges are round.
 
+### 5.61 Detail components of the project
+
+1. Draw a few detail lines and a region in a plan and select them. In the Details window type a name and press Keep selection as
+   component. Open the component window: it is at the end of the list. Place it once, and once along a path.
+2. Press Change…, click a free place, add a line, select it all and keep it under the same name: every place changes.
+3. Select a placed one and a wall, press Follow element, then move and rotate the wall: the detail goes along. Undo restores both.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

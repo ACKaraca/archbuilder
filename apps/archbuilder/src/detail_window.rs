@@ -11,7 +11,9 @@ use arc_doc::Snapshot;
 use arc_ui::Intent;
 use arc_ui::egui::{self, Sense, Shape as Paint, Stroke, Ui, Vec2};
 use archbuilder_commands::crop::VIEW_CREATE_DRAFTING;
+use archbuilder_commands::detail_part::{COMPONENT_KEEP, DETAIL_FOLLOW, FOLLOWING};
 use archbuilder_commands::detail_set::{DETAIL_INSERT, MAX_INSERTED, VIEW_DETACH};
+use archbuilder_model::annotation::{Annotation, Role};
 use archbuilder_model::detail_library::{self, Detail, MAX_BYTES, MAX_NAME};
 use archbuilder_model::detail_set::{self, SOURCE_SETTING, Source};
 use archbuilder_model::{drawing, spatial, types, units, view_settings};
@@ -37,6 +39,21 @@ const SAVE: Message = Message {
 };
 const SAVE_HINT: Message = Message {
     message_id: "ab-details-save-hint",
+};
+const PART: Message = Message {
+    message_id: "ab-details-part",
+};
+const PART_HINT: Message = Message {
+    message_id: "ab-details-part-hint",
+};
+const FOLLOW: Message = Message {
+    message_id: "ab-details-follow",
+};
+const FOLLOW_HINT: Message = Message {
+    message_id: "ab-details-follow-hint",
+};
+const STAY: Message = Message {
+    message_id: "ab-details-stay",
 };
 const VIEW: Message = Message {
     message_id: "ab-details-view",
@@ -360,6 +377,18 @@ fn keep(
     let button = ui
         .add_enabled(ready, egui::Button::new(say.text(&SAVE)))
         .on_disabled_hover_text(say.text(&SAVE_HINT));
+    let part = ui
+        .add_enabled(ready, egui::Button::new(say.text(&PART)))
+        .on_hover_text(say.text(&PART_HINT))
+        .on_disabled_hover_text(say.text(&PART_HINT));
+    if part.clicked() {
+        done.push(Action::Intent(
+            Intent::new(COMPONENT_KEEP).with("name", w.name.trim()),
+        ));
+        w.name.clear();
+        return;
+    }
+    follow(ui, (snapshot, selected), say, done);
     if !some {
         kit::note(ui, &say.text(&SAVE_HINT));
     }
@@ -384,6 +413,45 @@ fn keep(
         }
         Err(error) => done.push(Action::Error(error)),
     }
+}
+
+/// Lets the selected detail items go along with the element selected beside them, or stay.
+fn follow(
+    ui: &mut Ui,
+    (snapshot, selected): (&Snapshot, &[ObjectId]),
+    say: &Say<'_>,
+    done: &mut Vec<Action>,
+) {
+    let note =
+        |id: &&ObjectId| spatial::type_of(snapshot, **id).as_deref() == Some(types::ANNOTATION);
+    let items: Vec<Annotation> = selected
+        .iter()
+        .filter(note)
+        .filter_map(|id| spatial::get(snapshot, *id))
+        .filter_map(|o| Annotation::from_values(&o.values))
+        .filter(|a| FOLLOWING.contains(&a.kind) && a.anchors.iter().all(|n| n.role == Role::Free))
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    let element = selected.iter().filter(|id| !note(id)).count() == 1;
+    ui.horizontal(|ui| {
+        let button = ui
+            .add_enabled(element, egui::Button::new(say.text(&FOLLOW)))
+            .on_hover_text(say.text(&FOLLOW_HINT))
+            .on_disabled_hover_text(say.text(&FOLLOW_HINT));
+        if button.clicked() {
+            done.push(Action::Intent(Intent::new(DETAIL_FOLLOW)));
+        }
+        let bound = items
+            .iter()
+            .any(|a| a.anchors.iter().any(|n| n.object.is_some()));
+        if bound && ui.button(say.text(&STAY)).clicked() {
+            done.push(Action::Intent(
+                Intent::new(DETAIL_FOLLOW).with("follow", false),
+            ));
+        }
+    });
 }
 
 /// What the open view is to the model.

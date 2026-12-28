@@ -3859,6 +3859,9 @@ pub(crate) fn label_text(localize: &dyn Localize, name: &str) -> String {
         message_id: "ab-prop-roof-edge-overhang",
     };
     if let Some(shape) = name.strip_prefix(SHAPE_NAME) {
+        if let Some(own) = archbuilder_model::detail_part::name_of(shape) {
+            return own.to_owned();
+        }
         return crate::detail_picker::name_of(shape)
             .and_then(|id| localize.message(id, &[]))
             .unwrap_or_else(|| shape.to_owned());

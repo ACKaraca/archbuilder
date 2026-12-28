@@ -47,6 +47,7 @@ pub mod crop;
 pub mod curtain;
 pub mod datum;
 pub mod detail;
+pub mod detail_part;
 pub mod detail_set;
 pub mod earth;
 pub mod edit;
@@ -264,6 +265,7 @@ pub fn registry() -> Result<Registry> {
     electric::register(&mut registry)?;
     targets::register(&mut registry)?;
     key_table::register(&mut registry)?;
+    detail_part::register(&mut registry)?;
     keynote::register(&mut registry)?;
     detail_set::register(&mut registry)?;
     hold::register(&mut registry)?;

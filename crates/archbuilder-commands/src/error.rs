@@ -203,6 +203,24 @@ pub mod codes {
         category: Category::NotFound,
         message_id: "ab-cmd-key-table-not-found",
     };
+    /// The project has no such detail component.
+    pub const DETAIL_PART_NOT_FOUND: ErrorCode = ErrorCode {
+        code: "ab.cmd.detail_part_not_found",
+        category: Category::NotFound,
+        message_id: "ab-cmd-detail-part-not-found",
+    };
+    /// Nothing that a detail component can be made of.
+    pub const DETAIL_PART_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.cmd.detail_part_empty",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-detail-part-empty",
+    };
+    /// A detail component that drawings still show is not deleted.
+    pub const DETAIL_PART_USED: ErrorCode = ErrorCode {
+        code: "ab.cmd.detail_part_used",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-detail-part-used",
+    };
     /// The project has no such keynote.
     pub const KEYNOTE_NOT_FOUND: ErrorCode = ErrorCode {
         code: "ab.cmd.keynote_not_found",
