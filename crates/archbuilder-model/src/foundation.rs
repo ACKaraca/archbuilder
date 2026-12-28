@@ -44,6 +44,8 @@ coded! {
         PileCap = 3, "pile_cap";
         /// A single pile.
         Pile = 4, "pile";
+        /// A wall that holds back the ground: a base along a path and a stem that thins upward.
+        RetainingWall = 5, "retaining_wall";
     }
 }
 
@@ -58,7 +60,7 @@ pub struct Foundation {
     pub rotation: f64,
     /// The x size of a pad or cap, the width of a strip, the diameter of a pile.
     pub width: f64,
-    /// The y size of a pad or cap, the length of a pile.
+    /// The y size of a pad or cap, the length of a pile, the height of a retaining wall's stem.
     pub length: f64,
     /// The thickness of a pad, strip, raft or cap.
     pub thickness: f64,
@@ -80,6 +82,12 @@ pub struct Foundation {
     pub pile_diameter: f64,
     /// The length of the cap's piles.
     pub pile_length: f64,
+    /// The thickness of a retaining wall's stem at its top.
+    pub stem_top: f64,
+    /// Its thickness at the base.
+    pub stem_bottom: f64,
+    /// How far the base reaches in front of the stem, to the left of the path.
+    pub toe: f64,
 }
 
 impl Default for Foundation {
@@ -100,6 +108,9 @@ impl Default for Foundation {
             spacing: 1.2,
             pile_diameter: 0.4,
             pile_length: 10.0,
+            stem_top: 0.25,
+            stem_bottom: 0.4,
+            toe: 0.6,
         }
     }
 }
@@ -152,6 +163,9 @@ impl Foundation {
             spacing: m(f::SPACING, d.spacing),
             pile_diameter: m(f::PILE_DIAMETER, d.pile_diameter),
             pile_length: m(f::PILE_LENGTH, d.pile_length),
+            stem_top: m(f::STEM_TOP, d.stem_top),
+            stem_bottom: m(f::STEM_BOTTOM, d.stem_bottom),
+            toe: m(f::TOE, d.toe),
         })
     }
 
@@ -208,6 +222,13 @@ impl Foundation {
             .all(|p| p.iter().all(|v| within(*v, types::COORDINATE_RANGE)));
         let path = match self.kind {
             FoundationKind::Strip => self.wall.is_some() || self.path.len() >= 2,
+            FoundationKind::RetainingWall => {
+                self.path.len() >= 2
+                    && within(self.stem_top, SIZE_RANGE)
+                    && within(self.stem_bottom, SIZE_RANGE)
+                    && self.toe >= 0.0
+                    && self.toe + self.stem_bottom.max(self.stem_top) <= self.width + 1.0e-6
+            }
             FoundationKind::Raft => self.path.len() >= 3,
             _ => true,
         };
@@ -243,7 +264,14 @@ impl Foundation {
         Self {
             at,
             rotation: (ahead[1] - at[1]).atan2(ahead[0] - at[0]),
-            path: self.path.iter().map(|p| xf.point(*p)).collect(),
+            path: {
+                let mut path: Vec<[f64; 2]> = self.path.iter().map(|p| xf.point(*p)).collect();
+                // The front of a mirrored retaining wall stays to the left of its path.
+                if self.kind == FoundationKind::RetainingWall && xf.reflects() {
+                    path.reverse();
+                }
+                path
+            },
             ..self.clone()
         }
     }
@@ -288,6 +316,12 @@ fn signed_area(ring: &[[f64; 2]]) -> f64 {
 
 /// The plan quads of a strip of `width` along `path`, one for each segment, meeting in mitres.
 fn strip_quads(path: &[[f64; 2]], width: f64) -> Vec<Vec<[f64; 2]>> {
+    band(path, width / 2.0, -width / 2.0)
+}
+
+/// The plan quads between the lines `left` and `right` to the left of `path`, one for each segment,
+/// meeting in mitres.
+fn band(path: &[[f64; 2]], left: f64, right: f64) -> Vec<Vec<[f64; 2]>> {
     let mut points: Vec<[f64; 2]> = Vec::new();
     for p in path {
         if points
@@ -309,8 +343,8 @@ fn strip_quads(path: &[[f64; 2]], width: f64) -> Vec<Vec<[f64; 2]>> {
     if n < 2 {
         return Vec::new();
     }
-    let left = offset(&points, width / 2.0, closed);
-    let right = offset(&points, -width / 2.0, closed);
+    let left = offset(&points, left, closed);
+    let right = offset(&points, right, closed);
     (0..if closed { n } else { n - 1 })
         .map(|k| {
             let next = (k + 1) % n;
@@ -356,6 +390,21 @@ struct Place {
     top: f64,
 }
 
+/// The middle line of a straight wall's footprint: its baseline may run along a face.
+#[must_use]
+pub fn middle_line(w: &Wall) -> [[f64; 2]; 2] {
+    let across = [w.end[0] - w.start[0], w.end[1] - w.start[1]];
+    let len = across[0].hypot(across[1]).max(1.0e-9);
+    let v = [-across[1] / len, across[0] / len];
+    let ring = w.plain_footprint();
+    let offsets = ring
+        .iter()
+        .map(|p| (p[0] - w.start[0]) * v[0] + (p[1] - w.start[1]) * v[1]);
+    let (lo, hi) = offsets.fold((f64::MAX, f64::MIN), |(lo, hi), o| (lo.min(o), hi.max(o)));
+    let shift = if lo <= hi { (lo + hi) / 2.0 } else { 0.0 };
+    [w.start, w.end].map(|p| [p[0] + v[0] * shift, p[1] + v[1] * shift])
+}
+
 fn place(snapshot: &Snapshot, object: &Object, d: &Foundation) -> Option<Place> {
     let level = structural::level_of(snapshot, object)?;
     let mut out = Place {
@@ -373,18 +422,7 @@ fn place(snapshot: &Snapshot, object: &Object, d: &Foundation) -> Option<Place> 
     }
     if let Some(wall) = d.wall.and_then(|id| of_type(snapshot, id, WALL)) {
         let w = Wall::from_values(&wall.values)?;
-        let ring = w.plain_footprint();
-        // The middle line of the wall's footprint: its baseline may run along a face.
-        let across = [w.end[0] - w.start[0], w.end[1] - w.start[1]];
-        let len = across[0].hypot(across[1]).max(1.0e-9);
-        let v = [-across[1] / len, across[0] / len];
-        let offsets = ring
-            .iter()
-            .map(|p| (p[0] - w.start[0]) * v[0] + (p[1] - w.start[1]) * v[1]);
-        let (lo, hi) = offsets.fold((f64::MAX, f64::MIN), |(lo, hi), o| (lo.min(o), hi.max(o)));
-        let shift = if lo <= hi { (lo + hi) / 2.0 } else { 0.0 };
-        let moved = |p: [f64; 2]| [p[0] + v[0] * shift, p[1] + v[1] * shift];
-        out.path = vec![moved(w.start), moved(w.end)];
+        out.path = middle_line(&w).to_vec();
         out.top = structural::level_of(snapshot, &wall)? + w.base_offset + d.top_offset;
     }
     Some(out)
@@ -413,7 +451,7 @@ pub fn detached(snapshot: &Snapshot, object: &Object) -> Option<Vec<Option<Value
 /// length.
 fn volume(d: &Foundation, area: f64, length: f64) -> f64 {
     match d.kind {
-        FoundationKind::Strip => area * length,
+        FoundationKind::Strip | FoundationKind::RetainingWall => area * length,
         FoundationKind::Raft => area * d.thickness,
         FoundationKind::Pile => area * d.length,
         FoundationKind::Isolated => area * d.thickness,
@@ -424,6 +462,39 @@ fn volume(d: &Foundation, area: f64, length: f64) -> f64 {
             area * d.thickness + piles * d.pile_length * count
         }
     }
+}
+
+/// The stem of the retaining wall `d` over its base, one solid for each segment of the path, and the
+/// front and the back edge of its top in plan.
+#[allow(clippy::type_complexity, reason = "one caller")]
+fn stem(d: &Foundation, p: &Place) -> Option<(Vec<Polyhedron>, Vec<[[f64; 2]; 2]>)> {
+    let front = d.width / 2.0 - d.toe;
+    let foot = band(&p.path, front, front - d.stem_bottom);
+    let head = band(&p.path, front, front - d.stem_top);
+    let at =
+        |ring: &[[f64; 2]], z: f64| vec![ring.iter().map(|q| Point3::new(q[0], q[1], z)).collect()];
+    let (mut solids, mut lines) = (Vec::new(), Vec::new());
+    for (foot, head) in foot.iter().zip(&head) {
+        let stations = [at(foot, p.top), at(head, p.top + d.length)];
+        solids.push(profile::through(&stations).ok()?);
+        if let [r0, r1, l1, l0] = head.as_slice() {
+            lines.extend([[*r0, *r1], [*l0, *l1]]);
+        }
+    }
+    Some((solids, lines))
+}
+
+/// The plan rings of the piles of the cap `d`; `local` places a point of the cap.
+fn cap_piles(d: &Foundation, local: &dyn Fn(f64, f64) -> [f64; 2]) -> Vec<Vec<[f64; 2]>> {
+    #[allow(clippy::cast_precision_loss, reason = "at most twenty piles a side")]
+    let along = |k: i64, n: i64| (k as f64 - (n - 1) as f64 / 2.0) * d.spacing;
+    (0..d.piles_x)
+        .flat_map(|i| (0..d.piles_y).map(move |j| (i, j)))
+        .map(|(i, j)| {
+            let at = local(along(i, d.piles_x), along(j, d.piles_y));
+            circle(at, d.pile_diameter / 2.0)
+        })
+        .collect()
 }
 
 /// The body of the foundation `object`. For a pile cap the first solid is the cap and the rest are
@@ -448,7 +519,7 @@ pub(crate) fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
     let mut outlines = Vec::new();
     let mut lines = Vec::new();
     let mut solids = Vec::new();
-    let (mut length, mut low) = (d.thickness, bottom);
+    let (mut length, mut low, mut top) = (d.thickness, bottom, p.top);
     let area;
     match d.kind {
         FoundationKind::Isolated | FoundationKind::PileCap => {
@@ -458,17 +529,9 @@ pub(crate) fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
             outlines.push(ring);
             if d.kind == FoundationKind::PileCap {
                 low = bottom - d.pile_length;
-                #[allow(clippy::cast_precision_loss, reason = "at most twenty piles a side")]
-                let along = |k: i64, n: i64| (k as f64 - (n - 1) as f64 / 2.0) * d.spacing;
-                for i in 0..d.piles_x {
-                    for j in 0..d.piles_y {
-                        let ring = circle(
-                            local(along(i, d.piles_x), along(j, d.piles_y)),
-                            d.pile_diameter / 2.0,
-                        );
-                        solids.push(prism(&ring, low, bottom)?);
-                        outlines.push(ring);
-                    }
+                for ring in cap_piles(&d, &local) {
+                    solids.push(prism(&ring, low, bottom)?);
+                    outlines.push(ring);
                 }
             }
         }
@@ -480,16 +543,27 @@ pub(crate) fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
             solids.push(prism(&ring, low, p.top)?);
             outlines.push(ring);
         }
-        FoundationKind::Strip => {
+        FoundationKind::Strip | FoundationKind::RetainingWall => {
             let quads = strip_quads(&p.path, d.width);
-            area = d.width * d.thickness;
+            area = d.width * d.thickness
+                + if d.kind == FoundationKind::RetainingWall {
+                    top = p.top + d.length;
+                    let (stem, edges) = stem(&d, &p)?;
+                    solids.extend(stem);
+                    lines.extend(edges);
+                    (d.stem_top + d.stem_bottom) / 2.0 * d.length
+                } else {
+                    0.0
+                };
             length = 0.0;
             for quad in quads {
                 let [r0, r1, l1, l0] = <[[f64; 2]; 4]>::try_from(quad.clone()).ok()?;
                 let a = [(r0[0] + l0[0]) / 2.0, (r0[1] + l0[1]) / 2.0];
                 let b = [(r1[0] + l1[0]) / 2.0, (r1[1] + l1[1]) / 2.0];
                 length += (b[0] - a[0]).hypot(b[1] - a[1]);
-                lines.push([a, b]);
+                if d.kind == FoundationKind::Strip {
+                    lines.push([a, b]);
+                }
                 solids.push(prism(&quad, bottom, p.top)?);
                 outlines.push(quad);
             }
@@ -511,18 +585,28 @@ pub(crate) fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
         solids,
         outlines,
         lines,
-        z: (low, p.top),
+        z: (low, top),
         length,
         area,
         volume,
         section,
         frame: (
             Point3::new(p.at[0], p.at[1], low),
-            Point3::new(p.at[0], p.at[1], p.top),
+            Point3::new(p.at[0], p.at[1], top),
             arc_base::math::Vector3::new(c, s, 0.0),
         ),
         path: Vec::new(),
+        shaped: false,
     })
+}
+
+/// The late fields of a retaining wall's stem.
+pub(crate) fn stem_fields() -> Vec<FieldDecl> {
+    vec![
+        types::optional_length("stem_top", SIZE_RANGE),
+        types::optional_length("stem_bottom", SIZE_RANGE),
+        types::optional_length("toe", (0.0, SIZE_RANGE.1)),
+    ]
 }
 
 /// The fields of `archbuilder.foundation`, in the order of [`types::foundation`].

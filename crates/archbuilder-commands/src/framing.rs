@@ -153,6 +153,7 @@ fn beam_system(ctx: &mut Context<'_>, p: BeamSystemParams) -> Result<MemberCreat
         count: p.count.unwrap_or(3),
         z,
         section,
+        both_ways: false,
     };
     if !system.sizes_ok() {
         return Err(invalid());

@@ -111,7 +111,9 @@ fn template(
         FoundationKind::Raft => (d.width, d.length, 0.4),
         FoundationKind::Pile => (0.4, 10.0, d.thickness),
         FoundationKind::PileCap => (0.0, 0.0, 0.8),
-        FoundationKind::Isolated => (d.width, d.length, d.thickness),
+        FoundationKind::Isolated | FoundationKind::RetainingWall => {
+            (d.width, d.length, d.thickness)
+        }
     };
     let piles_x = p.piles_x.unwrap_or(d.piles_x);
     let piles_y = p.piles_y.unwrap_or(d.piles_y);

@@ -1084,18 +1084,7 @@ impl SchedulePanel {
             kit::muted(ui, format!("{}: {totals}", say(localize, TOTAL.message_id)));
             button(ui);
             if table.category == Category::Bill {
-                let label = say(localize, ITEM_ADD.message_id);
-                if kit::action(ui, "plus", &label, true).clicked() {
-                    cx.actions.push(Action::Intent(Intent::new(WORK_ITEM_SAVE)));
-                }
-                let label = say(localize, ITEM_DELETE.message_id);
-                let button = kit::action(ui, "delete", &label, current.is_some());
-                if let Some(row) = current.filter(|_| button.clicked()) {
-                    cx.actions.push(Action::Intent(
-                        Intent::new(WORK_ITEM_DELETE)
-                            .with("items", arc_ui::object_list(&row.elements)),
-                    ));
-                }
+                bill_buttons(ui, cx, current);
             }
             if kit::action(
                 ui,
@@ -1171,6 +1160,22 @@ impl SchedulePanel {
                 ));
             }
         }
+    }
+}
+
+/// The buttons that add a work item to the bill of quantities and delete the one of the row
+/// `current`.
+fn bill_buttons(ui: &mut Ui, cx: &mut PanelContext<'_>, current: Option<&sched::Row>) {
+    let label = say(cx.localize, ITEM_ADD.message_id);
+    if kit::action(ui, "plus", &label, true).clicked() {
+        cx.actions.push(Action::Intent(Intent::new(WORK_ITEM_SAVE)));
+    }
+    let label = say(cx.localize, ITEM_DELETE.message_id);
+    let button = kit::action(ui, "delete", &label, current.is_some());
+    if let Some(row) = current.filter(|_| button.clicked()) {
+        cx.actions.push(Action::Intent(
+            Intent::new(WORK_ITEM_DELETE).with("items", arc_ui::object_list(&row.elements)),
+        ));
     }
 }
 

@@ -1236,6 +1236,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "column-lean",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-column-capital",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-column-capital-hint",
+                            }),
+                            archbuilder_commands::concrete::COLUMN_CAPITAL,
+                            "column-capital",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -1289,6 +1300,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-beam-hole",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-hole-hint",
+                            }),
+                            archbuilder_commands::concrete::BEAM_HOLE,
+                            "beam-hole",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-lintel",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-lintel-hint",
+                            }),
+                            archbuilder_commands::concrete::LINTEL_CREATE,
+                            "lintel",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-beam-system",
                             },
                             Some(Message {
@@ -1296,6 +1329,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::framing::BEAM_SYSTEM_CREATE,
                             "beam-system",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-floor-ribs",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-floor-ribs-hint",
+                            }),
+                            archbuilder_commands::concrete::FLOOR_RIBS,
+                            "floor-ribs",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -1336,6 +1380,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::foundation::FOOTING_UNDER_COLUMNS,
                             "footing",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-retaining-wall",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-retaining-wall-hint",
+                            }),
+                            archbuilder_commands::concrete::RETAINING_WALL_CREATE,
+                            "retaining-wall",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -3580,6 +3635,11 @@ pub fn icons() -> Vec<(String, String)> {
         "vault",
         "dome",
         "column-lean",
+        "column-capital",
+        "beam-hole",
+        "lintel",
+        "floor-ribs",
+        "retaining-wall",
         "beam-bend",
         "roof-edge",
         "stair-sketch",

@@ -565,8 +565,14 @@ fn foundation_mesh(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
         FoundationKind::PileCap => 1,
         _ => body.outlines.len(),
     };
+    // The mesh of a retaining wall lies in its base.
+    let stem = if footing.kind == FoundationKind::RetainingWall {
+        footing.length
+    } else {
+        0.0
+    };
     let (top, room) = (
-        body.z.1,
+        body.z.1 - stem,
         footing.thickness - 2.0 * d.cover - 2.0 * d.diameter,
     );
     if room <= 0.0 {

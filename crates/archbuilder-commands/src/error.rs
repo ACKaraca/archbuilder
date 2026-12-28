@@ -735,6 +735,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-conveyor-level",
     };
+    /// A hole does not lie inside a straight beam.
+    pub const HOLE_OUTSIDE: ErrorCode = ErrorCode {
+        code: "ab.cmd.hole_outside",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-hole-outside",
+    };
     /// No segment of a parking line has room for a stall.
     pub const PARKING_SHORT: ErrorCode = ErrorCode {
         code: "ab.cmd.parking_short",

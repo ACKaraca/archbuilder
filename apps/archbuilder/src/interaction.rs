@@ -115,7 +115,9 @@ const PROMPTED: [&str; 23] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 23] = [
+const REPEATED: [&str; 25] = [
+    archbuilder_commands::concrete::RETAINING_WALL_CREATE,
+    archbuilder_commands::concrete::BEAM_HOLE,
     MEASURE,
     archbuilder_commands::framing::TRUSS_CREATE,
     archbuilder_commands::foundation::FOOTING_CREATE,

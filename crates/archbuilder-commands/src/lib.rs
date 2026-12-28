@@ -39,6 +39,7 @@ pub mod circuit;
 pub mod circulation;
 pub mod clip;
 pub mod color_scheme;
+pub mod concrete;
 pub mod connection;
 pub mod coordinates;
 pub mod corner;
@@ -247,6 +248,7 @@ pub fn registry() -> Result<Registry> {
     roof_extrusion::register(&mut registry)?;
     vault::register(&mut registry)?;
     member_shape::register(&mut registry)?;
+    concrete::register(&mut registry)?;
     ceiling::register(&mut registry)?;
     opening::register(&mut registry)?;
     datum::register(&mut registry)?;

@@ -46,6 +46,16 @@ pub const LEAN_RANGE: (f64, f64) = (-1000.0, 1000.0);
 pub const MAX_LEAN: f64 = 2.0;
 /// The range of how far the middle of a beam lies from the line between its ends.
 pub const BEND_RANGE: (f64, f64) = (-500.0, 500.0);
+/// The range of the size and the depth of a capital or a drop panel, in meters.
+pub const CAPITAL_RANGE: (f64, f64) = (0.01, 20.0);
+/// The range of the width and the height of a hole through a beam, in meters.
+pub const HOLE_RANGE: (f64, f64) = (0.01, 20.0);
+/// The range of the height of a hole from the middle of the section, in meters.
+const HOLE_RANGE_UP: (f64, f64) = (-HOLE_RANGE.1, HOLE_RANGE.1);
+/// The most holes through one beam.
+pub const MAX_HOLES: usize = 100;
+/// The sides of the polygon a round hole is made of.
+const HOLE_SIDES: u32 = 24;
 /// A column that leans, or a beam that bends, by less than this is straight.
 const STRAIGHT: f64 = 1.0e-6;
 /// The farthest a chord may lie from the arc of a bent beam.
@@ -124,6 +134,8 @@ coded! {
         Grade = 4, "grade";
         /// A diagonal member that braces the frame.
         Brace = 5, "brace";
+        /// A beam over a door, a window or another opening of a wall.
+        Lintel = 6, "lintel";
     }
 }
 
@@ -153,6 +165,49 @@ coded! {
     }
 }
 
+/// How a column widens under the slab it carries: a capital, a drop panel over it, or both. A size
+/// of 0 leaves the part out.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Capital {
+    /// The larger side of the capital at its top: the section, scaled.
+    pub size: f64,
+    /// Its height.
+    pub depth: f64,
+    /// The side of the square drop panel.
+    pub drop_size: f64,
+    /// Its thickness.
+    pub drop_depth: f64,
+}
+
+impl Capital {
+    /// The capital and the drop panel, each `None` when it has no size.
+    fn parts(self) -> [Option<(f64, f64)>; 2] {
+        [(self.size, self.depth), (self.drop_size, self.drop_depth)]
+            .map(|(size, depth)| (size > 0.0 && depth > 0.0).then_some((size, depth)))
+    }
+
+    /// The height of both parts.
+    #[must_use]
+    pub fn height(self) -> f64 {
+        self.parts().iter().flatten().map(|p| p.1).sum()
+    }
+}
+
+/// A hole through a beam from side to side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hole {
+    /// The distance of its middle from the beam's start point.
+    pub along: f64,
+    /// The height of its middle above the middle of the section.
+    pub up: f64,
+    /// Its width; the diameter of a round one.
+    pub width: f64,
+    /// Its height; not read for a round one.
+    pub height: f64,
+    /// Whether it is round.
+    pub round: bool,
+}
+
 /// The authored data of a column, lengths in meters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Column {
@@ -178,6 +233,8 @@ pub struct Column {
     pub top_host: Option<ObjectId>,
     /// How far the top stands from the base in plan; zero for an upright column.
     pub lean: [f64; 2],
+    /// Its widening at the top.
+    pub capital: Capital,
 }
 
 fn reference(values: &[Option<Value>], at: usize) -> Option<ObjectId> {
@@ -198,6 +255,49 @@ fn within(v: f64, (lo, hi): (f64, f64)) -> bool {
     v.is_finite() && v >= lo && v <= hi
 }
 
+/// The holes of a beam's record.
+fn holes_of(values: &[Option<Value>]) -> Vec<Hole> {
+    let Some(Some(Value::List(items))) = values.get(beam::HOLES) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .take(MAX_HOLES)
+        .filter_map(|item| {
+            let Value::Record(r) = item else { return None };
+            Some(Hole {
+                along: types::meters(r, 0)?,
+                up: types::meters(r, 1)?,
+                width: types::meters(r, 2)?,
+                height: types::meters(r, 3)?,
+                round: matches!(r.get(4), Some(Some(Value::Bool(true)))),
+            })
+        })
+        .collect()
+}
+
+/// The value of the field that keeps `holes`; `None` without any.
+#[must_use]
+pub fn holes_value(holes: &[Hole]) -> Option<Value> {
+    let l = |v| Some(types::length(v));
+    (!holes.is_empty()).then(|| {
+        Value::List(
+            holes
+                .iter()
+                .map(|h| {
+                    Value::Record(vec![
+                        l(h.along),
+                        l(h.up),
+                        l(h.width),
+                        l(h.height),
+                        Some(Value::Bool(h.round)),
+                    ])
+                })
+                .collect(),
+        )
+    })
+}
+
 impl Column {
     /// The column of a record's field values.
     #[must_use]
@@ -215,6 +315,12 @@ impl Column {
             usage: ColumnUsage::of_field(values, column::USAGE),
             top_host: reference(values, column::TOP_HOST),
             lean: [column::LEAN_X, column::LEAN_Y].map(|k| m(k).unwrap_or(0.0)),
+            capital: Capital {
+                size: m(column::CAPITAL_SIZE).unwrap_or(0.0),
+                depth: m(column::CAPITAL_DEPTH).unwrap_or(0.0),
+                drop_size: m(column::DROP_SIZE).unwrap_or(0.0),
+                drop_depth: m(column::DROP_DEPTH).unwrap_or(0.0),
+            },
         })
     }
 
@@ -383,6 +489,8 @@ pub struct Beam {
     /// How far the middle of the axis lies from the line between its ends in plan, on an arc;
     /// positive to the left of the direction from start to end, zero for a straight beam.
     pub bend: f64,
+    /// The holes through a straight beam.
+    pub holes: Vec<Hole>,
 }
 
 impl Beam {
@@ -404,6 +512,7 @@ impl Beam {
             section: reference(values, beam::SECTION)?,
             cut_back: !matches!(values.get(beam::CUT_BACK), Some(Some(Value::Bool(false)))),
             bend: m(beam::BEND).unwrap_or(0.0),
+            holes: holes_of(values),
         })
     }
 
@@ -533,6 +642,8 @@ pub struct Body {
     /// The axis of a body that is not its section extruded square to it: the points of a bent
     /// beam, the two ends of a leaning column, whose foot and head are level. Empty for others.
     pub path: Vec<Point3>,
+    /// Whether the solids are more or less than the section along the axis: a capital, a hole.
+    pub shaped: bool,
 }
 
 /// A direction of the section of a leaning column, slid along its axis `w` into the level plane.
@@ -694,20 +805,77 @@ fn column_body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
             across,
         );
     }
-    let solid = profile::sweep(&s.loops(), from, to, across, Vector3::new(v[0], v[1], 0.0)).ok()?;
+    let along = Vector3::new(v[0], v[1], 0.0);
+    // A column too short for its capital has none.
+    let widened = Some(c.capital.height()).filter(|h| *h > 0.0 && top - base - h > LENGTH_RANGE.0);
+    let neck = top - widened.unwrap_or(0.0);
     let area = s.properties().area;
-    Some(Body {
-        solids: vec![solid],
+    let shaft = profile::sweep(
+        &s.loops(),
+        from,
+        Point3::new(center[0], center[1], neck),
+        across,
+        along,
+    );
+    let mut body = Body {
+        solids: vec![shaft.ok()?],
         outlines: c.plan_loops(&s),
         lines: Vec::new(),
         z: (base, top),
         length: top - base,
         area,
-        volume: area * (top - base),
+        volume: area * (neck - base),
         section: s,
         frame: (from, to, across),
         path: Vec::new(),
-    })
+        shaped: widened.is_some(),
+    };
+    if widened.is_some() {
+        widen(&mut body, c.capital, neck, (across, along))?;
+    }
+    Some(body)
+}
+
+/// Adds the capital and the drop panel over the neck at the elevation `neck` to an upright column;
+/// the widest outline is drawn in plan.
+fn widen(
+    body: &mut Body,
+    capital: Capital,
+    mut neck: f64,
+    (u, v): (Vector3, Vector3),
+) -> Option<()> {
+    let [head, drop] = capital.parts();
+    let section = &body.section;
+    let outer = section.loops().into_iter().next()?;
+    let middle = body.frame.0;
+    let ring = |outline: &[[f64; 2]], scale: f64, z: f64| -> Vec<Point3> {
+        let at = Point3::new(middle.x, middle.y, z);
+        outline
+            .iter()
+            .map(|p| at + u * (p[0] * scale) + v * (p[1] * scale))
+            .collect()
+    };
+    let mut parts = Vec::new();
+    if let Some((size, depth)) = head {
+        let scale = (size / section.width.max(section.depth)).max(1.0);
+        parts.push([ring(&outer, 1.0, neck), ring(&outer, scale, neck + depth)]);
+        neck += depth;
+    }
+    if let Some((size, depth)) = drop {
+        let half = size / 2.0;
+        let square = [[-half, -half], [half, -half], [half, half], [-half, half]];
+        parts.push([ring(&square, 1.0, neck), ring(&square, 1.0, neck + depth)]);
+    }
+    if let Some([_, top]) = parts.last() {
+        let edges = top.iter().zip(top.iter().cycle().skip(1));
+        body.lines = edges.map(|(a, b)| [[a.x, a.y], [b.x, b.y]]).collect();
+    }
+    for [low, high] in parts {
+        let solid = profile::through(&[vec![low], vec![high]]).ok()?;
+        body.volume += solid.volume();
+        body.solids.push(solid);
+    }
+    Some(())
 }
 
 /// A column from `from` to `to`, which is not above it, cut level at both ends. Its section is
@@ -730,6 +898,7 @@ fn leaning(s: Section, from: Point3, to: Point3, across: Vector3) -> Option<Body
         section: s,
         frame: (from, to, u),
         path: vec![from, to],
+        shaped: false,
     };
     body.outlines = vec![convex_hull(body.foot_and_head()?.concat())];
     Some(body)
@@ -828,6 +997,7 @@ fn bent(
             section_axes(ways[0], roll)[0],
         ),
         path: axis,
+        shaped: false,
     })
 }
 
@@ -877,6 +1047,7 @@ pub fn member(
         section: s.clone(),
         frame: (a, b, u),
         path: Vec::new(),
+        shaped: false,
     })
 }
 
@@ -965,8 +1136,84 @@ fn beam_body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
     if b.bend.abs() > STRAIGHT {
         return arched(snapshot, &b, &s, level_of(snapshot, object)?);
     }
-    let (p0, p1) = beam_ends(snapshot, &b, level_of(snapshot, object)?)?;
-    member(&s, p0, p1, b.rotation, (b.justify_z, b.justify_y))
+    let level = level_of(snapshot, object)?;
+    let (p0, p1) = beam_ends(snapshot, &b, level)?;
+    let mut body = member(&s, p0, p1, b.rotation, (b.justify_z, b.justify_y))?;
+    let start = Point3::new(b.start[0], b.start[1], level + b.start_z);
+    for hole in &b.holes {
+        // A hole that no longer lies in the beam is left out.
+        pierce(&mut body, start, hole);
+    }
+    Some(body)
+}
+
+/// Takes `hole` out of the straight beam `body`, the start point of which is `start`; says whether
+/// it could.
+fn pierce(body: &mut Body, start: Point3, hole: &Hole) -> bool {
+    let (a, b, u) = body.frame;
+    let Some(w) = (b - a).try_normalize(1.0e-12) else {
+        return false;
+    };
+    let along = hole.along + (start - a).dot(&w);
+    let half = [
+        hole.width / 2.0,
+        if hole.round { hole.width } else { hole.height } / 2.0,
+    ];
+    let reach = body.section.width / 2.0;
+    let inside = along - half[0] > 0.0
+        && along + half[0] < (b - a).norm()
+        && hole.up.abs() + half[1] < body.section.depth / 2.0;
+    if !inside {
+        return false;
+    }
+    let outline: Vec<[f64; 2]> = if hole.round {
+        (0..HOLE_SIDES)
+            .map(|k| {
+                let t = std::f64::consts::TAU * f64::from(k) / f64::from(HOLE_SIDES);
+                [along + half[0] * t.cos(), hole.up + half[1] * t.sin()]
+            })
+            .collect()
+    } else {
+        [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
+            .map(|[x, y]| [along + half[0] * x, hole.up + half[1] * y])
+            .to_vec()
+    };
+    let [whole] = body.solids.as_slice() else {
+        return false;
+    };
+    let tolerance = arc_base::Tolerance::DEFAULT;
+    let cut = || -> arc_base::Result<Polyhedron> {
+        let profile = crate::floor::Boundary::polygons(vec![outline]).region()?;
+        let tool = arc_geom::PrismTool {
+            profile: &profile,
+            frame: arc_geom::PlaneFrame::new(a, w, w.cross(&u) * -1.0, &tolerance)?,
+            start: -reach - 0.1,
+            end: reach + 0.1,
+            chord: 0.01,
+            opening: 0,
+            allow_split: false,
+        };
+        whole.subtract_prism(&tool, &tolerance, &arc_base::Limits::DEFAULT)
+    };
+    let Ok(solid) = cut() else {
+        return false;
+    };
+    body.volume -= whole.volume() - solid.volume();
+    body.solids = vec![solid];
+    body.shaped = true;
+    true
+}
+
+/// Whether `hole` can be made in the beam `object`.
+#[must_use]
+pub fn takes_hole(snapshot: &Snapshot, object: &Object, hole: &Hole) -> bool {
+    let read = || {
+        let b = Beam::from_values(&object.values).filter(|b| b.bend.abs() <= STRAIGHT)?;
+        let level = level_of(snapshot, object)?;
+        let start = Point3::new(b.start[0], b.start[1], level + b.start_z);
+        Some((beam_body(snapshot, object)?, start))
+    };
+    read().is_some_and(|(mut body, start)| pierce(&mut body, start, hole))
 }
 
 /// The body of the structural element `object` without the space other bodies take from it by a
@@ -983,7 +1230,7 @@ fn resolved(snapshot: &Snapshot, object: &Object, mut body: Body) -> Body {
     // shortcut: of the structural kinds a column gives way, and a beam whose body is a level
     // prism; upgrade when solids get a general difference.
     let gives = match spatial::type_of(snapshot, object.id).as_deref() {
-        Some(COLUMN) => body.path.is_empty(),
+        Some(COLUMN) => body.path.is_empty() && !body.shaped,
         Some(BEAM) => body.is_prism(),
         _ => false,
     };
@@ -1126,9 +1373,17 @@ pub fn valid(snapshot: &Snapshot, key: &str, object: &Object) -> bool {
         }),
         // A beam system at its cap would be missing members.
         BEAM_SYSTEM => {
+            let both = matches!(
+                object.values.get(types::beam_system::BOTH_WAYS),
+                Some(Some(Value::Bool(true)))
+            );
+            let most = if both {
+                crate::framing::MAX_CROSS
+            } else {
+                usize::try_from(crate::framing::MAX_MEMBERS).unwrap_or(usize::MAX)
+            };
             body(snapshot, object).is_some()
-                && crate::framing::pieces(snapshot, object).len()
-                    < usize::try_from(crate::framing::MAX_MEMBERS).unwrap_or(usize::MAX)
+                && crate::framing::pieces(snapshot, object).len() < most
         }
         FOUNDATION | TRUSS => body(snapshot, object).is_some(),
         // A set whose host no longer takes bars stays, to be edited or deleted.
@@ -1146,6 +1401,32 @@ pub fn valid(snapshot: &Snapshot, key: &str, object: &Object) -> bool {
         }),
         _ => true,
     }
+}
+
+/// The late fields of a column's capital and drop panel.
+pub(crate) fn capital_fields() -> Vec<FieldDecl> {
+    ["capital_size", "capital_depth", "drop_size", "drop_depth"]
+        .map(|name| types::optional_length(name, CAPITAL_RANGE))
+        .to_vec()
+}
+
+/// The late field of a beam's holes.
+pub(crate) fn holes_field() -> FieldDecl {
+    FieldDecl::new(
+        "holes",
+        ValueType::List(Box::new(ValueType::Record(vec![
+            length_field("along", Some(real((-LENGTH_RANGE.1, LENGTH_RANGE.1)))),
+            length_field("up", Some(real(HOLE_RANGE_UP))),
+            size("width", HOLE_RANGE, 0.1),
+            size("height", HOLE_RANGE, 0.1),
+            FieldDecl::new("round", ValueType::Bool).with_default(Value::Bool(false)),
+        ]))),
+    )
+    .with_bound(Bound::Length {
+        max: MAX_HOLES as u64,
+    })
+    .optional()
+    .in_aspect("geometry")
 }
 
 // ----- declarations ----------------------------------------------------------------------------

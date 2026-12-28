@@ -250,6 +250,22 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         "archbuilder.beam.bend",
         json!({"beams": [bent["member"]], "rise": 1.5}),
     );
+    r(
+        "archbuilder.retaining_wall.create",
+        json!({"points": [[75.0, 10.0], [83.0, 10.0], [83.0, 14.0]]}),
+    );
+    r(
+        "archbuilder.column.capital",
+        json!({"columns": [column], "drop_size": 1.0, "size": 0.7}),
+    );
+    r(
+        "archbuilder.beam.hole",
+        json!({"at": [32.0, 3.0], "width": 0.15}),
+    );
+    r(
+        "archbuilder.beam_system.create",
+        json!({"points": [[60.0, 30.0], [66.0, 30.0], [66.0, 34.0], [60.0, 34.0]]}),
+    );
     let storey = {
         let s = document.snapshot();
         spatial::storeys(&s, spatial::buildings(&s)[0].id)[0]

@@ -1339,6 +1339,14 @@ pub mod column {
     pub const LEAN_X: usize = 17;
     /// How far the top stands from the base along y.
     pub const LEAN_Y: usize = 18;
+    /// The size of the capital at its top, its section scaled.
+    pub const CAPITAL_SIZE: usize = 19;
+    /// The height of the capital.
+    pub const CAPITAL_DEPTH: usize = 20;
+    /// The side of the square drop panel.
+    pub const DROP_SIZE: usize = 21;
+    /// The thickness of the drop panel.
+    pub const DROP_DEPTH: usize = 22;
 }
 
 /// Field positions of `archbuilder.beam`.
@@ -1377,6 +1385,8 @@ pub mod beam {
     pub const PINNED: usize = 15;
     /// How far the middle of the axis lies from the line between the ends (absent: straight).
     pub const BEND: usize = 20;
+    /// The holes through it.
+    pub const HOLES: usize = 21;
 }
 
 /// Field positions of `archbuilder.foundation`.
@@ -1417,6 +1427,12 @@ pub mod foundation {
     pub const PILE_LENGTH: usize = 16;
     /// The field `pinned`.
     pub const PINNED: usize = 17;
+    /// The thickness of a retaining wall's stem at its top.
+    pub const STEM_TOP: usize = 22;
+    /// Its thickness at the base.
+    pub const STEM_BOTTOM: usize = 23;
+    /// How far the base reaches in front of the stem.
+    pub const TOE: usize = 24;
 }
 
 /// Field positions of `archbuilder.beam_system`.
@@ -1439,6 +1455,8 @@ pub mod beam_system {
     pub const SECTION: usize = 7;
     /// The field `pinned`.
     pub const PINNED: usize = 8;
+    /// Whether members run across the first ones as well.
+    pub const BOTH_WAYS: usize = 13;
 }
 
 /// Field positions of `archbuilder.truss`.
@@ -4899,11 +4917,23 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             ]]
         }
         STAIR => vec![vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)]],
-        COLUMN => vec![vec![
-            optional_length("lean_x", crate::structural::LEAN_RANGE),
-            optional_length("lean_y", crate::structural::LEAN_RANGE),
+        COLUMN => vec![
+            vec![
+                optional_length("lean_x", crate::structural::LEAN_RANGE),
+                optional_length("lean_y", crate::structural::LEAN_RANGE),
+            ],
+            crate::structural::capital_fields(),
+        ],
+        BEAM => vec![
+            vec![optional_length("bend", crate::structural::BEND_RANGE)],
+            vec![crate::structural::holes_field()],
+        ],
+        FOUNDATION => vec![crate::foundation::stem_fields()],
+        BEAM_SYSTEM => vec![vec![
+            FieldDecl::new("both_ways", ValueType::Bool)
+                .optional()
+                .in_aspect("geometry"),
         ]],
-        BEAM => vec![vec![optional_length("bend", crate::structural::BEND_RANGE)]],
         REBAR => vec![crate::rebar::late_fields()],
         CONNECTION => vec![crate::connection::late_fields()],
         ROOF_EXTRUSION => vec![vec![
