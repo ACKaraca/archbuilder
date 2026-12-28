@@ -116,9 +116,10 @@ const PROMPTED: [&str; 23] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 34] = [
+const REPEATED: [&str; 35] = [
     archbuilder_commands::in_place::FAMILY_DRAW,
     archbuilder_commands::in_place::FAMILY_TURN,
+    archbuilder_commands::in_place::FAMILY_SWEEP,
     archbuilder_commands::in_place::FAMILY_DRAW_ADD,
     archbuilder_commands::in_place::FAMILY_DRAW_CUT,
     archbuilder_commands::in_place::COMPONENT_SPAN,
@@ -4736,10 +4737,12 @@ impl WallInteraction {
                 .habits
                 .plan
                 .and_then(|v| archbuilder_model::plan::discipline(&snapshot, v));
-            crate::component_picker::open(matches!(
-                discipline.as_deref(),
-                Some("mechanical" | "electrical")
-            ));
+            crate::component_picker::open(match discipline.as_deref() {
+                Some("mechanical" | "electrical") => {
+                    crate::component_picker::Kind::Group("services")
+                }
+                _ => crate::component_picker::Kind::All,
+            });
             let picked = crate::tool_type::current_param(
                 &snapshot,
                 archbuilder_model::element_type::TypeKind::Family,

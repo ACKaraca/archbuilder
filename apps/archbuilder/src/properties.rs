@@ -3839,6 +3839,9 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
     ),
 ];
 
+const PART_MATERIAL_LABEL: Message = Message {
+    message_id: "ab-prop-part-material",
+};
 const UNDERLAY_LAYER_LABEL: Message = Message {
     message_id: "ab-prop-underlay-layer",
 };
@@ -3859,6 +3862,14 @@ pub(crate) fn label_text(localize: &dyn Localize, name: &str) -> String {
         return crate::detail_picker::name_of(shape)
             .and_then(|id| localize.message(id, &[]))
             .unwrap_or_else(|| shape.to_owned());
+    }
+    if let Some(part) = name.strip_prefix(PART_MATERIAL) {
+        return localize
+            .message(
+                PART_MATERIAL_LABEL.message_id,
+                &[("name", arc_base::error::Value::Text(part.into()))],
+            )
+            .unwrap_or_else(|| part.to_owned());
     }
     if let Some(layer) = name.strip_prefix(UNDERLAY_LAYER) {
         return localize
@@ -5524,31 +5535,57 @@ fn material_row(
     let Some(at) = types::material_slot(key) else {
         return;
     };
-    if let Some(shown) = fields.iter().position(|f| f.name == "material") {
-        fields.remove(shown);
-        if shown < values.len() {
-            values.remove(shown);
+    for name in ["material", "part_materials"] {
+        if let Some(shown) = fields.iter().position(|f| f.name == name) {
+            fields.remove(shown);
+            if shown < values.len() {
+                values.remove(shown);
+            }
         }
     }
     let own = types::text(&object.values, at).unwrap_or_default();
     let choices = material_choices(snapshot);
-    let current = (0_u32..)
-        .zip(&choices)
-        .find(|(_, name)| archbuilder_model::names::same(name, own))
-        .map_or(0, |(code, _)| code);
-    let variants = (0_u32..)
-        .zip(&choices)
-        .map(|(code, name)| arc_doc::EnumVariant::new(name, code))
-        .collect();
-    fields.push(FieldDecl::new("material", ValueType::Enum(variants)).in_aspect("data"));
-    values.push(Some(Value::Enum(current)));
+    let mut row = |field: &str, own: &str| {
+        let current = (0_u32..)
+            .zip(&choices)
+            .find(|(_, name)| archbuilder_model::names::same(name, own))
+            .map_or(0, |(code, _)| code);
+        let variants = (0_u32..)
+            .zip(&choices)
+            .map(|(code, name)| arc_doc::EnumVariant::new(name, code))
+            .collect();
+        fields.push(FieldDecl::new(field, ValueType::Enum(variants)).in_aspect("data"));
+        values.push(Some(Value::Enum(current)));
+    };
+    row("material", own);
+    if key != types::COMPONENT {
+        return;
+    }
+    // One row for each part, by the material slots of the family; a single slot is the whole.
+    let slots: std::collections::BTreeSet<String> =
+        archbuilder_model::family::loaded::Component::of(object)
+            .and_then(|c| archbuilder_model::family::loaded::place(snapshot, &c).ok())
+            .into_iter()
+            .flat_map(|p| p.solids)
+            .map(|s| s.material)
+            .collect();
+    let text = types::text(&object.values, types::component::PART_MATERIALS).unwrap_or_default();
+    let parts = archbuilder_model::material::parts_of(text);
+    for slot in slots.iter().filter(|_| slots.len() > 1) {
+        let own = parts.iter().find(|(p, _)| p == slot).map_or("", |p| p.1);
+        row(&format!("{PART_MATERIAL}{slot}"), own);
+    }
 }
 
 /// The grid edit `intent` with the name of the chosen material in place of its number.
-fn material_edit(mut intent: Intent, snapshot: &Snapshot) -> Intent {
-    if intent.command != PROPERTY_SET || intent.params.get("field") != Some(&"material".into()) {
-        return intent;
+/// The material of a part is one edit for each component, as each keeps the other parts.
+fn material_edits(mut intent: Intent, snapshot: &Snapshot) -> Vec<Intent> {
+    let field = intent.params.get("field").and_then(|f| f.as_str());
+    let part = field.and_then(|f| f.strip_prefix(PART_MATERIAL));
+    if intent.command != PROPERTY_SET || (part.is_none() && field != Some("material")) {
+        return vec![intent];
     }
+    let part = part.map(str::to_owned);
     let chosen = intent
         .params
         .get("value")
@@ -5561,7 +5598,33 @@ fn material_edit(mut intent: Intent, snapshot: &Snapshot) -> Intent {
             .unwrap_or_default();
         intent = intent.with("value", name);
     }
-    intent
+    let Some(part) = part else {
+        return vec![intent];
+    };
+    let name = intent.params.get("value").and_then(|v| v.as_str());
+    let name = name.unwrap_or_default();
+    let objects = intent.params.get("objects").and_then(|o| o.as_array());
+    objects
+        .into_iter()
+        .flatten()
+        .filter_map(|id| {
+            let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;
+            let text = types::text(&object.values, types::component::PART_MATERIALS);
+            Some(
+                Intent::new(PROPERTY_SET)
+                    .with("objects", vec![id.clone()])
+                    .with("field", "part_materials")
+                    .with(
+                        "value",
+                        archbuilder_model::material::with_part(
+                            text.unwrap_or_default(),
+                            &part,
+                            name,
+                        ),
+                    ),
+            )
+        })
+        .collect()
 }
 
 /// The phases of an element as read-only names (the phases panel changes them); nothing in a
@@ -5612,6 +5675,8 @@ fn phase_rows(
 const UNDERLAY_LAYER: &str = "underlay_layer:";
 /// The choice of no material of its own: that of the section, or the color of the kind.
 const MATERIAL_NONE: &str = "material_none";
+/// Before the material slot of a part of a component.
+const PART_MATERIAL: &str = "part_material:";
 /// Before the key of the shape of a detail component whose name is asked for.
 const SHAPE_NAME: &str = "component_shape:";
 /// The most layers of an underlay with a row; `archbuilder.underlay.set` takes every one.
@@ -6685,7 +6750,12 @@ impl Panel for PropertiesPanel {
                     ),
                 None => intent,
             };
-            let intent = material_edit(intent, &snapshot);
+            let edits = material_edits(intent, &snapshot);
+            let [intent] = edits.as_slice() else {
+                cx.actions.extend(edits.into_iter().map(Action::Intent));
+                return;
+            };
+            let intent = intent.clone();
             if let Some(edits) = dimension_edits(&intent) {
                 cx.actions.extend(edits.into_iter().map(Action::Intent));
             } else if first_key == types::ANNOTATION && !mixed {

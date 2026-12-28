@@ -1362,6 +1362,23 @@ does not show the inner layers.
 3. Open the section, click a window and choose **Callout** in the Visibility panel. A new view opens or appears in the project browser
    at twice the scale; the section shows its frame and its name. The plans do not mark it.
 
+### 5.59 What follows a door or a duct
+
+1. Put a lintel over a door, then drag the door along its wall and change the height in its type: the lintel follows. One undo takes
+   both back.
+2. Split a layered wall with a door into its layers and drag the door: the holes of all layers follow. Delete the door: the holes
+   go too.
+3. Cut the openings of a duct through a wall, then move the duct sideways and make it wider: the opening follows. Move the duct away
+   from the wall: the opening goes.
+
+### 5.60 Families with parts and paths
+
+1. Press Component: pictures of the families appear. Choose Furniture as the kind, hold the pointer over a table to read its size
+   and click it. Place it, then give its top and its legs different materials in Properties: 3D and an exported GLB show both.
+2. Press Body along path and click an L in the plan, then Enter. Change Width and Height in the family's type: the body follows.
+3. Type `archbuilder.family.sweep round=true width=0.05 corner_radius=0.3 offset=0.9` and click a few points: a bent handrail.
+4. Type `archbuilder.family.draw corner_radius=0.2 height=0.75` and draw a rectangle: its upright edges are round.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

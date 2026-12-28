@@ -29,7 +29,7 @@ use archbuilder_model::cleanup::{self, PieceClass};
 use archbuilder_model::element_type::{Layers, TypeKind, type_of};
 use archbuilder_model::family::def::{Detail, ViewKind};
 use archbuilder_model::insert::{self, Insert, Role};
-use archbuilder_model::material::{Library, element_material};
+use archbuilder_model::material::{Library, element_material, part_material};
 use archbuilder_model::texture::{self, Covering};
 use archbuilder_model::types::{
     BEAM, BEAM_SYSTEM, CEILING, COLUMN, COMPONENT, CONNECTION, DOOR, DORMER, ELEVATOR, FLOOR,
@@ -671,8 +671,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
             out.extend(derived.solids()?.into_iter().map(|s| ("railing".into(), s)));
         }
         COMPONENT => {
-            // The solids a family shows in 3D, one material for all: the slots are the family's
-            // own names.
+            // The solids a family shows in 3D, each named by its slot until `dress`.
             let Some(component) = archbuilder_model::family::loaded::Component::of(object) else {
                 return Ok(None);
             };
@@ -686,7 +685,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     .into_iter()
                     .chain(shared)
                     .filter(|s| s.shown.at(Detail::High, ViewKind::ThreeD))
-                    .map(|s| ("family.component".into(), s.solid)),
+                    .map(|s| (Cow::Owned(s.material), s.solid)),
             );
         }
         COLUMN | BEAM | FOUNDATION | BEAM_SYSTEM | TRUSS | REBAR | CONNECTION => {
@@ -797,6 +796,13 @@ fn dress(
         });
         *part = Cow::Owned(name);
     };
+    if key == COMPONENT {
+        for (part, _) in bodies.iter_mut() {
+            let slot = std::mem::replace(part, "family.component".into());
+            named(part, &part_material(object, &slot));
+        }
+        return;
+    }
     if types::material_slot(key).is_some() {
         let own = element_material(snapshot, key, object);
         for (part, _) in bodies.iter_mut().filter(|(p, _)| p != "railing") {

@@ -423,7 +423,7 @@ fn lintels(ctx: &mut Context<'_>, p: CreateLintels) -> Result<MembersCreated> {
 /// The wall of the opening `id` with its thickness and the height left above the opening, its
 /// storey and the lintel on its head; `None` in a curved or leaning wall and where the head is
 /// near the wall's top.
-fn over(
+pub(crate) fn over(
     snapshot: &arc_doc::Snapshot,
     id: ObjectId,
     bearing: f64,

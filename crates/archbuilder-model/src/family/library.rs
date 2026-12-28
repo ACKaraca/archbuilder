@@ -385,6 +385,28 @@ struct Part {
     z: (C, C),
     /// A void that cuts the host wall.
     cut: bool,
+    /// What the part is, in English and Turkish: the material slot of its form.
+    slot: Slot,
+}
+
+/// The name of a material slot in English and Turkish.
+type Slot = (&'static str, &'static str);
+
+const BODY: Slot = ("body", "gövde");
+const LEGS: Slot = ("legs", "ayaklar");
+const TOP: Slot = ("top", "tabla");
+const DOORS: Slot = ("doors", "kapaklar");
+const CUSHIONS: Slot = ("cushions", "minderler");
+const FRAME: Slot = ("frame", "kasa");
+const GLASS: Slot = ("glass", "cam");
+const METAL: Slot = ("metal", "metal");
+const WHEELS: Slot = ("wheels", "tekerlekler");
+
+impl Part {
+    /// The part with the material slot `slot`.
+    fn of(self, slot: Slot) -> Self {
+        Self { slot, ..self }
+    }
 }
 
 /// A box from `x`, `y` and `z` spans.
@@ -396,6 +418,7 @@ const fn bx(x: (C, C), y: (C, C), z: (C, C)) -> Part {
         y,
         z,
         cut: false,
+        slot: BODY,
     }
 }
 
@@ -408,6 +431,7 @@ const fn disc(x: (C, C), y: (C, C), z: (C, C)) -> Part {
         y,
         z,
         cut: false,
+        slot: BODY,
     }
 }
 
@@ -427,7 +451,7 @@ fn legs(side: f64, inset: f64, top: C) -> Vec<Part> {
         (d(1.0, -inset - side), d(1.0, -inset)),
     ];
     xs.iter()
-        .flat_map(|x| ys.iter().map(move |y| bx(*x, *y, (l(0.0), top))))
+        .flat_map(|x| ys.iter().map(move |y| bx(*x, *y, (l(0.0), top)).of(LEGS)))
         .collect()
 }
 
@@ -452,11 +476,14 @@ fn cabinet(z0: C, z1: C, doors: u32) -> Vec<Part> {
     let step = 1.0 / f64::from(doors);
     for i in 0..doors {
         let a = f64::from(i) * step;
-        out.push(bx(
-            (w(a, 0.003), w(a + step, -0.003)),
-            (l(0.0), l(0.02)),
-            (z0.shifted(0.005), z1.shifted(-0.005)),
-        ));
+        out.push(
+            bx(
+                (w(a, 0.003), w(a + step, -0.003)),
+                (l(0.0), l(0.02)),
+                (z0.shifted(0.005), z1.shifted(-0.005)),
+            )
+            .of(DOORS),
+        );
     }
     out
 }
@@ -472,14 +499,17 @@ fn sofa(cushions: u32) -> Vec<Part> {
     let step = 1.0 / f64::from(cushions);
     for i in 0..cushions {
         let a = f64::from(i) * step;
-        out.push(bx(
-            (
-                w(a, 0.18 - 0.36 * a + 0.005),
-                w(a + step, 0.18 - 0.36 * (a + step) - 0.005),
-            ),
-            (l(0.0), d(1.0, -0.2)),
-            (l(0.3), l(0.45)),
-        ));
+        out.push(
+            bx(
+                (
+                    w(a, 0.18 - 0.36 * a + 0.005),
+                    w(a + step, 0.18 - 0.36 * (a + step) - 0.005),
+                ),
+                (l(0.0), d(1.0, -0.2)),
+                (l(0.3), l(0.45)),
+            )
+            .of(CUSHIONS),
+        );
     }
     out
 }
@@ -487,11 +517,14 @@ fn sofa(cushions: u32) -> Vec<Part> {
 fn bed(pillows: u32) -> Vec<Part> {
     let mut out = legs(0.06, 0.02, l(0.15));
     out.push(bx(FW, (l(0.0), d(1.0, -0.06)), (l(0.15), h(1.0, -0.2))));
-    out.push(bx(
-        (l(0.02), w(1.0, -0.02)),
-        (l(0.02), d(1.0, -0.06)),
-        (h(1.0, -0.2), h(1.0, 0.0)),
-    ));
+    out.push(
+        bx(
+            (l(0.02), w(1.0, -0.02)),
+            (l(0.02), d(1.0, -0.06)),
+            (h(1.0, -0.2), h(1.0, 0.0)),
+        )
+        .of(CUSHIONS),
+    );
     out.push(bx(
         FW,
         (d(1.0, -0.06), d(1.0, 0.0)),
@@ -500,11 +533,14 @@ fn bed(pillows: u32) -> Vec<Part> {
     let step = 1.0 / f64::from(pillows);
     for i in 0..pillows {
         let a = f64::from(i) * step;
-        out.push(bx(
-            (w(a, 0.1), w(a + step, -0.1)),
-            (d(1.0, -0.5), d(1.0, -0.12)),
-            (h(1.0, 0.0), h(1.0, 0.1)),
-        ));
+        out.push(
+            bx(
+                (w(a, 0.1), w(a + step, -0.1)),
+                (d(1.0, -0.5), d(1.0, -0.12)),
+                (h(1.0, 0.0), h(1.0, 0.1)),
+            )
+            .of(CUSHIONS),
+        );
     }
     out
 }
@@ -525,7 +561,7 @@ fn chair(seat: f64) -> Vec<Part> {
 
 fn table(top: f64, inset: f64) -> Vec<Part> {
     let mut out = legs(0.06, inset, h(1.0, -top));
-    out.push(bx(FW, FD, (h(1.0, -top), h(1.0, 0.0))));
+    out.push(bx(FW, FD, (h(1.0, -top), h(1.0, 0.0))).of(TOP));
     out
 }
 
@@ -536,12 +572,14 @@ fn tap(rim: C) -> [Part; 2] {
             about(w(0.5, 0.0), 0.02),
             (d(1.0, -0.08), d(1.0, -0.04)),
             (rim, rim.shifted(0.18)),
-        ),
+        )
+        .of(METAL),
         bx(
             about(w(0.5, 0.0), 0.012),
             (d(1.0, -0.2), d(1.0, -0.06)),
             (rim.shifted(0.16), rim.shifted(0.18)),
-        ),
+        )
+        .of(METAL),
     ]
 }
 
@@ -560,6 +598,7 @@ fn wheels(r: f64, t: f64, end: f64) -> Vec<Part> {
                 y,
                 z: (l(0.0), l(2.0 * r)),
                 cut: false,
+                slot: WHEELS,
             });
         }
     }
@@ -577,15 +616,18 @@ fn opening(sill_frame: bool) -> Vec<Part> {
         bx((w(1.0, -0.05), w(1.0, 0.0)), y, (l(0.0), h(1.0, 0.0))),
         bx((l(0.05), w(1.0, -0.05)), y, (h(1.0, -0.05), h(1.0, 0.0))),
     ];
+    for part in &mut out {
+        part.slot = FRAME;
+    }
     if sill_frame {
-        out.push(bx((l(0.05), w(1.0, -0.05)), y, (l(0.0), l(0.05))));
+        out.push(bx((l(0.05), w(1.0, -0.05)), y, (l(0.0), l(0.05))).of(FRAME));
     }
     out
 }
 
 /// A pane of glass between `x`, from `z0` to `z1`.
 fn pane(x: (C, C), z: (C, C)) -> Part {
-    bx(x, (l(-0.01), l(0.01)), z)
+    bx(x, (l(-0.01), l(0.01)), z).of(GLASS)
 }
 
 /// One size of a family: the default, the least and the greatest.
@@ -1723,7 +1765,7 @@ fn length_name(at: usize, turkish: bool) -> &'static str {
 }
 
 /// The planes, profiles and forms of the parts.
-fn shapes(parts: &[Part]) -> Result<(Vec<PlaneDef>, Vec<ProfileDef>, Vec<FormDef>)> {
+fn shapes(parts: &[Part], turkish: bool) -> Result<(Vec<PlaneDef>, Vec<ProfileDef>, Vec<FormDef>)> {
     let mut planes = Planes::default();
     let mut profiles = Vec::new();
     let mut forms = Vec::new();
@@ -1753,6 +1795,7 @@ fn shapes(parts: &[Part]) -> Result<(Vec<PlaneDef>, Vec<ProfileDef>, Vec<FormDef
                 v: Some(planes.key(v, b)?),
                 dv: None,
                 bulge: bulge.clone(),
+                radius: None,
             });
         }
         let profile = format!("o{n:03}");
@@ -1774,12 +1817,13 @@ fn shapes(parts: &[Part]) -> Result<(Vec<PlaneDef>, Vec<ProfileDef>, Vec<FormDef
             from: planes.key(part.axis, along.0)?,
             to: Some(planes.key(part.axis, along.1)?),
             depth: None,
-            material: "body".to_owned(),
+            material: if turkish { part.slot.1 } else { part.slot.0 }.to_owned(),
             subcategory: String::new(),
             visibility: Visibility::default(),
             cut_host: part.cut,
             taper: None,
             turned: false,
+            path: None,
         });
     }
     Ok((planes.list, profiles, forms))
@@ -1922,7 +1966,7 @@ pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
     }
     parameters.extend(rating_parameters(key, turkish));
     let connectors = connector_defs(key)?;
-    let (planes, profiles, forms) = shapes(&spec.parts)?;
+    let (planes, profiles, forms) = shapes(&spec.parts, turkish)?;
     Ok(Some(Definition {
         header,
         parameters,

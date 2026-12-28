@@ -61,6 +61,7 @@ pub mod family_project;
 pub mod floor;
 pub mod floor_edge;
 pub mod floor_slope;
+mod followers;
 pub mod foreign;
 pub mod foundation;
 pub mod framing;

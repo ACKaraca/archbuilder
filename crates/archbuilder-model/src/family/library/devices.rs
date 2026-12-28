@@ -259,6 +259,7 @@ fn round(x: (C, C), more: f64) -> Part {
         y: (l(-more), d(1.0, more)),
         z: (l(-more), h(1.0, more)),
         cut: false,
+        slot: super::BODY,
     }
 }
 
@@ -386,6 +387,7 @@ fn device(key: &str) -> Vec<Part> {
                 y: (l(0.0), d(0.7, 0.0)),
                 z: (h(0.2, 0.0), h(0.8, 0.0)),
                 cut: false,
+                slot: super::BODY,
             },
         ],
         "manifold" => vec![

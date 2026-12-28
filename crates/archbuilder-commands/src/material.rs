@@ -439,6 +439,22 @@ fn rename_uses(ctx: &mut Context<'_>, from: &str, to: &str) -> Result<()> {
             }
         }
     }
+    for object in spatial::objects(ctx.snapshot(), types::COMPONENT) {
+        let old = types::text(&object.values, types::component::PART_MATERIALS).unwrap_or_default();
+        let new = material::parts_of(old)
+            .into_iter()
+            .filter(|(_, name)| names::same(name, from))
+            .fold(old.to_owned(), |text, (part, _)| {
+                material::with_part(&text, part, to)
+            });
+        if new != old {
+            ctx.txn()?.modify(
+                object.id,
+                FieldPath::new("part_materials"),
+                Some(Value::String(new)),
+            )?;
+        }
+    }
     for key in types::MATERIAL_KEYS {
         for object in spatial::objects(ctx.snapshot(), key) {
             let used = types::material_slot(key).and_then(|at| types::text(&object.values, at));

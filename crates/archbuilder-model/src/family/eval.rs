@@ -241,8 +241,9 @@ impl Run<'_> {
         vs: &[Vertex],
         planes: &BTreeMap<String, f64>,
         owner: &str,
+        open: bool,
     ) -> Result<(Vec<[f64; 2]>, Vec<f64>)> {
-        let (mut points, mut bulges) = (Vec::new(), Vec::new());
+        let (mut points, mut bulges, mut radii) = (Vec::new(), Vec::new(), Vec::new());
         for v in vs {
             let u = v.u.as_deref().map_or(0.0, |k| self.plane(k, planes))
                 + self.length(v.du.as_ref(), "vertex", owner)?;
@@ -261,8 +262,111 @@ impl Run<'_> {
             }
             points.push([u, w]);
             bulges.push(bulge);
+            radii.push(self.length_or_zero(v.radius.as_ref(), owner)?);
         }
-        Ok((points, bulges))
+        if radii.iter().all(|r| *r == 0.0) {
+            return Ok((points, bulges));
+        }
+        super::shape::rounded(&points, &bulges, &radii, open)
+            .ok_or_else(|| form_failed(owner, "radius"))
+    }
+
+    fn length_or_zero(&mut self, s: Option<&Stored>, owner: &str) -> Result<f64> {
+        if s.is_none() {
+            return Ok(0.0);
+        }
+        self.length(s, "vertex", owner)
+    }
+
+    /// The points of the profile `key`, its arcs in straight pieces, and whether it is open.
+    fn flat(
+        &mut self,
+        def: &Definition,
+        key: &str,
+        planes: &BTreeMap<String, f64>,
+        owner: &str,
+    ) -> Result<(Vec<[f64; 2]>, bool, Axis)> {
+        let p = def
+            .profiles
+            .iter()
+            .find(|p| p.key == key)
+            .ok_or_else(|| form_failed(owner, "profile"))?;
+        let (points, bulges) = self.loop_of(&p.vertices, planes, owner, p.open)?;
+        Ok((flattened(&points, &bulges, p.open), p.open, p.axis))
+    }
+
+    /// The body of a form that extrudes or turns its profile, how far it goes and what a void of
+    /// it cuts with.
+    #[allow(clippy::type_complexity, reason = "one caller takes it apart")]
+    fn extruded(
+        &mut self,
+        def: &Definition,
+        f: &super::def::FormDef,
+        planes: &BTreeMap<String, f64>,
+    ) -> Result<(Polyhedron, f64, Option<(arc_geom::Region, PlaneFrame)>)> {
+        let (tolerance, limits) = (Tolerance::DEFAULT, Limits::DEFAULT);
+        let Some(profile) = def.profiles.iter().find(|p| p.key == f.profile) else {
+            return Err(form_failed(&f.key, "profile"));
+        };
+        let (points, bulges) = self.loop_of(&profile.vertices, planes, &f.key, false)?;
+        let region = Boundary {
+            loops: vec![points],
+            bulges: vec![bulges],
+        }
+        .region()
+        .map_err(|e| failed_in(&f.key, &e))?;
+        let from = self.plane(&f.from, planes);
+        let height = match (&f.to, &f.depth) {
+            // Only the outline is read from it.
+            (None, None) if f.turned => 1.0,
+            (Some(to), _) => self.plane(to, planes) - from,
+            (None, d) => self.length(d.as_ref(), "depth", &f.key)?,
+        };
+        let (u, v) = profile.axis.plane_axes();
+        let origin = Point3::origin() + axis_vector(profile.axis) * from;
+        let frame = PlaneFrame::new(origin, axis_vector(u), axis_vector(v), &tolerance)
+            .map_err(|e| failed_in(&f.key, &e))?;
+        let solid = extrude(&region, &frame, height, CHORD, &tolerance, &limits)
+            .map_err(|e| failed_in(&f.key, &e))?;
+        let solid = if f.turned {
+            super::shape::turned(&solid, profile.axis)
+                .ok_or_else(|| form_failed(&f.key, "axis"))?
+                .map_err(|e| failed_in(&f.key, &e))?
+        } else if let Some(taper) = &f.taper {
+            let size = match self.eval(taper, DataType::Number) {
+                Ok(Evaluated::Number(n)) => n,
+                Ok(_) => return Err(form_failed(&f.key, "taper")),
+                Err(e) => return Err(e.with_arg("form", f.key.as_str())),
+            };
+            super::shape::tapered(&solid, profile.axis, from + height, size)
+                .ok_or_else(|| form_failed(&f.key, "taper"))?
+                .map_err(|e| failed_in(&f.key, &e))?
+        } else {
+            solid
+        };
+        Ok((solid, height, Some((region, frame))))
+    }
+
+    /// The body of a form that carries its profile along the path `path`.
+    fn swept(
+        &mut self,
+        def: &Definition,
+        f: &super::def::FormDef,
+        path: &str,
+        planes: &BTreeMap<String, f64>,
+    ) -> Result<Polyhedron> {
+        let (mut section, _, axis) = self.flat(def, &f.profile, planes, &f.key)?;
+        // The first coordinate of a plane across the y axis goes up.
+        if axis == Axis::Y {
+            for p in &mut section {
+                p.swap(0, 1);
+            }
+        }
+        let (points, open, axis) = self.flat(def, path, planes, &f.key)?;
+        let level = self.plane(&f.from, planes);
+        super::shape::swept(&section, (&points, open), axis, level)
+            .ok_or_else(|| form_failed(&f.key, "path"))?
+            .map_err(|e| failed_in(&f.key, &e))
     }
 
     fn shown(&mut self, v: &Visibility, owner: &str) -> Result<Shown> {
@@ -286,6 +390,20 @@ impl Run<'_> {
 }
 
 type Matrix = [[f64; 4]; 4];
+
+/// The corners of a loop, its arcs in straight pieces; an open one ends at its last point.
+fn flattened(points: &[[f64; 2]], bulges: &[f64], open: bool) -> Vec<[f64; 2]> {
+    let n = points.len();
+    let mut flat = Vec::new();
+    for (i, (point, bulge)) in points.iter().zip(bulges).enumerate() {
+        if open && i + 1 == n {
+            flat.push(*point);
+        } else {
+            flat.extend(flatten_edge(*point, points[(i + 1) % n], *bulge, CHORD));
+        }
+    }
+    flat
+}
 
 const IDENTITY: Matrix = [
     [1.0, 0.0, 0.0, 0.0],
@@ -564,44 +682,9 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
     let mut ordered: Vec<&super::def::FormDef> = def.forms.iter().collect();
     ordered.sort_by(|a, b| a.key.cmp(&b.key));
     for f in ordered {
-        let Some(profile) = def.profiles.iter().find(|p| p.key == f.profile) else {
-            return Err(form_failed(&f.key, "profile"));
-        };
-        let (points, bulges) = run.loop_of(&profile.vertices, &planes, &f.key)?;
-        let region = Boundary {
-            loops: vec![points],
-            bulges: vec![bulges],
-        }
-        .region()
-        .map_err(|e| failed_in(&f.key, &e))?;
-        let from = run.plane(&f.from, &planes);
-        let height = match (&f.to, &f.depth) {
-            // Only the outline is read from it.
-            (None, None) if f.turned => 1.0,
-            (Some(to), _) => run.plane(to, &planes) - from,
-            (None, d) => run.length(d.as_ref(), "depth", &f.key)?,
-        };
-        let (u, v) = profile.axis.plane_axes();
-        let origin = Point3::origin() + axis_vector(profile.axis) * from;
-        let frame = PlaneFrame::new(origin, axis_vector(u), axis_vector(v), &tolerance)
-            .map_err(|e| failed_in(&f.key, &e))?;
-        let solid = extrude(&region, &frame, height, CHORD, &tolerance, &limits)
-            .map_err(|e| failed_in(&f.key, &e))?;
-        let solid = if f.turned {
-            super::shape::turned(&solid, profile.axis)
-                .ok_or_else(|| form_failed(&f.key, "axis"))?
-                .map_err(|e| failed_in(&f.key, &e))?
-        } else if let Some(taper) = &f.taper {
-            let size = match run.eval(taper, DataType::Number) {
-                Ok(Evaluated::Number(n)) => n,
-                Ok(_) => return Err(form_failed(&f.key, "taper")),
-                Err(e) => return Err(e.with_arg("form", f.key.as_str())),
-            };
-            super::shape::tapered(&solid, profile.axis, from + height, size)
-                .ok_or_else(|| form_failed(&f.key, "taper"))?
-                .map_err(|e| failed_in(&f.key, &e))?
-        } else {
-            solid
+        let (solid, height, prism) = match &f.path {
+            Some(path) => (run.swept(def, f, path, &planes)?, 1.0, None),
+            None => run.extruded(def, f, &planes)?,
         };
         let layout = match def.arrays.iter().find(|a| a.target == f.key) {
             Some(a) => Some(run.layout(a, &f.key)?),
@@ -635,6 +718,9 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
                     });
                 }
                 FormKind::Void => {
+                    let Some((region, frame)) = &prism else {
+                        return Err(form_failed(&f.key, "path"));
+                    };
                     let at = frame.origin();
                     let moved = PlaneFrame::new(
                         Point3::new(at.x + m[0][3], at.y + m[1][3], at.z + m[2][3]),
@@ -697,7 +783,12 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
             form: key,
             solid,
             roles,
-            material: form.material.clone(),
+            // A slot named like a text parameter takes its value, so that a type or an instance
+            // names the material.
+            material: match values.get(&form.material) {
+                Some(Evaluated::Text(t)) if !t.trim().is_empty() => t.clone(),
+                _ => form.material.clone(),
+            },
             subcategory: form.subcategory.clone(),
             shown,
         });
@@ -813,27 +904,9 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
     let mut ordered: Vec<&super::def::SymbolDef> = def.symbols.iter().collect();
     ordered.sort_by(|a, b| a.key.cmp(&b.key));
     for s in ordered {
-        let (points, bulges) = run.loop_of(&s.vertices, &planes, &s.key)?;
-        let closed = s.kind != SymbolKind::Line;
-        let mut flat = Vec::new();
-        let n = points.len();
-        for i in 0..n {
-            let last = i + 1 == n && !closed;
-            let next = points[(i + 1) % n];
-            if last {
-                flat.push(points[i]);
-            } else {
-                flat.extend(flatten_edge(points[i], next, bulges[i], CHORD));
-            }
-        }
-        if !closed {
-            // The last vertex ends the line; flatten_edge leaves out the end of each edge.
-            if let Some(end) = points.last()
-                && flat.last() != Some(end)
-            {
-                flat.push(*end);
-            }
-        }
+        let (points, bulges) =
+            run.loop_of(&s.vertices, &planes, &s.key, s.kind == SymbolKind::Line)?;
+        let flat = flattened(&points, &bulges, s.kind == SymbolKind::Line);
         symbols.push(SymbolOut {
             key: s.key.clone(),
             view: s.view,
@@ -899,21 +972,7 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
     let mut profiles = Vec::new();
     if def.header.category == super::def::Category::Profile {
         for p in &def.profiles {
-            let (points, bulges) = run.loop_of(&p.vertices, &planes, &p.key)?;
-            let n = points.len();
-            let mut flat = Vec::new();
-            for i in 0..n {
-                if p.open && i + 1 == n {
-                    flat.push(points[i]);
-                } else {
-                    flat.extend(flatten_edge(
-                        points[i],
-                        points[(i + 1) % n],
-                        bulges[i],
-                        CHORD,
-                    ));
-                }
-            }
+            let (flat, ..) = run.flat(def, &p.key, &planes, &p.key)?;
             profiles.push(ProfileOut {
                 key: p.key.clone(),
                 axis: p.axis,

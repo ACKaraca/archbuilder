@@ -306,6 +306,9 @@ impl Component {
             None,
             // The design option it belongs to.
             None,
+            // The material of the whole and those of the parts.
+            None,
+            None,
         ]
     }
 }

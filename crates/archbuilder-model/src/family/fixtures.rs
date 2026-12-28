@@ -96,6 +96,7 @@ pub fn vx(u: &str, du: Option<Stored>, v: &str, dv: Option<Stored>) -> Vertex {
         v: Some(v.into()),
         dv,
         bulge: None,
+        radius: None,
     }
 }
 
@@ -113,6 +114,7 @@ fn form(key: &str, kind: FormKind, profile: &str, from: &str, to: &str) -> FormD
         cut_host: false,
         taper: None,
         turned: false,
+        path: None,
     }
 }
 

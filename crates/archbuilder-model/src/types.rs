@@ -663,6 +663,8 @@ pub mod component {
     pub const VALUES: usize = 7;
     /// The material of the whole element, by name; a late field.
     pub const MATERIAL: usize = 12;
+    /// The materials of its parts ([`crate::material::parts_of`]); a late field.
+    pub const PART_MATERIALS: usize = 13;
 }
 
 /// Field positions of `archbuilder.family_insert`; the host is the header owner.
@@ -5095,7 +5097,11 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)],
             material_field(),
         ],
-        RAMP | COMPONENT => vec![material_field()],
+        RAMP => vec![material_field()],
+        COMPONENT => vec![
+            material_field(),
+            vec![text_field("part_materials", crate::material::PARTS_BYTES)],
+        ],
         COLUMN => vec![
             vec![
                 optional_length("lean_x", crate::structural::LEAN_RANGE),
@@ -5733,6 +5739,7 @@ mod tests {
                     ("runs", stair::RUNS),
                     ("headroom", stair::HEADROOM),
                     ("inner_radius", stair::RADIUS),
+                    ("material", stair::MATERIAL),
                 ],
             ),
             (

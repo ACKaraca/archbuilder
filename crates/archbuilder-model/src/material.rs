@@ -595,6 +595,48 @@ pub fn element_material(snapshot: &Snapshot, key: &str, object: &Object) -> Stri
         .unwrap_or_default()
 }
 
+/// The most bytes of the text of [`parts_of`].
+pub const PARTS_BYTES: u64 = 4096;
+
+/// The materials of the parts of a component, `(part, material)`, from the text
+/// `part: material; part: material`. A part is a material slot of its family.
+#[must_use]
+pub fn parts_of(text: &str) -> Vec<(&str, &str)> {
+    text.split(';')
+        .filter_map(|p| p.split_once(':'))
+        .map(|(part, name)| (part.trim(), name.trim()))
+        .filter(|(part, name)| !part.is_empty() && !name.is_empty())
+        .collect()
+}
+
+/// `text` ([`parts_of`]) with the material of `part` set to `name`; none when `name` is empty.
+#[must_use]
+pub fn with_part(text: &str, part: &str, name: &str) -> String {
+    let mut parts = parts_of(text);
+    parts.retain(|(p, _)| *p != part);
+    parts.push((part, name));
+    let parts: Vec<String> = parts
+        .into_iter()
+        .filter(|(_, n)| !n.is_empty())
+        .map(|(p, n)| format!("{p}: {n}"))
+        .collect();
+    parts.join("; ")
+}
+
+/// The name of the material of the part `slot` of the component `object`: its own, that of the
+/// whole component, else `slot` itself, which a family may name like a material.
+#[must_use]
+pub fn part_material(object: &Object, slot: &str) -> String {
+    let text = |at| types::text(&object.values, at).unwrap_or_default();
+    parts_of(text(types::component::PART_MATERIALS))
+        .into_iter()
+        .find(|(part, _)| *part == slot)
+        .map(|(_, name)| name)
+        .or_else(|| Some(text(types::component::MATERIAL).trim()).filter(|n| !n.is_empty()))
+        .unwrap_or(slot)
+        .to_owned()
+}
+
 /// The names of every material that a layer of a layered type or an element uses, each once, in
 /// name order.
 #[must_use]
@@ -610,6 +652,13 @@ pub fn used_names(snapshot: &Snapshot) -> Vec<String> {
                 out.entry(names::fold(name))
                     .or_insert_with(|| name.to_owned());
             }
+        }
+    }
+    for object in spatial::objects(snapshot, types::COMPONENT) {
+        let text = types::text(&object.values, types::component::PART_MATERIALS);
+        for (_, name) in parts_of(text.unwrap_or_default()) {
+            out.entry(names::fold(name))
+                .or_insert_with(|| name.to_owned());
         }
     }
     for key in types::TYPE_KEYS {
