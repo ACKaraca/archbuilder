@@ -642,6 +642,20 @@ fn table_dialogs() -> [(&'static str, PathDialog); 4] {
     ]
 }
 
+fn publish_package_dialog() -> PathDialog {
+    PathDialog {
+        title: PUBLISH_PACKAGE_TITLE.message_id.into(),
+        ..publish_pdf_dialog()
+    }
+}
+
+fn logo_dialog() -> PathDialog {
+    PathDialog {
+        title: LOGO_TITLE.message_id.into(),
+        ..picture_dialog()
+    }
+}
+
 /// The commands that take a file, each with the dialog that asks for it. A menu entry, a button or
 /// the bare command name opens the dialog; without one, or when it is cancelled, the history says
 /// how to type the path.
@@ -660,10 +674,7 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     );
     add(
         archbuilder_io::title_block::TITLE_BLOCK_SET_LOGO,
-        PathDialog {
-            title: LOGO_TITLE.message_id.into(),
-            ..picture_dialog()
-        },
+        logo_dialog(),
     );
     add(archbuilder_io::picture::SAVE_IMAGE, save_picture_dialog());
     add(archbuilder_io::picture::SAVE_VIDEO, save_video_dialog());
@@ -684,10 +695,7 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
     add(
         archbuilder_io::package::PUBLISH_PACKAGE,
-        PathDialog {
-            title: PUBLISH_PACKAGE_TITLE.message_id.into(),
-            ..publish_pdf_dialog()
-        },
+        publish_package_dialog(),
     );
     add(
         archbuilder_io::publish::EXPORT_SVG,

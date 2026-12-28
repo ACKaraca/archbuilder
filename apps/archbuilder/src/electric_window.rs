@@ -365,7 +365,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
         let selected: Vec<ObjectId> = cx
             .view
             .as_ref()
-            .map_or_else(Vec::new, |v| v.selection().iter().copied().collect());
+            .map_or_else(Vec::new, |v| v.selection().to_vec());
         let mut started = Vec::new();
         let mut stays = true;
         let row = arc_ui::theme::tokens(ui).metrics.row_height;
@@ -732,7 +732,7 @@ fn edit(ui: &mut Ui, w: &mut Window, kept: &Settings, say: &Say<'_>, started: &m
         for (key, _, _, of) in &SETTINGS {
             let value = *of(&mut new);
             if (value - *of(&mut old)).abs() > 0.0 {
-                intent = intent.with(*key, value);
+                intent = intent.with(key, value);
             }
         }
         started.push(intent);
