@@ -904,6 +904,23 @@ them upright.
 **Expect:** the beam follows an arc through the point in plan and in 3D and still ends at the faces of its
 columns. A point on the line of its ends straightens it.
 
+### 5.36 Release 0.2.7: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.7. The buttons are on the View tab.
+
+**T-5.36.1 Stepped section.** Draw a house with a wall across its middle. **Stepped section**, click a point
+outside, one inside, one above it and one outside on the other side, Enter. **Expect:** the plan shows the
+cut as one stepped line with an arrow at each end; the section opens from the browser and shows, left and
+right of the step, the parts that each leg cuts.
+
+**T-5.36.2 Plan region.** In a plan with a high window (sill above the cut height), **Plan region**, click
+four points around the window, Enter. Select the dashed outline and set **Cut height** in Properties.
+**Expect:** inside the outline the plan is cut at that height and the window shows; outside nothing changes;
+the outline is not in the PDF.
+
+**T-5.36.3 Matchline.** **Matchline**, two points, Enter. **Expect:** a thick dash-dot line with its text
+beside the middle; the text is set in Properties and prints.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

@@ -171,6 +171,17 @@ fn dash_dot(source: ObjectId, a: [f64; 2], b: [f64; 2], m: f64) -> Vec<Primitive
     out
 }
 
+/// The stretches of the cut of `settings` in plan: where each starts along the line, and its ends.
+fn cuts(settings: &ModelView) -> Vec<(f64, [f64; 2], [f64; 2])> {
+    let path = settings.path();
+    settings
+        .stretches()
+        .iter()
+        .zip(path.chunks_exact(2))
+        .filter_map(|((from, _, _), ends)| Some((*from, *ends.first()?, *ends.get(1)?)))
+        .collect()
+}
+
 /// The datums of the section or elevation record `view` with settings `settings`. `drawn` is the
 /// box of what the view already draws (min, max), so the level lines cover all of it; `None` for
 /// an empty drawing, which draws the span of the view's line.
@@ -182,9 +193,6 @@ pub fn datums(
     drawn: Option<([f64; 2], [f64; 2])>,
 ) -> Datums {
     let mut out = Datums::default();
-    let Some((a, b)) = settings.line else {
-        return out;
-    };
     let width = settings.width();
     let building = view.header.owner;
     if width <= 0.0 {
@@ -250,15 +258,18 @@ pub fn datums(
         return out;
     };
     let radius = BUBBLE * m;
+    let stretches = cuts(settings);
     for object in datum::grids(snapshot, building).iter().take(MAX_DATUMS) {
         let Some(grid) = datum::Grid::from_values(&object.values) else {
             continue;
         };
-        let Some(x) = grid
-            .polyline()
-            .windows(2)
-            .find_map(|w| crossing(a, b, *w.first()?, *w.get(1)?))
-        else {
+        let line = grid.polyline();
+        // Where the grid crosses a stretch of the cut.
+        let Some(x) = stretches.iter().find_map(|(from, a, b)| {
+            line.windows(2)
+                .find_map(|w| crossing(*a, *b, *w.first()?, *w.get(1)?))
+                .map(|x| from + x)
+        }) else {
             continue;
         };
         let (low, high) = datum::grid_extent(snapshot, object);
@@ -289,7 +300,11 @@ pub fn datums(
 }
 
 /// The part of the segment from `a` to `b` inside `crop`, and whether each end was cut off.
-fn clipped(a: [f64; 2], b: [f64; 2], crop: Crop) -> Option<([f64; 2], [f64; 2], bool, bool)> {
+pub(crate) fn clipped(
+    a: [f64; 2],
+    b: [f64; 2],
+    crop: Crop,
+) -> Option<([f64; 2], [f64; 2], bool, bool)> {
     let d = [b[0] - a[0], b[1] - a[1]];
     let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
     for axis in 0..2 {

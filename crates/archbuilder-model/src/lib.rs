@@ -288,6 +288,16 @@ pub mod defaults {
         format!("{room} {}", sides[side % 4])
     }
 
+    /// The text of a new matchline in `language`.
+    #[must_use]
+    pub fn matchline(language: &str) -> &'static str {
+        if turkish(language) {
+            "Eşleşme çizgisi"
+        } else {
+            "Matchline"
+        }
+    }
+
     /// The name of the section numbered `n` in `language`: `Section 2`, `Kesit 2`.
     #[must_use]
     pub fn section(language: &str, n: usize) -> String {

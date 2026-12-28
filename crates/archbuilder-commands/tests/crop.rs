@@ -367,3 +367,167 @@ fn one_element_takes_its_own_color_in_one_view_and_loses_it_again() {
             .is_err()
     );
 }
+
+/// The box of what the section `view` draws of `element`, along the line.
+fn along(env: &Env, view: ObjectId, element: ObjectId) -> Option<(f64, f64)> {
+    let snapshot = env.document.snapshot();
+    let object = spatial::get(&snapshot, view).unwrap();
+    let drawn = plan::build_vertical(
+        &snapshot,
+        &object,
+        &Filter::default(),
+        &arc_base::Cancel::new(),
+    )
+    .unwrap();
+    assert!(drawn.diagnostics.is_empty(), "{:?}", drawn.diagnostics);
+    drawn
+        .primitives_of(element)
+        .into_iter()
+        .filter_map(|k| match &drawn.list.primitives[k].shape {
+            arc_draft::display::Shape::Stroke { curve, .. } => curve.bounding_box(),
+            _ => None,
+        })
+        .map(|b| (b.min().x, b.max().x))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
+
+#[test]
+fn a_stepped_section_cuts_each_stretch_at_its_own_line() {
+    let env = Env::new();
+    // Two walls along the cut: the first stretch runs in front of both, the second between them.
+    let near = wall(&env, [0.0, 2.0], [10.0, 2.0]);
+    let far = wall(&env, [0.0, 6.0], [10.0, 6.0]);
+    let made = env
+        .run(
+            "archbuilder.view.create_stepped_section",
+            json!({"points": [[0.0, 0.0], [4.0, 0.0], [4.1, 4.0], [10.0, 4.2]]}),
+        )
+        .unwrap();
+    let view = id_of(&made.value, "view");
+    let snapshot = env.snapshot();
+    let object = spatial::get(&snapshot, view).unwrap();
+    let settings = ModelView::from_values(&object.values).unwrap();
+    assert_eq!(settings.line, Some(([0.0, 0.0], [10.0, 0.0])));
+    assert_eq!(settings.steps, vec![(4.0, 4.0)]);
+    assert_eq!(settings.path().len(), 4);
+
+    let (a, b) = along(&env, view, near).unwrap();
+    assert!(a.abs() < 0.3 && (b - 4.0).abs() < 1.0e-6, "{a} {b}");
+    // The far wall is seen past the step, where the near one lies in front of the cut.
+    let (_, b) = along(&env, view, far).unwrap();
+    assert!((b - 10.0).abs() < 0.3, "{b}");
+
+    // The view and its steps are one undo step.
+    undo(&env);
+    assert!(spatial::get(&env.snapshot(), view).is_none());
+    for bad in [
+        json!([[0.0, 0.0], [4.0, 0.0], [2.0, 0.0]]),
+        json!([[0.0, 0.0], [4.0, 0.0], [4.0, 30.0], [9.0, 30.0]]),
+    ] {
+        assert!(
+            env.run(
+                "archbuilder.view.create_stepped_section",
+                json!({ "points": bad })
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn a_plan_region_cuts_its_part_of_the_plan_at_its_own_height() {
+    let env = Env::new();
+    let w = wall(&env, [0.0, 0.0], [10.0, 0.0]);
+    env.run(
+        "archbuilder.window.place",
+        json!({"wall": w.to_string(), "distance": 7.0, "width": 1.0, "height": 0.5, "sill": 2.0}),
+    )
+    .unwrap();
+    let storey = storey(&env);
+    let view = view::of_storey(&env.snapshot(), storey)[0].id;
+    let cut_area = || {
+        let snapshot = env.snapshot();
+        let object = spatial::get(&snapshot, view).unwrap();
+        let built = plan::build(
+            &snapshot,
+            &object,
+            &Filter::default(),
+            &arc_base::Cancel::new(),
+        )
+        .unwrap();
+        assert!(built.diagnostics().is_empty());
+        built
+            .geometry
+            .list
+            .primitives
+            .iter()
+            .filter_map(|p| match &p.shape {
+                arc_draft::display::Shape::Region(r) => Some(
+                    r.parts()
+                        .iter()
+                        .map(|part| {
+                            part.outer().signed_area().abs()
+                                - part
+                                    .holes()
+                                    .iter()
+                                    .map(|h| h.signed_area().abs())
+                                    .sum::<f64>()
+                        })
+                        .sum::<f64>(),
+                ),
+                _ => None,
+            })
+            .sum::<f64>()
+    };
+    let whole = cut_area();
+    let made = env
+        .run(
+            "archbuilder.view.plan_region",
+            json!({"view": view.to_string(), "cut": 2.2,
+                   "points": [[5.0, -2.0], [9.0, -2.0], [9.0, 2.0], [5.0, 2.0]]}),
+        )
+        .unwrap();
+    let region = id_of(&made.value, "annotation");
+    let opened = cut_area();
+    assert!(opened < whole - 0.05, "{opened} {whole}");
+    // Back under the window, the region cuts what the view cuts.
+    env.run(
+        "archbuilder.annotation.set",
+        json!({"annotation": region.to_string(), "offset": 1.2}),
+    )
+    .unwrap();
+    assert!((cut_area() - whole).abs() < 1.0e-6);
+    // Its outline is seen in the window and never printed.
+    let drawing = annotation::drawing(&env.snapshot(), view, '.');
+    assert!(!drawing.strokes.is_empty());
+    assert!(annotation::primitives(&drawing).is_empty());
+}
+
+#[test]
+fn a_matchline_shows_in_the_views_on_both_sides_of_it() {
+    let env = Env::new();
+    wall(&env, [0.0, 0.0], [20.0, 0.0]);
+    let primary = view::of_storey(&env.snapshot(), storey(&env))[0].id;
+    env.run(
+        "archbuilder.view.matchline",
+        json!({"view": primary.to_string(), "points": [[10.0, -50.0], [10.0, 50.0]]}),
+    )
+    .unwrap();
+    let made = env
+        .run(
+            commands::VIEW_CREATE_DEPENDENT,
+            json!({"view": primary.to_string(), "from": [0.0, -5.0], "to": [10.0, 5.0]}),
+        )
+        .unwrap();
+    let left = id_of(&made.value, "view");
+    let drawing = annotation::drawing(&env.snapshot(), left, '.');
+    assert!(!drawing.strokes.is_empty());
+    // Only its part inside the crop, with the text in the middle of it.
+    for stroke in &drawing.strokes {
+        let b = stroke.curve.bounding_box().unwrap();
+        assert!(b.min().y >= -5.0 - 1.0e-9 && b.max().y <= 5.0 + 1.0e-9);
+    }
+    assert_eq!(drawing.texts.len(), 1);
+    assert_eq!(drawing.texts[0].text, "Matchline");
+    assert!(drawing.texts[0].at[1].abs() < 1.0e-6);
+}

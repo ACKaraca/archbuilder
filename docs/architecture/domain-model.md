@@ -1887,9 +1887,11 @@ occurrence's); a window type is `SINGLE_PANEL` or `DOUBLE_PANEL_VERTICAL`.
 |---|---|---|
 | `PlanView` | Cut height, top, overhead flag, scale, detail level, underlay flag, category flags, hidden elements, bottom, view depth | Owned by its storey; first slice of `ModelView` |
 | `ModelView` | Kind, definition (range, plane, camera), scale, detail level, style, phase, template, parent | Owns one `DetailLayer`; see [views-and-documentation.md](views-and-documentation.md). Stored today as `archbuilder.model_view` for saved 3D views (camera, visual style, section box, category flags, hidden elements; owned by the project) and for sections and elevations (line in plan, far clip, crop, vertical range; owned by their building) |
+| `ModelView`, stepped | View setting `section.steps`: `length:offset` pairs joined by `;`, at most 32 | A section whose cut moves sideways by `offset` at `length` along its line; one drawing per stretch, side by side |
 | `ViewTemplate`, `ViewFilter` | Controlled properties, rule tree | Bound by views |
 | `DetailLayer` | Drafting entities, annotations | Owned by one model view |
 | `Annotation` | Kind, anchors, style, overrides, state (record `archbuilder.annotation`, schema 1.0, owned by a plan view; fields in `types::annotation`: kind, anchors with role, object, other, point; style, rotation, offset, text, wrap, x, y, leader; refs clear on delete, state is derived) | Owned by a detail layer, drafting view or sheet |
+| `Annotation`, plan region and matchline | Kind 11: outline in the anchors, `offset` = cut height above the level, `wrap` = depth below the cut (absent = the range of the view). Kind 12: line in the anchors, `text` beside its middle | A plan region cuts the plan at its own height inside the outline; its outline is not printed. Views that share the annotations of a plan share its regions |
 | `DraftingView`, `DetachedDrawing` | Drafting document; for detached: source view and revision, copied detail IDs | Independent of the model |
 | `Schedule` | Query, fields, formatting | Placed on sheets |
 | `Sheet`, `Viewport`, `Revision`, `SheetSet` | Paper geometry, sources, numbering | Publishing |

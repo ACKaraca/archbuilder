@@ -496,7 +496,8 @@ pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<MarkerLabel> {
         .iter()
         .filter_map(|o| {
             let view = crate::model_view::ModelView::from_values(&o.values)?;
-            let (a, b) = view.line?;
+            let path = view.path();
+            let (a, b) = (*path.first()?, *path.last()?);
             let text = reference_label(snapshot, o.id)?;
             let label = |at, away| MarkerLabel {
                 view: o.id,
@@ -506,8 +507,7 @@ pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<MarkerLabel> {
             };
             let look = view.looking();
             Some(if view.kind == crate::model_view::ViewKind::Section {
-                let length = (b[0] - a[0]).hypot(b[1] - a[1]).max(f64::MIN_POSITIVE);
-                let along = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+                let along = [look[1], -look[0]];
                 vec![label(a, [-along[0], -along[1]]), label(b, along)]
             } else {
                 let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];

@@ -1,5 +1,5 @@
 //! The commands that make and change model views other than plans: `archbuilder.view.create_3d`,
-//! `archbuilder.view.create_section`, `archbuilder.view.create_elevations` (the four elevations of
+//! `archbuilder.view.create_section`, `archbuilder.view.create_stepped_section`, `archbuilder.view.create_elevations` (the four elevations of
 //! a building), `archbuilder.view.set_camera` (the camera of a 3D view) and
 //! `archbuilder.view.set_section_box`. Renaming, duplicating, deleting, hiding elements in and
 //! setting one field of a model view are the plan view commands of [`crate::view`].
@@ -25,6 +25,8 @@ use crate::view::ViewMade;
 pub const VIEW_CREATE_3D: &str = "archbuilder.view.create_3d";
 /// The identifier of the command that makes a section.
 pub const VIEW_CREATE_SECTION: &str = "archbuilder.view.create_section";
+/// The identifier of the command that makes a section whose cut has steps.
+pub const VIEW_CREATE_STEPPED: &str = "archbuilder.view.create_stepped_section";
 /// The identifier of the command that makes the four elevations of a building.
 pub const VIEW_CREATE_ELEVATIONS: &str = "archbuilder.view.create_elevations";
 /// The identifier of the command that sets the camera of a 3D view.
@@ -188,6 +190,93 @@ fn create_section(ctx: &mut Context<'_>, p: CreateSection) -> Result<ViewMade> {
     view.line = Some((point(p.start)?, point(p.end)?));
     view.depth = depth;
     made(ctx, building, &view)
+}
+
+/// Parameters of `archbuilder.view.create_stepped_section`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateStepped {
+    /// The corners of the cut in plan, from its start to its end. The first two give the direction
+    /// of the section, which looks to the left of it; each later leg runs along that direction or
+    /// across it, whichever it is nearer to.
+    #[schemars(length(min = 2, max = 64))]
+    pub points: Vec<[f64; 2]>,
+    /// The far clip distance behind the first stretch, in meters; 20 m by default.
+    #[serde(default)]
+    pub depth: Option<f64>,
+    /// The name; else the first free `Section <n>` in the interface language.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub name: Option<String>,
+    /// The building the section belongs to; else the first.
+    #[serde(default)]
+    pub building: Option<IdParam>,
+}
+
+/// The end of the line of a stepped section, and its steps.
+type Stepped = ([f64; 2], Vec<(f64, f64)>);
+
+/// The end of the line of a stepped section through `points` and its steps; `None` when it does
+/// not run on along its first leg.
+fn stepped(points: &[[f64; 2]]) -> Option<Stepped> {
+    let ([a, b], rest) = (points.first_chunk::<2>()?, points.get(2..)?);
+    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+    if length < types::MIN_WALL_LENGTH {
+        return None;
+    }
+    let along = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+    let (mut s, mut offset) = (length, 0.0);
+    let mut steps: Vec<(f64, f64)> = Vec::new();
+    for p in rest {
+        let d = [p[0] - a[0], p[1] - a[1]];
+        let (x, y) = (
+            d[0] * along[0] + d[1] * along[1],
+            d[1] * along[0] - d[0] * along[1],
+        );
+        if (x - s).abs() >= (y - offset).abs() {
+            if x <= s {
+                return None;
+            }
+            s = x;
+        } else {
+            offset = y;
+            // Two legs across in a row are one step.
+            steps.retain(|(at, _)| *at < s);
+            steps.push((s, offset));
+        }
+    }
+    // A leg across at the end steps nothing.
+    steps.retain(|(at, _)| *at < s);
+    Some(([a[0] + along[0] * s, a[1] + along[1] * s], steps))
+}
+
+fn create_stepped(ctx: &mut Context<'_>, p: CreateStepped) -> Result<ViewMade> {
+    for at in &p.points {
+        point(*at)?;
+    }
+    let invalid = || Error::new(codes::VALUE_INVALID);
+    let start = *p.points.first().ok_or_else(invalid)?;
+    let (end, steps) = stepped(&p.points)
+        .filter(|(_, steps)| steps.len() <= mv::MAX_STEPS)
+        .ok_or_else(invalid)?;
+    let depth = p.depth.unwrap_or(mv::SECTION_DEPTH);
+    // Every stretch sees something behind its cut.
+    if steps.iter().any(|(_, o)| *o > depth - DEPTH_RANGE.0) {
+        return Err(invalid());
+    }
+    let made = create_section(
+        ctx,
+        CreateSection {
+            start,
+            end,
+            depth: Some(depth),
+            name: p.name,
+            building: p.building,
+        },
+    )?;
+    let text = mv::steps_text(&steps);
+    crate::view::set_setting(ctx, made.view.0, mv::STEPS_SETTING, text.as_deref())?;
+    Ok(made)
 }
 
 /// Parameters of `archbuilder.view.create_elevations`.
@@ -355,6 +444,25 @@ struct Message {
     message_id: &'static str,
 }
 
+fn stepped_spec() -> CommandSpec {
+    CommandSpec::new(
+        VIEW_CREATE_STEPPED,
+        Message {
+            message_id: "ab-cmd-view-create-stepped-label",
+        }
+        .message_id,
+        Message {
+            message_id: "ab-cmd-view-create-stepped-description",
+        }
+        .message_id,
+        create_stepped,
+    )
+    .with_prompt(std::sync::Arc::new(crate::detail::PathPrompt {
+        least: 2,
+        most: 64,
+    }))
+}
+
 /// Registers the commands of this module.
 ///
 /// # Errors
@@ -408,6 +516,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                     },
                 )),
         ),
+        stepped_spec(),
         CommandSpec::new(
             VIEW_CREATE_ELEVATIONS,
             Message {

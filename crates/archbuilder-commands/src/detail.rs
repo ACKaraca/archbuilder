@@ -1,5 +1,5 @@
 //! Commands for the detail items of a plan or drafting view: detail lines, filled and masking
-//! regions, insulation and break lines. They are annotations of free points, so they select,
+//! regions, insulation and break lines, and for the plan regions and matchlines of a plan. They are annotations of free points, so they select,
 //! move, delete, print and export like the others.
 
 use std::sync::Arc;
@@ -16,6 +16,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::annotation::{make, view_of};
 use crate::error::codes;
+use crate::structure::language;
 
 /// The identifier of the detail-line command.
 pub const DETAIL_LINE: &str = "archbuilder.detail.line";
@@ -28,6 +29,11 @@ pub const DETAIL_INSULATION: &str = "archbuilder.detail.insulation";
 /// The identifier of the break-line command.
 pub const DETAIL_BREAK: &str = "archbuilder.detail.break_line";
 
+/// The identifier of the plan-region command.
+pub const PLAN_REGION: &str = "archbuilder.view.plan_region";
+/// The identifier of the matchline command.
+pub const MATCHLINE: &str = "archbuilder.view.matchline";
+
 /// The identifiers of the legend commands, with the category each lists.
 pub const LEGENDS: [(&str, &str); 3] = [
     ("archbuilder.detail.wall_legend", "walls"),
@@ -39,6 +45,9 @@ pub const LEGENDS: [(&str, &str); 3] = [
 pub const PATTERNS: [&str; 4] = ["solid", "diagonal", "cross", "none"];
 /// The width of insulation when none is given, in meters.
 const DEFAULT_WIDTH: f64 = 0.1;
+/// The cut of a new plan region above the level, in meters: over most window sills and heads of
+/// low windows, and above the usual cut of a plan.
+const DEFAULT_CUT: f64 = 2.0;
 
 /// Whether `name` is a fill pattern.
 #[must_use]
@@ -62,6 +71,16 @@ pub struct MakeDetail {
     /// The width of insulation, in meters (0.01 to 2; 0.1 by default).
     #[serde(default)]
     pub width: Option<f64>,
+    /// The height of a plan region's cut above the level, in meters; 2 m by default.
+    #[serde(default)]
+    pub cut: Option<f64>,
+    /// How far below its cut a plan region looks, in meters; as far as the view when absent.
+    #[serde(default)]
+    pub below: Option<f64>,
+    /// A matchline's text.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub text: Option<String>,
 }
 
 /// What a detail command returns.
@@ -73,7 +92,7 @@ pub struct DetailMade {
 
 fn detail(ctx: &mut Context<'_>, kind: Kind, mut p: MakeDetail) -> Result<DetailMade> {
     let same = |a: &[f64; 2], b: &[f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.0e-6;
-    let region = matches!(kind, Kind::Region | Kind::Mask);
+    let region = matches!(kind, Kind::Region | Kind::Mask | Kind::PlanRegion);
     // Clicking the first point again closes a region; it is not a corner of its own.
     if region && p.points.len() > 3 && same(&p.points[0], &p.points[p.points.len() - 1]) {
         p.points.pop();
@@ -81,8 +100,8 @@ fn detail(ctx: &mut Context<'_>, kind: Kind, mut p: MakeDetail) -> Result<Detail
     let invalid = || Error::new(arc_command::error::codes::PARAMS_INVALID);
     let count = p.points.len();
     let enough = match kind {
-        Kind::Line => (2..=model::MAX_ANCHORS).contains(&count),
-        Kind::Region | Kind::Mask => (3..=model::MAX_ANCHORS).contains(&count),
+        Kind::Line | Kind::Matchline => (2..=model::MAX_ANCHORS).contains(&count),
+        Kind::Region | Kind::Mask | Kind::PlanRegion => (3..=model::MAX_ANCHORS).contains(&count),
         _ => count == 2,
     };
     if !enough
@@ -100,7 +119,17 @@ fn detail(ctx: &mut Context<'_>, kind: Kind, mut p: MakeDetail) -> Result<Detail
     if region && archbuilder_model::floor::loop_crosses(&p.points) {
         return Err(Error::new(codes::DETAIL_SELF_CROSSING));
     }
+    if kind != Kind::PlanRegion && (p.cut.is_some() || p.below.is_some())
+        || kind != Kind::Matchline && p.text.is_some()
+    {
+        return Err(invalid());
+    }
     let pattern = match (kind, p.pattern) {
+        (Kind::Matchline, None) => Some(match p.text.map(|t| t.trim().to_owned()) {
+            Some(text) if text.is_empty() => return Err(invalid()),
+            Some(text) => text,
+            None => archbuilder_model::defaults::matchline(&language(ctx)).to_owned(),
+        }),
         (Kind::Region, pattern) => {
             let pattern = pattern.unwrap_or_else(|| "diagonal".to_owned());
             if !is_pattern(&pattern) {
@@ -113,13 +142,26 @@ fn detail(ctx: &mut Context<'_>, kind: Kind, mut p: MakeDetail) -> Result<Detail
     };
     let width = match (kind, p.width) {
         (Kind::Insulation, width) => width.unwrap_or(DEFAULT_WIDTH),
+        (Kind::PlanRegion, None) => p.cut.unwrap_or(DEFAULT_CUT),
         (_, None) => 0.0,
         _ => return Err(invalid()),
     };
     if kind == Kind::Insulation && !(0.01..=2.0).contains(&width) {
         return Err(invalid());
     }
+    if !(model::OFFSET_RANGE.0..=model::OFFSET_RANGE.1).contains(&width)
+        || p.below
+            .is_some_and(|b| !(model::WRAP_RANGE.0..=model::WRAP_RANGE.1).contains(&b))
+    {
+        return Err(invalid());
+    }
     let view = view_of(ctx, p.view)?;
+    // A drafting view has no model to cut or to divide.
+    if matches!(kind, Kind::PlanRegion | Kind::Matchline)
+        && archbuilder_model::crop::is_drafting(ctx.snapshot(), view)
+    {
+        return Err(Error::new(codes::KIND_MISMATCH));
+    }
     let a = Annotation {
         kind,
         anchors: p.points.into_iter().map(Anchor::free).collect(),
@@ -127,7 +169,7 @@ fn detail(ctx: &mut Context<'_>, kind: Kind, mut p: MakeDetail) -> Result<Detail
         rotation: 0.0,
         offset: width,
         text: pattern,
-        wrap: None,
+        wrap: p.below,
         position: None,
         leader: false,
     };
@@ -212,7 +254,9 @@ impl PromptMachine for PathPrompt {
         if (done && points.len() >= self.least) || points.len() >= self.most {
             let mut params = Map::new();
             params.insert("points".into(), Json::Array(points));
-            for key in ["view", "pattern", "width", "revision"] {
+            for key in [
+                "view", "pattern", "width", "revision", "cut", "below", "text", "depth",
+            ] {
                 if let Some(v) = state.preset.get(key) {
                     params.insert(key.into(), v.clone());
                 }
@@ -363,6 +407,45 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             (2, 2),
         ),
     ];
+    add(registry, commands)?;
+    add(
+        registry,
+        [
+            (
+                PLAN_REGION,
+                Kind::PlanRegion,
+                (
+                    Msg {
+                        message_id: "ab-cmd-view-plan-region-label",
+                    },
+                    Msg {
+                        message_id: "ab-cmd-view-plan-region-description",
+                    },
+                ),
+                (3, model::MAX_ANCHORS),
+            ),
+            (
+                MATCHLINE,
+                Kind::Matchline,
+                (
+                    Msg {
+                        message_id: "ab-cmd-view-matchline-label",
+                    },
+                    Msg {
+                        message_id: "ab-cmd-view-matchline-description",
+                    },
+                ),
+                (2, model::MAX_ANCHORS),
+            ),
+        ],
+    )
+}
+
+/// A command that makes an annotation of a kind through points: its label and description, and
+/// the least and most points.
+type Item = (&'static str, Kind, (Msg, Msg), (usize, usize));
+
+fn add<const N: usize>(registry: &mut Registry, commands: [Item; N]) -> Result<()> {
     for (id, kind, (label, description), (least, most)) in commands {
         registry.register(
             CommandSpec::new(
