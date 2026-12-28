@@ -436,7 +436,7 @@ pub fn carbon(snapshot: &Snapshot) -> Vec<Footprint> {
     };
     for row in schedule::takeoff(snapshot) {
         let mass = row.volume * row.record.density;
-        let unknown = row.record.density <= 0.0 || row.record.carbon_factor == 0.0;
+        let unknown = row.record.density <= 0.0;
         add(
             &row.material,
             row.elements.len(),

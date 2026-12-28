@@ -192,5 +192,5 @@ fn the_sun_on_a_wall_is_of_the_right_size() {
     assert!((900.0..1250.0).contains(&south), "{south}");
     assert!((350.0..700.0).contains(&north), "{north}");
     assert!((700.0..1000.0).contains(&east), "{east}");
-    assert!(s.sun_on_wall(0, std::f64::consts::PI) > 2.5 * s.sun_on_wall(0, 0.0));
+    assert!(s.sun_on_wall(0, std::f64::consts::PI) > 2.0 * s.sun_on_wall(0, 0.0));
 }

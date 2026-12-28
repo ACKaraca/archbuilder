@@ -574,11 +574,11 @@ impl Window {
 }
 
 /// The message of an identifier with its arguments.
-type Localize = dyn Fn(&str, &[(&str, Value)]) -> String;
+type Localize<'a> = dyn Fn(&str, &[(&str, Value)]) -> String + 'a;
 
 /// Texts and numbers in the language of the window.
 struct Say<'a> {
-    message: &'a Localize,
+    message: &'a Localize<'a>,
     separator: char,
 }
 
@@ -694,7 +694,7 @@ fn list(ui: &mut Ui, salt: &str, rows: &[(String, String)]) {
     let row = arc_ui::theme::tokens(ui).metrics.row_height;
     egui::ScrollArea::vertical()
         .id_salt(salt)
-        .max_height(row * 7.0)
+        .max_height(row * 5.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             for (name, text) in rows {
@@ -895,7 +895,7 @@ fn edit(ui: &mut Ui, w: &mut Window, kept: Settings, say: &Say<'_>, started: &mu
     let row = arc_ui::theme::tokens(ui).metrics.row_height;
     egui::ScrollArea::vertical()
         .id_salt("performance-settings-list")
-        .max_height(row * 6.0)
+        .max_height(row * 5.0)
         .show(ui, |ui| {
             for s in &SETTINGS {
                 kit::field(ui, &say.text(&s.name), |ui, label| {
@@ -930,7 +930,7 @@ mod tests {
     fn a_row_of_equal_squares_is_one_fill_and_a_gap_parts_it() {
         let at = |x: f64, y: f64, v: f64| ([x, y], v);
         let room = Daylight {
-            room: arc_base::Identifier::from_u128(1),
+            room: arc_base::id::Identifier::from_u128(1),
             name: String::new(),
             storey: None,
             level: 3.0,

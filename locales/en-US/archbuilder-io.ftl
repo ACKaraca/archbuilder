@@ -182,3 +182,4 @@ ab-cmd-title-block-set-logo-label = Set Title Block Logo
 ab-cmd-title-block-set-logo-description = Gives a title block type a PNG or JPEG logo; the document keeps the picture.
 ab-cmd-analysis-daylight-label = Daylight of the rooms
 ab-cmd-analysis-daylight-description = Works out the daylight factor of every enclosed room.
+ab-io-link-none = Select one linked file.

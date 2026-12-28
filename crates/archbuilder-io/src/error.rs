@@ -112,6 +112,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-underlay-invalid",
     };
+    /// No link is named or selected, and the project has none or several.
+    pub const LINK_NONE: ErrorCode = ErrorCode {
+        code: "ab.io.link_none",
+        category: Category::InvalidInput,
+        message_id: "ab-io-link-none",
+    };
     /// The file to link is the model that is open, or a copy of it.
     pub const LINK_SELF: ErrorCode = ErrorCode {
         code: "ab.io.link_self",

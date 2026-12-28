@@ -63,8 +63,9 @@ pub struct AddLink {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReloadLink {
-    /// The link.
-    pub link: IdParam,
+    /// The link; the selected one, or the only one, when absent.
+    #[serde(default)]
+    pub link: Option<IdParam>,
     /// A new place of the file; the recorded one when absent.
     #[serde(default)]
     pub path: Option<String>,
@@ -345,10 +346,10 @@ fn add(ctx: &mut Context<'_>, p: AddLink) -> Result<Linked> {
 
 fn reload(ctx: &mut Context<'_>, p: ReloadLink) -> Result<Linked> {
     ctx.checkpoint()?;
-    let id = p.link.0;
-    let object = spatial::get(ctx.snapshot(), id)
-        .filter(|_| spatial::type_of(ctx.snapshot(), id).as_deref() == Some(LINK))
-        .ok_or_else(|| Error::new(codes::LINK_UNREADABLE))?;
+    let given = p.link.map(|id| id.0);
+    let object = named(ctx.snapshot(), LINK, ctx.selection(), given)
+        .ok_or_else(|| Error::new(codes::LINK_NONE))?;
+    let id = object.id;
     let recorded = types::text(&object.values, field::PATH)
         .unwrap_or_default()
         .to_owned();

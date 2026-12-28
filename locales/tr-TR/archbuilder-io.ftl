@@ -182,3 +182,4 @@ ab-cmd-title-block-set-logo-label = Antete Logo Ver
 ab-cmd-title-block-set-logo-description = Bir antet tipine PNG veya JPEG logo verir; belge görüntüyü saklar.
 ab-cmd-analysis-daylight-label = Mahallerin gün ışığı
 ab-cmd-analysis-daylight-description = Her kapalı mahallin gün ışığı faktörünü hesaplar.
+ab-io-link-none = Tek bir bağlı dosya seçin.

@@ -1106,7 +1106,7 @@ Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.14.
 **T-5.43.1 Scan.** Link a LAS, LAZ, E57 or PLY file of a building with **Link**. **Expect:** the points in 3D in their colors
 after a moment, the slice at the cut height in a plan. Move the link; save, close and open the project: the scan is where it was.
 
-**T-5.43.2 Moved scan.** Move the scan file to another folder and open the project. **Expect:** the frame of the scan and a message.
+**T-5.43.2 Moved scan.** Move the scan file to another folder and open the project. **Expect:** only the frame of the scan.
 Set the new path in Properties. **Expect:** the points are back.
 
 **T-5.43.3 Energy.** Open a house with rooms, press **Performance** in the Services tab. **Expect:** the year in kWh, twelve pairs
