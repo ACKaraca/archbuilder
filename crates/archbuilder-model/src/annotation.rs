@@ -2797,13 +2797,12 @@ pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
                 };
                 primitive(f.annotation, shape, part, color, LINEWEIGHT)
             }
-            None => make(
-                f.annotation,
-                shape,
-                Part::Arrow as u32,
-                f.orphaned,
-                LINEWEIGHT,
-            ),
+            // A fill keeps its lightness on paper, while a line is printed reversed.
+            None => {
+                let light = if f.orphaned { 0.5 } else { 0.0 };
+                let color = Color::new(light, light, light, 1.0);
+                primitive(f.annotation, shape, Part::Arrow as u32, color, LINEWEIGHT)
+            }
         }
     };
     // A region lies under every line, so a mask covers the model and no annotation.

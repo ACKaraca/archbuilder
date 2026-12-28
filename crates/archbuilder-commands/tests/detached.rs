@@ -105,6 +105,23 @@ fn tags_that_cover_each_other_move_apart_and_one_undo_puts_them_back() {
 }
 
 #[test]
+fn arrowheads_are_dark_on_paper() {
+    let env = Env::new();
+    let (_, view) = plan(&env, 0);
+    env.run(
+        "archbuilder.annotation.text",
+        json!({"view": view, "at": [5.0, 3.0], "text": "wall", "leader_to": {"at": [5.0, 0.0]}}),
+    )
+    .unwrap();
+    let drawn = annotation::drawing(&env.snapshot(), view, '.');
+    let arrow = annotation::primitives(&drawn)
+        .into_iter()
+        .find(|p| matches!(p.shape, arc_draft::display::Shape::Fill(_)))
+        .expect("an arrowhead");
+    assert!(arrow.color.unwrap().value.rgba.r < 0.1);
+}
+
+#[test]
 fn walls_around_a_room_stay_filled_in_a_detached_drawing() {
     let env = Env::new();
     let (_, view) = plan(&env, 0);

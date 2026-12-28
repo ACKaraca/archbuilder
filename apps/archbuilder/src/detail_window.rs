@@ -300,9 +300,7 @@ fn small(ui: &mut Ui, scale: f64, say: &Say<'_>, done: &mut Vec<Action>) {
     let scale = format!("1:{scale:.0}");
     kit::note(ui, &say.with(&SMALL, &[("scale", scale)]));
     if ui.button(say.text(&DRAFTING)).clicked() {
-        done.push(Action::Intent(Intent::new(
-            VIEW_CREATE_DRAFTING,
-        )));
+        done.push(Action::Intent(Intent::new(VIEW_CREATE_DRAFTING)));
     }
 }
 
