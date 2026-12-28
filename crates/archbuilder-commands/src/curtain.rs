@@ -353,13 +353,20 @@ fn span(
 /// The first curtain wall type of the document, in name order.
 #[must_use]
 pub fn first_type(snapshot: &arc_doc::Snapshot) -> Option<arc_base::ObjectId> {
+    all_types(snapshot).first().copied()
+}
+
+/// The curtain wall types of the document, in the order of the wall types.
+#[must_use]
+pub fn all_types(snapshot: &arc_doc::Snapshot) -> Vec<arc_base::ObjectId> {
     archbuilder_model::element_type::of_kind(
         snapshot,
         archbuilder_model::element_type::TypeKind::Wall,
     )
     .into_iter()
-    .find(|t| CurtainType::from_values(&t.values).is_some())
+    .filter(|t| CurtainType::from_values(&t.values).is_some())
     .map(|t| t.id)
+    .collect()
 }
 
 pub(crate) fn curtain_wall(

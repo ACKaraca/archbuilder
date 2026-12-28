@@ -38,8 +38,15 @@ pub(super) fn drawings(snapshot: &Snapshot) -> Vec<ObjectId> {
         .collect()
 }
 
-/// The shading mode of a visual style.
-pub(super) fn shading(style: VisualStyle) -> ShadingMode {
+/// The shading mode of a view. The edges drawn by hand are lines of their own, so the renderer
+/// draws none; on white faces without light when only the edges matter.
+pub(super) fn shading(style: VisualStyle, look: &Look) -> ShadingMode {
+    if crate::view_tint::by_hand(style, look) > 0 {
+        return match style {
+            VisualStyle::Shaded | VisualStyle::ShadedEdges => ShadingMode::Shaded,
+            _ => ShadingMode::ConsistentColors,
+        };
+    }
     match style {
         VisualStyle::Wireframe => ShadingMode::Wireframe,
         VisualStyle::HiddenLine => ShadingMode::HiddenLine,
@@ -57,7 +64,9 @@ pub(super) fn look(style: VisualStyle, look: &Look, true_north: f64, scale: f32)
         (mm as f32 * crate::extract_view::PX_PER_MM * scale).clamp(1.0, arc_gpu::MAX_CONTOUR_PX)
     };
     arc_gpu::Look {
-        edges: style == VisualStyle::ConsistentColors && look.edges,
+        edges: style == VisualStyle::ConsistentColors
+            && look.edges
+            && crate::view_tint::by_hand(style, look) == 0,
         smooth: look.smooth,
         face_opacity: 1.0 - f32::from(look.transparency.min(100)) / 100.0,
         contour_px: look.silhouettes.map_or(0.0, contour),
@@ -325,7 +334,10 @@ impl WallInteraction {
                     .map(|o| o.id),
             );
         }
-        let (changed, filtered) = crate::view_tint::refresh(snapshot, Some(view));
+        let display = crate::display_dialog::preview(cx.tab(), Some(view))
+            .or_else(|| view_look::of_view(snapshot, record.as_deref()?))
+            .unwrap_or((VisualStyle::Shaded, Look::default()));
+        let (changed, filtered) = crate::view_tint::refresh(snapshot, Some(view), display);
         cx.ask_extraction(&changed);
         hidden.extend(filtered);
         // What the view's phase does not show. shortcut: 3D draws existing and demolished like

@@ -315,6 +315,16 @@ fn curtain_material(class: archbuilder_model::curtain::Class) -> &'static str {
     }
 }
 
+/// The panels and bars of a glass roof or a cladding.
+fn skin(snapshot: &Snapshot, object: &Object) -> Bodies {
+    archbuilder_model::skin::Skin::of(snapshot, object)
+        .unwrap_or_default()
+        .pieces
+        .into_iter()
+        .map(|p| (curtain_material(p.class).into(), p.solid))
+        .collect()
+}
+
 fn insert_material(role: Role, window: bool) -> &'static str {
     match role {
         Role::Frame => "insert.frame",
@@ -523,6 +533,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     None => return Ok(None),
                 },
             }
+            out.extend(skin(snapshot, object));
         }
         DOOR | WINDOW => {
             let Some(host) = object
@@ -564,14 +575,20 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
             let Ok(derived) = archbuilder_model::roof::Derived::of(snapshot, object) else {
                 return Ok(None);
             };
-            out.push(("roof".into(), derived.solid_cut()?.0));
+            out.extend(skin(snapshot, object));
+            if out.is_empty() {
+                out.push(("roof".into(), derived.solid_cut()?.0));
+            }
         }
         ROOF_EXTRUSION => {
             let Ok(derived) = archbuilder_model::roof_extrusion::Derived::of(snapshot, object)
             else {
                 return Ok(None);
             };
-            out.push(("roof".into(), derived.solid()?));
+            out.extend(skin(snapshot, object));
+            if out.is_empty() {
+                out.push(("roof".into(), derived.solid()?));
+            }
         }
         ROOF_EDGE => {
             let Some(derived) = archbuilder_model::roof_edge::Derived::of(snapshot, object) else {

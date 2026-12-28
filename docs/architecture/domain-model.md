@@ -283,6 +283,13 @@ thickness (`ab.model.wall_stack_invalid`, with the reason). The layers of each s
 type: the layout of a storey is derived once for each segment of its tallest stack, and a band of
 heights uses the layout of its segment.
 
+A wall can have a **cladding** and a roof, a vault or a dome can be **glass** (`archbuilder_model::skin`):
+`skin` names a curtain wall type and `skin_gap` the distance of a cladding (6 cm when absent). The grid
+of the type is laid on the faces of the body each time: on each slope of a roof, over the developed
+profile of a vault, on each sector of a dome, on the exterior face of a wall. A glass roof has the
+thickness of its panel and bars in place of that of its roof type; a cladding leaves the wall as it is
+and its panels open joints of 8 mm. A wall type that a skin names is not deleted.
+
 Wall bands are per wall instance. The IFC body of a shaped wall is the faceted solid of its
 layers, as for every wall; see the IFC table in the interoperability document.
 
@@ -1088,6 +1095,15 @@ runs from the nearest to the farthest point), `display.sunlight` (`on`, `off`), 
 ahead of universal time, written as the `sun` setting of plan views). A template that sets the display stores all of
 them with `display.style`; a value that cannot be read takes its default. A file written before
 these settings opens with the defaults, which look as before.
+
+`display.white` (`on`, `off`), `display.hand` (percent) and `display.explode` (the gap between storeys
+and the gap over roofs and ceilings, in meters) belong to the presentation of the same view.
+`display.moved.<n>` moves elements in the view alone: the offset, a semicolon and the identifiers. The
+model never moves; a plan or a section never reads these.
+
+The color scheme of a plan is `color_scheme` (what colors the rooms) with `color_scheme.bands` (the
+numbers between the ranges, in meters and square meters), `color_scheme.colors` (own colors by entry)
+and `color_scheme.legend` (the place of the legend on the sheet in millimeters).
 
 Every storey has one default view named after it, made with the storey (`archbuilder.project.new`,
 `archbuilder.storey.add`). `archbuilder.view.duplicate` copies a view under a new name,

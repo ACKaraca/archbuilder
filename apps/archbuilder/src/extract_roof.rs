@@ -13,7 +13,7 @@ use arc_mesh::TriMesh;
 use archbuilder_model::roof::Derived;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{
-    FLOOR, LEVEL, ROOF, ROOF_TYPE, SHAFT, STOREY, VERTICAL_OPENING, WALL,
+    FLOOR, LEVEL, ROOF, ROOF_TYPE, SHAFT, STOREY, VERTICAL_OPENING, WALL, WALL_TYPE,
 };
 
 /// The color of a roof (linear RGB): a tile red.
@@ -33,15 +33,18 @@ pub fn extract_roof(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
     let Ok(derived) = Derived::of(snapshot, object) else {
         return Ok(Extraction::default());
     };
-    let (solid, _) = derived.solid_cut()?;
     let first = derived.surface.outline.first();
     let origin = Point3::new(
         first.map_or(0.0, |p| p[0]),
         first.map_or(0.0, |p| p[1]),
         derived.surface.base,
     );
-    let mesh = TriMesh::from_polyhedron(&solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
     let mut extraction = Extraction::default();
+    if crate::extract_wall::skin(&mut extraction, snapshot, object, origin)? {
+        return Ok(extraction);
+    }
+    let (solid, _) = derived.solid_cut()?;
+    let mesh = TriMesh::from_polyhedron(&solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
     crate::material_panel::cover(
         &mut extraction,
         snapshot,
@@ -73,7 +76,9 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
             && group.recreated.is_empty()
             && group.deleted.is_empty());
         match key.as_str() {
-            WALL | STOREY | LEVEL | SHAFT | VERTICAL_OPENING | ROOF_TYPE => roofs |= any,
+            WALL | STOREY | LEVEL | SHAFT | VERTICAL_OPENING | ROOF_TYPE | WALL_TYPE => {
+                roofs |= any
+            }
             // A join or a cut may let a column or a beam pass through a roof.
             archbuilder_model::types::BODY_JOIN | archbuilder_model::types::BODY_CUT => {
                 roofs |= any;

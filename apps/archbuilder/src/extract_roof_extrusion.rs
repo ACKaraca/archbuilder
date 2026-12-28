@@ -26,11 +26,13 @@ pub fn extract_roof_extrusion(
     let Ok(derived) = Derived::of(snapshot, object) else {
         return Ok(Extraction::default());
     };
-    let solid = derived.solid()?;
     let corner = derived.world(0.0, 0.0, derived.roof.start);
     let origin = Point3::new(corner.x, corner.y, derived.z_range().0);
-    let mesh = TriMesh::from_polyhedron(&solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
     let mut extraction = Extraction::default();
+    if crate::extract_wall::skin(&mut extraction, snapshot, object, origin)? {
+        return Ok(extraction);
+    }
+    let mesh = TriMesh::from_polyhedron(&derived.solid()?, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
     let geometry = extraction.add_geometry(mesh, origin);
     extraction.items.push(RenderItem::Mesh(MeshItem {
         geometry,
@@ -48,11 +50,13 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
         return Vec::new();
     };
     let any = by_type.iter().any(|(key, g)| {
-        matches!(key.as_str(), STOREY | LEVEL | ROOF_TYPE)
-            && (!g.created.is_empty()
-                || !g.modified.is_empty()
-                || !g.recreated.is_empty()
-                || !g.deleted.is_empty())
+        matches!(
+            key.as_str(),
+            STOREY | LEVEL | ROOF_TYPE | archbuilder_model::types::WALL_TYPE
+        ) && (!g.created.is_empty()
+            || !g.modified.is_empty()
+            || !g.recreated.is_empty()
+            || !g.deleted.is_empty())
     });
     if !any {
         return Vec::new();

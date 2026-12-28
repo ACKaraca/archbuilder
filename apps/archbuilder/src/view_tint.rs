@@ -1,16 +1,23 @@
 //! The colors the graphics of the open 3D view give the model's meshes: object styles, category
 //! overrides and view filters ([`archbuilder_model::graphics`]). The extractors read them, so a
 //! change asks for the changed elements to be extracted again.
+//!
+//! What a look does to the elements themselves is done here too: the white model, the edges drawn
+//! by hand ([`archbuilder_model::hand`]) and the building taken apart
+//! ([`archbuilder_model::explode`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use arc_app::shell;
-use arc_base::{Cancel, Color, ObjectId, Result};
+use arc_base::math::{Point3, Vector3};
+use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
 use arc_doc::{Object, Snapshot};
-use arc_gpu::{Extraction, RenderItem};
+use arc_gpu::{Extraction, LineItem, LinePath, LineStyle, LineWidth, MeshItem, RenderItem};
+use archbuilder_model::model_view::VisualStyle;
 use archbuilder_model::view::Category;
-use archbuilder_model::{graphics, spatial, types};
+use archbuilder_model::view_look::Look;
+use archbuilder_model::{explode, graphics, hand, spatial, types};
 
 // shortcut: one tint table for the whole application, so two tabs with different 3D views share
 // the colors of the one in front; a table per tab needs the extractors to know their tab.
@@ -18,43 +25,120 @@ static TINTS: Mutex<Tints> = Mutex::new(Tints {
     of: None,
     colors: BTreeMap::new(),
     hidden: BTreeSet::new(),
+    offsets: BTreeMap::new(),
+    paint: Paint { all: None, hand: 0 },
 });
+
+/// The cardboard of a white model; the paper of a drawing by hand is [`Color::WHITE`].
+const CARDBOARD: Color = Color::new(0.93, 0.925, 0.91, 1.0);
+/// The pencil of a drawing by hand.
+const PENCIL: Color = Color::new(0.13, 0.13, 0.15, 0.85);
+/// The width of its lines, in pixels.
+const PENCIL_PX: f32 = 1.3;
+/// The most edges of one element that are drawn by hand; an element with more has them straight,
+/// as nobody sees single lines there.
+const MOST_EDGES: usize = 3000;
+
+/// What a look does to every element.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Paint {
+    /// The color of all of them.
+    all: Option<Color>,
+    /// How loose their edges are drawn by hand, in percent; 0 leaves them to the renderer.
+    hand: u8,
+}
+
+impl Paint {
+    fn of((style, look): (VisualStyle, Look)) -> Self {
+        let hand = by_hand(style, &look);
+        Self {
+            all: if hand > 0 && style == VisualStyle::HiddenLine {
+                Some(Color::WHITE)
+            } else {
+                look.white.then_some(CARDBOARD)
+            },
+            hand,
+        }
+    }
+}
+
+/// How loose a view draws the edges by hand: not at all without faces to hide those behind.
+pub fn by_hand(style: VisualStyle, look: &Look) -> u8 {
+    if style == VisualStyle::Wireframe {
+        0
+    } else {
+        look.hand
+    }
+}
+
+/// Whether the open 3D view draws elements away from their place, where nothing that knows only
+/// their place (handles, outlines, picks) may point at them.
+pub fn displaced() -> bool {
+    TINTS.lock().is_ok_and(|t| !t.offsets.is_empty())
+}
 
 struct Tints {
     /// What the tints were computed from.
-    of: Option<(Snapshot, Option<ObjectId>)>,
+    of: Option<(Snapshot, Option<ObjectId>, (VisualStyle, Look))>,
     colors: BTreeMap<ObjectId, Color>,
     hidden: BTreeSet<ObjectId>,
+    /// How far elements are drawn from their place.
+    offsets: BTreeMap<ObjectId, [f64; 3]>,
+    paint: Paint,
 }
 
-/// Recomputes the tints for the 3D view `view` (`None` for the default one) and returns the
-/// elements whose color changed and those the view's graphics hide.
-pub fn refresh(snapshot: &Snapshot, view: Option<ObjectId>) -> (Vec<ObjectId>, Vec<ObjectId>) {
+/// Recomputes the tints for the 3D view `view` (`None` for the default one) displayed as `shown`,
+/// and returns the elements that are drawn differently and those the view's graphics hide.
+pub fn refresh(
+    snapshot: &Snapshot,
+    view: Option<ObjectId>,
+    shown: (VisualStyle, Look),
+) -> (Vec<ObjectId>, Vec<ObjectId>) {
     let Ok(mut tints) = TINTS.lock() else {
         return (Vec::new(), Vec::new());
     };
     if tints
         .of
         .as_ref()
-        .is_some_and(|(s, v)| *v == view && s.ptr_eq(snapshot))
+        .is_some_and(|(s, v, l)| *v == view && *l == shown && s.ptr_eq(snapshot))
     {
         return (Vec::new(), tints.hidden.iter().copied().collect());
     }
     let (colors, hidden) = compute(snapshot, view);
-    let changed: BTreeSet<ObjectId> = tints
-        .colors
-        .keys()
-        .chain(colors.keys())
-        .filter(|id| tints.colors.get(id) != colors.get(id))
-        .copied()
+    let record = view.and_then(|id| spatial::get(snapshot, id));
+    let offsets = explode::offsets(snapshot, record.as_deref(), shown.1.explode);
+    let paint = Paint::of(shown);
+    let mut changed: BTreeSet<ObjectId> = differing(&tints.colors, &colors)
+        .chain(differing(&tints.offsets, &offsets))
         .collect();
+    if paint != tints.paint {
+        changed.extend(
+            types::ELEMENTS
+                .iter()
+                .flat_map(|k| spatial::objects(snapshot, k))
+                .map(|o| o.id),
+        );
+    }
     let out = hidden.iter().copied().collect();
     *tints = Tints {
-        of: Some((snapshot.clone(), view)),
+        of: Some((snapshot.clone(), view, shown)),
         colors,
         hidden,
+        offsets,
+        paint,
     };
     (changed.into_iter().collect(), out)
+}
+
+/// The keys whose values differ between `a` and `b`.
+fn differing<'a, V: PartialEq>(
+    a: &'a BTreeMap<ObjectId, V>,
+    b: &'a BTreeMap<ObjectId, V>,
+) -> impl Iterator<Item = ObjectId> + 'a {
+    a.keys()
+        .chain(b.keys())
+        .filter(|id| a.get(id) != b.get(id))
+        .copied()
 }
 
 fn compute(
@@ -106,30 +190,185 @@ fn compute(
     (colors, hidden)
 }
 
-/// Gives the meshes of `extraction` the tint of the element `id`, when it has one.
-fn tint(id: ObjectId, mut extraction: Extraction) -> Extraction {
-    let color = TINTS.lock().ok().and_then(|t| t.colors.get(&id).copied());
-    if let Some(color) = color {
+/// Draws `extraction` of the object `id` of type `key` as the open 3D view does: in its tint, by
+/// hand and away from its place.
+fn dress(id: ObjectId, key: &str, mut extraction: Extraction) -> Extraction {
+    let Ok((color, offset, paint)) = TINTS.lock().map(|t| {
+        (
+            t.colors.get(&id).copied(),
+            t.offsets.get(&id).copied(),
+            t.paint,
+        )
+    }) else {
+        return extraction;
+    };
+    // The colored bodies of rooms are signs, and drawings are no elements: neither is painted.
+    let element = types::is_element(key) && key != types::ROOM;
+    let all = paint.all.filter(|_| element);
+    for item in &mut extraction.items {
+        // A tint is one color: it takes the place of a texture.
+        if (color.is_some() || all.is_some())
+            && let RenderItem::Surface(surface) = item
+        {
+            *item = RenderItem::Mesh(surface.mesh.clone());
+        }
+        if let RenderItem::Mesh(mesh) = item {
+            for instance in &mut mesh.instances {
+                // White glass is still seen through.
+                instance.color = match all {
+                    Some(c) => Color::new(c.r, c.g, c.b, instance.color.a),
+                    None => color.unwrap_or(instance.color),
+                };
+            }
+        }
+    }
+    if element && paint.hand > 0 {
+        let lines = pencil(&extraction, paint.hand);
+        extraction.items.extend(lines);
+    }
+    if let Some(by) = offset {
+        let by = Vector3::from(by);
         for item in &mut extraction.items {
-            // A tint is one color: it takes the place of a texture.
-            if let RenderItem::Surface(surface) = item {
-                *item = RenderItem::Mesh(surface.mesh.clone());
-            }
-            if let RenderItem::Mesh(mesh) = item {
-                for instance in &mut mesh.instances {
-                    instance.color = color;
-                }
-            }
+            *origin_of(item) += by;
         }
     }
     extraction
 }
 
-/// [`shell::extractor`] with the tint of the open 3D view applied to what `f` extracts.
+fn origin_of(item: &mut RenderItem) -> &mut Point3 {
+    match item {
+        RenderItem::Mesh(m) => &mut m.origin,
+        RenderItem::Image(i) | RenderItem::Surface(i) => &mut i.mesh.origin,
+        RenderItem::Lines(l) => &mut l.origin,
+        RenderItem::Curves(c) => &mut c.origin,
+    }
+}
+
+/// The edges of the meshes of `extraction`, drawn by hand.
+fn pencil(extraction: &Extraction, strength: u8) -> Vec<RenderItem> {
+    // The handles of an extraction are given in the order its meshes were added.
+    let mut again = Extraction::default();
+    let handles: Vec<_> = extraction
+        .geometries
+        .iter()
+        .map(|(_, origin)| again.add_geometry(arc_mesh::TriMesh::default(), *origin))
+        .collect();
+    let style = LineStyle {
+        on_faces: true,
+        ..LineStyle::round(LineWidth::Screen(PENCIL_PX))
+    };
+    let edges = |item: &MeshItem| -> Option<Vec<[[f64; 3]; 2]>> {
+        let at = handles.iter().position(|id| *id == item.geometry)?;
+        let (mesh, origin) = extraction.geometries.get(at)?;
+        let pairs = arc_mesh::features::outline_edges(
+            mesh,
+            arc_gpu::FEATURE_EDGE_ANGLE,
+            &Tolerance::DEFAULT,
+            &Limits::DEFAULT,
+        )
+        .ok()?;
+        let point = |i: u32| {
+            let p = mesh.positions().get(i as usize)? - origin;
+            Some([p.x, p.y, p.z])
+        };
+        Some(
+            pairs
+                .into_iter()
+                .filter_map(|[a, b]| Some([point(a)?, point(b)?]))
+                .collect(),
+        )
+    };
+    let mut out = Vec::new();
+    for item in &extraction.items {
+        let item = match item {
+            RenderItem::Mesh(m) => m,
+            RenderItem::Surface(s) => &s.mesh,
+            _ => continue,
+        };
+        let Some(edges) = edges(item) else { continue };
+        let strength = if edges.len() * item.instances.len() > MOST_EDGES {
+            0
+        } else {
+            strength
+        };
+        let mut paths = Vec::new();
+        for instance in &item.instances {
+            let rows = instance.transform.map(|r| r.map(f64::from));
+            let place = |[a, b, c]: [f64; 3]| rows.map(|[x, y, z, t]| x * a + y * b + z * c + t);
+            for [a, b] in &edges {
+                let strokes = hand::strokes(place(*a), place(*b), strength);
+                paths.extend(strokes.into_iter().map(|points| LinePath {
+                    #[allow(clippy::cast_possible_truncation, reason = "near the origin")]
+                    points: points.into_iter().map(|p| p.map(|v| v as f32)).collect(),
+                    closed: false,
+                }));
+            }
+        }
+        if !paths.is_empty() {
+            out.push(RenderItem::Lines(LineItem {
+                origin: item.origin,
+                paths,
+                style,
+                color: PENCIL,
+            }));
+        }
+    }
+    out
+}
+
+/// [`shell::extractor`] with what the open 3D view does to the elements applied to what `f`
+/// extracts.
 pub fn extractor(
     f: impl Fn(&Snapshot, &Object, &Cancel) -> Result<Extraction> + Send + Sync + 'static,
 ) -> arc_gpu::extract::Extractor {
     shell::extractor(move |snapshot, object, cancel| {
-        f(snapshot, object, cancel).map(|e| tint(object.id, e))
+        let key = spatial::type_of(snapshot, object.id).unwrap_or_default();
+        f(snapshot, object, cancel).map(|e| dress(object.id, &key, e))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
+    use super::*;
+
+    #[test]
+    fn the_edges_of_a_box_are_drawn_by_hand_where_it_stands() {
+        let at = |i: u32| {
+            let c = |bit: u32, size: f64| if i >> bit & 1 == 1 { size } else { 0.0 };
+            Point3::new(100.0 + c(0, 4.0), c(1, 3.0), c(2, 2.0))
+        };
+        let quads = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ];
+        let triangles = quads
+            .iter()
+            .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*a, *c, *d]])
+            .collect();
+        let mesh =
+            arc_mesh::TriMesh::new((0..8).map(at).collect(), triangles, &Limits::DEFAULT).unwrap();
+        let mut box_ = Extraction::default();
+        let origin = Point3::new(100.0, 0.0, 0.0);
+        let geometry = box_.add_geometry(mesh, origin);
+        box_.items.push(RenderItem::Mesh(MeshItem {
+            geometry,
+            origin,
+            instances: vec![arc_gpu::MeshInstance::new(Color::WHITE)],
+        }));
+        let made = pencil(&box_, 50);
+        let [RenderItem::Lines(lines)] = made.as_slice() else {
+            panic!("{made:?}");
+        };
+        // Twelve edges, each gone over twice.
+        assert_eq!(lines.paths.len(), 24);
+        assert_eq!(lines.origin, origin);
+        for p in lines.paths.iter().flat_map(|p| &p.points) {
+            assert!((-0.3..4.3).contains(&p[0]), "{p:?}");
+        }
+    }
 }

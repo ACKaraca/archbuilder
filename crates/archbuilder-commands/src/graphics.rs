@@ -1,6 +1,7 @@
 //! The commands of view graphics ([`archbuilder_model::graphics`]):
 //! `archbuilder.view.set_override` and `archbuilder.view.set_filter` (on a view or a view
 //! template), `archbuilder.view.set_display` (on a 3D view or a view template),
+//! `archbuilder.view.displace` (on a 3D view),
 //! `archbuilder.view_filter.create`, `set` and `delete`,
 //! `archbuilder.view_template.create`, `set`, `apply` and `delete`, and
 //! `archbuilder.object_style.set`. Each is one transaction, so one undo step.
@@ -15,7 +16,7 @@ use archbuilder_model::types::{
 };
 use archbuilder_model::view::{Category, Detail};
 use archbuilder_model::view_look::{Fade, Look};
-use archbuilder_model::{names, spatial, sun, view, view_look, view_settings};
+use archbuilder_model::{explode, names, spatial, sun, types, view, view_look, view_settings};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,8 @@ pub const OVERRIDE_ELEMENTS: &str = "archbuilder.view.override_elements";
 pub const SET_FILTER: &str = "archbuilder.view.set_filter";
 /// The identifier of the command that sets how a 3D view is displayed.
 pub const SET_DISPLAY: &str = "archbuilder.view.set_display";
+/// The identifier of the command that draws elements away from their place in a 3D view.
+pub const DISPLACE: &str = "archbuilder.view.displace";
 /// The identifier of the create-filter command.
 pub const FILTER_CREATE: &str = "archbuilder.view_filter.create";
 /// The identifier of the change-filter command.
@@ -442,6 +445,21 @@ pub struct SetDisplay {
     #[serde(default)]
     #[schemars(range(min = -12.0, max = 14.0))]
     pub utc_offset: Option<f64>,
+    /// Whether every element is white, like a model of cardboard.
+    #[serde(default)]
+    pub white: Option<bool>,
+    /// How loose the edges are drawn by hand, in percent; 0 draws them straight.
+    #[serde(default)]
+    #[schemars(range(max = 100))]
+    pub hand: Option<u8>,
+    /// The gap opened between the storeys, in meters; 0 leaves them in place.
+    #[serde(default)]
+    #[schemars(range(min = 0.0, max = 50.0))]
+    pub explode_storeys: Option<f64>,
+    /// How far ceilings and roofs lift off their storey, in meters.
+    #[serde(default)]
+    #[schemars(range(min = 0.0, max = 50.0))]
+    pub explode_tops: Option<f64>,
 }
 
 impl SetDisplay {
@@ -504,6 +522,17 @@ impl SetDisplay {
         if let Some(text) = &self.time {
             sun.time = sun::parse_time(text).ok_or_else(|| bad("time"))?;
         }
+        look.white = self.white.unwrap_or(look.white);
+        look.hand = self.hand.unwrap_or(look.hand);
+        if look.hand > 100 {
+            return Err(bad("hand"));
+        }
+        let explode = &mut look.explode;
+        explode.storeys = self.explode_storeys.unwrap_or(explode.storeys);
+        explode.tops = self.explode_tops.unwrap_or(explode.tops);
+        if !explode.valid() {
+            return Err(bad("explode_storeys"));
+        }
         Ok((self.style.map_or(style, StyleParam::style), look))
     }
 }
@@ -542,6 +571,50 @@ fn set_display(ctx: &mut Context<'_>, p: SetDisplay) -> Result<Written> {
             values.get(at).cloned().flatten(),
         )?;
     }
+    Ok(Written { view: IdParam(id) })
+}
+
+/// Parameters of `archbuilder.view.displace`: where a 3D view draws elements, away from their
+/// place. The model does not change.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Displace {
+    /// The 3D view.
+    pub view: IdParam,
+    /// The elements; none takes back everything the view moved.
+    #[serde(default)]
+    #[schemars(length(max = 1000))]
+    pub elements: Vec<IdParam>,
+    /// How far they are drawn from their place, `[x, y, z]` in meters; without it they are drawn
+    /// in place again.
+    #[serde(default)]
+    pub offset: [f64; 3],
+}
+
+fn displace(ctx: &mut Context<'_>, p: Displace) -> Result<Written> {
+    let bad = |what: &str| Error::new(codes::VALUE_INVALID).with_arg("field", what.to_owned());
+    let id = p.view.0;
+    let object = spatial::get(ctx.snapshot(), id)
+        .filter(|o| view_look::of_view(ctx.snapshot(), o).is_some())
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let zero = p.offset.iter().all(|v| *v == 0.0);
+    if !p.offset.iter().all(|v| v.abs() <= explode::MAX_MOVE) || (p.elements.is_empty() && !zero) {
+        return Err(bad("offset"));
+    }
+    let mut moved = explode::moved(&object.values);
+    moved.retain(|e, _| !p.elements.is_empty() && spatial::get(ctx.snapshot(), *e).is_some());
+    for IdParam(element) in &p.elements {
+        if !spatial::type_of(ctx.snapshot(), *element).is_some_and(|k| types::is_element(&k)) {
+            return Err(bad("elements"));
+        }
+        if zero {
+            moved.remove(element);
+        } else {
+            moved.insert(*element, p.offset);
+        }
+    }
+    let field = explode::with_moved(&object.values, &moved).ok_or_else(|| bad("elements"))?;
+    write(ctx, id, view_settings::FIELD, field)?;
     Ok(Written { view: IdParam(id) })
 }
 
@@ -1030,6 +1103,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-view-display-description",
         },
         set_display,
+    ))?;
+    registry.register(spec(
+        DISPLACE,
+        Msg {
+            message_id: "ab-cmd-view-displace-label",
+        },
+        Msg {
+            message_id: "ab-cmd-view-displace-description",
+        },
+        displace,
     ))?;
     registry.register(spec(
         FILTER_CREATE,

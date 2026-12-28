@@ -85,6 +85,8 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             egui::Frame::popup(ui.style())
                 .inner_margin(0.0)
                 .show(ui, |ui| {
+                    // The area keeps the width of the last name.
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     let (name, icon) = face(current);
                     let button = kit::action(ui, icon, &say(name), !shown.locked)
                         .on_hover_text(say(HINT.message_id));

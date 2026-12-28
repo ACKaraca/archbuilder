@@ -1265,6 +1265,20 @@ the properties of the dimension puts the wall right.
 **Expect:** the plan looks as before, each layer can be selected, the door goes through all of them, and a view of the earlier phase
 does not show the inner layers.
 
+### 5.50 Presentation views, color schemes, glass roofs and claddings
+
+1. Open a house, go to 3D, open the display of the view from the button at the lower left and choose **White model**, then
+   **Drawn by hand**. **Expect:** white faces; wavering dark lines without color.
+2. Under **Taken apart** set both distances to 3. **Expect:** the storeys and the roof stand apart. In a saved 3D view, select a
+   wall and move it by `5, 0, 0` under **Moved elements**.
+   **Check:** it moves with its windows here and nowhere else; undo brings it back.
+3. Open a plan with rooms, press **Color rooms**, choose **Area** and write `10; 20`. **Expect:** three ranges and a legend with
+   counts. Change a color, drag the legend, then choose **Not colored**.
+4. Select a roof, press **Glass roof**. **Expect:** glass on bars on every slope, one bar on each ridge and hip. Repeat with a vault
+   and a dome.
+5. Select two outside walls that meet, press **Cladding**. **Expect:** panels in front of both that meet at the corner and leave the
+   windows free. Change the distance in the properties, cut a section through the wall and look at the air space.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

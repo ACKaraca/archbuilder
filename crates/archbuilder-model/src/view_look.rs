@@ -1,5 +1,6 @@
 //! How a 3D view is displayed beyond its visual style: edges, smooth lines, the transparency of
-//! faces, silhouettes, shadows, fading with depth and light.
+//! faces, silhouettes, shadows, fading with depth, light, the white model, lines drawn by hand and
+//! the building taken apart.
 //!
 //! The choices are named settings ([`crate::view_settings`]) of the view, one key each, and only
 //! what differs from [`Look::default`] is stored, so a view written before them looks the same. A
@@ -8,6 +9,7 @@
 use arc_base::ObjectId;
 use arc_doc::{Object, Snapshot, Value};
 
+use crate::explode::{self, Explode};
 use crate::model_view::VisualStyle;
 use crate::sun::Setting;
 use crate::types::MODEL_VIEW;
@@ -35,8 +37,14 @@ pub const SUNLIGHT: &str = "display.sunlight";
 pub const STRENGTHS: &str = "display.strengths";
 /// The key of the place, date and time of the sun.
 pub const SUN: &str = "display.sun";
+/// The key of the white model.
+pub const WHITE: &str = "display.white";
+/// The key of the lines drawn by hand.
+pub const HAND: &str = "display.hand";
+/// The key of the distances the building is taken apart by.
+pub const EXPLODE: &str = "display.explode";
 /// Every key.
-pub const KEYS: [&str; 11] = [
+pub const KEYS: [&str; 14] = [
     STYLE,
     EDGES,
     SMOOTH,
@@ -48,6 +56,9 @@ pub const KEYS: [&str; 11] = [
     SUNLIGHT,
     STRENGTHS,
     SUN,
+    WHITE,
+    HAND,
+    EXPLODE,
 ];
 
 /// The range of the line weight of silhouettes, in millimeters.
@@ -145,6 +156,12 @@ pub struct Look {
     pub strengths: Strengths,
     /// Where and when the sun shines.
     pub sun: Setting,
+    /// Whether every element is white, like a model of cardboard.
+    pub white: bool,
+    /// How loose the edges are drawn by hand in percent, 0 to 100; 0 draws them straight.
+    pub hand: u8,
+    /// How far the building is taken apart.
+    pub explode: Explode,
 }
 
 impl Default for Look {
@@ -164,6 +181,9 @@ impl Default for Look {
                 time: (10, 0),
                 ..Setting::default()
             },
+            white: false,
+            hand: 0,
+            explode: Explode::default(),
         }
     }
 }
@@ -184,13 +204,16 @@ impl Look {
             _ => default,
         };
         let (min, max) = SILHOUETTE_RANGE;
+        let percent = |key, default| {
+            setting(key)
+                .and_then(|v| v.parse().ok())
+                .filter(|v| *v <= 100)
+                .unwrap_or(default)
+        };
         Self {
             edges: flag(EDGES, default.edges),
             smooth: flag(SMOOTH, default.smooth),
-            transparency: setting(TRANSPARENCY)
-                .and_then(|v| v.parse().ok())
-                .filter(|v| *v <= 100)
-                .unwrap_or(default.transparency),
+            transparency: percent(TRANSPARENCY, default.transparency),
             silhouettes: setting(SILHOUETTES)
                 .and_then(|v| v.parse().ok())
                 .filter(|v| (min..=max).contains(v)),
@@ -211,12 +234,17 @@ impl Look {
                 .filter(|s| s.valid())
                 .unwrap_or(default.strengths),
             sun: setting(SUN).and_then(Setting::parse).unwrap_or(default.sun),
+            white: flag(WHITE, default.white),
+            hand: percent(HAND, default.hand),
+            explode: setting(EXPLODE)
+                .and_then(explode::parse)
+                .unwrap_or(default.explode),
         }
     }
 
     /// Every choice with its key, as text.
     #[must_use]
-    pub fn settings(&self) -> [(&'static str, String); 10] {
+    pub fn settings(&self) -> [(&'static str, String); 13] {
         [
             (EDGES, on(self.edges).to_owned()),
             (SMOOTH, on(self.smooth).to_owned()),
@@ -244,12 +272,18 @@ impl Look {
                 ),
             ),
             (SUN, self.sun.to_text()),
+            (WHITE, on(self.white).to_owned()),
+            (HAND, self.hand.to_string()),
+            (
+                EXPLODE,
+                format!("{},{}", self.explode.storeys, self.explode.tops),
+            ),
         ]
     }
 
     /// Every key with the value a view stores: none for a default.
     #[must_use]
-    pub fn changes(&self) -> [(&'static str, Option<String>); 10] {
+    pub fn changes(&self) -> [(&'static str, Option<String>); 13] {
         let default = Self::default().settings();
         let mut at = default.into_iter();
         self.settings().map(|(key, value)| {
@@ -311,6 +345,12 @@ mod tests {
                 latitude: -33.9,
                 ..Setting::default()
             },
+            white: true,
+            hand: 50,
+            explode: Explode {
+                storeys: 3.0,
+                tops: 1.5,
+            },
         };
         let read = |look: &Look| {
             let changes = look.changes();
@@ -324,7 +364,7 @@ mod tests {
         assert_eq!(read(&look), look);
         assert_eq!(
             look.changes().iter().filter(|(_, v)| v.is_some()).count(),
-            10
+            13
         );
         assert!(Look::default().changes().iter().all(|(_, v)| v.is_none()));
     }

@@ -56,6 +56,12 @@ const GENERIC_WALL: Msg = Msg {
 const CURTAIN_WALL: Msg = Msg {
     message_id: "ab-type-wall-curtain",
 };
+const GLASS_ROOF: Msg = Msg {
+    message_id: "ab-type-wall-glass-roof",
+};
+const CLADDING: Msg = Msg {
+    message_id: "ab-type-wall-cladding",
+};
 const STACKED_WALL: Msg = Msg {
     message_id: "ab-type-wall-stacked",
 };
@@ -234,7 +240,9 @@ impl Names {
 /// The names a new project gives its types and materials in `language`, always in the same order.
 #[must_use]
 pub fn standard_names(language: &str) -> Vec<String> {
-    const ALL: [&Msg; 36] = [
+    const ALL: [&Msg; 38] = [
+        &GLASS_ROOF,
+        &CLADDING,
         &GENERIC_WALL,
         &CURTAIN_WALL,
         &STACKED_WALL,
@@ -697,6 +705,12 @@ pub fn generic(kind: TypeKind) -> Vec<(usize, Value)> {
 fn is_curtain_type(kind: TypeKind, t: &Object) -> bool {
     kind == TypeKind::Wall
         && archbuilder_model::curtain::CurtainType::from_values(&t.values).is_some()
+}
+
+/// The name of the standard type of a cladding (`wall`) or of a glass roof.
+pub(crate) fn skin_type_name(ctx: &Context<'_>, wall: bool) -> String {
+    let message = if wall { &CLADDING } else { &GLASS_ROOF };
+    Names::new(&language(ctx)).text(message, &[])
 }
 
 /// Makes a curtain wall type from `ty`, named `name` (else the interface language's default,

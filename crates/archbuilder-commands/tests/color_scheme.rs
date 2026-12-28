@@ -72,4 +72,31 @@ fn rooms_colour_by_name_then_department_then_not_at_all() {
         .unwrap()
         .value;
     assert_eq!(off["by"], "none");
+
+    // By area in ranges, by themselves and given, with an own colour and a place on the sheet.
+    let run = |params| env.run("archbuilder.view.color_rooms", params);
+    let line = |params| run(params).unwrap().value["legend"][0].clone();
+    let one = line(json!({"by": "area"}));
+    assert!(one["value"].as_str().unwrap().ends_with(" m²"), "{one}");
+    let ranged = line(json!({"bands": [10.0, 30.0]}));
+    assert_eq!(ranged["value"], "10 – 30 m²");
+    let key = &ranged["key"];
+    let own = line(json!({"colors": [{"key": key, "color": "#ff0000"}], "legend": [12.0, 30.5]}));
+    assert_eq!(own["color"], json!([1.0, 0.0, 0.0]));
+    let scheme = archbuilder_model::color_scheme::of_view(&env.snapshot(), id).unwrap();
+    assert_eq!(scheme.place, Some([12.0, 30.5]));
+    let before = env.dump();
+    for bad in [
+        json!({"bands": [30.0, 10.0]}),
+        json!({"legend": [1.0]}),
+        json!({"colors": [{"key": "a", "color": "#12345g"}]}),
+        json!({"by": "none", "legend": [1.0, 2.0]}),
+    ] {
+        assert!(run(bad).is_err());
+    }
+    assert_eq!(env.dump(), before);
+    // Another value starts with its own ranges and colours; the legend stays where it is.
+    run(json!({"by": "name"})).unwrap();
+    let scheme = archbuilder_model::color_scheme::of_view(&env.snapshot(), id).unwrap();
+    assert!(scheme.bands.is_empty() && scheme.colors.is_empty() && scheme.place.is_some());
 }

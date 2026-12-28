@@ -2,7 +2,7 @@
 //! camera's direction, with the hidden lines left out. For a perspective camera the solids are
 //! projected first, which keeps lines straight and faces flat, and the result is drawn in parallel.
 
-use arc_base::math::{Point3, Vector3};
+use arc_base::math::{Matrix4, Point3, Transform3, Vector3};
 use arc_geom::{ClipSide, Plane3, Polyhedron};
 use arc_mesh::TriMesh;
 use arc_view::ViewDirection;
@@ -112,6 +112,22 @@ fn direction(camera: Option<&Camera>) -> Result<ViewDirection> {
     ViewDirection::frame(origin, right, back.cross(&right))
 }
 
+/// How far a view draws elements from their place ([`crate::explode`]).
+type Moved = BTreeMap<ObjectId, [f64; 3]>;
+
+/// `geometry` moved by `by`; `None` for what cannot be there.
+fn shifted(geometry: Geometry, by: [f64; 3]) -> Option<Geometry> {
+    let by = Transform3::from_matrix_unchecked(Matrix4::new_translation(&Vector3::from(by)));
+    match geometry {
+        Geometry::Mesh(mesh) => mesh.transformed(&by).ok().map(Geometry::Mesh),
+        Geometry::Solid(s) => s
+            .transformed(&by, &Tolerance::DEFAULT, &Limits::DEFAULT)
+            .ok()
+            .map(Geometry::Solid),
+        _ => None,
+    }
+}
+
 /// The solids of a [`VerticalSource`] inside a box, on the paper.
 struct Boxed<'a> {
     source: &'a VerticalSource<'a>,
@@ -119,6 +135,8 @@ struct Boxed<'a> {
     walls: Vec<Plane3>,
     /// `None` at the coarse level of detail.
     surfaces: Option<Surfaces>,
+    /// How far the view draws elements from their place.
+    moved: &'a Moved,
 }
 
 impl Boxed<'_> {
@@ -127,6 +145,7 @@ impl Boxed<'_> {
         lens: Lens,
         corners: Option<([f64; 3], [f64; 3])>,
         surfaces: Option<Surfaces>,
+        moved: &'a Moved,
     ) -> Result<Boxed<'a>> {
         let mut walls = Vec::from_iter(lens.front()?);
         if let Some((lo, hi)) = corners {
@@ -140,6 +159,7 @@ impl Boxed<'_> {
             lens,
             walls,
             surfaces,
+            moved,
         })
     }
 
@@ -182,9 +202,13 @@ impl ViewSource for Boxed<'_> {
         let Some(mut object) = self.source.object(id, def)? else {
             return Ok(None);
         };
+        let by = self.moved.get(&id);
         object.parts = std::mem::take(&mut object.parts)
             .into_iter()
             .filter_map(|mut part| {
+                if let Some(by) = by {
+                    part.geometry = shifted(part.geometry, *by)?;
+                }
                 part.geometry = match part.geometry {
                     Geometry::Solid(solid) => Geometry::Solid(self.inside(solid)?),
                     // shortcut: a mesh on the border of the box stays whole; clip it when it shows.
@@ -263,6 +287,9 @@ pub fn build_pictorial(
     };
     source.phased = phased(snapshot, view, source.ids());
     let key = Filter::default().key();
+    let look = crate::view_look::of_view(snapshot, view).map(|(_, look)| look);
+    let look = look.unwrap_or_default();
+    let moved = crate::explode::offsets(snapshot, Some(view), look.explode);
     let made = || {
         let corners = settings
             .section_box
@@ -277,12 +304,14 @@ pub fn build_pictorial(
             crate::graphics::apply(snapshot, Some(view), || source.ids(), &mut def.overrides);
             phase_overrides(&mut def, &source.phased);
             hide_structure(&mut def, MODEL_VIEW, view);
-            let surfaces = (settings.detail != Detail::Coarse).then(|| source.surfaces());
-            let boxed = Boxed::new(&source, lens, corners, surfaces)?;
+            let surfaces =
+                (settings.detail != Detail::Coarse && !look.white).then(|| source.surfaces());
+            let boxed = Boxed::new(&source, lens, corners, surfaces, &moved)?;
             let seen = occluded::seen(&boxed, &def)?;
             let mut whole = build_view(&def, &seen, &Tolerance::DEFAULT, cancel)?;
-            without_seams(snapshot, lens, &mut whole);
+            without_seams(snapshot, lens, &moved, &mut whole);
             super::surface::soften(&mut whole, settings.scale);
+            by_hand(&mut whole, look.hand);
             Ok(whole)
         });
         drawn.unwrap_or_else(|error| failed(view.id, error))
@@ -331,7 +360,7 @@ impl Seam {
 /// The seams of the wall `id`.
 ///
 /// shortcut: a curved wall keeps its seams; follow its arc when such drawings need it.
-fn seams_of(snapshot: &Snapshot, id: ObjectId, lens: Lens) -> Vec<Seam> {
+fn seams_of(snapshot: &Snapshot, id: ObjectId, lens: Lens, moved: &Moved) -> Vec<Seam> {
     let wall = (spatial::type_of(snapshot, id).as_deref() == Some(WALL))
         .then(|| spatial::get(snapshot, id).and_then(|o| Wall::of(snapshot, &o)))
         .flatten();
@@ -341,11 +370,12 @@ fn seams_of(snapshot: &Snapshot, id: ObjectId, lens: Lens) -> Vec<Seam> {
     let [a, b, c, d] = wall.plain_footprint();
     let length = wall.length();
     let along = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+    let by = Vector3::from(moved.get(&id).copied().unwrap_or_default());
     let mut out = Vec::new();
     for (z, spans) in wall_seams(snapshot, id, wall.start, along) {
         for (p, q) in [(a, b), (d, c)] {
             let ends = [p, q].map(|p| {
-                let (at, zoom) = lens.to_paper(Point3::new(p[0], p[1], z));
+                let (at, zoom) = lens.to_paper(Point3::new(p[0], p[1], z) + by);
                 ([at.x, at.y], zoom)
             });
             let [(p, _), (q, _)] = ends;
@@ -364,7 +394,7 @@ fn seams_of(snapshot: &Snapshot, id: ObjectId, lens: Lens) -> Vec<Seam> {
 
 /// Takes the lines away where the solids of a wall meet at the sill and the head of an opening,
 /// but along the opening itself.
-fn without_seams(snapshot: &Snapshot, lens: Lens, result: &mut ViewResult) {
+fn without_seams(snapshot: &Snapshot, lens: Lens, moved: &Moved, result: &mut ViewResult) {
     use arc_draft::display::Shape;
     const LEAST: f64 = 1.0e-6;
     let mut walls: BTreeMap<ObjectId, Vec<Seam>> = BTreeMap::new();
@@ -383,7 +413,7 @@ fn without_seams(snapshot: &Snapshot, lens: Lens, result: &mut ViewResult) {
         let found = ends.and_then(|(p, q)| {
             walls
                 .entry(link.source)
-                .or_insert_with(|| seams_of(snapshot, link.source, lens))
+                .or_insert_with(|| seams_of(snapshot, link.source, lens, moved))
                 .iter()
                 .find_map(|seam| Some((seam, seam.at(p)?, seam.at(q)?)))
         });
@@ -402,6 +432,44 @@ fn without_seams(snapshot: &Snapshot, lens: Lens, result: &mut ViewResult) {
                 result.list.primitives.push(piece);
                 result.links.push(link.clone());
             }
+        }
+    }
+}
+
+/// Draws the straight lines of `result` by hand, `strength` percent loose.
+fn by_hand(result: &mut ViewResult, strength: u8) {
+    use arc_draft::display::Shape;
+    if strength == 0 {
+        return;
+    }
+    let primitives = std::mem::take(&mut result.list.primitives);
+    let links = std::mem::take(&mut result.links);
+    for (primitive, link) in primitives.into_iter().zip(links) {
+        let strokes: Vec<_> = match &primitive.shape {
+            Shape::Stroke { curve: line, .. } => match flatten(line).as_slice() {
+                [[ax, ay], [bx, by]] => {
+                    crate::hand::strokes([*ax, *ay, 0.0], [*bx, *by, 0.0], strength)
+                        .iter()
+                        .filter_map(|s| {
+                            let points: Vec<_> = s.iter().map(|[x, y, _]| [*x, *y]).collect();
+                            curve(&points, false)
+                        })
+                        .collect()
+                }
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        if strokes.is_empty() {
+            result.list.primitives.push(primitive);
+            result.links.push(link);
+            continue;
+        }
+        for curve in strokes {
+            let mut piece = primitive.clone();
+            piece.shape = Shape::Stroke { curve, drawn: None };
+            result.list.primitives.push(piece);
+            result.links.push(link.clone());
         }
     }
 }

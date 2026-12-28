@@ -191,6 +191,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-layers-to-split",
     };
+    /// No wall, roof, vault or dome among the elements can take glass or a cladding.
+    pub const NOTHING_TO_SKIN: ErrorCode = ErrorCode {
+        code: "ab.cmd.nothing_to_skin",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-nothing-to-skin",
+    };
     /// No key table has the name.
     pub const KEY_TABLE_NOT_FOUND: ErrorCode = ErrorCode {
         code: "ab.cmd.key_table_not_found",

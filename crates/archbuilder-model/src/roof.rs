@@ -1013,7 +1013,11 @@ impl Derived {
         snapshot: &Snapshot,
         object: &arc_doc::Object,
     ) -> std::result::Result<Self, Refusal> {
-        let roof = Roof::from_values(&object.values).ok_or(Refusal::Malformed)?;
+        let mut roof = Roof::from_values(&object.values).ok_or(Refusal::Malformed)?;
+        // A glass roof is as thick as its panels and bars.
+        if let Some(ty) = crate::skin::type_of(snapshot, object) {
+            roof.thickness = crate::skin::thickness(&ty);
+        }
         let level = object
             .header
             .owner

@@ -1066,6 +1066,22 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                 txn.modify(id, FieldPath::new("top_level"), top.map(Value::Reference))?;
                 ensure_valid(ctx)?;
             }
+            (k, "skin") if archbuilder_model::skin::field(k).is_some() => {
+                // 0 is no glass or cladding; k is the k-th curtain wall type.
+                let ty = match value.as_u64() {
+                    Some(0) => None,
+                    Some(k) => Some(
+                        usize::try_from(k - 1)
+                            .ok()
+                            .and_then(|k| crate::curtain::all_types(snapshot).get(k).copied())
+                            .ok_or_else(|| Error::new(codes::VALUE_INVALID))?,
+                    ),
+                    None => return Err(Error::new(codes::VALUE_INVALID)),
+                };
+                ctx.txn()?
+                    .modify(id, FieldPath::new("skin"), ty.map(Value::Reference))?;
+                ensure_valid(ctx)?;
+            }
             (types::STAIR, "top_constraint") => {
                 // 0 is the level above the storey; k is the k-th level above it.
                 let object =

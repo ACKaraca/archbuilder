@@ -76,6 +76,9 @@ pub const TYPED_WORDS: &[&str] = &[
     "ratios",
     "renumber",
     "keys",
+    "colors",
+    "cladding",
+    "glassroof",
     "layers",
     "macros",
     "graphs",
@@ -702,6 +705,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-cladding",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-cladding-hint",
+                            }),
+                            "cladding",
+                            "cladding",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-door",
                             },
                             Some(Message {
@@ -815,6 +829,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::vault::DOME_CREATE,
                             "dome",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-glass-roof",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-glass-roof-hint",
+                            }),
+                            "glassroof",
+                            "glass-roof",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -2108,7 +2133,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             Some(Message {
                                 message_id: "ab-tool-color-rooms-hint",
                             }),
-                            archbuilder_commands::color_scheme::VIEW_COLOR_ROOMS,
+                            "colors",
                             "color-rooms",
                             ButtonSize::Small,
                         ),
@@ -3853,6 +3878,8 @@ pub fn icons() -> Vec<(String, String)> {
         "wall-band",
         "vault",
         "dome",
+        "cladding",
+        "glass-roof",
         "column-lean",
         "column-capital",
         "beam-hole",

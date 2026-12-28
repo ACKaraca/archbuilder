@@ -103,6 +103,7 @@ pub mod set_drawings;
 pub mod sheet;
 pub mod site;
 pub mod sizing;
+pub mod skin;
 pub mod spaces;
 pub mod split_layers;
 pub mod stair;
@@ -258,6 +259,7 @@ pub fn registry() -> Result<Registry> {
     targets::register(&mut registry)?;
     key_table::register(&mut registry)?;
     hold::register(&mut registry)?;
+    skin::register(&mut registry)?;
     split_layers::register(&mut registry)?;
     numbering::register(&mut registry)?;
     circulation::register(&mut registry)?;

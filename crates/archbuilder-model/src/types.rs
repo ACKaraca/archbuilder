@@ -880,6 +880,10 @@ pub mod wall {
     /// The bands of the wall: a list of records (see [`crate::wall::band_record`]); appended in
     /// schema 1.6.
     pub const BANDS: usize = 24;
+    /// The curtain wall type of the cladding in front of the exterior face ([`crate::skin`]).
+    pub const SKIN: usize = 29;
+    /// The distance of the cladding's panels from the wall; absent, [`crate::skin::GAP`].
+    pub const SKIN_GAP: usize = 30;
 }
 
 /// Field positions of `archbuilder.door` and `archbuilder.window`, which share one layout.
@@ -1071,6 +1075,8 @@ pub mod roof {
     pub const ROOF_TYPE: usize = 5;
     /// Whether the roof is pinned.
     pub const PINNED: usize = 6;
+    /// The curtain wall type of a glass roof ([`crate::skin`]).
+    pub const SKIN: usize = 12;
 
     /// Field positions of one edge record.
     pub mod edge {
@@ -1824,6 +1830,8 @@ pub mod roof_extrusion {
     /// Whether the profile is turned about the vertical line through the plane's origin instead of
     /// extruded: a late field, behind the parameters, the phases and the option.
     pub const REVOLVED: usize = 15;
+    /// The curtain wall type of a glass roof ([`crate::skin`]).
+    pub const SKIN: usize = 16;
 }
 
 /// Field positions of `archbuilder.floor_edge`.
@@ -4984,10 +4992,18 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         ]],
         REBAR => vec![crate::rebar::late_fields()],
         CONNECTION => vec![crate::connection::late_fields()],
-        ROOF_EXTRUSION => vec![vec![
-            FieldDecl::new("revolved", ValueType::Bool)
-                .optional()
-                .in_aspect("geometry"),
+        ROOF_EXTRUSION => vec![
+            vec![
+                FieldDecl::new("revolved", ValueType::Bool)
+                    .optional()
+                    .in_aspect("geometry"),
+            ],
+            vec![skin_field()],
+        ],
+        ROOF => vec![vec![skin_field()]],
+        WALL => vec![vec![
+            skin_field(),
+            optional_length("skin_gap", crate::skin::GAP_RANGE),
         ]],
         _ => Vec::new(),
     }
@@ -5320,6 +5336,15 @@ fn vertex_type() -> ValueType {
     ])
 }
 
+/// The curtain wall type of a skin: a type in use is not deleted, as for a wall.
+fn skin_field() -> FieldDecl {
+    let mut spec = reference_to(WALL_TYPE);
+    spec.rule.cardinality = Cardinality::Optional;
+    FieldDecl::new("skin", ValueType::Reference(spec))
+        .optional()
+        .in_aspect("geometry")
+}
+
 /// The reference of an instance to its type, appended in schema 1.`minor`: optional, so files
 /// from before types load; a type in use cannot be deleted.
 fn type_field(name: &str, target: &str, minor: u32) -> FieldDecl {
@@ -5535,6 +5560,7 @@ mod tests {
                     ("overhang", roof::OVERHANG),
                     ("roof_type", roof::ROOF_TYPE),
                     ("pinned", roof::PINNED),
+                    ("skin", roof::SKIN),
                 ],
             ),
             (
@@ -5867,6 +5893,8 @@ mod tests {
                     ("lean_interior", wall::LEAN_INTERIOR),
                     ("profile", wall::PROFILE),
                     ("bands", wall::BANDS),
+                    ("skin", wall::SKIN),
+                    ("skin_gap", wall::SKIN_GAP),
                 ],
             ),
             (

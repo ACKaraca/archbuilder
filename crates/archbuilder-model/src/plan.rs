@@ -47,6 +47,8 @@ use crate::view::{Category, Detail, PlanView};
 use crate::wall::Wall;
 use crate::{cleanup, occluded, spatial};
 
+/// The first part key of the pieces of a skin, past those of the layers of a wall.
+const SKIN_KEY: u32 = 0x4000_0000;
 /// The sub-key of a symbol that stands for the area of its object: a click inside it picks the
 /// object. The loops of an area are `AREA_KEY + k`.
 pub const AREA_KEY: u32 = 0xFFFF_0000;
@@ -742,6 +744,23 @@ impl PlanSource<'_> {
                     out.push(roof.id);
                 }
             }
+        }
+        out
+    }
+
+    /// `out` with the panels and bars of the skin of `object`, when it has one.
+    fn skin_parts(&self, object: &Object, mut out: SourceObject) -> SourceObject {
+        use crate::curtain::Class;
+        let skin = crate::skin::Skin::of(self.snapshot, object).unwrap_or_default();
+        for (k, piece) in (SKIN_KEY..).zip(skin.pieces) {
+            let v = match piece.class {
+                Class::Mullion => 0.35,
+                Class::Glass => 0.85,
+                _ => 0.6,
+            };
+            out = out.with_part(
+                Part::new(k, Geometry::Solid(piece.solid)).with_fill(Some(CutFill::solid(gray(v)))),
+            );
         }
         out
     }
@@ -1564,7 +1583,14 @@ impl PlanSource<'_> {
             _ => Detail::Fine,
         };
         match key.as_str() {
-            WALL => self.wall_object(&object, detail, def),
+            WALL => {
+                let made = self.wall_object(&object, detail, def)?;
+                Some(self.skin_parts(&object, made))
+            }
+            ROOF | ROOF_EXTRUSION if crate::skin::type_id(self.snapshot, &object).is_some() => {
+                let empty = SourceObject::new(Category::Roof.key(), styles(self.scale, self.tone));
+                Some(self.skin_parts(&object, empty))
+            }
             FLOOR => self.floor_object(&object),
             ROOF => crate::roof::Derived::of(self.snapshot, &object)
                 .ok()
@@ -1967,7 +1993,9 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             deps.extend(spatial::objects(snapshot, crate::types::PROJECT));
         }
         if crate::color_scheme::of_view(snapshot, view.id).is_some() {
-            deps.extend(spatial::objects(snapshot, ROOM));
+            for key in [ROOM, crate::types::PARAMETER, crate::types::PROJECT] {
+                deps.extend(spatial::objects(snapshot, key));
+            }
         }
         for key in crate::types::TYPE_KEYS {
             deps.extend(spatial::objects(snapshot, key));
@@ -2250,7 +2278,7 @@ pub fn build(
         sun: crate::sun::of_view(snapshot, view.id)
             .and_then(|sun| crate::sun::throw(snapshot, &sun)),
         colors: crate::color_scheme::of_view(snapshot, view.id)
-            .map(|by| crate::color_scheme::legend(snapshot, storey, by))
+            .map(|scheme| crate::color_scheme::legend(snapshot, storey, &scheme, '.'))
             .unwrap_or_default()
             .into_iter()
             .flat_map(|e| e.rooms.into_iter().map(move |id| (id, e.color)))
