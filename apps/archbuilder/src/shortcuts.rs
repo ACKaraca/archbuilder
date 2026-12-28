@@ -89,6 +89,10 @@ pub mod ui {
     pub const TARGETS: &str = "archbuilder.project.targets_window";
     /// Opens or closes the window of the key tables.
     pub const KEY_TABLES: &str = "archbuilder.schedule.key_tables_window";
+    /// Opens or closes the window of the detail library.
+    pub const DETAILS: &str = "archbuilder.detail.library_window";
+    /// Opens or closes the window of the keynotes.
+    pub const KEYNOTES: &str = "archbuilder.keynote.window";
     /// Opens or closes the window that numbers elements.
     pub const NUMBERING: &str = "archbuilder.element.numbering_window";
     /// Steps through the maps of the ground of the open view.

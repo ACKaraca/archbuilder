@@ -47,7 +47,7 @@ pub const LEGENDS: [(&str, &str); 3] = [
 ];
 
 /// The fill patterns of a region.
-pub const PATTERNS: [&str; 4] = ["solid", "diagonal", "cross", "none"];
+pub const PATTERNS: [&str; 5] = ["solid", "fill", "diagonal", "cross", "none"];
 /// The width of insulation when none is given, in meters.
 const DEFAULT_WIDTH: f64 = 0.1;
 /// The cut of a new plan region above the level, in meters: over most window sills and heads of
@@ -70,7 +70,7 @@ pub struct MakeDetail {
     /// The points: the vertices of a line or region, the two ends of insulation or a break line.
     #[schemars(length(min = 2, max = 64))]
     pub points: Vec<[f64; 2]>,
-    /// A filled region's pattern: `solid`, `diagonal` (default), `cross` or `none`.
+    /// A filled region's pattern: `solid`, `fill` (without a line around it), `diagonal` (default), `cross` or `none`.
     #[serde(default)]
     pub pattern: Option<String>,
     /// The width of insulation, in meters (0.01 to 2; 0.1 by default).
@@ -357,7 +357,7 @@ impl PromptMachine for PathPrompt {
             params.insert("points".into(), Json::Array(points));
             for key in [
                 "view", "pattern", "width", "revision", "cut", "below", "text", "depth", "storey",
-                "shape", "size", "spacing", "rotation", "repeat",
+                "shape", "size", "spacing", "rotation", "repeat", "items",
             ] {
                 if let Some(v) = state.preset.get(key) {
                     params.insert(key.into(), v.clone());

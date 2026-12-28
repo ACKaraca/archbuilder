@@ -1321,6 +1321,18 @@ does not show the inner layers.
 4. Choose a printer and print one sheet with **Fit to Paper** off. **Expect:** a wall of 10 m measures 100 mm at 1:100 on the paper.
    With it on, the whole border of the sheet is on the paper.
 
+### 5.55 Tags, detached drawings, details and keynotes
+
+1. Draw a wall with five doors close together and tag them all. **Expect:** no tag covers another. Drag two tags onto each other and
+   press **Move Tags Apart** in the Annotate tab. **Expect:** both can be read again; one undo puts them back.
+2. Open **Details** and press **Detach from Model** in a plan. **Expect:** a new drafting view in the project browser looks like the
+   plan. Move a wall in the plan: the drawing stays, and **Compare with Source View** in it says that the plan has changed.
+3. Choose **Strip Foundation** in **Details**, press **Place** and click in a drafting view. **Expect:** the outline follows the
+   pointer, and the detail with its notes lands where you clicked. Select some lines, give a name and keep them: the new detail is
+   in the list of another project too.
+4. Add `07.21` with a text in **Keynotes** and place the key in a plan. Put the plan on a sheet, right-click the sheet in the project
+   browser and add its keynotes. **Expect:** the list on the sheet shows 07.21 with its text, and no key that no view shows.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

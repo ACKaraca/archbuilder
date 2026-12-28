@@ -68,6 +68,9 @@ const SHEET_NORTH_ARROW: Message = Message {
 const SHEET_SINGLE_LINE: Message = Message {
     message_id: "ab-sheet-add-single-line",
 };
+const SHEET_KEYNOTES: Message = Message {
+    message_id: "ab-sheet-add-keynotes",
+};
 const SHEET_LEGEND: Message = Message {
     message_id: "ab-sheet-add-legend",
 };
@@ -528,27 +531,25 @@ impl SheetsBranch {
                         )));
                         ui.close();
                     }
-                    if ui.button(say(cx.localize, &SHEET_SINGLE_LINE)).clicked() {
-                        cx.actions.push(Action::Intent(place_intent(
-                            snapshot,
-                            object.id,
-                            ItemKind::SingleLine,
-                            None,
-                            None,
-                        )));
-                        ui.close();
-                    }
-                    if let Some(first) = placed_views.first()
-                        && ui.button(say(cx.localize, &SHEET_LEGEND)).clicked()
-                    {
-                        cx.actions.push(Action::Intent(place_intent(
-                            snapshot,
-                            object.id,
-                            ItemKind::Legend,
-                            None,
-                            Some(first.object.id),
-                        )));
-                        ui.close();
+                    let first = placed_views.first().map(|p| p.object.id);
+                    for (label, kind) in [
+                        (&SHEET_SINGLE_LINE, ItemKind::SingleLine),
+                        (&SHEET_LEGEND, ItemKind::Legend),
+                        (&SHEET_KEYNOTES, ItemKind::Keynotes),
+                    ] {
+                        let of_views = kind != ItemKind::SingleLine;
+                        if (first.is_some() || !of_views)
+                            && ui.button(say(cx.localize, label)).clicked()
+                        {
+                            cx.actions.push(Action::Intent(place_intent(
+                                snapshot,
+                                object.id,
+                                kind,
+                                None,
+                                first.filter(|_| of_views),
+                            )));
+                            ui.close();
+                        }
                     }
                     ui.menu_button(say(cx.localize, &SHEET_SCALE_BAR), |ui| {
                         for placed in sheet::viewports(snapshot, object.id) {
@@ -654,6 +655,7 @@ impl SheetsBranch {
                         ItemKind::NorthArrow => say(cx.localize, &ITEM_NORTH_ARROW),
                         ItemKind::ScaleBar => say(cx.localize, &ITEM_SCALE_BAR),
                         ItemKind::SingleLine => say(cx.localize, &ITEM_SINGLE_LINE),
+                        ItemKind::Keynotes => say(cx.localize, &SHEET_KEYNOTES),
                         ItemKind::Legend => say(cx.localize, &ITEM_LEGEND),
                     };
                     let icon = match item.kind {
@@ -661,6 +663,7 @@ impl SheetsBranch {
                         ItemKind::NorthArrow => "recenter",
                         ItemKind::ScaleBar => "units",
                         ItemKind::SingleLine => "circuit",
+                        ItemKind::Keynotes => "tag",
                         ItemKind::Legend => "legend",
                     };
                     let row = kit::row(ui, &part(&name, icon), |_| {});

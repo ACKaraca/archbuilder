@@ -315,6 +315,34 @@ fn single_line_items(
     Ok(items)
 }
 
+/// The keynotes of the sheet with their top left corner at `item.x, item.y`.
+fn keynote_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    source: ObjectId,
+    item: &sheet::Item,
+    language: &str,
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let Some(viewport) = item.viewport else {
+        return Ok(Vec::new());
+    };
+    let mut items = Vec::new();
+    let list = archbuilder_model::keynote::list(snapshot, viewport, item.size, language);
+    for ([x, y], text, height) in &list.texts {
+        items.extend(text_block(
+            fonts,
+            source,
+            text,
+            *height,
+            (shift(item.x + x, item.y + y), HAlign::Left, VAlign::Middle),
+            ink(0.0, 0.1),
+            notes,
+        )?);
+    }
+    Ok(items)
+}
+
 /// The legend with its top left corner at `item.x, item.y`.
 fn legend_items(
     snapshot: &Snapshot,
@@ -505,6 +533,7 @@ pub(crate) fn sheet_item_items(
             Kind::NorthArrow => north_arrow_items(snapshot, fonts, object.id, &item, notes)?,
             Kind::ScaleBar => scale_bar_items(snapshot, fonts, object.id, &item, separator, notes)?,
             Kind::SingleLine => single_line_items(snapshot, fonts, object.id, &item, notes)?,
+            Kind::Keynotes => keynote_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
             Kind::Legend => legend_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
         });
     }
@@ -541,6 +570,10 @@ pub fn default_position(
             BORDER + BLOCK_HEIGHT + sheet::DEFAULT_ARROW_HEIGHT,
         ),
         Kind::SingleLine => (BORDER + 5.0, height - BORDER - 5.0),
+        Kind::Keynotes => (
+            width - BORDER - 5.0 - archbuilder_model::keynote::DEFAULT_WIDTH,
+            height - BORDER - 5.0,
+        ),
         Kind::Legend => spatial::get(snapshot, sheet_id)
             .and_then(|o| sheet::Sheet::from_values(&o.values))
             .zip(viewport)

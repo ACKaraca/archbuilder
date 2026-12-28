@@ -1005,7 +1005,7 @@ pub struct Drawing {
 
 /// The width of a text of `chars` characters at `height`; a monospace estimate, as the drawing is
 /// made without fonts.
-fn text_width(chars: usize, height: f64) -> f64 {
+pub(crate) fn text_width(chars: usize, height: f64) -> f64 {
     chars as f64 * 0.6 * height
 }
 
@@ -1355,6 +1355,30 @@ impl Pen<'_> {
         }
     }
 
+    /// A detail line with a weight of its own (its offset, in millimeters) or dashed.
+    fn line(&mut self, id: ObjectId, a: &Annotation) {
+        use crate::detail_set::{DASHED, WEIGHT_RANGE};
+        let points: Vec<[f64; 2]> = a.anchors.iter().map(|n| n.at).collect();
+        let dash = self.height * 1.2;
+        let lines = if a.text.as_deref() == Some(DASHED) {
+            dashes(&points, dash, dash / 2.0)
+        } else {
+            vec![points]
+        };
+        let mut drawn = Drawn::default();
+        for line in lines {
+            let line: Vec<Point2> = line.into_iter().map(point).collect();
+            let _ = drawn.polyline(Part::Frame, &line);
+        }
+        let from = self.out.strokes.len();
+        self.add(id, drawn, false);
+        if a.offset > 0.0 {
+            for stroke in self.out.strokes.iter_mut().skip(from) {
+                stroke.lineweight = Some(a.offset.clamp(WEIGHT_RANGE.0, WEIGHT_RANGE.1));
+            }
+        }
+    }
+
     /// The lines and fill of a detail item through the points of its anchors.
     fn detail(&mut self, id: ObjectId, a: &Annotation) {
         let points: Vec<Point2> = a.anchors.iter().map(|n| point(n.at)).collect();
@@ -1368,11 +1392,13 @@ impl Pen<'_> {
             (Kind::Region | Kind::Mask, [first, .., _]) if points.len() >= 3 => {
                 let mut closed = points.clone();
                 closed.push(*first);
-                stroke(&closed);
                 let pattern = a.text.as_deref().unwrap_or_default();
+                if a.kind == Kind::Mask || pattern != crate::detail_set::FILL {
+                    stroke(&closed);
+                }
                 let background = match (a.kind, pattern) {
                     (Kind::Mask, _) => Some(1.0),
-                    (_, "solid") => Some(0.5),
+                    (_, "solid" | crate::detail_set::FILL) => Some(0.5),
                     _ => None,
                 };
                 if let Some(background) = background {
@@ -2244,7 +2270,8 @@ impl Pen<'_> {
 
     fn note(&mut self, id: ObjectId, a: &Annotation, orphaned: bool) {
         let at = a.position.unwrap_or_default();
-        let lines = wrap(a.text.as_deref().unwrap_or_default(), a.wrap, self.height);
+        let text = crate::keynote::shown(a.text.as_deref().unwrap_or_default());
+        let lines = wrap(&text, a.wrap, self.height);
         if let Some(anchor) = a.anchors.first().filter(|_| a.leader) {
             let tip = point(resolve(self.snapshot, anchor).unwrap_or(anchor.at));
             let from = Point2::new(at[0], at[1] - self.height / 2.0);
@@ -2622,6 +2649,7 @@ fn draw(
             Kind::Legend => pen.legend(entry.id, a),
             Kind::PlanRegion => pen.region(entry.id, a),
             Kind::Matchline => pen.matchline(entry.id, a, crop),
+            Kind::Line if a.offset > 0.0 || a.text.is_some() => pen.line(entry.id, a),
             Kind::Line | Kind::Region | Kind::Mask | Kind::Insulation | Kind::BreakLine => {
                 pen.detail(entry.id, a);
             }
@@ -2633,6 +2661,38 @@ fn draw(
         }
     }
     pen.out
+}
+
+/// The dashes of `on` meters with gaps of `off` along `points`.
+fn dashes(points: &[[f64; 2]], on: f64, off: f64) -> Vec<Vec<[f64; 2]>> {
+    let mut out: Vec<Vec<[f64; 2]>> = Vec::new();
+    let (mut left, mut drawing) = (on, true);
+    let mut current: Vec<[f64; 2]> = points.first().copied().into_iter().collect();
+    for (a, b) in points.iter().zip(points.iter().skip(1)) {
+        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let mut done = 0.0;
+        while length - done > left && out.len() < MAX_DASHES {
+            done += left;
+            let t = done / length;
+            let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            if drawing {
+                current.push(p);
+                out.push(std::mem::take(&mut current));
+            } else {
+                current = vec![p];
+            }
+            drawing = !drawing;
+            left = if drawing { on } else { off };
+        }
+        left -= length - done;
+        if drawing {
+            current.push(*b);
+        }
+    }
+    if current.len() > 1 {
+        out.push(current);
+    }
+    out
 }
 
 /// The gap between flat patterns drawn with texts `height` meters high, and the width of the text
@@ -2737,13 +2797,12 @@ pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
                 };
                 primitive(f.annotation, shape, part, color, LINEWEIGHT)
             }
-            None => make(
-                f.annotation,
-                shape,
-                Part::Arrow as u32,
-                f.orphaned,
-                LINEWEIGHT,
-            ),
+            // A fill keeps its lightness on paper, while a line is printed reversed.
+            None => {
+                let light = if f.orphaned { 0.5 } else { 0.0 };
+                let color = Color::new(light, light, light, 1.0);
+                primitive(f.annotation, shape, Part::Arrow as u32, color, LINEWEIGHT)
+            }
         }
     };
     // A region lies under every line, so a mask covers the model and no annotation.

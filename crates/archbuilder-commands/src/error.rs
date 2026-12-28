@@ -203,6 +203,18 @@ pub mod codes {
         category: Category::NotFound,
         message_id: "ab-cmd-key-table-not-found",
     };
+    /// The project has no such keynote.
+    pub const KEYNOTE_NOT_FOUND: ErrorCode = ErrorCode {
+        code: "ab.cmd.keynote_not_found",
+        category: Category::NotFound,
+        message_id: "ab-cmd-keynote-not-found",
+    };
+    /// A view draws nothing, or too much to be drawn again without the model.
+    pub const DETACH_SIZE: ErrorCode = ErrorCode {
+        code: "ab.cmd.detach_size",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-detach-size",
+    };
     /// There is no element of the kind to number.
     pub const NOTHING_TO_NUMBER: ErrorCode = ErrorCode {
         code: "ab.cmd.nothing_to_number",

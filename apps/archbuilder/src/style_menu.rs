@@ -70,6 +70,8 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::targets_window::show(ui, cx);
     crate::numbering_window::show(ui, cx);
     crate::key_table_window::show(ui, cx);
+    crate::detail_window::show(ui, cx);
+    crate::keynote_window::show(ui, cx);
     crate::graph_window::show(ui, cx);
     let Some(shown) = shown else {
         return;

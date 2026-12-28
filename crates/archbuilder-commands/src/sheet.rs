@@ -347,13 +347,13 @@ pub struct RemoveView {
 pub struct PlaceItem {
     /// The sheet.
     pub sheet: IdParam,
-    /// `schedule`, `north_arrow`, `scale_bar`, `single_line` or `legend`.
+    /// `schedule`, `north_arrow`, `scale_bar`, `single_line`, `legend` or `keynotes`.
     pub kind: String,
     /// The schedule a `schedule` item shows.
     #[serde(default)]
     pub schedule: Option<IdParam>,
     /// The viewport, on the same sheet, whose scale a `scale_bar` measures; any one of the sheet
-    /// for a `legend`, which finds its own place without `x` and `y`.
+    /// for `keynotes` and for a `legend`, which finds its own place without `x` and `y`.
     #[serde(default)]
     pub viewport: Option<IdParam>,
     /// The x in millimeters: the left of a schedule, else the center of the symbol (the sheet's
@@ -588,10 +588,10 @@ pub(crate) fn place_item(ctx: &mut Context<'_>, p: PlaceItem) -> Result<ItemPlac
         _ => None,
     };
     let viewport = match (kind, p.viewport) {
-        (ItemKind::ScaleBar | ItemKind::Legend, Some(v)) => {
+        (ItemKind::ScaleBar | ItemKind::Legend | ItemKind::Keynotes, Some(v)) => {
             Some(expect(ctx.snapshot(), v.0, SHEET_VIEWPORT)?.id)
         }
-        (ItemKind::ScaleBar | ItemKind::Legend, None) => {
+        (ItemKind::ScaleBar | ItemKind::Legend | ItemKind::Keynotes, None) => {
             return Err(Error::new(codes::VALUE_INVALID));
         }
         _ => None,

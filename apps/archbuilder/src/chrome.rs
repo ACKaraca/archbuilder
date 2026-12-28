@@ -78,6 +78,8 @@ pub const TYPED_WORDS: &[&str] = &[
     "ratios",
     "renumber",
     "keys",
+    "details",
+    "keynotes",
     "colors",
     "groundmap",
     "cladding",
@@ -2664,6 +2666,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-details",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-details-hint",
+                            }),
+                            "details",
+                            "details",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-keynotes",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-keynotes-hint",
+                            }),
+                            "keynotes",
+                            "keynotes",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-drafting",
                             },
                             Some(Message {
@@ -2806,6 +2830,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::annotation::TAG_MATCH,
                             "tag-match",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-tag-arrange",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-tag-arrange-hint",
+                            }),
+                            archbuilder_commands::annotation::ARRANGE,
+                            "tag-arrange",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -4002,6 +4037,9 @@ pub fn icons() -> Vec<(String, String)> {
         "body-cut",
         "span",
         "tag-match",
+        "tag-arrange",
+        "details",
+        "keynotes",
         "shadows",
         "color-rooms",
         "area",

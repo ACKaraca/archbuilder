@@ -18,6 +18,7 @@ pub mod ids;
 pub mod ifc;
 pub mod import;
 pub mod issue;
+pub mod keynote;
 pub mod link;
 pub mod material;
 pub mod mesh;

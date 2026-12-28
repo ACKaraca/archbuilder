@@ -43,6 +43,8 @@ pub const TAG_MATCH: &str = "archbuilder.annotation.tag_match";
 pub const SPOT: &str = "archbuilder.annotation.spot_elevation";
 /// The identifier of the command that tags every door and window of a view that has no tag.
 pub const TAG_ALL: &str = "archbuilder.annotation.tag_all";
+/// The identifier of the command that moves tags apart.
+pub const ARRANGE: &str = "archbuilder.annotation.arrange";
 /// The identifier of the command that changes an annotation.
 pub const SET: &str = "archbuilder.annotation.set";
 /// The identifier of the command that picks a new anchor for an annotation.
@@ -54,6 +56,8 @@ pub const DELETE: &str = "archbuilder.annotation.delete";
 pub const TAG_OFFSET: [f64; 2] = [0.0, 0.8];
 /// The most annotations one call deletes or makes.
 const MAX_BATCH: usize = 10_000;
+/// The most tags one call moves apart.
+const MAX_ARRANGED: usize = 2_000;
 
 /// Refuses a list that holds annotations and model elements together.
 ///
@@ -273,7 +277,7 @@ pub(crate) fn view_of(ctx: &mut Context<'_>, view: Option<IdParam>) -> Result<Ob
 
 /// The view a dimension, note, tag or spot elevation goes to: a section or elevation named or
 /// shown, else a plan view as [`view_of`].
-fn any_view_of(ctx: &mut Context<'_>, view: Option<IdParam>) -> Result<ObjectId> {
+pub(crate) fn any_view_of(ctx: &mut Context<'_>, view: Option<IdParam>) -> Result<ObjectId> {
     let named = view.as_ref().map(|IdParam(id)| *id).or_else(|| {
         ctx.setting(VIEW_SETTING)
             .and_then(|v| v.as_str().and_then(|s| s.parse().ok()))
@@ -402,6 +406,21 @@ pub struct Made {
 fn offset_of(given: Option<f64>) -> Result<f64> {
     let offset = given.unwrap_or(model::DEFAULT_OFFSET);
     if offset.is_finite() && (model::OFFSET_RANGE.0..=model::OFFSET_RANGE.1).contains(&offset) {
+        Ok(offset)
+    } else {
+        Err(Error::new(arc_command::error::codes::PARAMS_INVALID))
+    }
+}
+
+/// The new offset of an annotation of `kind`: the size of a component, the weight of a line.
+fn offset_for(kind: Kind, given: f64) -> Result<f64> {
+    let offset = offset_of(Some(given))?;
+    let (least, most) = match kind {
+        Kind::Component => archbuilder_model::detail_shape::SIZE_RANGE,
+        Kind::Line => (0.0, archbuilder_model::detail_set::WEIGHT_RANGE.1),
+        _ => return Ok(offset),
+    };
+    if (least..=most).contains(&offset) {
         Ok(offset)
     } else {
         Err(Error::new(arc_command::error::codes::PARAMS_INVALID))
@@ -1005,11 +1024,94 @@ fn tag_all(ctx: &mut Context<'_>, p: TagAll) -> Result<Tagged> {
             .values(),
         )?);
     }
+    // Only what covers another text: a tag on a line of the plan is where it was asked for.
+    move_apart(ctx, view, &made, false)?;
     ensure_valid(ctx)?;
     ctx.set_selection_after(made.clone());
     Ok(Tagged {
         annotations: made.into_iter().map(IdParam).collect(),
         view: IdParam(view),
+    })
+}
+
+/// Moves the tags `ids` of the view (all without any) that stand on something, and gives them.
+fn move_apart(
+    ctx: &mut Context<'_>,
+    view: ObjectId,
+    ids: &[ObjectId],
+    lines: bool,
+) -> Result<Vec<ObjectId>> {
+    if ids.len() > MAX_ARRANGED {
+        return Ok(Vec::new());
+    }
+    let now = ctx.txn()?.snapshot().clone();
+    let mut moved = Vec::new();
+    for (id, offset) in archbuilder_model::tag_layout::arrange(&now, view, ids, lines) {
+        let Some(a) = spatial::get(&now, id).and_then(|o| Annotation::from_values(&o.values))
+        else {
+            continue;
+        };
+        let new = Annotation {
+            position: Some(offset),
+            ..a
+        };
+        let values = new.values();
+        for (name, at) in [("x", types::annotation::X), ("y", types::annotation::Y)] {
+            let value = values.get(at).cloned().flatten();
+            ctx.txn()?.modify(id, FieldPath::new(name), value)?;
+        }
+        moved.push(id);
+    }
+    Ok(moved)
+}
+
+/// Parameters of `archbuilder.annotation.arrange`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Arrange {
+    /// The view; the one the application shows when absent.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The tags that may move; the selected ones, else all of the view.
+    #[serde(default)]
+    pub annotations: Option<Vec<IdParam>>,
+    /// Whether a tag also moves off the lines of the drawing.
+    #[serde(default = "on")]
+    pub lines: bool,
+}
+
+const fn on() -> bool {
+    true
+}
+
+/// What `archbuilder.annotation.arrange` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Arranged {
+    /// The tags that moved.
+    pub moved: Vec<IdParam>,
+}
+
+fn arrange(ctx: &mut Context<'_>, p: Arrange) -> Result<Arranged> {
+    let view = any_view_of(ctx, p.view)?;
+    let ids: Vec<ObjectId> = match p.annotations {
+        Some(ids) => ids.into_iter().map(|i| i.0).collect(),
+        None => ctx.selection().to_vec(),
+    };
+    let snapshot = ctx.snapshot().clone();
+    let tags: Vec<ObjectId> = model::of_view(&snapshot, view)
+        .into_iter()
+        .filter(|e| e.annotation.kind == Kind::Tag)
+        .map(|e| e.id)
+        .collect();
+    let chosen: Vec<ObjectId> = tags.iter().copied().filter(|t| ids.contains(t)).collect();
+    let chosen = if chosen.is_empty() { tags } else { chosen };
+    if chosen.is_empty() || chosen.len() > MAX_ARRANGED {
+        return Err(Error::new(codes::NOTHING_SELECTED));
+    }
+    let moved = move_apart(ctx, view, &chosen, p.lines)?;
+    ensure_valid(ctx)?;
+    Ok(Arranged {
+        moved: moved.into_iter().map(IdParam).collect(),
     })
 }
 
@@ -1193,11 +1295,7 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
         restyle(ctx.snapshot(), &mut a, style.into())?;
     }
     if let Some(offset) = p.offset {
-        a.offset = offset_of(Some(offset))?;
-        let size = archbuilder_model::detail_shape::SIZE_RANGE;
-        if a.kind == Kind::Component && !(size.0..=size.1).contains(&a.offset) {
-            return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
-        }
+        a.offset = offset_for(a.kind, offset)?;
     }
     if let Some(rotation) = p.rotation.filter(|r| r.is_finite()) {
         a.rotation = rotation;
@@ -1976,6 +2074,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-annotation-tag-match-description",
         },
         tag_match,
+    ))?;
+    registry.register(spec(
+        ARRANGE,
+        Message {
+            message_id: "ab-cmd-annotation-arrange-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-arrange-description",
+        },
+        arrange,
     ))?;
     registry.register(spec(
         SET,

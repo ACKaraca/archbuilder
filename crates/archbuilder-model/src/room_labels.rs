@@ -396,12 +396,12 @@ fn area_labels(
 }
 
 /// An axis-aligned box `[min x, min y, max x, max y]`.
-type Box2 = [f64; 4];
+pub(crate) type Box2 = [f64; 4];
 
 impl RoomLabel {
     /// The box the label occupies (a monospace width, 1.2 text heights a line, the area line
     /// eight characters wide), centered on `at`.
-    fn bounds(&self, at: [f64; 2]) -> Box2 {
+    pub(crate) fn bounds(&self, at: [f64; 2]) -> Box2 {
         // A small room has no line for its area.
         let second = self.area.is_some() || self.state != State::Enclosed;
         let width = self.characters().max(if second { 8 } else { 0 }) as f64 * WIDTH * self.height;
@@ -414,7 +414,7 @@ impl RoomLabel {
 }
 
 /// Whether the segment `p`-`q` crosses or lies in `b` (slab clipping).
-fn segment_meets(p: [f64; 2], q: [f64; 2], b: Box2) -> bool {
+pub(crate) fn segment_meets(p: [f64; 2], q: [f64; 2], b: Box2) -> bool {
     let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
     for axis in 0..2 {
         let d = q[axis] - p[axis];

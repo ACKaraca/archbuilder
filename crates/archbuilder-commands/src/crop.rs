@@ -312,21 +312,28 @@ pub struct CreateDrafting {
 }
 
 fn create_drafting(ctx: &mut Context<'_>, p: CreateDrafting) -> Result<ViewMade> {
+    let id = drafting_view(ctx, p.name, p.scale.unwrap_or(DRAFTING_SCALE))?;
+    ensure_valid(ctx)?;
+    ctx.set_selection_after(vec![id]);
+    Ok(ViewMade { view: IdParam(id) })
+}
+
+/// Makes a drafting view of 1:`scale`; without a name it gets the first free one.
+pub(crate) fn drafting_view(
+    ctx: &mut Context<'_>,
+    name: Option<String>,
+    scale: f64,
+) -> Result<ObjectId> {
     let storey = spatial::lowest_storey(ctx.snapshot())
         .map(|s| s.id)
         .ok_or_else(|| Error::new(codes::NO_BUILDING))?;
-    let scale = p.scale.unwrap_or(DRAFTING_SCALE);
     let (low, high) = types::VIEW_SCALE_RANGE;
     if !(low..=high).contains(&scale) {
         return Err(Error::new(codes::VALUE_INVALID));
     }
     let siblings = spatial::children(ctx.snapshot(), PLAN_VIEW, storey);
     let tongue = language(ctx);
-    let name = match p
-        .name
-        .map(|n| n.trim().to_owned())
-        .filter(|n| !n.is_empty())
-    {
+    let name = match name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()) {
         Some(name) => name,
         None => (1..)
             .map(|n| defaults::drafting(&tongue, n))
@@ -347,10 +354,7 @@ fn create_drafting(ctx: &mut Context<'_>, p: CreateDrafting) -> Result<ViewMade>
             *slot = Some(value);
         }
     }
-    let id = create(ctx, PLAN_VIEW, Some(storey), values)?;
-    ensure_valid(ctx)?;
-    ctx.set_selection_after(vec![id]);
-    Ok(ViewMade { view: IdParam(id) })
+    create(ctx, PLAN_VIEW, Some(storey), values)
 }
 
 fn create_interior(ctx: &mut Context<'_>, p: CreateInterior) -> Result<InteriorMade> {

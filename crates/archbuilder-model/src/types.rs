@@ -782,6 +782,8 @@ pub mod project {
     pub const ELECTRIC: usize = 46;
     /// The saved sets of files it is handed over as.
     pub const PUBLISHING: usize = 47;
+    /// The keynotes, as text ([`crate::keynote`]).
+    pub const KEYNOTES: usize = 48;
 }
 
 /// The longest project information text, in bytes.
@@ -1660,7 +1662,7 @@ pub mod sheet_viewport {
 
 /// Field positions of `archbuilder.sheet_item`.
 pub mod sheet_item {
-    /// What it is: `schedule`, `north_arrow`, `scale_bar`, `single_line` or `legend`.
+    /// What it is: `schedule`, `north_arrow`, `scale_bar`, `single_line`, `legend` or `keynotes`.
     pub const KIND: usize = 0;
     /// The x on the sheet, in millimeters: the left of a schedule, else the center of the symbol.
     pub const X: usize = 1;
@@ -4988,6 +4990,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 text_field("electric", crate::electric::MAX_BYTES),
                 text_field("publishing", crate::publish_setup::MAX_BYTES),
             ],
+            vec![text_field("keynotes", crate::keynote::MAX_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5913,6 +5916,7 @@ mod tests {
                     ("key_tables", project::KEY_TABLES),
                     ("electric", project::ELECTRIC),
                     ("publishing", project::PUBLISHING),
+                    ("keynotes", project::KEYNOTES),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

@@ -134,7 +134,8 @@ fn placed(
                 .colored(inside),
             );
         }
-        if points.len() >= 2 {
+        // A region has its own lines around it, or none.
+        if points.len() >= 2 && fill.background.is_none() {
             out.push(
                 ProductOverlay::Path {
                     points: points.into_iter().map(at).collect(),
