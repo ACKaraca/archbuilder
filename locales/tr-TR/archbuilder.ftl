@@ -1906,6 +1906,7 @@ cmd-prompt-param =
         [lists] Listeleri girin.
         [points] Noktaları girin.
         [prefix] Pafta numarasının başını girin.
+        [radius] Yarıçapı girin.
         [sheet_name] Paftanın adını girin.
         [profile] Profili girin.
         [railing] Korkuluğu girin.
@@ -1923,6 +1924,7 @@ cmd-prompt-param =
         [shape] Şekli girin.
         [sheet] Paftayı girin.
         [sheets] Paftaları girin.
+        [span] Kemerin iki ucunu girin.
         [with] Birlikte işlenecek öğeyi girin.
         [find] Aranacak metni girin.
         [replace] Yeni metni girin.

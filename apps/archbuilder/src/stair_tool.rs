@@ -278,7 +278,8 @@ impl StairTool {
             } else {
                 Map::new()
             };
-            if self.command != MEASURE {
+            // The detail commands draw in the view shown and take no storey.
+            if self.command != MEASURE && !crate::interaction::DETAILS.contains(&self.command) {
                 preset.insert("storey".into(), Value::from(storey.to_string()));
             }
             if let Some((key, id)) = &self.similar {

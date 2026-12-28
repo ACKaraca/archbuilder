@@ -593,3 +593,29 @@ fn the_join_cut_corner_and_paint_buttons_start_their_tools_and_fit_the_window() 
         assert!(widest(&mut ui) <= 1280.0, "{language}, walls");
     }
 }
+
+#[test]
+fn the_detail_buttons_draw_through_points_in_the_plan() {
+    use archbuilder_commands::detail;
+    let mut ui = Ui::new("detail-buttons");
+    ui.draw_walls();
+    ui.invoke(ui::OPEN_VIEW, json!({"view": "plan"}));
+    for (k, command) in [
+        detail::DETAIL_LINE,
+        detail::DETAIL_REGION,
+        detail::DETAIL_MASK,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ui.line(command);
+        for point in ["-1,1", "4,1", "4,2", "5,8"] {
+            ui.line(point);
+        }
+        ui.key(egui::Key::Enter);
+        ui.key(egui::Key::Escape);
+        ui.key(egui::Key::Escape);
+        let made = ui.count(archbuilder_model::types::ANNOTATION);
+        assert_eq!(made, k + 1, "{command}: {}", ui.labels());
+    }
+}
