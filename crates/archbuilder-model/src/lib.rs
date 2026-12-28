@@ -121,6 +121,7 @@ pub mod phase;
 pub mod pick;
 pub mod plan;
 pub mod profile;
+pub mod publish_setup;
 pub mod quantity;
 pub mod railing;
 pub mod ramp;

@@ -72,6 +72,7 @@ pub(crate) fn running_prompt() -> &'static str {
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
     "electric",
+    "publish",
     "results",
     "performance",
     "ratios",
@@ -3463,17 +3464,30 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     Message {
                         message_id: "ab-group-publish",
                     },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-publish-pdf",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-publish-pdf-hint",
-                        }),
-                        archbuilder_io::publish::PUBLISH_PDF,
-                        "publish-pdf",
-                        ButtonSize::Large,
-                    )],
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-publish-pdf",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-publish-pdf-hint",
+                            }),
+                            archbuilder_io::publish::PUBLISH_PDF,
+                            "publish-pdf",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-publish-window",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-publish-window-hint",
+                            }),
+                            "publish",
+                            "print",
+                            ButtonSize::Large,
+                        ),
+                    ],
                 ),
                 group(
                     Message {
@@ -4095,6 +4109,7 @@ pub fn icons() -> Vec<(String, String)> {
         "transfer-standards",
         "export-mesh",
         "publish-pdf",
+        "print",
         "analytical-solve",
         "results",
         "performance",

@@ -2145,6 +2145,7 @@ cmd-prompt-param =
         [schedule] Metraj tablosunu girin.
         [segments] Parçaları girin.
         [set] Kümeyi girin.
+        [setup] Yayın takımının adını girin.
         [shape] Şekli girin.
         [sheet] Paftayı girin.
         [sheets] Paftaları girin.
@@ -3118,3 +3119,47 @@ ab-electric-desk = Masa yüksekliği (m)
 ab-electric-keep = Projede sakla
 ab-electric-limits-light = Her lambanın ışığı ve açısından hesaplanır. Mobilya ve gün ışığı katılmaz. Olağan değerler iş yerlerinde EN 12464-1'e, evlerde yaygın uygulamaya göredir.
 ab-electric-limits-panels = Talep katsayıları yerel yönetmeliğe bağlıdır: dağıtım şirketinize göre denetleyin.
+
+# Publishing files and printing.
+ab-publish-title = Yayın
+ab-publish-setup = Takım
+ab-publish-new = Yeni takım
+ab-publish-name = Ad
+ab-publish-sheets = Paftalar
+ab-publish-all-sheets = Bütün paftalar
+ab-publish-pdf = PDF
+ab-publish-pdf-none = Yok
+ab-publish-pdf-one = Tek dosya
+ab-publish-pdf-each = Pafta başına
+ab-publish-dwg = DWG
+ab-publish-dxf = DXF
+ab-publish-ifc = IFC
+ab-publish-model = 3B model (GLB)
+ab-publish-schedules = Listeler (XLSX)
+ab-publish-pattern = Dosya adları
+ab-publish-pattern-hint = {"{"}file{"}"}, {"{"}number{"}"}, {"{"}name{"}"} ve {"{"}date{"}"} yerine sırasıyla bütünün adı, paftanın numarası, paftanın adı ve gün yazılır
+ab-publish-keep = Takımı kaydet
+ab-publish-delete = Takımı sil
+ab-publish-unsound = Bir ad ve en az bir dosya türü seç; pafta başına dosyaların adında {"{"}number{"}"} bulunmalı.
+ab-publish-lock = PDF parolayla açılsın
+ab-publish-password = Parola
+ab-publish-show-password = Parolayı göster
+ab-publish-lock-note = Bu pencere açıkken yayımlanan bütün PDF dosyaları için geçerlidir. Parola saklanmaz: unutulursa geri alınamaz.
+ab-publish-lock-bad = En çok 127 harflik bir parola yaz.
+ab-publish-run = Dosyaları yayımla
+ab-publish-run-note = Önce takımı kaydet, sonra klasörü ve bütünün adını seç. Aynı adlı dosyaların yerine yenileri yazılır.
+ab-publish-print = Yazdır
+ab-publish-printer = Yazıcı
+ab-publish-looking = Yazıcılar aranıyor…
+ab-publish-no-printers = Bu bilgisayarda yazıcı yok.
+ab-publish-copies = Kopya
+ab-publish-fit = Kâğıda sığdır
+ab-publish-fit-hint = Kapalıyken paftalar gerçek ölçeğinde basılır; kâğıt boyu paftaya uyan bir yazıcı seç
+ab-publish-send = Paftaları yazdır
+ab-publish-sending = Yazdırılıyor…
+ab-publish-sent = Paftalar yazıcıya gönderildi.
+ab-publish-no-sheets = Yazdırılacak pafta yok.
+ab-publish-refused = Yazıcı paftaları almadı. { $said }
+ab-publish-package-title = Dosyaları yayımla
+ab-tool-publish-window = Yayınla ve yazdır
+ab-tool-publish-window-hint = Kayıtlı dosya takımları (PDF, DWG, DXF, IFC, listeler), parolalı PDF ve yazıcılar

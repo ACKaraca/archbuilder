@@ -209,6 +209,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-publish-sheet-unknown",
     };
+    /// The project has no publish setup of that name.
+    pub const PUBLISH_SETUP_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.io.publish_setup_unknown",
+        category: Category::NotFound,
+        message_id: "ab-io-publish-setup-unknown",
+    };
     /// A sheet could not be drawn or the PDF could not be written.
     pub const PUBLISH_FAILED: ErrorCode = ErrorCode {
         code: "ab.io.publish_failed",

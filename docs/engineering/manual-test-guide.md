@@ -1310,6 +1310,17 @@ does not show the inner layers.
    the lower one, and a single-line diagram on a sheet hangs the lower panel below the circuit that feeds it.
 4. Make three circuits of sockets and press **Even out phases**. **Expect:** L1, L2 and L3 carry about the same.
 
+### 5.54 Publishing a package, passwords and printing
+
+1. In a project with two sheets and a schedule press Ctrl+P (or **Publish and Print** in the Exchange tab). Choose **Each Sheet**, DWG,
+   IFC and schedules, and save the setup. **Expect:** **Publish Files** is active only once the setup is saved.
+2. Publish into an empty folder. **Expect:** a PDF and a DWG for each sheet, one IFC file and a workbook for each schedule, named as
+   the example under the pattern shows.
+3. Tick the password, type one and publish again. **Expect:** a PDF reader asks for the password and opens the file with it. Close
+   the window and publish a PDF from the ribbon: it opens without a password.
+4. Choose a printer and print one sheet with **Fit to Paper** off. **Expect:** a wall of 10 m measures 100 mm at 1:100 on the paper.
+   With it on, the whole border of the sheet is on the paper.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

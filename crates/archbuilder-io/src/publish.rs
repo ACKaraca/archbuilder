@@ -1655,6 +1655,11 @@ pub struct ExportedSvg {
     pub bytes: usize,
 }
 
+/// The day of a time, `YYYY-MM-DD`.
+pub(crate) fn iso_date(millis: u64) -> String {
+    iso8601(millis).chars().take(10).collect()
+}
+
 /// The language of a sheet: the one asked for, else that of the project, else of the interface.
 pub(crate) fn sheet_language(ctx: &Context<'_>, asked: Option<String>) -> String {
     asked
@@ -1774,6 +1779,7 @@ fn one_per_sheet(
 }
 
 fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedPdf> {
+    let password = crate::pdf_lock::take();
     ctx.checkpoint()?;
     let path = Path::new(&p.path);
     let file = path
@@ -1806,12 +1812,19 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
         language,
         limits: *ctx.limits(),
     };
-    let singles = if p.separate {
+    let mut singles = if p.separate {
         one_per_sheet(ctx.snapshot(), path, &mut options)?
     } else {
         Vec::new()
     };
     let mut published = publish_pdf(ctx.snapshot(), &options)?;
+    if let Some(password) = &password {
+        for (_, bytes) in &mut singles {
+            *bytes = crate::pdf_lock::lock(bytes, password)?;
+        }
+        published.bytes = crate::pdf_lock::lock(&published.bytes, password)?;
+        published.checksum = blake3::hash(&published.bytes).to_hex().to_string();
+    }
     // The command's own snapshot is a candidate one revision above the document it started from;
     // the publication froze the document's revision.
     published.revision = ctx.txn()?.base().revision();
@@ -1821,7 +1834,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
     let record = sheet::Publication {
         file: file.clone(),
         revision: published.revision,
-        date: iso8601(ctx.now_unix_millis()).chars().take(10).collect(),
+        date: iso_date(ctx.now_unix_millis()),
         sheets: published.sheets.clone(),
         checksum: published.checksum.clone(),
     };

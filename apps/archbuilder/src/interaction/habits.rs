@@ -250,6 +250,9 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("glassroof" | "camcati", []) => {
             Intent::new(archbuilder_commands::skin::SKIN_SET).with("only", "roofs")
         }
+        ("publish" | "print" | "yayin" | "yayın" | "yazdir" | "yazdır", []) => {
+            Intent::new(ui::PUBLISH)
+        }
         ("electric" | "elektrik", []) => Intent::new(ui::ELECTRIC),
         ("keys" | "anahtar", []) => Intent::new(ui::KEY_TABLES),
         ("colors" | "renkler", []) => Intent::new(ui::COLOR_ROOMS),
@@ -1476,6 +1479,10 @@ impl WallInteraction {
             }
             ui::PERFORMANCE => {
                 crate::performance_window::toggle();
+                Ok(())
+            }
+            ui::PUBLISH => {
+                crate::publish_window::toggle();
                 Ok(())
             }
             ui::ELECTRIC => {

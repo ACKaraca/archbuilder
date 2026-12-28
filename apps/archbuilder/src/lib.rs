@@ -102,7 +102,9 @@ pub mod phase_panel;
 mod photo;
 pub mod picker;
 pub mod plan_state;
+mod printer;
 pub mod properties;
+mod publish_window;
 pub mod ramp_view;
 mod results_window;
 pub mod roof_view;
@@ -493,6 +495,10 @@ const PUBLISH_DWG_TITLE: Message = Message {
     message_id: "ab-publish-dwg-title",
 };
 
+const PUBLISH_PACKAGE_TITLE: Message = Message {
+    message_id: "ab-publish-package-title",
+};
+
 /// The save dialog of File > Export > DXF or DWG: the plan view that is shown, or the sheet the
 /// command names.
 fn publish_cad_dialog(title: &Message, filter: &Message, extension: &str) -> PathDialog {
@@ -642,6 +648,13 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     );
     add(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
     add(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
+    add(
+        archbuilder_io::package::PUBLISH_PACKAGE,
+        PathDialog {
+            title: PUBLISH_PACKAGE_TITLE.message_id.into(),
+            ..publish_pdf_dialog()
+        },
+    );
     add(
         archbuilder_io::publish::EXPORT_SVG,
         PathDialog {
@@ -1399,6 +1412,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             binding("Ctrl+Shift+S", arc_app::commands::FILE_SAVE_AS),
             binding("Ctrl+W", arc_app::commands::FILE_CLOSE),
             binding("Ctrl+Q", arc_app::commands::APP_QUIT),
+            binding("Ctrl+P", shortcuts::ui::PUBLISH),
             binding("F11", arc_app::commands::FULL_SCREEN),
             // Ctrl+Z and Ctrl+Y are the shell's: the command line handles them once.
             // Delete removes the selected walls, else the selected storey.

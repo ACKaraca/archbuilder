@@ -2318,6 +2318,10 @@ The optional text field `electric` holds what the electrical figures are made wi
 same time (`lighting`, `sockets`, `machines`, `other`), `reserve`, `upkeep` of the lamps, `desk` height, `rooms` (the light wanted
 in lux by room identifier) and `single` (the panels on one phase). Light, demand and phases are derived and never stored.
 
+The optional text field `publishing` holds the publish setups, as JSON: a list of `name`, `sheets` (a sheet set; every sheet
+without one), `pdf` (`none`, `one` or `each`), `dwg`, `dxf`, `ifc`, `model`, `schedules` and `pattern`, the name of the files for
+single sheets. It is at most 65536 bytes, and no two setups share a name. A password is never part of it.
+
 The optional text field `followed` of a link holds one line for each element that follows the linked model: the identifier here,
 a space, and the key there (the identifier of the element, its `GlobalId` in an IFC file, or `grid:` and the label of a grid
 line). It names at most 3000 pairs; a line whose element is gone or that does not parse is skipped. The optional text field
