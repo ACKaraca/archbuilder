@@ -252,7 +252,9 @@ impl Open {
         let keys: Vec<&str> = key_table::key_columns(category).collect();
         // A room is known by its name, not by its number or its building.
         let known = ["name", "type", "mark"].into_iter();
-        let by = known.chain(keys.first().copied()).find(|k| keys.contains(k));
+        let by = known
+            .chain(keys.first().copied())
+            .find(|k| keys.contains(k));
         let by = by.unwrap_or_default();
         by.clone_into(&mut self.table.by);
         self.table.columns = Vec::new();
