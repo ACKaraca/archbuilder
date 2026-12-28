@@ -2,7 +2,8 @@
 
 This area specifies presentation of the model: the real-time viewport, sun and shadows, cameras,
 walkthroughs, appearance, lighting, and photoreal output through RenderBuilder over the Arc Scene
-contract. ArchBuilder does not contain a path tracer.
+contract. Until RenderBuilder is ready, ArchBuilder makes simple photorealistic
+pictures with a small path tracer of its own, kept in one module so that it can be taken out.
 
 ## Domain objects
 

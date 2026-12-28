@@ -974,14 +974,28 @@ fn publish_line(text: &str) -> Option<(&'static str, String)> {
     .find_map(|command| Some((command, command_path(text, command)??)))
 }
 
-/// The picture or video a typed `archbuilder.view.save_image path=<file>` line names, with its file.
-fn picture_line(text: &str) -> Option<(&'static str, String)> {
-    [
-        archbuilder_io::picture::SAVE_IMAGE,
-        archbuilder_io::picture::SAVE_VIDEO,
-    ]
-    .into_iter()
-    .find_map(|command| Some((command, command_path(text, command)??)))
+/// The picture or video a typed `archbuilder.view.save_image [width=1280 …] path=<file>` line asks
+/// the window for; the file is the rest of the line.
+fn picture_line(text: &str) -> Option<Intent> {
+    let (head, path) = text.trim().split_once(" path=")?;
+    let mut words = head.split_whitespace();
+    let command = words.next().filter(|c| {
+        [
+            archbuilder_io::picture::SAVE_IMAGE,
+            archbuilder_io::picture::SAVE_VIDEO,
+        ]
+        .contains(c)
+    })?;
+    let path = path.trim().trim_matches('"');
+    let mut intent = Intent::new(command).with("path", path);
+    for word in words {
+        let (key, value) = word.split_once('=')?;
+        intent = match value.parse::<u32>() {
+            Ok(number) => intent.with(key, number),
+            Err(_) => intent.with(key, value),
+        };
+    }
+    (!path.is_empty()).then_some(intent)
 }
 
 /// The most notices the history keeps.
@@ -2753,6 +2767,7 @@ impl Interaction for WallInteraction {
                     || text.trim() == STATISTICS
                     || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
                     || text.trim() == archbuilder_commands::set_drawings::SET_DRAW
+                    || text.trim() == archbuilder_commands::run_drawings::RUN_DRAW_PARTS
                     || text.trim() == archbuilder_commands::sun::SUN_STUDY
                     || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
                     || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE
@@ -2812,8 +2827,7 @@ impl Interaction for WallInteraction {
             }
             // The command alone knows no window: the picture is of this one.
             LineAction::Submit(text) if picture_line(&text).is_some() => {
-                let (command, path) = picture_line(&text).unwrap_or_default();
-                self.intent(cx, &Intent::new(command).with("path", path))
+                picture_line(&text).map_or(Ok(()), |intent| self.intent(cx, &intent))
             }
             LineAction::Submit(text) if publish_line(&text).is_some() => {
                 self.stop_all();
@@ -4820,6 +4834,7 @@ impl WallInteraction {
         // An assembly or a shadow study shows itself: its sheet and other views wait in the browser.
         let first = match command {
             archbuilder_commands::set_drawings::SET_DRAW => Some("/views/3"),
+            archbuilder_commands::run_drawings::RUN_DRAW_PARTS => Some("/plan"),
             archbuilder_commands::sun::SUN_STUDY => Some("/views/0"),
             _ => None,
         };
@@ -7633,9 +7648,15 @@ mod frame_report {
     #[test]
     fn a_typed_picture_or_video_with_its_file_is_one_of_the_window() {
         let typed = super::picture_line("archbuilder.view.save_image path=/tmp/a b.png");
-        let (command, path) = typed.unwrap_or_default();
-        assert_eq!(command, archbuilder_io::picture::SAVE_IMAGE);
-        assert_eq!(path, "/tmp/a b.png");
+        let typed = typed.map(|i| (i.command, serde_json::Value::from(i.params)));
+        let asked = |params| Some((archbuilder_io::picture::SAVE_IMAGE.to_owned(), params));
+        assert_eq!(typed, asked(serde_json::json!({"path": "/tmp/a b.png"})));
+        let typed = super::picture_line(
+            "archbuilder.view.save_image width=640 rendering=draft path=/tmp/a.png",
+        );
+        let typed = typed.map(|i| (i.command, serde_json::Value::from(i.params)));
+        let params = serde_json::json!({"path": "/tmp/a.png", "width": 640, "rendering": "draft"});
+        assert_eq!(typed, asked(params));
         assert!(super::picture_line("archbuilder.view.save_video path=/tmp/a.avi").is_some());
         assert!(super::picture_line("archbuilder.view.save_image").is_none());
     }

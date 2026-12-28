@@ -1021,6 +1021,7 @@ pub fn dragged(
         | Kind::PlanRegion
         | Kind::Matchline
         | Kind::TravelPath
+        | Kind::Fabrication
         | Kind::Component
         | Kind::Legend => {
             for anchor in &mut a.anchors {
@@ -1061,6 +1062,7 @@ pub fn drag_params(
         | Kind::PlanRegion
         | Kind::Matchline
         | Kind::TravelPath
+        | Kind::Fabrication
         | Kind::Component
         | Kind::Legend => {
             json!({"annotation": id.to_string(), "shift": [to[0] - from[0], to[1] - from[1]]})

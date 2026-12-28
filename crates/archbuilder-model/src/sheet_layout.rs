@@ -49,7 +49,7 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 78] = [
+const HEADERS: [(&str, &str, &str); 83] = [
     ("code", "Item no.", "Poz no"),
     ("unit", "Unit", "Birim"),
     ("quantity", "Quantity", "Miktar"),
@@ -123,6 +123,11 @@ const HEADERS: [(&str, &str, &str); 78] = [
     ("size_b", "b", "b"),
     ("size_c", "c", "c"),
     ("total_length", "Total length", "Toplam uzunluk"),
+    ("angle", "Angle (°)", "Açı (°)"),
+    ("radius", "Radius", "Yarıçap"),
+    ("stock", "Bar", "Boy"),
+    ("pieces", "Pieces", "Parçalar"),
+    ("rest", "Rest", "Kalan"),
     ("host", "Element", "Eleman"),
     ("bolt", "Bolt", "Bulon çapı"),
     ("bolts", "Bolts", "Bulon sayısı"),
@@ -176,6 +181,33 @@ pub fn cell_text(cell: &Cell, separator: char) -> String {
     } else {
         text
     }
+}
+
+/// `row` with the list of pieces in cell `at` in as many rows as it needs.
+fn continued(mut row: Vec<String>, at: usize) -> Vec<Vec<String>> {
+    let mut lines: Vec<String> = Vec::new();
+    for piece in row.get(at).map_or("", String::as_str).split(" + ") {
+        match lines.last_mut() {
+            Some(l) if l.chars().count() + piece.chars().count() + 4 < MAX_VALUE_CHARS => {
+                l.push_str(" + ");
+                l.push_str(piece);
+            }
+            Some(l) => {
+                l.push_str(" +");
+                lines.push(piece.to_owned());
+            }
+            None => lines.push(piece.to_owned()),
+        }
+    }
+    let blank = vec![String::new(); row.len()];
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        if let Some(cell) = row.get_mut(at) {
+            *cell = line;
+        }
+        out.push(std::mem::replace(&mut row, blank.clone()));
+    }
+    out
 }
 
 /// The rows that fit one column of `height` millimeters, at least one.
@@ -235,6 +267,10 @@ pub fn grid(
                 .collect()
         })
         .collect();
+    // No piece of a bar may be missing on paper: its pieces go on in the rows below.
+    if let Some(at) = table.columns.iter().position(|c| c.key == "pieces") {
+        rows = rows.into_iter().flat_map(|r| continued(r, at)).collect();
+    }
     let mut total: Vec<String> = table
         .total
         .sums

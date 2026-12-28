@@ -94,6 +94,7 @@ pub mod outliner;
 pub mod overlap_view;
 mod performance_window;
 pub mod phase_panel;
+mod photo;
 pub mod picker;
 pub mod plan_state;
 pub mod properties;
@@ -1191,7 +1192,9 @@ pub fn product_with(clock: Arc<dyn Clock>, owner: LockOwner, notices: Notices) -
             })
         }),
     })?;
-    builder.build(clock, owner)
+    let product = builder.build(clock, owner)?;
+    photo::keep_extractors(&product);
+    Ok(product)
 }
 
 fn tabs(panels: &[&str]) -> Dock {

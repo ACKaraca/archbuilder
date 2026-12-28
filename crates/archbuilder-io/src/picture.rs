@@ -45,6 +45,34 @@ pub enum Background {
     Transparent,
 }
 
+/// How a picture is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Rendering {
+    /// As the view on the screen.
+    #[default]
+    View,
+    /// Photorealistic, with grain left in dim corners: a quick look.
+    Draft,
+    /// Photorealistic.
+    Photo,
+    /// Photorealistic, with four times the work.
+    Fine,
+}
+
+impl Rendering {
+    /// The paths of light of each pixel; `None` for a picture as on the screen.
+    #[must_use]
+    pub const fn paths(self) -> Option<crate::photo::Paths> {
+        match self {
+            Self::View => None,
+            Self::Draft => Some(crate::photo::Paths(16)),
+            Self::Photo => Some(crate::photo::Paths(64)),
+            Self::Fine => Some(crate::photo::Paths(256)),
+        }
+    }
+}
+
 /// Parameters of `archbuilder.view.save_image`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +89,10 @@ pub struct SaveImage {
     /// What is behind the model.
     #[serde(default)]
     pub background: Background,
+    /// Whether the picture is as on the screen or photorealistic, with the light of the sun, the
+    /// sky and the lamps.
+    #[serde(default)]
+    pub rendering: Rendering,
 }
 
 /// Parameters of `archbuilder.view.save_video`.

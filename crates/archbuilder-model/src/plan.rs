@@ -2394,6 +2394,11 @@ struct VerticalSource<'a> {
     materials: std::cell::OnceCell<Arc<Library>>,
     /// The elements the view's phase draws differently.
     phased: BTreeMap<ObjectId, Display>,
+    /// Whether ducts, pipes and trays are drawn: in the views of a set of elements.
+    ///
+    /// shortcut: the views of the whole building leave them out, as their hidden lines would cost
+    /// much and hide the architecture; draw them there once a view can ask for them.
+    runs: bool,
 }
 
 impl VerticalSource<'_> {
@@ -2521,6 +2526,25 @@ impl ViewSource for VerticalSource<'_> {
         let Some(source) = storey.and_then(|s| self.storey_source(s)) else {
             return Ok(None);
         };
+        if spatial::type_of(self.snapshot, id).as_deref() == Some(crate::types::RUN) {
+            return Ok(self
+                .runs
+                .then(|| spatial::get(self.snapshot, id))
+                .flatten()
+                .and_then(|o| crate::run::derived(self.snapshot, &o))
+                .and_then(|d| Some((d.run.domain, d.run.solids(d.base).ok()?)))
+                .map(|(domain, solids)| {
+                    let mut out = SourceObject::new(
+                        Category::of_domain(domain).key(),
+                        vertical_styles(self.scale),
+                    );
+                    out.parts = (0..)
+                        .zip(solids)
+                        .map(|(k, solid)| Part::new(k, Geometry::Solid(solid)))
+                        .collect();
+                    apart(out, self.phased.get(&id))
+                }));
+        }
         // Seen from the side, a door or window is its frame and leaf at every level of detail but
         // the coarse one; without them the opening shows the room behind it.
         let fine = (def.detail == DetailLevel::Medium
@@ -2576,6 +2600,7 @@ pub fn corners(snapshot: &Snapshot, building: ObjectId, ids: &[ObjectId]) -> Vec
         scale: crate::view::DEFAULT_SCALE,
         materials: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
+        runs: true,
     };
     let def = ViewDef::plan(PlanRange::new(1.0, 0.0, Some(2.0)));
     let mut out = Vec::new();
@@ -2670,6 +2695,7 @@ pub fn build_vertical(
         scale: settings.scale,
         materials: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
+        runs: crate::selection::of_view(snapshot, view.id).is_some(),
     };
     source.phased = phased(snapshot, view, source.ids());
     let key = filter.key();

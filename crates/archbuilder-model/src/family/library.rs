@@ -754,6 +754,10 @@ fn joints(key: &str) -> Vec<Joint> {
 /// A value of a family: its key, its name in English and Turkish, and the usual value.
 type Rating = (&'static str, &'static str, &'static str, f64);
 
+/// The parameters of a lamp: its light in lumen, the color of it in kelvin and the full angle of
+/// its beam downward in degrees (0: to all sides).
+pub const LIGHT: [&str; 3] = ["luminous_flux", "color_temperature", "beam_angle"];
+
 /// The values of a services family a person edits per instance: air or water flow in litres per
 /// second, or the electrical load in volt-amperes with its voltage and poles.
 fn ratings(key: &str) -> &'static [Rating] {
@@ -806,7 +810,24 @@ fn ratings(key: &str) -> &'static [Rating] {
         "urinal" => sanitary!(3.0, 0.5),
         "floor_drain" => &[("drainage_units", "Drainage units", "Boşaltma birimi", 0.8)],
         "socket" => load!(200.0, 230.0, 1.0),
-        "luminaire" => load!(40.0, 230.0, 1.0),
+        "luminaire" => &[
+            (
+                "apparent_load",
+                "Apparent load (VA)",
+                "Görünür güç (VA)",
+                40.0,
+            ),
+            ("voltage", "Voltage (V)", "Gerilim (V)", 230.0),
+            ("poles", "Poles", "Kutup sayısı", 1.0),
+            (LIGHT[0], "Light (lm)", "Işık akısı (lm)", 3600.0),
+            (LIGHT[1], "Color of light (K)", "Işık rengi (K)", 4000.0),
+            (
+                LIGHT[2],
+                "Beam (°), 0: all sides",
+                "Işık açısı (°), 0: her yön",
+                120.0,
+            ),
+        ],
         "light_switch" => load!(0.0, 230.0, 1.0),
         "pump" => load!(150.0, 230.0, 1.0),
         _ => devices::ratings(key),

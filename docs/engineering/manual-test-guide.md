@@ -1118,6 +1118,36 @@ heating; one Ctrl+Z takes it back.
 **T-5.43.5 Daylight.** The **Daylight** tab, in a plan and in 3D. **Expect:** a color map on the floors, bright at the windows, dark
 inside. Make a window wider: the map follows.
 
+### 5.44 Release 0.2.15: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.15.
+
+**T-5.44.1 Shop drawings.** Draw a duct with two bends and a pipe of 8 m. Select nothing and press **Fabrication** in the Services
+tab. **Expect:** the plan of the runs opens with a tick at every joint and a mark at every part. The project browser has new
+sheets: the runs with the parts list, the flat patterns of the duct, the cut list of the pipe.
+
+**T-5.44.2 They follow the runs.** Make the duct wider. **Expect:** the marks, the parts list and the flat patterns change.
+
+### 5.45 Photorealistic pictures
+
+**T-5.45.1 A house by day**
+
+1. Open or generate a house, open its 3D view and use **Picture and video** in the View tab.
+2. Choose **Photorealistic, draft** at **Rendering** and 1280 x 720, then **Save picture**.
+3. Keep working while the banner counts.
+
+**Expect:** a picture from the same camera with a sky, soft shadows of the sun, glass that reflects
+and lets light through, and the images of the materials. Esc during the work saves nothing.
+
+**T-5.45.2 A room by night**
+
+1. Place a **Luminaire** under the ceiling of a room. Its Properties show light, color of light and
+   beam.
+2. In the display options of a 3D view inside the room set the time of the sun to night.
+3. Save a photorealistic picture; change the color of light to 2700 and save another.
+
+**Expect:** the lamp lights the room, the corners are darker, and the second picture is warmer.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
