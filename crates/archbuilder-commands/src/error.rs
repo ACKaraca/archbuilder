@@ -831,6 +831,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-parking-short",
     };
+    /// Nothing an excavation is made for stands in the ground.
+    pub const NOTHING_SUNK: ErrorCode = ErrorCode {
+        code: "ab.cmd.nothing_sunk",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-nothing-sunk",
+    };
     /// The last plan view of a storey is deleted.
     pub const LAST_VIEW: ErrorCode = ErrorCode {
         code: "ab.cmd.last_view",

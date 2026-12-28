@@ -809,7 +809,12 @@ fn union_all<'a>(polys: impl Iterator<Item = &'a [P]>) -> Option<Region> {
 /// refuses them.
 #[must_use]
 pub fn outline(polys: &[Poly]) -> Vec<Vec<P>> {
-    union_all(polys.iter().map(|p| p.points.as_slice())).map_or_else(Vec::new, |r| polygons_of(&r))
+    merged(polys.iter().map(|p| p.points.as_slice()))
+}
+
+/// The outer loops of the union of `polygons`; empty when the kernel refuses them.
+pub(crate) fn merged<'a>(polygons: impl Iterator<Item = &'a [P]>) -> Vec<Vec<P>> {
+    union_all(polygons).map_or_else(Vec::new, |r| polygons_of(&r))
 }
 
 /// `a` less `b`, when something is left of it.

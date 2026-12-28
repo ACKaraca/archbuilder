@@ -262,6 +262,7 @@ pub(super) fn turned_plan(a: [f64; 2], b: [f64; 2], z: f64, turn: f64) -> ViewRe
 
 /// The plan filter of the temporary hide state; while revealing, nothing is left out.
 pub(super) fn filter(
+    snapshot: &Snapshot,
     temporary: &crate::visibility::Lists,
     reveal: bool,
 ) -> archbuilder_model::plan::Filter {
@@ -269,6 +270,7 @@ pub(super) fn filter(
     if reveal {
         return archbuilder_model::plan::Filter {
             reveal: Some(hidden),
+            colors: crate::versions::colors(snapshot),
             ..Default::default()
         };
     }
@@ -279,6 +281,7 @@ pub(super) fn filter(
             .as_ref()
             .map(|l| l.iter().copied().collect()),
         reveal: None,
+        colors: crate::versions::colors(snapshot),
     }
 }
 
@@ -301,7 +304,7 @@ impl WallInteraction {
         };
         if settings.is_drawing() {
             let temporary = &self.habits.temporary;
-            let filter = filter(temporary, self.habits.reveal);
+            let filter = filter(snapshot, temporary, self.habits.reveal);
             if crate::plan_state::set_filter(view, filter) {
                 cx.ask_extraction(&[view]);
             }
@@ -337,7 +340,12 @@ impl WallInteraction {
         let display = crate::display_dialog::preview(cx.tab(), Some(view))
             .or_else(|| view_look::of_view(snapshot, record.as_deref()?))
             .unwrap_or((VisualStyle::Shaded, Look::default()));
-        let (changed, filtered) = crate::view_tint::refresh(snapshot, Some(view), display);
+        let (changed, filtered) = crate::view_tint::refresh(
+            snapshot,
+            Some(view),
+            display,
+            archbuilder_model::ground_map::of_view(snapshot, view),
+        );
         cx.ask_extraction(&changed);
         hidden.extend(filtered);
         // What the view's phase does not show. shortcut: 3D draws existing and demolished like

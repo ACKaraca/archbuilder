@@ -1010,9 +1010,21 @@ pub(crate) type ElementMeshes = (std::sync::Arc<Object>, &'static str, Vec<TriMe
 /// # Errors
 /// The mesh's limits.
 pub(crate) fn element_meshes(snapshot: &Snapshot, limits: &Limits) -> Result<Vec<ElementMeshes>> {
+    element_meshes_of(snapshot, limits, |_| true)
+}
+
+/// [`element_meshes`] of the elements `wanted` takes.
+pub(crate) fn element_meshes_of(
+    snapshot: &Snapshot,
+    limits: &Limits,
+    wanted: impl Fn(arc_base::ObjectId) -> bool,
+) -> Result<Vec<ElementMeshes>> {
     let mut out = Vec::new();
     for key in BODY_KINDS {
         for object in spatial::objects(snapshot, key) {
+            if !wanted(object.id) {
+                continue;
+            }
             if let Ok(Some(parts)) = bodies(snapshot, key, &object) {
                 let meshes = parts
                     .into_iter()
@@ -1023,13 +1035,15 @@ pub(crate) fn element_meshes(snapshot: &Snapshot, limits: &Limits) -> Result<Vec
         }
     }
     for object in spatial::objects(snapshot, types::FOREIGN_ELEMENT) {
-        if let Some(mesh) = archbuilder_model::foreign::mesh(&object.values) {
+        if wanted(object.id)
+            && let Some(mesh) = archbuilder_model::foreign::mesh(&object.values)
+        {
             out.push((object, types::FOREIGN_ELEMENT, vec![mesh]));
         }
     }
     for object in spatial::objects(snapshot, types::LINK) {
         // The frame of a scan is no body.
-        if archbuilder_model::link::is_scan(&object.values) {
+        if !wanted(object.id) || archbuilder_model::link::is_scan(&object.values) {
             continue;
         }
         if let Some(mesh) = archbuilder_model::link::placed(&object.values) {

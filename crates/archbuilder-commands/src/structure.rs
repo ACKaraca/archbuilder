@@ -333,7 +333,11 @@ pub(crate) fn refuses_always(txn: &arc_doc::Txn, error: &arc_base::Error) -> boo
         && validate::object_of(error).is_some_and(|id| changed_by(txn, id))
 }
 
-pub(crate) fn ensure_valid(ctx: &mut Context<'_>) -> Result<()> {
+/// Checks the model as the open transaction leaves it.
+///
+/// # Errors
+/// The first rule it breaks.
+pub fn ensure_valid(ctx: &mut Context<'_>) -> Result<()> {
     crate::room::keep(ctx)?;
     crate::annotation::refresh_anchors(ctx)?;
     let txn = ctx.txn()?;
@@ -395,7 +399,12 @@ pub fn create_record(
     Ok(id)
 }
 
-pub(crate) fn create(
+/// Creates a record of `key` under `owner` without checking the model; [`ensure_valid`] follows
+/// once all of them are made.
+///
+/// # Errors
+/// The transaction's errors.
+pub fn create(
     ctx: &mut Context<'_>,
     key: &str,
     owner: Option<ObjectId>,
@@ -452,7 +461,10 @@ fn stamp_phase(snapshot: &Snapshot, key: &str, values: &mut [Option<Value>]) {
 }
 
 /// Creates a level and its storey in `building`.
-fn create_storey(
+///
+/// # Errors
+/// The transaction's errors.
+pub fn create_storey(
     ctx: &mut Context<'_>,
     building: ObjectId,
     name: &str,
@@ -530,7 +542,10 @@ fn new_project(ctx: &mut Context<'_>, p: NewProject) -> Result<ProjectCreated> {
 }
 
 /// The building a command works in: the given one, the one the selection is in, or the first.
-pub(crate) fn building_for(ctx: &Context<'_>, given: Option<IdParam>) -> Result<ObjectId> {
+///
+/// # Errors
+/// `ab.no_building` in a project without one.
+pub fn building_for(ctx: &Context<'_>, given: Option<IdParam>) -> Result<ObjectId> {
     let snapshot = ctx.snapshot();
     if let Some(IdParam(id)) = given {
         return expect(snapshot, id, BUILDING).map(|_| id);
@@ -560,7 +575,9 @@ pub(crate) fn expect(snapshot: &Snapshot, id: ObjectId, key: &str) -> Result<Obj
 }
 
 /// The interface language the application told this session (`app.language`); empty without one.
-pub(crate) fn language(ctx: &Context<'_>) -> String {
+/// The language of the document's texts.
+#[must_use]
+pub fn language(ctx: &Context<'_>) -> String {
     ctx.setting(LANGUAGE_SETTING)
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_default()

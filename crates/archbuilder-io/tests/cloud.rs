@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use arc_base::ObjectId;
 use arc_command::roots::Roots;
-use arc_command::{Invocation, Invoker, Permission, Session, Surface};
+use arc_command::{Invocation, Invoker, Permission, Registry, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
 use archbuilder_io::cloud::{self, Cloud};
@@ -285,14 +285,8 @@ fn a_damaged_file_is_refused_or_read_as_far_as_it_goes() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[test]
-fn a_linked_scan_keeps_its_place_and_bounds_only() {
-    let dir = folder("cloud-link");
-    let points = room();
-    let one = write(&dir, "one.las", &las(&points, false));
-    let far: Vec<[f64; 3]> = points.iter().map(|p| [p[0] + 1000.0, p[1], p[2]]).collect();
-    let two = write(&dir, "two.xyz", &text(&far, "", " "));
-
+/// A new project in memory whose session may read and write in `dir`.
+fn project(dir: &Path) -> (Document, Registry, Session) {
     let config = DocumentConfig {
         workers: 0,
         ..DocumentConfig::default()
@@ -310,13 +304,31 @@ fn a_linked_scan_keeps_its_place_and_bounds_only() {
         Surface::Ui,
         [Permission::Read, Permission::Edit, Permission::FileRead],
     );
-    session.roots = Roots::new([&dir], [&dir]).unwrap();
+    session.roots = Roots::new([dir], [dir]).unwrap();
+    Invoker::new(&registry)
+        .invoke(
+            &document,
+            &session,
+            Invocation::new("archbuilder.project.new", json!({})),
+        )
+        .unwrap();
+    (document, registry, session)
+}
+
+#[test]
+fn a_linked_scan_keeps_its_place_and_bounds_only() {
+    let dir = folder("cloud-link");
+    let points = room();
+    let one = write(&dir, "one.las", &las(&points, false));
+    let far: Vec<[f64; 3]> = points.iter().map(|p| [p[0] + 1000.0, p[1], p[2]]).collect();
+    let two = write(&dir, "two.xyz", &text(&far, "", " "));
+
+    let (document, registry, session) = project(&dir);
     let run = |command: &str, params: Json| {
         Invoker::new(&registry)
             .invoke(&document, &session, Invocation::new(command, params))
             .map(|o| o.value)
     };
-    run("archbuilder.project.new", json!({})).unwrap();
     let add = |path: &Path| {
         let made = run("archbuilder.link.add", json!({"path": path})).unwrap();
         assert_eq!(made["points"], json!(1200));
@@ -365,5 +377,47 @@ fn a_linked_scan_keeps_its_place_and_bounds_only() {
     )
     .unwrap();
     assert_eq!(again["changed"], json!(true));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_terrain_is_made_from_a_linked_scan() {
+    let dir = folder("cloud-terrain");
+    // 40 x 30 m rising 5 % along x with a house on it.
+    let mut points = Vec::new();
+    for i in 0..80 {
+        for j in 0..60 {
+            let (x, y) = (f64::from(i) * 0.5, f64::from(j) * 0.5);
+            let house = (10.0..20.0).contains(&x) && (10.0..18.0).contains(&y);
+            points.push([x, y, if house { 7.0 } else { 0.05 * x }]);
+        }
+    }
+    let path = write(&dir, "site.ply", &ply(&points, "binary_little_endian"));
+    let (document, registry, session) = project(&dir);
+    let run = |command: &str, params: Json| {
+        Invoker::new(&registry)
+            .invoke(&document, &session, Invocation::new(command, params))
+            .map(|o| o.value)
+    };
+    assert_eq!(
+        run("archbuilder.terrain.from_scan", json!({}))
+            .unwrap_err()
+            .code(),
+        "ab.io.link_none"
+    );
+    run(
+        "archbuilder.link.add",
+        json!({"path": path, "position": [5, 0, 0]}),
+    )
+    .unwrap();
+    let made = run("archbuilder.terrain.from_scan", json!({"spacing": 1.0})).unwrap();
+    assert!(made["left_out"].as_u64().unwrap() > 50, "{made}");
+    let s = document.snapshot();
+    let terrain = spatial::objects(&s, archbuilder_model::types::TERRAIN);
+    let terrain = archbuilder_model::topo::Terrain::from_values(&terrain[0].values).unwrap();
+    assert!(terrain.points.len() > 900);
+    for p in &terrain.points {
+        assert!((p[2] - 0.05 * (p[0] - 5.0)).abs() < 0.03, "{p:?}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -6,6 +6,7 @@
 use arc_base::ObjectId;
 use arc_doc::{Object, Snapshot, Value};
 
+use crate::road::Road;
 use crate::spatial;
 use crate::terrain::{Piece, Plane};
 use crate::topo::{self, MAX_CORNERS, Pad};
@@ -50,6 +51,8 @@ pub struct Region {
     pub material: String,
     /// The stalls, for a parking row.
     pub stalls: Option<Stalls>,
+    /// The road along `points`, which are its axis then.
+    pub road: Option<Road>,
 }
 
 impl Region {
@@ -74,6 +77,7 @@ impl Region {
                 .unwrap_or_default()
                 .to_owned(),
             stalls,
+            road: Road::from_values(values),
         })
     }
 
@@ -91,6 +95,9 @@ impl Region {
             out[field::STALL_ANGLE] = Some(types::angle(s.angle));
             out[field::ACCESSIBLE] =
                 Some(Value::I64(i64::try_from(s.accessible).unwrap_or_default()));
+        }
+        if let Some(road) = self.road {
+            road.write(&mut out);
         }
         out
     }
@@ -118,6 +125,11 @@ impl Region {
     /// a stall.
     #[must_use]
     pub fn is_valid(&self) -> bool {
+        if let Some(road) = &self.road {
+            return self.points.len() > 1
+                && road.is_valid()
+                && pad(self.outline()).triangles().is_ok();
+        }
         match self.stalls {
             Some(s) => {
                 self.points.len() == 2
@@ -187,6 +199,9 @@ impl Region {
     /// The outline in plan, without a repeated end.
     #[must_use]
     pub fn outline(&self) -> Vec<[f64; 2]> {
+        if let Some(road) = &self.road {
+            return road.outline(&self.points);
+        }
         if self.stalls.is_none() {
             return self.points.clone();
         }
@@ -240,10 +255,7 @@ impl Region {
 }
 
 fn pad(boundary: Vec<[f64; 2]>) -> Pad {
-    Pad {
-        boundary,
-        elevation: 0.0,
-    }
+    Pad::flat(boundary, 0.0)
 }
 
 /// The surfaces of the terrains with their pads.
@@ -472,6 +484,7 @@ mod tests {
         let mut row = Region {
             points: vec![[0.0, 0.0], [20.0, 0.0]],
             material: String::new(),
+            road: None,
             stalls: Some(Stalls {
                 width: 2.5,
                 depth: 5.0,

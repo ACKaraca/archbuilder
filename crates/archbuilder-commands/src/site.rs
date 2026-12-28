@@ -10,6 +10,7 @@ use std::sync::Arc;
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use arc_doc::{FieldPath, Value};
+use archbuilder_model::grading;
 use archbuilder_model::site_region::{self, Region, Stalls};
 use archbuilder_model::topo::{self, MAX_CORNERS, MAX_POINTS, Pad, Terrain};
 use archbuilder_model::transform::Xform;
@@ -123,6 +124,12 @@ pub struct CreatePad {
     /// The elevation of the level surface.
     #[serde(default)]
     pub elevation: f64,
+    /// How far the level surface goes on around the boundary, in meters.
+    #[serde(default)]
+    pub space: f64,
+    /// The run of the banks around it per meter of height; 0 leaves its edge upright.
+    #[serde(default)]
+    pub batter: f64,
 }
 
 /// One course of a property line.
@@ -236,7 +243,7 @@ pub struct LineCreated {
 pub struct PadEarthwork {
     /// The terrain.
     pub terrain: IdParam,
-    /// The pad.
+    /// The pad, the excavation or the road.
     pub pad: IdParam,
     /// Cubic meters removed.
     pub cut: f64,
@@ -244,6 +251,8 @@ pub struct PadEarthwork {
     pub fill: f64,
     /// Square meters of the pad over the terrain.
     pub area: f64,
+    /// The part of the cubic meters removed that is filled in again.
+    pub back: f64,
 }
 
 /// What `archbuilder.site.earthwork` returns.
@@ -255,6 +264,8 @@ pub struct EarthworkReport {
     pub cut: f64,
     /// Cubic meters added in total.
     pub fill: f64,
+    /// The part of the cubic meters removed that is filled in again, in total.
+    pub back: f64,
 }
 
 /// Parameters of `archbuilder.site.earthwork`.
@@ -262,11 +273,11 @@ pub struct EarthworkReport {
 #[serde(deny_unknown_fields)]
 pub struct EarthworkQuery {}
 
-fn invalid() -> Error {
+pub(crate) fn invalid() -> Error {
     Error::new(codes::VALUE_INVALID)
 }
 
-fn site(ctx: &Context<'_>) -> Result<ObjectId> {
+pub(crate) fn site(ctx: &Context<'_>) -> Result<ObjectId> {
     spatial::site(ctx.snapshot())
         .map(|s| s.id)
         .ok_or_else(|| Error::new(codes::KIND_MISMATCH))
@@ -286,13 +297,17 @@ fn next_name(ctx: &Context<'_>, key: &str) -> String {
         .unwrap_or_default()
 }
 
-fn name_of(ctx: &Context<'_>, key: &str, name: Option<String>) -> String {
+pub(crate) fn name_of(ctx: &Context<'_>, key: &str, name: Option<String>) -> String {
     name.map(|n| n.trim().to_owned())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| next_name(ctx, key))
 }
 
-fn add(ctx: &mut Context<'_>, key: &str, values: Vec<Option<Value>>) -> Result<ObjectId> {
+pub(crate) fn add(
+    ctx: &mut Context<'_>,
+    key: &str,
+    values: Vec<Option<Value>>,
+) -> Result<ObjectId> {
     let site = site(ctx)?;
     let id = create(ctx, key, Some(site), values)?;
     ensure_valid(ctx)?;
@@ -317,7 +332,15 @@ fn one_height(points: &[[f64; 3]]) -> Result<()> {
     Ok(())
 }
 
-fn add_terrain(ctx: &mut Context<'_>, name: Option<String>, terrain: &Terrain) -> Result<ObjectId> {
+/// Adds the terrain and selects it.
+///
+/// # Errors
+/// `ab.model.terrain_invalid` for points that give no surface, and the errors of the edit.
+pub fn add_terrain(
+    ctx: &mut Context<'_>,
+    name: Option<String>,
+    terrain: &Terrain,
+) -> Result<ObjectId> {
     if !(3..=MAX_POINTS).contains(&terrain.points.len())
         || !terrain.points.iter().flatten().all(|v| v.is_finite())
     {
@@ -445,7 +468,16 @@ fn edit_points(ctx: &mut Context<'_>, p: EditPoints) -> Result<SiteCreated> {
     })
 }
 
-fn checked_corners(points: &[[f64; 2]], least: usize) -> Result<()> {
+/// Refuses a value outside the range `(lo, hi)`.
+pub(crate) fn in_range(v: f64, (lo, hi): (f64, f64)) -> Result<()> {
+    if (lo - 1.0e-9..=hi + 1.0e-9).contains(&v) {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+
+pub(crate) fn checked_corners(points: &[[f64; 2]], least: usize) -> Result<()> {
     if !(least..=MAX_CORNERS).contains(&points.len())
         || !points.iter().flatten().all(|v| v.is_finite())
     {
@@ -461,7 +493,12 @@ fn create_pad(ctx: &mut Context<'_>, p: CreatePad) -> Result<SiteCreated> {
     let pad = Pad {
         boundary: p.points,
         elevation: p.elevation,
+        space: p.space,
+        batter: p.batter,
+        filled: false,
     };
+    in_range(pad.space, grading::SPACE_RANGE)?;
+    in_range(pad.batter, grading::BATTER_RANGE)?;
     pad.triangles()?;
     let name = name_of(ctx, PAD, p.name);
     add(ctx, PAD, pad.values(&name)).map(|id| SiteCreated {
@@ -519,6 +556,7 @@ fn create_region(ctx: &mut Context<'_>, p: CreateRegion) -> Result<SiteCreated> 
         points: p.points,
         material: p.material.unwrap_or_default(),
         stalls: None,
+        road: None,
     };
     let name = name_of(ctx, SITE_REGION, p.name);
     add(ctx, SITE_REGION, region.values(&name)).map(|id| SiteCreated {
@@ -534,13 +572,9 @@ fn create_parking(ctx: &mut Context<'_>, p: CreateParking) -> Result<ParkingCrea
         angle: p.stall_angle.unwrap_or(90.0).to_radians(),
         accessible: p.accessible.min(site_region::MAX_STALLS),
     };
-    let in_range = |v: f64, (lo, hi): (f64, f64)| (lo - 1.0e-9..=hi + 1.0e-9).contains(&v);
-    if !in_range(stalls.width, site_region::STALL_RANGE)
-        || !in_range(stalls.depth, site_region::STALL_RANGE)
-        || !in_range(stalls.angle, site_region::ANGLE_RANGE)
-    {
-        return Err(invalid());
-    }
+    in_range(stalls.width, site_region::STALL_RANGE)?;
+    in_range(stalls.depth, site_region::STALL_RANGE)?;
+    in_range(stalls.angle, site_region::ANGLE_RANGE)?;
     let site = site(ctx)?;
     let language = language(ctx);
     let first = p
@@ -554,6 +588,7 @@ fn create_parking(ctx: &mut Context<'_>, p: CreateParking) -> Result<ParkingCrea
             points: segment.to_vec(),
             material: p.material.clone().unwrap_or_default(),
             stalls: Some(stalls),
+            road: None,
         };
         // A short segment has no room for a stall.
         if !row.is_valid() {
@@ -584,17 +619,20 @@ fn earthwork(ctx: &mut Context<'_>, _: EarthworkQuery) -> Result<EarthworkReport
         pads: Vec::new(),
         cut: 0.0,
         fill: 0.0,
+        back: 0.0,
     };
     for terrain in spatial::objects(snapshot, TERRAIN) {
         for (pad, work) in topo::graded(snapshot, &terrain)?.earthwork {
             report.cut += work.cut;
             report.fill += work.fill;
+            report.back += work.back;
             report.pads.push(PadEarthwork {
                 terrain: IdParam(terrain.id),
                 pad: IdParam(pad),
                 cut: work.cut,
                 fill: work.fill,
                 area: work.area,
+                back: work.back,
             });
         }
     }
@@ -792,7 +830,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             }
             .message_id,
             least: 3,
-            keep: &["elevation"],
+            keep: &["elevation", "space", "batter"],
             shapes: false,
         })),
     )?;

@@ -11,8 +11,10 @@ use arc_gpu::{
 };
 use arc_mesh::TriMesh;
 use archbuilder_model::material::Library;
+use archbuilder_model::road::{CURB, Road};
 use archbuilder_model::site_region::{self, Region};
 use archbuilder_model::spatial;
+use archbuilder_model::terrain::Piece;
 use archbuilder_model::topo;
 use archbuilder_model::types::{MATERIAL, PAD, SITE_REGION, TERRAIN};
 
@@ -155,6 +157,48 @@ pub fn extract_line(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
     })
 }
 
+type Mesh<'a> = (&'a mut Vec<Point3>, &'a mut Vec<[u32; 3]>);
+
+/// Adds the polygon `outline` laid `lift` over the ground.
+fn cover_ground(ground: &[Piece], outline: &[[f64; 2]], lift: f64, (points, triangles): Mesh<'_>) {
+    for piece in site_region::laid(ground, outline) {
+        let Ok(first) = u32::try_from(points.len()) else {
+            break;
+        };
+        let mut corners = 0_u32;
+        for &p in &piece.points {
+            points.push(Point3::new(p[0], p[1], piece.plane.z(p) + lift));
+            corners += 1;
+        }
+        triangles.extend((2..corners).map(|k| [first, first + k - 1, first + k]));
+    }
+}
+
+/// Adds the upright faces beside the raised sidewalks of a road.
+fn curbs(ground: &[Piece], road: &Road, axis: &[[f64; 2]], (points, triangles): Mesh<'_>) {
+    if road.walk <= 0.0 {
+        return;
+    }
+    let edges = [road.width / 2.0, road.half()];
+    for d in edges.into_iter().flat_map(|d| [d, -d]) {
+        let line = road.beside(axis, d);
+        let z: Vec<f64> = line
+            .iter()
+            .map(|p| site_region::height(ground, *p))
+            .collect();
+        for (w, z) in line.windows(2).zip(z.windows(2)) {
+            let Ok(first) = u32::try_from(points.len()) else {
+                return;
+            };
+            for (p, z) in w.iter().zip(z) {
+                points.push(Point3::new(p[0], p[1], *z));
+                points.push(Point3::new(p[0], p[1], z + LIFT + CURB));
+            }
+            triangles.extend([[first, first + 2, first + 3], [first, first + 3, first + 1]]);
+        }
+    }
+}
+
 /// A region of the site: its material laid on the terrain, and the painted lines of a parking
 /// row.
 ///
@@ -170,18 +214,24 @@ pub fn extract_region(
         return Ok(extraction);
     };
     let ground = site_region::ground(snapshot);
-    let mut points: Vec<Point3> = Vec::new();
-    let mut triangles: Vec<[u32; 3]> = Vec::new();
-    for piece in site_region::laid(&ground, &region.outline()) {
-        let Ok(first) = u32::try_from(points.len()) else {
-            break;
-        };
-        let mut corners = 0_u32;
-        for &p in &piece.points {
-            points.push(Point3::new(p[0], p[1], piece.plane.z(p) + LIFT));
-            corners += 1;
+    let (mut points, mut triangles) = (Vec::new(), Vec::new());
+    if let Some(road) = &region.road {
+        for (outline, lift) in road.surfaces(&region.points) {
+            cover_ground(
+                &ground,
+                &outline,
+                LIFT + lift,
+                (&mut points, &mut triangles),
+            );
         }
-        triangles.extend((2..corners).map(|k| [first, first + k - 1, first + k]));
+        curbs(&ground, road, &region.points, (&mut points, &mut triangles));
+    } else {
+        cover_ground(
+            &ground,
+            &region.outline(),
+            LIFT,
+            (&mut points, &mut triangles),
+        );
     }
     let Some(&origin) = points.first() else {
         return Ok(extraction);
@@ -198,7 +248,10 @@ pub fn extract_region(
         PAVING,
         (mesh, origin),
     )?;
-    let paint = region.paint();
+    let mut paint = region.paint();
+    if let Some(road) = &region.road {
+        paint.extend(road.center_dashes(&region.points));
+    }
     if !paint.is_empty() {
         #[expect(clippy::cast_possible_truncation, reason = "display precision")]
         let paths = paint
@@ -230,8 +283,8 @@ pub fn extract_region(
     Ok(extraction)
 }
 
-/// What to extract again after a commit: every terrain when a pad changed, every region when the
-/// ground under it or a material did.
+/// What to extract again after a commit: every terrain when a pad or a road changed, every region
+/// when the ground under it or a material did.
 #[must_use]
 pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
     let Changes::Listed(by_type) = changes else {
@@ -246,8 +299,8 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
                     || !g.deleted.is_empty())
         })
     };
-    let terrains = changed(&[PAD]).then_some(TERRAIN);
-    let regions = changed(&[PAD, TERRAIN, MATERIAL]).then_some(SITE_REGION);
+    let terrains = changed(&[PAD, SITE_REGION]).then_some(TERRAIN);
+    let regions = changed(&[PAD, SITE_REGION, TERRAIN, MATERIAL]).then_some(SITE_REGION);
     terrains
         .into_iter()
         .chain(regions)

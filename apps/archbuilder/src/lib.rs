@@ -124,6 +124,7 @@ mod targets_window;
 pub mod title_block_panel;
 pub mod tool_type;
 pub mod type_panel;
+pub mod versions;
 pub mod view_tint;
 pub mod viewport_panel;
 pub mod visibility;
@@ -626,6 +627,7 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(archbuilder_io::picture::SAVE_IMAGE, save_picture_dialog());
     add(archbuilder_io::picture::SAVE_VIDEO, save_video_dialog());
     add(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
+    add(archbuilder_io::compare::COMPARE, compare_dialog());
     add(archbuilder_io::issue::ISSUE_FROM_COMPARE, compare_dialog());
     add(archbuilder_io::cobie::EXPORT_COBIE, cobie_dialog());
     add(archbuilder_io::gbxml::EXPORT_GBXML, gbxml_dialog());
@@ -1087,7 +1089,7 @@ pub fn product_with(clock: Arc<dyn Clock>, owner: LockOwner, notices: Notices) -
         id: "archbuilder.terrain".into(),
         types: vec![archbuilder_model::types::TERRAIN.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_topo::extract_terrain(snapshot, object, cancel)
             })
         }),
@@ -1210,6 +1212,11 @@ pub fn product_with(clock: Arc<dyn Clock>, owner: LockOwner, notices: Notices) -
                 extract_model_view::extract(snapshot, object, cancel)
             })
         }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.versions".into(),
+        types: vec![archbuilder_model::types::PROJECT.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor { Arc::new(versions::extract) }),
     })?;
     let product = builder.build(clock, owner)?;
     photo::keep_extractors(&product);

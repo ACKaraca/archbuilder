@@ -1322,7 +1322,10 @@ Terrains, pads and property lines (`archbuilder.terrain`, `pad`, `property_line`
 the site. A terrain holds surveyed points, the depth of its base, a contour interval and a
 material; its surface is the constrained Delaunay triangulation inside their convex hull. A pad
 holds a boundary and an elevation and is laid into every terrain it covers (where pads overlap the
-earlier one counts); cut and fill are exact integrals over the triangles. A property line holds
+earlier one counts); cut and fill are exact integrals over the triangles. A pad can have working
+space and banks around its boundary; when it is filled up again, only the boundary itself changes
+the surface and the rest counts as backfill. A site region with a road width is a road: its
+boundary holds the axis, and its height along the axis is the ground limited to its slope. A property line holds
 its corners; it bounds an area when its end returns to its start. Plans of the lowest storey draw
 contours, pad outlines and property lines; sections cut the terrain solid; IFC export writes the
 graded terrains as the body of `IfcSite`.
@@ -2310,6 +2313,12 @@ as no targets. The figures worked out of it are never stored.
 The optional text field `key_tables` holds the key tables, as JSON: a list of `name`, `category` (of a schedule), `by` (the text
 column the keys are looked up in), `columns` (the ones that are set) and `rows` of `key` and `values`, one for each column: a text, a
 number in meters or null. It is at most 262144 bytes. Which elements differ from a table is worked out and never stored.
+
+The optional text field `followed` of a link holds one line for each element that follows the linked model: the identifier here,
+a space, and the key there (the identifier of the element, its `GlobalId` in an IFC file, or `grid:` and the label of a grid
+line). It names at most 3000 pairs; a line whose element is gone or that does not parse is skipped. The optional text field
+`source` of an issue names the check that made it (`clash` with its tolerance and clearance, or `link` with the link and the key),
+so that the check can close and reopen it; its status is `open`, `closed` or `accepted`.
 
 ## Templates, standards transfer and purge
 

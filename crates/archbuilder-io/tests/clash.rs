@@ -223,3 +223,71 @@ fn a_requirements_file_names_the_walls_that_fail_it() {
     assert!(env.run("archbuilder.model.check_ids", path).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_check_keeps_up_the_issues_it_made() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-track-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = Env::new(&dir);
+    let column = |x: f64| {
+        env.run(
+            "archbuilder.column.create",
+            json!({"at": [x, 0.0], "section": "40x40", "height": 3.0}),
+        )
+        .unwrap()["member"]
+            .clone()
+    };
+    let (a, b) = (column(0.0), column(0.2));
+    let check = || {
+        env.run("archbuilder.issue.from_clashes", json!({}))
+            .unwrap()
+    };
+    let shift = |x: f64| {
+        env.run(
+            "archbuilder.modify.move",
+            json!({"objects": [b], "displacement": [x, 0.0]}),
+        )
+        .unwrap();
+    };
+    let len = |v: &Json, key: &str| v[key].as_array().unwrap().len();
+    let made = check();
+    assert_eq!(len(&made, "issues"), 1);
+    let issue = made["issues"][0].clone();
+    shift(5.0);
+    assert_eq!(len(&check(), "closed"), 1);
+    shift(-5.0);
+    assert_eq!(len(&check(), "reopened"), 1);
+    // An accepted one stays so while the clash is there.
+    let set = |params: Json| env.run("archbuilder.issue.set", params);
+    set(json!({"issues": [issue], "status": "accepted"})).unwrap();
+    let again = check();
+    assert_eq!(
+        ["issues", "reopened", "closed"].map(|k| len(&again, k)),
+        [0; 3]
+    );
+    assert!(set(json!({"status": "closed"})).is_err());
+    assert!(set(json!({"issue": issue, "status": "maybe"})).is_err());
+
+    // Clashes with one element in common stand together.
+    let id = |v: &Json| v.as_str().unwrap().parse::<arc_base::ObjectId>().unwrap();
+    let mut ids = [id(&a), id(&b), id(&column(9.0))];
+    ids.sort();
+    let [a, b, c] = ids;
+    let groups = archbuilder_io::issue::groups(&[
+        (c, vec![a, b]),
+        (b, vec![a, c]),
+        (
+            a,
+            vec![
+                b,
+                archbuilder_model::spatial::project(&env.document.snapshot())
+                    .unwrap()
+                    .id,
+            ],
+        ),
+    ]);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0], (Some(a), vec![c, b]));
+    assert_eq!(groups[1], (None, vec![a]));
+    std::fs::remove_dir_all(&dir).ok();
+}

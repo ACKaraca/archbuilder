@@ -1,21 +1,23 @@
 //! Model comparison: the open model against another saved one, element by element. Objects are
 //! matched by identifier, so the other file is an earlier or later state of the same model.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use arc_base::{Error, Result};
+use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use arc_doc::LoadOptions;
 use arc_doc::Snapshot;
 use arc_doc::package::{Mode, Package};
+use arc_mesh::TriMesh;
 use archbuilder_model::{spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::codes;
 use crate::issue::Msg;
+use crate::mesh::element_meshes_of;
 
 /// Compares the open model with another saved one.
 pub const COMPARE: &str = "archbuilder.model.compare";
@@ -29,7 +31,7 @@ pub struct Compare {
 }
 
 /// One object that differs.
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Difference {
     /// The object.
     pub element: IdParam,
@@ -42,7 +44,7 @@ pub struct Difference {
 }
 
 /// What differs, by object.
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Compared {
     /// In the open model only.
     pub added: Vec<Difference>,
@@ -52,7 +54,46 @@ pub struct Compared {
     pub changed: Vec<Difference>,
 }
 
-type Objects = BTreeMap<arc_base::ObjectId, (String, Arc<arc_doc::Object>)>;
+/// A body as the other model had it.
+#[derive(Debug, Clone)]
+pub struct Before {
+    /// The element.
+    pub element: ObjectId,
+    /// Whether the open model has it still, somewhere else or in another shape.
+    pub stands: bool,
+    /// Its closed meshes, in meters.
+    pub meshes: Vec<TriMesh>,
+}
+
+/// The last comparison of the session, for the colors the window gives it.
+#[derive(Debug)]
+pub struct Shown {
+    /// The project it is of.
+    pub project: ObjectId,
+    /// The file the open model was compared with.
+    pub path: String,
+    /// What differs.
+    pub found: Compared,
+    /// The bodies the other model had: what was removed, and what changed its shape or place.
+    pub before: Vec<Before>,
+}
+
+static LAST: Mutex<Option<Arc<Shown>>> = Mutex::new(None);
+
+/// The last comparison of the session.
+#[must_use]
+pub fn last() -> Option<Arc<Shown>> {
+    LAST.lock().ok()?.clone()
+}
+
+/// Forgets the last comparison.
+pub fn forget() {
+    if let Ok(mut last) = LAST.lock() {
+        *last = None;
+    }
+}
+
+type Objects = BTreeMap<ObjectId, (String, Arc<arc_doc::Object>)>;
 
 fn objects(snapshot: &Snapshot) -> Objects {
     snapshot
@@ -68,7 +109,8 @@ fn objects(snapshot: &Snapshot) -> Objects {
         .collect()
 }
 
-pub(crate) fn compare(ctx: &Context<'_>, path: &str) -> Result<Compared> {
+/// What differs from the model at `path`, and that model.
+pub(crate) fn compare(ctx: &Context<'_>, path: &str) -> Result<(Compared, Snapshot)> {
     let limits = *ctx.limits();
     let path = Path::new(path);
     // The read permission and the file roots are checked before the package is opened.
@@ -87,7 +129,7 @@ pub(crate) fn compare(ctx: &Context<'_>, path: &str) -> Result<Compared> {
         .snapshot;
     let (before, after) = (objects(&other), objects(ctx.snapshot()));
     let registry = ctx.snapshot().registry();
-    let entry = |id: arc_base::ObjectId, kind: &str, o: &arc_doc::Object, fields| Difference {
+    let entry = |id: ObjectId, kind: &str, o: &arc_doc::Object, fields| Difference {
         element: IdParam(id),
         kind: kind.to_owned(),
         name: types::text(&o.values, 0).unwrap_or_default().to_owned(),
@@ -130,11 +172,36 @@ pub(crate) fn compare(ctx: &Context<'_>, path: &str) -> Result<Compared> {
             out.removed.push(entry(id, kind, old, Vec::new()));
         }
     }
-    Ok(out)
+    Ok((out, other))
+}
+
+/// The bodies `other` has of what was removed or has another body now.
+fn before(ctx: &Context<'_>, found: &Compared, other: &Snapshot) -> Result<Vec<Before>> {
+    let limits = *ctx.limits();
+    let ids =
+        |list: &[Difference]| -> BTreeSet<ObjectId> { list.iter().map(|d| d.element.0).collect() };
+    let (gone, changed) = (ids(&found.removed), ids(&found.changed));
+    let now: BTreeMap<ObjectId, Vec<TriMesh>> =
+        element_meshes_of(ctx.snapshot(), &limits, |id| changed.contains(&id))?
+            .into_iter()
+            .map(|(o, _, meshes)| (o.id, meshes))
+            .collect();
+    Ok(element_meshes_of(other, &limits, |id| {
+        gone.contains(&id) || changed.contains(&id)
+    })?
+    .into_iter()
+    .filter(|(o, _, meshes)| now.get(&o.id) != Some(meshes))
+    .map(|(o, _, meshes)| Before {
+        element: o.id,
+        stands: changed.contains(&o.id),
+        meshes,
+    })
+    .collect())
 }
 
 fn command(ctx: &mut Context<'_>, p: Compare) -> Result<Compared> {
-    let out = compare(ctx, &p.path)?;
+    let (out, other) = compare(ctx, &p.path)?;
+    let before = before(ctx, &out, &other)?;
     // What is here and differs is selected, so it shows in the views.
     let seen = out
         .added
@@ -144,6 +211,14 @@ fn command(ctx: &mut Context<'_>, p: Compare) -> Result<Compared> {
         .map(|d| d.element.0)
         .collect();
     ctx.set_selection_after(seen);
+    if let (Some(project), Ok(mut last)) = (spatial::project(ctx.snapshot()), LAST.lock()) {
+        *last = Some(Arc::new(Shown {
+            project: project.id,
+            path: p.path,
+            found: out.clone(),
+            before,
+        }));
+    }
     Ok(out)
 }
 

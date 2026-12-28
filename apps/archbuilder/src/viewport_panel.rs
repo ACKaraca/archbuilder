@@ -126,6 +126,7 @@ impl Panel for HeaderViewport {
         crate::component_picker::show(ui, cx);
         crate::detail_picker::show(ui, cx);
         crate::color_legend::show(ui, cx);
+        crate::versions::show(ui, cx);
         crate::interaction::set_pixels_per_point(ui.ctx().pixels_per_point());
         crate::style_menu::show(ui, cx);
         let text = cx.tab.and_then(|tab| {
