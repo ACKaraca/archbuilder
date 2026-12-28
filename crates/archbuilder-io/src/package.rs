@@ -167,9 +167,10 @@ pub struct PublishPackage {
     /// is left out.
     #[schemars(length(min = 1, max = 4095))]
     pub path: String,
-    /// The name of the set.
+    /// The name of the set; the first of the project without one.
+    #[serde(default)]
     #[schemars(length(min = 1, max = 200))]
-    pub setup: String,
+    pub setup: Option<String>,
     /// The language of the title block labels (`tr` or `en`); that of the project by default.
     #[serde(default)]
     #[schemars(length(max = 16))]
@@ -263,8 +264,11 @@ fn sheets_of(ctx: &Context<'_>, setup: &Setup) -> Result<Vec<(ObjectId, String, 
 fn publish(ctx: &mut Context<'_>, p: PublishPackage) -> Result<PublishedPackage> {
     ctx.checkpoint()?;
     let password = crate::pdf_lock::take();
-    let setup = publish_setup::find(ctx.snapshot(), &p.setup)
-        .ok_or_else(|| Error::new(codes::PUBLISH_SETUP_UNKNOWN))?;
+    let setup = match &p.setup {
+        Some(name) => publish_setup::find(ctx.snapshot(), name),
+        None => publish_setup::setups(ctx.snapshot()).into_iter().next(),
+    };
+    let setup = setup.ok_or_else(|| Error::new(codes::PUBLISH_SETUP_UNKNOWN))?;
     let path = Path::new(&p.path);
     let stem = clean(
         path.file_stem()

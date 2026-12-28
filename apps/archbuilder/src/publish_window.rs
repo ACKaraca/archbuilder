@@ -287,6 +287,8 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .open(&mut stays)
             .collapsible(true)
             .resizable(false)
+            .vscroll(true)
+            .max_height(ui.max_rect().height() - row * 3.0)
             .default_width(row * 14.0)
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {

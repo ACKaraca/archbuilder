@@ -1430,7 +1430,7 @@ ab-cmd-skin-set-description = Çatı, tonoz ve kubbeleri kayıtlar üzerinde cam
 ab-type-wall-glass-roof = Cam Çatı
 ab-type-wall-cladding = Cephe Kaplaması
 
-ab-cmd-no-lamp = Projede lamba yok. Önce tesisat ailelerini yükleyin.
+ab-cmd-no-lamp = Bu tip ışık vermiyor.
 ab-cmd-electric-settings-label = Elektrik ayarları
 ab-cmd-electric-settings-description = Aynı anda çekilen yük oranlarını, odalarda istenen aydınlığı ve panoların faz sayısını belirler.
 ab-cmd-panel-balance-label = Fazları dengele

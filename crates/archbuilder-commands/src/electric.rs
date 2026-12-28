@@ -22,7 +22,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::codes;
-use crate::family_project::resolve_type;
+use crate::family_project::{LoadLibrary, load_library, resolve_type};
 use crate::loads::quoted;
 use crate::run::project;
 use crate::structure::{create, ensure_valid};
@@ -394,7 +394,7 @@ fn usual_type(snapshot: &Snapshot, place: &Place) -> Option<ObjectId> {
 }
 
 fn lay_out(ctx: &mut Context<'_>, p: &LayOutLight) -> Result<LightLaidOut> {
-    let snapshot = ctx.snapshot().clone();
+    let mut snapshot = ctx.snapshot().clone();
     let wanted: Vec<ObjectId> = if p.rooms.is_empty() {
         ctx.selection().to_vec()
     } else {
@@ -420,6 +420,15 @@ fn lay_out(ctx: &mut Context<'_>, p: &LayOutLight) -> Result<LightLaidOut> {
         .transpose()?;
     if height.is_some_and(|h| !(0.5..=50.0).contains(&h)) {
         return Err(invalid());
+    }
+    if named.is_none() && places.iter().any(|p| usual_type(&snapshot, p).is_none()) {
+        // A project without a lamp gets the one of the library.
+        let lamp = LoadLibrary {
+            families: vec!["luminaire".to_owned()],
+            ..LoadLibrary::default()
+        };
+        load_library(ctx, lamp)?;
+        snapshot = ctx.txn()?.snapshot().clone();
     }
     let mut out = LightLaidOut::default();
     for place in &places {

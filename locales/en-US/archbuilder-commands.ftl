@@ -1431,7 +1431,7 @@ ab-cmd-skin-set-description = Turns roofs, vaults and domes into glass on bars a
 ab-type-wall-glass-roof = Glass Roof
 ab-type-wall-cladding = Cladding
 
-ab-cmd-no-lamp = The project has no lamp. Load the services families first.
+ab-cmd-no-lamp = This type gives no light.
 ab-cmd-electric-settings-label = Electrical settings
 ab-cmd-electric-settings-description = Sets the shares of the load drawn at the same time, the light wanted in rooms and the phases of panels.
 ab-cmd-panel-balance-label = Even out phases

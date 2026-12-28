@@ -198,3 +198,26 @@ fn a_dark_room_gets_even_rows_on_the_circuit_of_its_old_lamp() {
     near(&lux(300.0), 300.0);
     near(&lux(0.0), 500.0);
 }
+
+#[test]
+fn a_project_without_a_lamp_gets_the_one_of_the_library() {
+    let env = Env::new();
+    let corners = [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]];
+    for (k, start) in corners.iter().enumerate() {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": start, "end": corners[(k + 1) % 4], "height": 3.0}),
+        )
+        .unwrap();
+    }
+    let room = env
+        .run("archbuilder.room.place", json!({"points": [[2.0, 1.5]]}))
+        .unwrap()
+        .value["rooms"][0]
+        .clone();
+    let made = env
+        .run("archbuilder.light.layout", json!({"rooms": [room]}))
+        .unwrap()
+        .value;
+    assert!(!made["lamps"].as_array().unwrap().is_empty());
+}

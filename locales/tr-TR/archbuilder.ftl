@@ -2145,7 +2145,6 @@ cmd-prompt-param =
         [schedule] Metraj tablosunu girin.
         [segments] Parçaları girin.
         [set] Kümeyi girin.
-        [setup] Yayın takımının adını girin.
         [shape] Şekli girin.
         [sheet] Paftayı girin.
         [sheets] Paftaları girin.
