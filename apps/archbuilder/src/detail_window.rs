@@ -10,6 +10,7 @@ use arc_base::{Error, ObjectId, Result};
 use arc_doc::Snapshot;
 use arc_ui::Intent;
 use arc_ui::egui::{self, Sense, Shape as Paint, Stroke, Ui, Vec2};
+use archbuilder_commands::crop::VIEW_CREATE_DRAFTING;
 use archbuilder_commands::detail_set::{DETAIL_INSERT, MAX_INSERTED, VIEW_DETACH};
 use archbuilder_model::detail_library::{self, Detail, MAX_BYTES, MAX_NAME};
 use archbuilder_model::detail_set::{self, SOURCE_SETTING, Source};
@@ -17,6 +18,7 @@ use archbuilder_model::{drawing, spatial, types, units, view_settings};
 
 use crate::performance_window::{Message, Say};
 use crate::properties::kit;
+use crate::shortcuts::ui::OPEN_VIEW;
 
 const TITLE: Message = Message {
     message_id: "ab-details-title",
@@ -89,6 +91,8 @@ struct Window {
     name: String,
     /// What the last look at the source of a drawing found, for that model.
     checked: Option<(ObjectId, Snapshot, Source)>,
+    /// The model before a drawing was asked for, which opens once it is there.
+    before: Option<Snapshot>,
 }
 
 thread_local! {
@@ -98,6 +102,7 @@ thread_local! {
         chosen: 0,
         name: String::new(),
         checked: None,
+        before: None,
     }) };
 }
 
@@ -191,6 +196,19 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             w.kept = Some((cx.language.to_owned(), listed(cx.language)));
         }
         let (mut done, mut stays) = (Vec::new(), true);
+        if let Some(before) = w.before.take_if(|b| b.revision() != snapshot.revision()) {
+            done.extend(
+                spatial::objects(&snapshot, types::PLAN_VIEW)
+                    .iter()
+                    .find(|v| spatial::get(&before, v.id).is_none())
+                    .map(|v| {
+                        Action::Line(arc_ui::LineAction::Invoke(
+                            Intent::new(OPEN_VIEW).with("view", v.id.to_string()),
+                        ))
+                    }),
+            );
+        }
+        let asked = done.len();
         let row = arc_ui::theme::tokens(ui).metrics.row_height;
         egui::Window::new(say.text(&TITLE))
             .id(egui::Id::unique("ab-details"))
@@ -211,6 +229,12 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 }
             });
         w.open = stays;
+        let makes = |a: &Action| {
+            matches!(a, Action::Intent(i) if [VIEW_DETACH, VIEW_CREATE_DRAFTING].contains(&i.command.as_str()))
+        };
+        if done.iter().skip(asked).any(makes) {
+            w.before = Some(snapshot);
+        }
         cx.actions.extend(done);
     });
 }
@@ -277,7 +301,7 @@ fn small(ui: &mut Ui, scale: f64, say: &Say<'_>, done: &mut Vec<Action>) {
     kit::note(ui, &say.with(&SMALL, &[("scale", scale)]));
     if ui.button(say.text(&DRAFTING)).clicked() {
         done.push(Action::Intent(Intent::new(
-            archbuilder_commands::crop::VIEW_CREATE_DRAFTING,
+            VIEW_CREATE_DRAFTING,
         )));
     }
 }
