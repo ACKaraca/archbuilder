@@ -70,6 +70,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-link-unreadable",
     };
+    /// A file is no PNG or JPEG picture, or a too large one.
+    pub const PICTURE_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.picture_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-picture-unreadable",
+    };
     /// An underlay file cannot be read as a DXF or DWG drawing.
     pub const UNDERLAY_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.underlay_unreadable",

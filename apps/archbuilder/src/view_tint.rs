@@ -103,6 +103,10 @@ fn tint(id: ObjectId, mut extraction: Extraction) -> Extraction {
     let color = TINTS.lock().ok().and_then(|t| t.colors.get(&id).copied());
     if let Some(color) = color {
         for item in &mut extraction.items {
+            // A tint is one color: it takes the place of a texture.
+            if let RenderItem::Surface(surface) = item {
+                *item = RenderItem::Mesh(surface.mesh.clone());
+            }
             if let RenderItem::Mesh(mesh) = item {
                 for instance in &mut mesh.instances {
                     instance.color = color;

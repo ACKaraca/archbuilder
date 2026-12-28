@@ -135,6 +135,7 @@ mod stair_winding;
 pub mod structural;
 pub mod sun;
 pub mod terrain;
+pub mod texture;
 mod tidy;
 pub mod time;
 pub mod topo;

@@ -420,3 +420,40 @@ fn a_page_of_a_pdf_file_is_drawn_and_another_page_is_chosen() {
         .unwrap_err();
     assert_eq!(error.code(), "ab.io.underlay_unreadable");
 }
+
+#[test]
+fn a_material_takes_a_picture_as_its_texture_and_keeps_it() {
+    use archbuilder_model::texture::covering;
+
+    let env = Env::new("picture");
+    let brick = json!({"name": "Facing", "texture": "brick", "texture_size": 2.0});
+    let made = env.run("archbuilder.material.create", brick).unwrap();
+    let id: ObjectId = made["material"].as_str().unwrap().parse().unwrap();
+    let of = |env: &Env| covering(&env.document.snapshot(), id).unwrap();
+    // One repeat is 2 m wide; the same pixels serve every element.
+    let first = of(&env);
+    assert!((first.place[0][0] - 0.5).abs() < 1e-6);
+    assert!(Arc::ptr_eq(&first.pixels, &of(&env).pixels));
+
+    let mut file = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(4, 2, image::Rgba([10, 200, 30, 255]))
+        .write_to(&mut file, image::ImageFormat::Png)
+        .unwrap();
+    let path = env.write("wall.png", file.get_ref());
+    let set = |path: &str| {
+        let params = json!({"material": "Facing", "path": path});
+        env.run("archbuilder.material.set_picture", params)
+    };
+    set(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let picture = of(&env);
+    assert_eq!((picture.pixels.width(), picture.pixels.height()), (4, 2));
+    // 2 m wide, so 1 m high.
+    assert!((picture.place[1][1] + 1.0).abs() < 1e-6);
+    // Another change of the material leaves the picture.
+    let turn = json!({"material": "Facing", "texture_angle": 90.0});
+    env.run("archbuilder.material.set", turn).unwrap();
+    assert_eq!(of(&env).pixels.width(), 4);
+    let text = env.write("text.png", b"no picture");
+    assert_eq!(set(&text).unwrap_err().code(), "ab.io.picture_unreadable");
+}

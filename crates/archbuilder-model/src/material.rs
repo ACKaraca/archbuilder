@@ -14,6 +14,7 @@ use arc_view::CutFill;
 
 use crate::names;
 use crate::spatial;
+use crate::texture::{self, Texture};
 use crate::types::{self, MATERIAL};
 
 /// Field positions of `archbuilder.material`.
@@ -46,6 +47,14 @@ pub mod field {
     pub const DESCRIPTION: usize = 12;
     /// The key of the keynote of the material.
     pub const KEYNOTE: usize = 13;
+    /// What covers its faces in 3D ([`crate::texture::Texture`]).
+    pub const TEXTURE: usize = 14;
+    /// The width of one repeat in meters; zero is the usual width of the texture.
+    pub const TEXTURE_SIZE: usize = 15;
+    /// The turn of the texture, in radians counterclockwise.
+    pub const TEXTURE_ANGLE: usize = 16;
+    /// The file of its picture.
+    pub const PICTURE: usize = 17;
 }
 
 coded! {
@@ -204,6 +213,12 @@ pub struct Material {
     pub description: String,
     /// The keynote key.
     pub keynote: String,
+    /// What covers its faces in 3D.
+    pub texture: Texture,
+    /// The width of one repeat in meters; zero is the usual width of the texture.
+    pub texture_size: f64,
+    /// The turn of the texture, in radians counterclockwise.
+    pub texture_angle: f64,
 }
 
 /// The ranges of the numbers of a material: transparency and roughness, density, conductivity,
@@ -287,6 +302,9 @@ impl Material {
             unit_cost: 0.0,
             description: String::new(),
             keynote: String::new(),
+            texture: Texture::None,
+            texture_size: 0.0,
+            texture_angle: 0.0,
         }
     }
 
@@ -403,10 +421,13 @@ impl Material {
             unit_cost: number(field::UNIT_COST),
             description: text(field::DESCRIPTION),
             keynote: text(field::KEYNOTE),
+            texture: Texture::of_field(v, field::TEXTURE),
+            texture_size: number(field::TEXTURE_SIZE),
+            texture_angle: number(field::TEXTURE_ANGLE),
         }
     }
 
-    /// The values of the record.
+    /// The values of the record, but for its picture.
     #[must_use]
     pub fn values(&self) -> Vec<Option<Value>> {
         let color = |c: Color| {
@@ -434,6 +455,9 @@ impl Material {
             Some(Value::F64(self.unit_cost)),
             text(&self.description),
             text(&self.keynote),
+            Some(Value::Enum(self.texture.code())),
+            Some(Value::F64(self.texture_size)),
+            Some(Value::F64(self.texture_angle)),
         ]
     }
 
@@ -577,6 +601,41 @@ pub fn fields() -> Vec<FieldDecl> {
         number("unit_cost", COST_RANGE),
         text("description", 512),
         text("keynote", 64),
+    ]
+}
+
+/// The fields a material got later.
+pub(crate) fn texture_fields() -> Vec<FieldDecl> {
+    let number = |name: &str, (min, max): (f64, f64)| {
+        FieldDecl::new(name, ValueType::F64)
+            .with_default(Value::F64(0.0))
+            .with_bound(Bound::Real { min, max })
+            .in_aspect("data")
+    };
+    let turn = std::f64::consts::TAU;
+    vec![
+        FieldDecl::new(
+            "texture",
+            ValueType::Enum(
+                Texture::ALL
+                    .iter()
+                    .map(|t| EnumVariant::new(t.name(), t.code()))
+                    .collect(),
+            ),
+        )
+        .with_default(Value::Enum(0))
+        .in_aspect("data"),
+        number("texture_size", texture::SIZE_RANGE),
+        number("texture_angle", (-turn, turn)),
+        FieldDecl::new(
+            "picture",
+            ValueType::Geometry(arc_doc::GeometryEncoding {
+                name: texture::ENCODING.0.to_owned(),
+                version: texture::ENCODING.1,
+            }),
+        )
+        .optional()
+        .in_aspect("data"),
     ]
 }
 

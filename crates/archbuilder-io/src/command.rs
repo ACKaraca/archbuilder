@@ -304,6 +304,7 @@ fn export_mesh_command(ctx: &mut Context<'_>, p: ExportMeshParams) -> Result<Mes
 pub fn register(registry: &mut Registry) -> Result<()> {
     crate::link::register(registry)?;
     crate::underlay::register(registry)?;
+    crate::material::register(registry)?;
     crate::clash::register(registry)?;
     crate::issue::register(registry)?;
     crate::xlsx::register(registry)?;

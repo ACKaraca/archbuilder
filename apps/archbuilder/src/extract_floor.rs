@@ -10,7 +10,7 @@ use arc_base::math::Point3;
 use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
-use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
+use arc_gpu::Extraction;
 use arc_mesh::TriMesh;
 use archbuilder_model::floor::Derived;
 use archbuilder_model::spatial;
@@ -46,20 +46,18 @@ pub fn extract_floor(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> 
     );
     let mesh = TriMesh::from_polyhedron(&solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
     let mut extraction = Extraction::default();
-    let geometry = extraction.add_geometry(mesh, origin);
-    extraction.items.push(RenderItem::Mesh(MeshItem {
-        geometry,
-        origin,
-        instances: vec![MeshInstance::new(crate::material_panel::shade(
-            &archbuilder_model::material::Library::of(snapshot),
-            &crate::material_panel::face_material(
-                snapshot,
-                archbuilder_model::element_type::TypeKind::Floor,
-                &object.values,
-            ),
-            COLOR,
-        ))],
-    }));
+    crate::material_panel::cover(
+        &mut extraction,
+        snapshot,
+        &archbuilder_model::material::Library::of(snapshot),
+        &crate::material_panel::face_material(
+            snapshot,
+            archbuilder_model::element_type::TypeKind::Floor,
+            &object.values,
+        ),
+        COLOR,
+        (mesh, origin),
+    )?;
     Ok(extraction)
 }
 

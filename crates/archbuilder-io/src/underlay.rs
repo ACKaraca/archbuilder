@@ -578,7 +578,7 @@ fn picture(path: &Path, file: Vec<u8>, kind: &'static str, width: Option<f64>) -
 }
 
 /// The bytes of a file, one more than the limit at most.
-fn content(ctx: &Context<'_>, path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn content(ctx: &Context<'_>, path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     ctx.open_read(path)?
         .take(ctx.limits().input_bytes.saturating_add(1))
