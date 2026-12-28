@@ -179,6 +179,24 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-set-no-body",
     };
+    /// An element cannot go where a locked or equal dimension needs it.
+    pub const DIMENSION_HOLDS: ErrorCode = ErrorCode {
+        code: "ab.cmd.dimension_holds",
+        category: Category::Conflict,
+        message_id: "ab-cmd-dimension-holds",
+    };
+    /// None of the elements is a wall or floor with layers outside its core that can be split.
+    pub const NO_LAYERS_TO_SPLIT: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_layers_to_split",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-layers-to-split",
+    };
+    /// No key table has the name.
+    pub const KEY_TABLE_NOT_FOUND: ErrorCode = ErrorCode {
+        code: "ab.cmd.key_table_not_found",
+        category: Category::NotFound,
+        message_id: "ab-cmd-key-table-not-found",
+    };
     /// There is no element of the kind to number.
     pub const NOTHING_TO_NUMBER: ErrorCode = ErrorCode {
         code: "ab.cmd.nothing_to_number",

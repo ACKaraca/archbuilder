@@ -86,6 +86,7 @@ pub mod insert_tool;
 pub mod interaction;
 pub mod issue_panel;
 pub mod kept;
+mod key_table_window;
 pub mod labels;
 mod macro_window;
 pub mod material_panel;
@@ -581,6 +582,24 @@ fn register_settings(builder: &mut ProductBuilder) -> Result<()> {
     assist::register(builder)
 }
 
+fn xlsx_dialog(mode: PathMode) -> PathDialog {
+    let save = mode == PathMode::Save;
+    let open_title = Message {
+        message_id: "ab-xlsx-open-title",
+    };
+    PathDialog {
+        mode,
+        title: if save { &XLSX_TITLE } else { &open_title }
+            .message_id
+            .into(),
+        filters: vec![PathFilter {
+            message_id: XLSX_FILTER.message_id.into(),
+            extensions: vec!["xlsx".into()],
+        }],
+        default_name: save.then(|| "schedule.xlsx".into()),
+    }
+}
+
 /// The commands that take a file, each with the dialog that asks for it. A menu entry, a button or
 /// the bare command name opens the dialog; without one, or when it is cancelled, the history says
 /// how to type the path.
@@ -661,18 +680,14 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
         archbuilder_io::command::IMPORT_SHORTCUTS,
         shortcuts_dialog(PathMode::Open, SHORTCUTS_IMPORT_TITLE.message_id),
     );
-    // The workbook of a schedule is saved where the person says.
+    // The workbook of a schedule is saved where the person says, and read again once changed.
     add(
         archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX,
-        PathDialog {
-            mode: PathMode::Save,
-            title: XLSX_TITLE.message_id.into(),
-            filters: vec![PathFilter {
-                message_id: XLSX_FILTER.message_id.into(),
-                extensions: vec!["xlsx".into()],
-            }],
-            default_name: Some("schedule.xlsx".into()),
-        },
+        xlsx_dialog(PathMode::Save),
+    );
+    add(
+        archbuilder_io::xlsx::SCHEDULE_IMPORT_XLSX,
+        xlsx_dialog(PathMode::Open),
     );
     // A template and the document standards come from are chosen in an open dialog.
     add(

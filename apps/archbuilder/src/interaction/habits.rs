@@ -240,6 +240,8 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("results" | "sonuclar" | "sonuçlar", []) => Intent::new(ui::RESULTS),
         ("performance" | "performans", []) => Intent::new(ui::PERFORMANCE),
         ("ratios" | "emsal", []) => Intent::new(ui::TARGETS),
+        ("layers" | "katman", []) => Intent::new(archbuilder_commands::split_layers::SPLIT_LAYERS),
+        ("keys" | "anahtar", []) => Intent::new(ui::KEY_TABLES),
         ("renumber" | "numarala", []) => Intent::new(ui::NUMBERING),
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
         ("graphs" | "grafikler", []) => Intent::new(ui::GRAPHS),
@@ -1449,6 +1451,10 @@ impl WallInteraction {
             }
             ui::TARGETS => {
                 crate::targets_window::toggle();
+                Ok(())
+            }
+            ui::KEY_TABLES => {
+                crate::key_table_window::toggle();
                 Ok(())
             }
             ui::NUMBERING => {

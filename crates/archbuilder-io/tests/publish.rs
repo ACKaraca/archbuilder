@@ -767,6 +767,54 @@ fn a_schedule_is_written_as_a_workbook() {
         sheet.contains(">Width (m)<") && sheet.contains("<v>0.9</v>"),
         "{sheet}"
     );
+    // A width changed in the workbook comes back into the model, once.
+    let parts: Vec<(String, Vec<u8>)> = (0..archive.entries().len())
+        .map(|i| {
+            let data = archive.read_entry(i).unwrap();
+            (archive.entries()[i].name.clone(), data)
+        })
+        .map(|(name, data)| {
+            if name == "xl/worksheets/sheet1.xml" {
+                (name, sheet.replace("<v>0.9</v>", "<v>1.05</v>").into())
+            } else {
+                (name, data)
+            }
+        })
+        .collect();
+    let parts: Vec<(&str, &[u8])> = parts.iter().map(|(n, d)| (n.as_str(), &**d)).collect();
+    let changed = arc_io_common::zip::write_archive(&parts, arc_io_common::zip::Method::Deflate);
+    std::fs::write(&path, changed.unwrap()).unwrap();
+    session.permissions = [
+        arc_command::Permission::Read,
+        arc_command::Permission::Edit,
+        arc_command::Permission::FileRead,
+    ]
+    .into_iter()
+    .collect();
+    for cells in [1, 0] {
+        let out = arc_command::Invoker::new(&registry)
+            .invoke(
+                &env.document,
+                &session,
+                arc_command::Invocation::new(
+                    "archbuilder.schedule.import_xlsx",
+                    json!({"schedule": "Doors", "path": path}),
+                ),
+            )
+            .unwrap();
+        assert_eq!(out.value["cells"], cells, "{}", out.value);
+        assert_eq!(out.value["missing"], 0);
+    }
+    let doors = archbuilder_model::spatial::objects(
+        &env.document.snapshot(),
+        archbuilder_model::types::DOOR,
+    );
+    let width = |o| {
+        archbuilder_model::insert::Insert::of(&env.document.snapshot(), o)
+            .unwrap()
+            .width
+    };
+    assert!((width(&doors[0]) - 1.05).abs() < 1.0e-9);
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

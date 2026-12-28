@@ -354,7 +354,7 @@ impl Found {
 }
 
 /// Whether the room `name` is a `wanted`: the same name, or with a number behind it.
-fn is_called(name: &str, wanted: &str) -> bool {
+pub(crate) fn is_called(name: &str, wanted: &str) -> bool {
     let name = fold(name);
     let bare = name.trim_end_matches(|c: char| c.is_ascii_digit() || c.is_whitespace());
     let wanted = fold(wanted);

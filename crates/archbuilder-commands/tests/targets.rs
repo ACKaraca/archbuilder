@@ -216,3 +216,65 @@ fn elements_are_numbered_by_a_pattern_in_their_order() {
     }
     assert_eq!(env.dump(), before);
 }
+
+#[test]
+fn a_key_table_gives_every_room_of_a_name_its_finishes() {
+    let (env, rooms, _) = house();
+    let before = env.dump();
+    let finish = |room: &str| {
+        let snapshot = env.document.snapshot();
+        let mut schedule = Schedule::new("Rooms", Category::Rooms);
+        schedule.fields = vec![archbuilder_model::schedule::Field::built_in("floor_finish")];
+        table(&snapshot, &schedule)
+            .unwrap()
+            .rows
+            .iter()
+            .find(|r| r.elements.iter().any(|e| e.to_string() == room))
+            .unwrap()
+            .cells[0]
+            .display()
+    };
+    let save = |value: &str, apply: bool| {
+        env.run(
+            "archbuilder.key_table.save",
+            json!({"name": "Finishes", "category": "rooms", "by": "name",
+                   "columns": ["floor_finish"], "apply": apply,
+                   "rows": [{"key": "Bedroom", "values": [value]}]}),
+        )
+        .unwrap()
+        .value["changed"]
+            .clone()
+    };
+    let untouched = finish(&rooms[0]);
+    assert_eq!(save("Parquet", true), json!(1), "Bedroom 1 has the key");
+    assert_eq!(finish(&rooms[1]), "Parquet");
+    assert_eq!(finish(&rooms[0]), untouched);
+    // The table is kept once under its name, and the model follows when it is applied.
+    assert_eq!(save("Cork", false), json!(0));
+    assert_eq!(finish(&rooms[1]), "Parquet");
+    let apply = || {
+        env.run("archbuilder.key_table.apply", json!({"name": "finishes"}))
+            .unwrap()
+            .value["changed"]
+            .clone()
+    };
+    assert_eq!(apply(), json!(1));
+    assert_eq!(finish(&rooms[1]), "Cork");
+    assert!(
+        env.run(
+            "archbuilder.key_table.save",
+            json!({"name": "Areas", "category": "rooms", "by": "name", "columns": ["area"],
+                   "rows": []}),
+        )
+        .is_err(),
+        "an area is worked out"
+    );
+    assert!(
+        env.run("archbuilder.key_table.apply", json!({"name": "Areas"}))
+            .is_err()
+    );
+    for _ in 0..3 {
+        env.document.undo().wait().unwrap();
+    }
+    assert_eq!(env.dump(), before);
+}

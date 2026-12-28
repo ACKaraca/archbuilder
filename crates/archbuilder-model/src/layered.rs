@@ -42,7 +42,7 @@ const MAX_POLYS: usize = 6000;
 /// Areas below this, in square meters, are no overlap.
 const AREA_EPS: f64 = 1.0e-9;
 /// Layers thinner than this do not exist (membranes).
-const MIN_LAYER: f64 = 1.0e-9;
+pub(crate) const MIN_LAYER: f64 = 1.0e-9;
 
 /// One layer of a wall: what it does, whether it belongs to the core and how thick it is.
 #[derive(Debug, Clone, Copy, PartialEq)]

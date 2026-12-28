@@ -46,6 +46,24 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-issue-invalid",
     };
+    /// The file is not a spreadsheet workbook that can be read.
+    pub const XLSX_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.xlsx_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-xlsx-unreadable",
+    };
+    /// The workbook does not name the elements of its rows.
+    pub const XLSX_FOREIGN: ErrorCode = ErrorCode {
+        code: "ab.io.xlsx_foreign",
+        category: Category::InvalidInput,
+        message_id: "ab-io-xlsx-foreign",
+    };
+    /// A changed cell of the workbook is refused; nothing was changed.
+    pub const XLSX_CELL: ErrorCode = ErrorCode {
+        code: "ab.io.xlsx_cell",
+        category: Category::InvalidInput,
+        message_id: "ab-io-xlsx-cell",
+    };
     /// The file is not a BCF file that can be read.
     pub const BCF_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.bcf_unreadable",

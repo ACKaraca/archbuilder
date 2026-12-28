@@ -101,6 +101,10 @@ status per capability lives in issues.
 - Development ratios and room program (AB-SPACE-012, -013, -017, -018, parts): the project field `targets` keeps the limits and the program as text (`archbuilder.project.set_targets`); `archbuilder_model::targets` works out coverage, floor area ratio, areas by storey and department and what the model has of each line, for the window and for `archbuilder.model.ratios` and `archbuilder.model.program`. Setbacks and heights against the plot are open.
 - Finishes (`archbuilder_model::finish`): wall, opening and skirting quantities and the clear sizes of a room as columns of the room schedule, and the schedule category `finishes`.
 - Numbering (AB-SPACE-006): `archbuilder.element.renumber` in the order of the plan and `archbuilder.element.renumber_along` along a clicked line, with a pattern, for eight kinds of element.
+- Workbooks read back: `archbuilder.schedule.import_xlsx` writes the changed cells of a workbook that `archbuilder.schedule.export_xlsx` made; a hidden column holds the element of each row.
+- Key tables (`archbuilder_model::key_table`): the project field `key_tables` and the commands `archbuilder.key_table.save`, `.apply` and `.delete`.
+- Kept dimensions (`archbuilder_model::hold`): a dimension that is locked or equal moves the walls, inserts and grids it measures after `archbuilder.modify.move`; `archbuilder.annotation.restore` for the rest. Levels in sections are open.
+- Splitting into layers (`archbuilder.element.split_layers`): a layered wall or floor becomes its core and an element for each layer outside it. Division of a layer into panels is open.
 - Point clouds (AB-LINK-006, a subset): a scan (LAS, LAZ, E57, PLY, PTS, XYZ or text) linked with **Link**; the project keeps
   the path, the place and the bounds, not the points, which are read again in the background when the project opens. In 3D
   at most one million points of a scan are drawn, in their colors; a plan shows the slice of 10 cm at its cut. A scan in

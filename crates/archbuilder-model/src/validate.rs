@@ -1778,7 +1778,8 @@ impl WarningKind {
             Self::Insert
         } else if code.starts_with("ab.model.datum") {
             Self::Datum
-        } else if code == codes::ANNOTATION_ORPHANED.code {
+        } else if code == codes::ANNOTATION_ORPHANED.code || code == codes::DIMENSION_NOT_KEPT.code
+        {
             Self::Annotation
         } else if code == codes::SHEET_VIEWPORT_OUTSIDE.code {
             Self::Sheet
@@ -1930,15 +1931,8 @@ pub fn register_of_model(snapshot: &Snapshot) -> Vec<Warning> {
             .with_arg("count", found.len().to_string());
         push(Severity::Warning, error, found);
     }
-    for entry in crate::annotation::orphans(snapshot) {
-        let name = get(snapshot, entry.view)
-            .and_then(|v| types::text(&v.values, 0).map(str::to_owned))
-            .unwrap_or_default();
-        let error = Error::new(codes::ANNOTATION_ORPHANED)
-            .with_arg("kind", entry.annotation.kind.name())
-            .with_arg("view", name)
-            .with_arg("object", entry.id.to_string());
-        push(Severity::Warning, error, vec![entry.id]);
+    for (error, id) in annotation_findings(snapshot) {
+        push(Severity::Warning, error, vec![id]);
     }
     if let Some((error, found)) = crate::coordinates::distant_findings(snapshot) {
         push(Severity::Warning, error, found);
@@ -1949,6 +1943,31 @@ pub fn register_of_model(snapshot: &Snapshot) -> Vec<Warning> {
                 push(Severity::Warning, error, vec![object.id]);
             }
         }
+    }
+    out
+}
+
+/// The annotations that lost an element, and the dimensions that no longer measure what they keep.
+fn annotation_findings(snapshot: &Snapshot) -> Vec<(Error, ObjectId)> {
+    let mut out = Vec::new();
+    for entry in crate::annotation::orphans(snapshot) {
+        let name = get(snapshot, entry.view)
+            .and_then(|v| types::text(&v.values, 0).map(str::to_owned))
+            .unwrap_or_default();
+        let error = Error::new(codes::ANNOTATION_ORPHANED)
+            .with_arg("kind", entry.annotation.kind.name())
+            .with_arg("view", name)
+            .with_arg("object", entry.id.to_string());
+        out.push((error, entry.id));
+    }
+    for entry in crate::hold::broken(snapshot) {
+        let name = get(snapshot, entry.view)
+            .and_then(|v| types::text(&v.values, 0).map(str::to_owned))
+            .unwrap_or_default();
+        let error = Error::new(codes::DIMENSION_NOT_KEPT)
+            .with_arg("view", name)
+            .with_arg("object", entry.id.to_string());
+        out.push((error, entry.id));
     }
     out
 }

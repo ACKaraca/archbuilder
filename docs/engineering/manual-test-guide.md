@@ -1230,6 +1230,41 @@ limit back, and the field follows.
 **Expect:** rooms of the lowest storey are 001, 002, …, those above 101, …; the second run numbers in the order of the line and
 leaves rooms far from it alone. Each run is one undo step.
 
+### 5.49 Workbooks, key tables, kept dimensions and layers
+
+**T-5.49.1 A workbook read back**
+
+1. Open a door schedule, save it as a workbook, change two widths and a mark in it and save it.
+2. Choose **Read the workbook back** and the file.
+
+**Expect:** the doors have the new values; one undo takes all of them back. A workbook of another program is refused.
+
+**T-5.49.2 Key table**
+
+1. Open **Key tables** in the schedules panel, choose **New table** and **Take the keys of the model**.
+2. Fill the floor finish of two rooms and choose **Save and apply**. Change one of these finishes in the properties.
+
+**Expect:** rooms of these names have the finish, also those with a number behind the name. After the change the window says that one
+value differs; **Apply again** puts it back.
+
+**T-5.49.3 Locked and equal**
+
+1. Dimension four parallel walls in one chain, select it and set **Keeps** to **Its lengths**. Move the second wall.
+2. Set it to **Equal distances**, then move the last wall.
+3. Lock it again and drag an end of a wall so that a length changes.
+
+**Expect:** all four walls move together; then the distances are equal and stay so; the third step gives a warning, and **Restore** in
+the properties of the dimension puts the wall right.
+
+**T-5.49.4 Split layers**
+
+1. Draw a room of four walls with a type that has layers outside its core, with a door. Select the walls and choose **Split
+   layers** in the Modify tab.
+2. Select the inner layers and give them another phase.
+
+**Expect:** the plan looks as before, each layer can be selected, the door goes through all of them, and a view of the earlier phase
+does not show the inner layers.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

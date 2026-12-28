@@ -19,7 +19,7 @@ use arc_command::prompt::{
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Snapshot};
 use archbuilder_model::annotation::{
-    self as model, Anchor, Annotation, Kind, Role, Style, TagShape,
+    self as model, Anchor, Annotation, Hold, Kind, Role, Style, TagShape,
 };
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, ANNOTATION, DOOR, GRID, STOREY, WALL, WINDOW};
@@ -558,6 +558,7 @@ fn running(ctx: &mut Context<'_>, p: MakeRunningDimension, style: StyleParam) ->
                 position: None,
                 shift: None,
                 shape: None,
+                hold: None,
             },
         )?;
     }
@@ -764,6 +765,8 @@ fn text(ctx: &mut Context<'_>, p: MakeText) -> Result<Made> {
         wrap: p.wrap,
         position: Some(p.at),
         shape: TagShape::Box,
+        hold: Hold::Free,
+        held: Vec::new(),
     };
     let id = make(ctx, view, &a)?;
     Ok(Made {
@@ -870,6 +873,8 @@ fn new_tag(
         position: Some(offset),
         leader: false,
         shape: shape.map_or(TagShape::Box, TagShape::from),
+        hold: Hold::Free,
+        held: Vec::new(),
     }
 }
 
@@ -918,6 +923,8 @@ fn spot(ctx: &mut Context<'_>, p: MakeSpot) -> Result<Made> {
         position: None,
         leader: false,
         shape: TagShape::Box,
+        hold: Hold::Free,
+        held: Vec::new(),
     };
     let id = make(ctx, view, &a)?;
     Ok(Made {
@@ -1038,6 +1045,22 @@ pub struct SetAnnotation {
     /// The outline of a tag.
     #[serde(default)]
     pub shape: Option<ShapeParam>,
+    /// What an aligned or linear dimension keeps: `locked` keeps the lengths it has now, `equal`
+    /// puts its elements at equal distances and keeps them so, `free` keeps nothing.
+    #[serde(default)]
+    pub hold: Option<HoldParam>,
+}
+
+/// What a dimension keeps, in a command's parameters.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HoldParam {
+    /// Nothing.
+    Free,
+    /// Its lengths.
+    Locked,
+    /// Equal distances between its points.
+    Equal,
 }
 
 /// Parameters of `archbuilder.annotation.tag_match`.
@@ -1218,6 +1241,7 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
         }
         a.position = Some(position);
     }
+    keep(ctx.snapshot(), &mut a, p.hold)?;
     for (at, value) in a.values().into_iter().enumerate() {
         let name = ctx
             .snapshot()
@@ -1229,7 +1253,41 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
             ctx.txn()?.modify(id, FieldPath::new(name), value)?;
         }
     }
+    if matches!(p.hold, Some(HoldParam::Equal)) {
+        crate::hold::restore_one(ctx, id)?;
+    }
     ensure_valid(ctx)
+}
+
+/// Sets what the dimension `a` keeps; a locked one measured in another way keeps what it now
+/// measures.
+fn keep(snapshot: &Snapshot, a: &mut Annotation, hold: Option<HoldParam>) -> Result<()> {
+    if let Some(hold) = hold {
+        a.hold = match hold {
+            HoldParam::Free => Hold::Free,
+            HoldParam::Locked => Hold::Locked,
+            HoldParam::Equal => Hold::Equal,
+        };
+        if a.hold != Hold::Free && !archbuilder_model::hold::can_hold(a) {
+            return Err(Error::new(codes::KIND_MISMATCH));
+        }
+        if a.hold == Hold::Equal && a.anchors.len() < 3 {
+            return Err(Error::new(codes::ANNOTATION_ANCHORS));
+        }
+        a.held = Vec::new();
+    }
+    if !archbuilder_model::hold::can_hold(a) {
+        a.hold = Hold::Free;
+    }
+    if a.hold != Hold::Locked {
+        a.held = Vec::new();
+    } else if a.held.is_empty() {
+        a.held = model::measured(snapshot, a);
+        if a.held.is_empty() {
+            return Err(Error::new(codes::KIND_MISMATCH));
+        }
+    }
+    Ok(())
 }
 
 /// Parameters of `archbuilder.annotation.reattach`.

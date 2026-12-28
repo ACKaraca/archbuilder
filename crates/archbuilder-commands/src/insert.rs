@@ -661,6 +661,7 @@ fn rehost(ctx: &mut Context<'_>, p: RehostInserts) -> Result<InsertsRehosted> {
         )?;
     }
     ensure_valid(ctx)?;
+    crate::hold::follow(ctx, &ids)?;
     ctx.set_selection_after(ids.clone());
     Ok(InsertsRehosted {
         inserts: ids.into_iter().map(IdParam).collect(),

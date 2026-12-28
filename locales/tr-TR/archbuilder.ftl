@@ -2106,6 +2106,9 @@ cmd-prompt-param =
         [views] Görünümleri girin.
         [wall] Duvarı girin.
         [walls] İki duvarı girin.
+        [by] Anahtarların arandığı sütunu girin.
+        [columns] Doldurulacak sütunları girin.
+        [rows] Anahtarları girin.
        *[other] { $name } değerini girin.
     }
 ab-detail-level-coarse = kaba
@@ -2958,3 +2961,32 @@ ab-schedule-col-opening-area = Boşluk alanı
 ab-schedule-col-base-length = Süpürgelik uzunluğu
 ab-schedule-col-depth = Derinlik
 ab-schedule-col-clear-width = Net genişlik
+ab-xlsx-open-title = Değiştirilmiş çizelgeyi oku
+ab-schedules-load-xlsx = Değişiklikleri XLSX dosyasından oku
+ab-schedules-keys = Anahtar çizelgeleri
+ab-keys-title = Anahtar çizelgeleri
+ab-keys-none = Anahtar çizelgesi, bir ada bağlı değerleri öğelere verir. Örneğin bütün yatak odalarının kaplamaları tek satırdan gelir.
+ab-keys-new = Yeni çizelge
+ab-keys-new-name = Mahal kaplamaları
+ab-keys-name = Ad
+ab-keys-category = Öğeler
+ab-keys-by = Anahtar
+ab-keys-columns = Değerler
+ab-keys-add-row = Anahtar ekle
+ab-keys-from-model = Anahtarları modelden al
+ab-keys-remove = Anahtarı çıkar
+ab-keys-hint = Boş bırakılan değer öğelere dokunmaz. Anahtar, sonuna numara eklenmiş adlar için de geçerlidir.
+ab-keys-save = Kaydet ve uygula
+ab-keys-delete = Çizelgeyi sil
+ab-keys-same = Model çizelgeyle aynı.
+ab-keys-differ = Modelde çizelgeden farklı { $count } değer var.
+ab-keys-apply = Yeniden uygula
+ab-keys-select = Onları seç
+ab-prop-dimension-hold = Tutma
+ab-hold-free = Serbest
+ab-hold-locked = Kilitli
+ab-hold-equal = Eşit aralık
+ab-hold-broken = Öğeler artık bu ölçüde değil.
+ab-hold-restore = Düzelt
+ab-tool-split-layers = Katmanlara ayır
+ab-tool-split-layers-hint = Çekirdek dışındaki her katmanı kendi fazı ve çizelge satırı olan ayrı bir duvar ya da döşeme yapar. Birleşen duvarları birlikte seçin.

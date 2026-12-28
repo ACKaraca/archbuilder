@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
-use archbuilder_model::annotation::{Anchor, Annotation, COORDINATE_RANGE, Kind, Style, TagShape};
+use archbuilder_model::annotation::{
+    Anchor, Annotation, COORDINATE_RANGE, Hold, Kind, Style, TagShape,
+};
 use archbuilder_model::travel::{self, DEFAULT_WIDTH, WIDTH_RANGE};
 use archbuilder_model::{spatial, types, view};
 use schemars::JsonSchema;
@@ -81,6 +83,8 @@ fn annotation(points: [[f64; 2]; 2], width: f64) -> Annotation {
         position: None,
         leader: false,
         shape: TagShape::Box,
+        hold: Hold::Free,
+        held: Vec::new(),
     }
 }
 

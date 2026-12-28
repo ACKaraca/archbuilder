@@ -163,3 +163,4 @@ ab-model-graph-input = “{ $name }” girişine başka bir değer gerekiyor.
 ab-model-graph-waits = Önündeki düğümü bekliyor.
 ab-model-graph-too-many = Grafik çok fazla değer üretiyor; en çok { $max }.
 ab-model-graph-kind = Bu sürümde bu düğüm türü yok.
+ab-model-dimension-not-kept = "{ $view }" görünümündeki kilitli ya da eşit aralıklı bir ölçü artık tutmuyor. Seçip özelliklerde Düzelt deyin.

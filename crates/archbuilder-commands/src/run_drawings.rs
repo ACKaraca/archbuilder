@@ -6,7 +6,9 @@
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::Value;
-use archbuilder_model::annotation::{Anchor, Annotation, Kind, Style, TagShape, blank_room, paper};
+use archbuilder_model::annotation::{
+    Anchor, Annotation, Hold, Kind, Style, TagShape, blank_room, paper,
+};
 use archbuilder_model::fabrication::{self, Part, PartKind};
 use archbuilder_model::run::Domain;
 use archbuilder_model::schedule::Category as Listed;
@@ -160,6 +162,8 @@ fn annotate(
         position: None,
         leader: false,
         shape: TagShape::Box,
+        hold: Hold::Free,
+        held: Vec::new(),
     };
     create(ctx, ANNOTATION, Some(view), a.values()).map(|_| ())
 }
