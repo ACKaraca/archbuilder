@@ -81,6 +81,8 @@ pub const SHEET_SET: &str = "archbuilder.sheet_set";
 pub const TITLE_BLOCK: &str = "archbuilder.title_block";
 /// The type key of a work item of the bill of quantities, owned by the project.
 pub const WORK_ITEM: &str = "archbuilder.work_item";
+/// The type key of a node graph, owned by the project (see [`crate::graph`]).
+pub const NODE_GRAPH: &str = "archbuilder.node_graph";
 
 /// Field positions of `archbuilder.revision`.
 pub mod revision {
@@ -475,7 +477,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 93] = [
+pub const KEYS: [&str; 94] = [
+    NODE_GRAPH,
     WORK_ITEM,
     TITLE_BLOCK,
     UNDERLAY,
@@ -2042,6 +2045,16 @@ pub mod elevator {
     pub const LENGTH: usize = 18;
 }
 
+/// Field positions of a node graph.
+pub mod node_graph {
+    /// Its name.
+    pub const NAME: usize = 0;
+    /// The nodes and wires as text.
+    pub const TEXT: usize = 1;
+    /// The elements its last run made.
+    pub const MADE: usize = 2;
+}
+
 /// Field positions of a work item.
 pub mod work_item {
     /// Its code in the price list: the record's name.
@@ -2832,6 +2845,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SHEET_SET, sheet_set_fields()),
         (TITLE_BLOCK, crate::title_block::fields()),
         (WORK_ITEM, crate::work_item::fields()),
+        (NODE_GRAPH, crate::graph::fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
@@ -5458,7 +5472,15 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 31] = [
+        let expect: [(&str, &[(&str, usize)]); 32] = [
+            (
+                NODE_GRAPH,
+                &[
+                    ("name", node_graph::NAME),
+                    ("text", node_graph::TEXT),
+                    ("made", node_graph::MADE),
+                ],
+            ),
             (
                 WORK_ITEM,
                 &[

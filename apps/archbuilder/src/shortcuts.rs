@@ -81,6 +81,14 @@ pub mod ui {
     pub const RESULTS: &str = "archbuilder.view.results";
     /// Opens the window with the energy, the carbon and the daylight of the building.
     pub const PERFORMANCE: &str = "archbuilder.view.performance";
+    /// Opens or closes the window of the macros.
+    pub const MACROS: &str = "archbuilder.macro.window";
+    /// Runs a macro: its `text` or its `name`.
+    pub const MACRO_RUN: &str = "archbuilder.macro.run";
+    /// Opens or closes the window of the node graphs.
+    pub const GRAPHS: &str = "archbuilder.graph.window";
+    /// Runs a node graph: the record `graph` or the one called `name`.
+    pub const GRAPH_RUN: &str = "archbuilder.graph.run";
     /// Switches the section box of the open saved 3D view on or off.
     pub const SECTION_BOX: &str = "archbuilder.view.toggle_section_box";
     /// Shows the hidden elements of the open view, colored, or hides them again.

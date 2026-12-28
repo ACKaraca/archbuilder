@@ -259,6 +259,48 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-value-invalid",
     };
+    /// No step of the history can be made into a macro.
+    pub const MACRO_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.macro.empty",
+        category: Category::InvalidInput,
+        message_id: "ab-macro-empty",
+    };
+    /// A macro would have too many steps.
+    pub const MACRO_TOO_LONG: ErrorCode = ErrorCode {
+        code: "ab.macro.too_long",
+        category: Category::InvalidInput,
+        message_id: "ab-macro-too-long",
+    };
+    /// The text is not a macro this version reads.
+    pub const MACRO_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.macro.unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-macro-unreadable",
+    };
+    /// The number of selected elements does not fit the steps of a macro.
+    pub const MACRO_SELECT: ErrorCode = ErrorCode {
+        code: "ab.macro.select",
+        category: Category::InvalidInput,
+        message_id: "ab-macro-select",
+    };
+    /// The element a macro was recorded on is gone and none is selected.
+    pub const MACRO_SELECT_FIRST: ErrorCode = ErrorCode {
+        code: "ab.macro.select_first",
+        category: Category::InvalidInput,
+        message_id: "ab-macro-select-first",
+    };
+    /// No macro of the folder has the name.
+    pub const MACRO_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.macro.unknown",
+        category: Category::NotFound,
+        message_id: "ab-macro-unknown",
+    };
+    /// The project has no object of the name a macro uses.
+    pub const MACRO_MISSING: ErrorCode = ErrorCode {
+        code: "ab.macro.missing",
+        category: Category::NotFound,
+        message_id: "ab-macro-missing",
+    };
     /// The last storey of a building is deleted.
     pub const LAST_STOREY: ErrorCode = ErrorCode {
         code: "ab.cmd.last_storey",
