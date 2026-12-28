@@ -210,3 +210,92 @@ fn a_point_file_makes_a_terrain_and_names_its_bad_line() {
     assert_eq!(error.code(), "ab.cmd.point_file");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn regions_parking_and_setbacks_lie_on_the_site() {
+    use archbuilder_model::site_region::{self, Region};
+    use archbuilder_model::types::SITE_REGION;
+    let env = Env::new();
+    env.run(
+        "archbuilder.wall.create",
+        json!({"start": [2.0, 10.0], "end": [12.0, 10.0]}),
+    )
+    .unwrap();
+    let terrain = slope(&env);
+    let lawn = env
+        .run(
+            "archbuilder.site_region.create",
+            json!({"points": [[0, 0], [10, 0], [10, 4], [0, 4]]}),
+        )
+        .unwrap();
+    let parking = env
+        .run(
+            "archbuilder.parking.create",
+            json!({"points": [[0, 14], [10, 14]], "accessible": 1}),
+        )
+        .unwrap();
+    // 10 m: an accessible stall with its strip (3.7 m) and two more.
+    assert_eq!(parking.value["stalls"], 3);
+    let short = env.run(
+        "archbuilder.parking.create",
+        json!({"points": [[0, 0], [2, 0]]}),
+    );
+    assert_eq!(short.unwrap_err().code(), "ab.cmd.parking_short");
+
+    let s = env.snapshot();
+    let lawn = id(&lawn.value["element"]);
+    let region = Region::from_values(&spatial::get(&s, lawn).unwrap().values).unwrap();
+    let laid = site_region::laid(&site_region::ground(&s), &region.outline());
+    let area: f64 = laid.iter().map(|p| topo::area(&p.points)).sum();
+    assert!((area - 40.0).abs() < 1e-6);
+    // It follows the slope of 0.1 m per meter.
+    assert!(
+        laid.iter()
+            .all(|p| (p.plane.z([10.0, 2.0]) - 1.0).abs() < 1e-9)
+    );
+
+    // A mirrored row keeps its stalls on their side of the line.
+    let row = id(&parking.value["elements"][0]);
+    let before = Region::from_values(&spatial::get(&s, row).unwrap().values).unwrap();
+    env.run(
+        "archbuilder.modify.mirror",
+        json!({"objects": [row.to_string()], "axis": [[20.0, 0.0], [20.0, 1.0]]}),
+    )
+    .unwrap();
+    let s = env.snapshot();
+    let other = spatial::objects(&s, SITE_REGION)
+        .iter()
+        .filter_map(|o| Region::from_values(&o.values))
+        .find(|r| r.points[0][0] > 20.0)
+        .unwrap();
+    assert!(other.outline().iter().all(|p| p[1] > 13.99 && p[1] < 19.01));
+    assert_eq!(other.stall_count(), before.stall_count());
+
+    // The wall ends 2 m from the left side of the parcel, where 3 m have to stay free.
+    let warned = |setback: &str| {
+        let line = env.run(
+            "archbuilder.property_line.create",
+            json!({"points": [[0, 0], [20, 0], [20, 20], [0, 20]], "setback": setback}),
+        )?;
+        let s = env.snapshot();
+        let line = spatial::get(&s, id(&line.value["element"])).unwrap();
+        Ok::<_, arc_base::Error>(site_region::over_setback(&s, &line).len())
+    };
+    assert_eq!(warned("5; 3").unwrap(), 1);
+    assert_eq!(warned("5; 3; 3; 1,5").unwrap(), 0);
+    assert!(warned("five").is_err());
+
+    let s = env.snapshot();
+    let wall = spatial::objects(&s, archbuilder_model::types::WALL)[0].clone();
+    let view = spatial::children(&s, PLAN_VIEW, wall.header.owner.unwrap())[0].clone();
+    let built = plan::build(&s, &view, &Filter::default(), &Cancel::new()).unwrap();
+    assert!(!built.geometry.primitives_of(lawn).is_empty());
+    assert!(!built.geometry.primitives_of(row).is_empty());
+    // The terrain rises from 0 to 2 m, over one main line: every line has its height.
+    let heights: Vec<f64> = plan::service_labels(&s, &view)
+        .iter()
+        .filter(|t| t.source == terrain)
+        .filter_map(|t| t.elevation)
+        .collect();
+    assert!(heights.contains(&1.0), "{heights:?}");
+}

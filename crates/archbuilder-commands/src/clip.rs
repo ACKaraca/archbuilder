@@ -230,6 +230,7 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             | types::TERRAIN
             | types::PAD
             | types::PROPERTY_LINE
+            | types::SITE_REGION
             | types::LINK
             | types::UNDERLAY
             | types::COMPONENT

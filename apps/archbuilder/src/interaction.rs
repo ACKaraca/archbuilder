@@ -115,7 +115,7 @@ const PROMPTED: [&str; 23] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 19] = [
+const REPEATED: [&str; 21] = [
     MEASURE,
     archbuilder_commands::framing::TRUSS_CREATE,
     archbuilder_commands::foundation::FOOTING_CREATE,
@@ -135,6 +135,8 @@ const REPEATED: [&str; 19] = [
     archbuilder_commands::site::TERRAIN_CREATE,
     archbuilder_commands::site::PAD_CREATE,
     archbuilder_commands::site::PROPERTY_LINE_CREATE,
+    archbuilder_commands::site::REGION_CREATE,
+    archbuilder_commands::site::PARKING_CREATE,
 ];
 
 /// The detail commands and those that draw a path of clicked points in the plan.

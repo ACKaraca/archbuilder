@@ -1006,6 +1006,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "property-line",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-site-region",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-site-region-hint",
+                            }),
+                            archbuilder_commands::site::REGION_CREATE,
+                            "site-region",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-parking",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-parking-hint",
+                            }),
+                            archbuilder_commands::site::PARKING_CREATE,
+                            "parking",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -3461,6 +3483,8 @@ pub fn icons() -> Vec<(String, String)> {
         "terrain",
         "pad",
         "property-line",
+        "site-region",
+        "parking",
         "wall-dimension",
         "text-note",
         "tag",

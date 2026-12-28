@@ -100,6 +100,9 @@ pub fn level_text(name: &str, z: f64, unit: impl Into<UnitSettings>, separator: 
                 .ok()
         })
         .unwrap_or_default();
+    if name.is_empty() {
+        return format!("{sign}{value}");
+    }
     format!("{name}  {sign}{value}")
 }
 

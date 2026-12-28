@@ -153,6 +153,10 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         "archbuilder.property_line.create",
         json!({"points": [[-35.0, -35.0], [35.0, -35.0], [35.0, 35.0]]}),
     );
+    r(
+        "archbuilder.site_region.create",
+        json!({"points": [[-15.0, -25.0], [-10.0, -25.0], [-10.0, -20.0]]}),
+    );
     let roof = r(
         "archbuilder.roof.create",
         json!({"picks": [[5.0, 3.0]], "slope": 0.5}),

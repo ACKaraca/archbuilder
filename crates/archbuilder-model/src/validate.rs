@@ -943,7 +943,14 @@ fn check_roof_elements(
             ),
             types::PROPERTY_LINE => (
                 crate::topo::line_points(&object.values)
-                    .is_some_and(|p| crate::topo::measure(&p).length > crate::topo::CLOSED),
+                    .is_some_and(|p| crate::topo::measure(&p).length > crate::topo::CLOSED)
+                    && types::text(&object.values, types::property_line::SETBACK)
+                        .is_none_or(|t| crate::site_region::setbacks(t).is_some()),
+                codes::BOUNDARY_INVALID,
+            ),
+            types::SITE_REGION => (
+                crate::site_region::Region::from_values(&object.values)
+                    .is_some_and(|r| r.is_valid()),
                 codes::BOUNDARY_INVALID,
             ),
             types::MASS => (
@@ -1242,6 +1249,34 @@ fn label_warnings(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) ->
         .collect()
 }
 
+/// A finding per property line whose setback walls reach over, when a wall or the line changed.
+fn setback_warnings(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> Vec<Error> {
+    let changed = touched.iter().any(|(id, c)| {
+        *c != Change::Deleted
+            && matches!(
+                type_of(candidate, *id).as_deref(),
+                Some(WALL | types::PROPERTY_LINE)
+            )
+    });
+    if !changed {
+        return Vec::new();
+    }
+    objects(candidate, types::PROPERTY_LINE)
+        .iter()
+        .filter_map(|line| {
+            let walls = crate::site_region::over_setback(candidate, line);
+            let first = walls.first()?;
+            Some(
+                Error::new(codes::SETBACK_CROSSED)
+                    .with_arg("name", display_name(line))
+                    .with_arg("count", walls.len().to_string())
+                    .with_detail(OBJECT, first.to_string())
+                    .with_detail(OTHER, line.id.to_string()),
+            )
+        })
+        .collect()
+}
+
 /// The findings that are not errors: walls on top of each other, a stair's stride or uncut
 /// shaft opening, an open corner (the ends of two walls close together and not
 /// joined), a floor edge that follows a wall that no longer bounds it, and a door or window that
@@ -1265,6 +1300,7 @@ pub fn warnings(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> V
     storeys.sort();
     storeys.dedup();
     out.extend(structure_overlaps(candidate, touched));
+    out.extend(setback_warnings(candidate, touched));
     for (id, change) in touched {
         if *change != Change::Deleted
             && type_of(candidate, *id).as_deref() == Some(STAIR)
@@ -1598,6 +1634,7 @@ fn pin_free(key: &str) -> &'static [usize] {
         types::UNDERLAY => &[types::underlay::NAME, types::underlay::PINNED],
         types::LINK => &[types::link::NAME, types::link::PINNED],
         types::PROPERTY_LINE => &[types::property_line::NAME, types::property_line::PINNED],
+        types::SITE_REGION => &[types::site_region::NAME, types::site_region::PINNED],
         types::AREA => &[types::area::NAME, types::area::PINNED],
         types::DORMER => &[types::dormer::NAME, types::dormer::PINNED],
         types::ROOF_EDGE => &[types::roof_edge::NAME, types::roof_edge::PINNED],

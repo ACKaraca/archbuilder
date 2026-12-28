@@ -40,7 +40,8 @@ use crate::phase::{Display, Phasing};
 use crate::types::{
     AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, FOREIGN_ELEMENT, LEVEL, LINK,
     MODEL_VIEW, PAD, PLAN_VIEW, PROPERTY_LINE, RAILING, RAMP, ROOF, ROOF_EXTRUSION, ROOM,
-    SEPARATION, SHAFT, STAIR, STOREY, TERRAIN, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
+    SEPARATION, SHAFT, SITE_REGION, STAIR, STOREY, TERRAIN, VERTICAL_OPENING, WALL, WALL_OPENING,
+    WINDOW,
 };
 use crate::view::{Category, Detail, PlanView};
 use crate::wall::Wall;
@@ -213,6 +214,33 @@ fn join_key(material: &str) -> u64 {
         })
 }
 
+/// The drawn stretches of each segment of `points` with a dash, a gap, a dash and so on of the
+/// lengths `pattern`; at most twice [`MAX_SITE_LINES`].
+fn stretches(points: &[[f64; 2]], pattern: &[f64]) -> Vec<[[f64; 2]; 2]> {
+    let mut out = Vec::new();
+    for w in points.windows(2) {
+        let &[a, b] = w else {
+            continue;
+        };
+        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let at = |t: f64| {
+            let f = (t / length).min(1.0);
+            [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+        };
+        let mut t = 0.0;
+        for (k, step) in pattern.iter().cycle().enumerate() {
+            if t >= length || out.len() >= 2 * MAX_SITE_LINES {
+                break;
+            }
+            if k % 2 == 0 {
+                out.push([at(t), at(t + step)]);
+            }
+            t += step;
+        }
+    }
+    out
+}
+
 fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
     let mut vertices: Vec<PolylineVertex> = Vec::with_capacity(points.len());
     for p in points {
@@ -343,7 +371,7 @@ pub fn outside_discipline(snapshot: &Snapshot, discipline: &str) -> BTreeSet<Obj
             out.insert(object.id);
         }
     }
-    let mut keys = vec![TERRAIN, PAD, PROPERTY_LINE];
+    let mut keys = vec![TERRAIN, PAD, PROPERTY_LINE, SITE_REGION];
     if discipline != "electrical" {
         keys.push(crate::types::CIRCUIT);
     }
@@ -465,6 +493,9 @@ impl PlanSource<'_> {
             return Vec::new();
         }
         let mut out = Vec::new();
+        if self.pass == Pass::Floors {
+            out.extend(spatial::objects(s, SITE_REGION).iter().map(|o| o.id));
+        }
         if self.pass == Pass::Floors && self.sun.is_some() {
             // One drawing holds every shadow: the first caster stands for it.
             out.extend(crate::sun::casters(s).first());
@@ -517,7 +548,7 @@ impl PlanSource<'_> {
             }
         }
         if self.pass != Pass::Floors {
-            for key in [TERRAIN, PAD, PROPERTY_LINE] {
+            for key in [TERRAIN, PAD, PROPERTY_LINE, SITE_REGION] {
                 out.extend(spatial::objects(s, key).iter().map(|o| o.id));
             }
         }
@@ -549,6 +580,10 @@ impl PlanSource<'_> {
             return out;
         }
         if self.pass == Pass::Floors {
+            // The ground lies under the floors.
+            if crate::topo::draws_site(s, self.storey) {
+                out.extend(spatial::objects(s, SITE_REGION).iter().map(|o| o.id));
+            }
             out.extend(
                 spatial::children(s, FLOOR, self.storey)
                     .iter()
@@ -594,7 +629,7 @@ impl PlanSource<'_> {
         out.extend(spatial::objects(s, LINK).iter().map(|o| o.id));
         // The site is drawn under the lowest storey of each building.
         if crate::topo::draws_site(s, self.storey) {
-            for key in [TERRAIN, PAD, PROPERTY_LINE] {
+            for key in [TERRAIN, PAD, PROPERTY_LINE, SITE_REGION] {
                 out.extend(spatial::objects(s, key).iter().map(|o| o.id));
             }
         }
@@ -1196,6 +1231,32 @@ impl PlanSource<'_> {
         Some(out)
     }
 
+    /// A region of the site: a light tint of its material and the material's pattern.
+    fn region_fill_object(&self, object: &Object) -> Option<SourceObject> {
+        const TINT: f32 = 0.35;
+        let region = crate::site_region::Region::from_values(&object.values)?;
+        let material = self
+            .materials
+            .get_or_init(|| Arc::new(Library::of(self.snapshot)))
+            .get(&region.material)?;
+        let solid = crate::floor::Boundary::polygons(vec![region.outline()])
+            .solid(self.cut - 0.001, 0.002)
+            .ok()?;
+        let mut out = SourceObject::new("site", ClassStyles::default()).with_part(
+            Part::new(0, Geometry::Solid(solid.clone())).with_fill(Some(CutFill::solid(Color {
+                a: TINT,
+                ..material.color
+            }))),
+        );
+        if let Some(fill) = material
+            .cut_fill(self.scale)
+            .filter(|_| material.cut_pattern != crate::material::Pattern::Solid)
+        {
+            out = out.with_part(Part::new(1, Geometry::Solid(solid)).with_fill(Some(fill)));
+        }
+        Some(out)
+    }
+
     /// The colour of a room in the view's colour scheme.
     fn room_fill_object(&self, id: ObjectId, color: Color) -> Option<SourceObject> {
         let rooms = self
@@ -1473,8 +1534,10 @@ impl PlanSource<'_> {
             return crate::underlay::source(&object);
         }
         if self.pass == Pass::Floors {
-            if spatial::type_of(self.snapshot, id).as_deref() == Some(FLOOR) {
-                return self.floor_fill_object(&object);
+            match spatial::type_of(self.snapshot, id).as_deref() {
+                Some(FLOOR) => return self.floor_fill_object(&object),
+                Some(SITE_REGION) => return self.region_fill_object(&object),
+                _ => {}
             }
             if let Some(color) = self.colors.get(&id) {
                 return self.room_fill_object(id, *color);
@@ -1509,7 +1572,7 @@ impl PlanSource<'_> {
             crate::types::CIRCUIT => self.circuit_object(&object),
             SEPARATION => self.separation_object(&object),
             crate::types::MASS => self.mass_object(&object),
-            TERRAIN | PAD | PROPERTY_LINE => self.site_object(&object, &key),
+            TERRAIN | PAD | PROPERTY_LINE | SITE_REGION => self.site_object(&object, &key),
             LINK => crate::link::placed(&object.values).map(|m| self.reference(m, 0.5)),
             FOREIGN_ELEMENT => {
                 crate::foreign::mesh(&object.values).map(|m| self.reference(m, 0.62))
@@ -1578,26 +1641,25 @@ impl PlanSource<'_> {
                 }
             }
             PAD => line(&mut out, &corners, true, 0.7, 0.25),
+            SITE_REGION => {
+                let region = crate::site_region::Region::from_values(&object.values)?;
+                if region.stalls.is_none() {
+                    line(&mut out, &corners, true, 0.6, 0.18);
+                }
+                for mark in region.paint() {
+                    line(&mut out, &mark, false, 0.6, 0.18);
+                }
+            }
             _ => {
-                let (long, dot, gap) =
-                    (0.008 * self.scale, 0.001 * self.scale, 0.0015 * self.scale);
-                let mut left = MAX_SITE_LINES;
-                for w in corners.windows(2) {
-                    let (a, b) = (w[0], w[1]);
-                    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
-                    let at = |t: f64| {
-                        let f = (t / length).min(1.0);
-                        [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
-                    };
-                    let mut t = 0.0;
-                    while t < length && left > 0 {
-                        line(&mut out, &[at(t), at(t + long)], false, 0.85, 0.35);
-                        let d = t + long + gap;
-                        if d < length {
-                            line(&mut out, &[at(d), at(d + dot)], false, 0.85, 0.35);
-                        }
-                        t += long + dot + 2.0 * gap;
-                        left -= 1;
+                let mm = self.scale / 1000.0;
+                for piece in stretches(&corners, &[8.0 * mm, 1.5 * mm, mm, 1.5 * mm]) {
+                    line(&mut out, &piece, false, 0.85, 0.35);
+                }
+                // Where the building has to stay inside.
+                if let Some(mut inside) = crate::site_region::setback_outline(&object.values) {
+                    inside.extend(inside.first().copied());
+                    for piece in stretches(&inside, &[3.0 * mm, 1.5 * mm]) {
+                        line(&mut out, &piece, false, 0.6, 0.18);
                     }
                 }
             }
@@ -1860,6 +1922,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             TERRAIN,
             PAD,
             PROPERTY_LINE,
+            SITE_REGION,
             LINK,
             FOREIGN_ELEMENT,
             VERTICAL_OPENING,

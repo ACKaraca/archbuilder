@@ -95,6 +95,7 @@ ab-model-location-distant = { $count } elements lie up to { $distance } m from t
 ab-model-railing-balusters = The railing "{ $name }" would need more than { $max } balusters, so it has none: they are left out. Widen the baluster spacing of its type or shorten the railing.
 ab-model-datum-degenerate = The datum "{ $name }" has no usable line or plane: a grid or reference plane must be at least a millimeter long and a work plane needs its datum or three points that are not on one line.
 ab-model-datum-label-duplicate = The label "{ $name }" is used by { $count } grids of the building. Rename one of them.
+ab-model-location-setback = On the parcel "{ $name }", { $count } walls reach over the setback.
 ab-model-curtain-rule = A curtain wall type has a grid rule that cannot lay out lines: the value must be a positive number, a fixed number at most 150, an angle at most 60 degrees either way, and the two directions must not end up nearly parallel.
 ab-model-curtain-panel = The system panel of a curtain wall type is glazed, solid or empty. Give a cell a door or a window as a panel of that cell.
 ab-model-curtain-mullion = A curtain wall type has a mullion or panel without a usable size: the width and depth must be positive and within bounds.

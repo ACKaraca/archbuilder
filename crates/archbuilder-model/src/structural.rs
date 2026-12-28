@@ -187,7 +187,7 @@ fn reference(values: &[Option<Value>], at: usize) -> Option<ObjectId> {
     }
 }
 
-fn radians(values: &[Option<Value>], at: usize) -> f64 {
+pub(crate) fn radians(values: &[Option<Value>], at: usize) -> f64 {
     match values.get(at) {
         Some(Some(Value::Quantity(q))) => q.value(),
         _ => 0.0,

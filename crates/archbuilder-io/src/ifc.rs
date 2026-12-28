@@ -1050,6 +1050,9 @@ impl Mapper<'_> {
         for line in spatial::objects(self.snapshot, archbuilder_model::types::PROPERTY_LINE) {
             self.lose(reasons::NOT_SUPPORTED, "IFCANNOTATION", &line);
         }
+        for region in spatial::objects(self.snapshot, archbuilder_model::types::SITE_REGION) {
+            self.lose(reasons::NOT_SUPPORTED, "IFCGEOGRAPHICELEMENT", &region);
+        }
     }
 
     /// A dormer: the opening that voids its roof, a wall for each of its front and cheek walls and

@@ -491,6 +491,7 @@ pub fn stack_of(
     // The site is picked on its lines, under everything that stands on it.
     for key in [
         crate::types::PROPERTY_LINE,
+        crate::types::SITE_REGION,
         crate::types::PAD,
         crate::types::TERRAIN,
         crate::types::LINK,
@@ -560,7 +561,7 @@ fn near_level_outline(plane: ([f64; 2], [f64; 2]), at: [f64; 2], aperture: f64) 
 }
 
 /// The distance from `p` to the segment `ab`, in meters.
-fn segment_distance(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
+pub(crate) fn segment_distance(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
     let d = [b[0] - a[0], b[1] - a[1]];
     let length2 = d[0] * d[0] + d[1] * d[1];
     let t = if length2 > 0.0 {
@@ -679,6 +680,7 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
             key @ (crate::types::TERRAIN
             | crate::types::PAD
             | crate::types::PROPERTY_LINE
+            | crate::types::SITE_REGION
             | crate::types::LINK
             | crate::types::UNDERLAY),
         ) => {

@@ -129,6 +129,7 @@ pub mod separation;
 pub mod shape;
 pub mod sheet;
 pub mod sheet_layout;
+pub mod site_region;
 pub mod sizing;
 pub mod sketch;
 pub mod spatial;
@@ -245,10 +246,22 @@ pub mod defaults {
             crate::types::TERRAIN => "Terrain",
             crate::types::PAD if tr => "Platform",
             crate::types::PAD => "Pad",
+            crate::types::SITE_REGION if tr => "Zemin Bölgesi",
+            crate::types::SITE_REGION => "Site Region",
             _ if tr => "Parsel Sınırı",
             _ => "Property Line",
         };
         format!("{word} {n}")
+    }
+
+    /// The name of the parking row numbered `n` in `language`: `Parking 1`, `Otopark 1`.
+    #[must_use]
+    pub fn parking(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Otopark {n}")
+        } else {
+            format!("Parking {n}")
+        }
     }
 
     /// The name of the 3D view numbered `n` in `language`: `3D View 2`, `3B Görünüm 2`.

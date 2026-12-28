@@ -195,6 +195,7 @@ impl Structure {
                 types::TERRAIN,
                 types::PAD,
                 types::PROPERTY_LINE,
+                types::SITE_REGION,
                 types::LINK,
                 types::UNDERLAY,
             ];

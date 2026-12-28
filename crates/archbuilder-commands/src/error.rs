@@ -717,6 +717,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-point-file",
     };
+    /// No segment of a parking line has room for a stall.
+    pub const PARKING_SHORT: ErrorCode = ErrorCode {
+        code: "ab.cmd.parking_short",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-parking-short",
+    };
     /// The last plan view of a storey is deleted.
     pub const LAST_VIEW: ErrorCode = ErrorCode {
         code: "ab.cmd.last_view",

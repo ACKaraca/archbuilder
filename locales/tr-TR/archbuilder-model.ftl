@@ -95,6 +95,7 @@ ab-model-location-distant = { $count } öğe iç orijinden en çok { $distance }
 ab-model-railing-balusters = "{ $name }" korkuluğu { $max } balusterden fazlasını gerektirir; bu yüzden balusteri yok. Tipinin baluster aralığını açın ya da korkuluğu kısaltın.
 ab-model-datum-degenerate = "{ $name }" datumunun kullanılabilir bir çizgisi ya da düzlemi yok: akslar ve referans düzlemleri en az bir milimetre uzunlukta olmalı, çalışma düzlemi için datumu ya da aynı doğru üzerinde olmayan üç nokta gerekir.
 ab-model-datum-label-duplicate = "{ $name }" etiketini binadaki { $count } aks kullanıyor. Birini yeniden adlandırın.
+ab-model-location-setback = "{ $name }" parselinde { $count } duvar çekme mesafesini aşıyor.
 ab-model-curtain-rule = Bir perde duvar tipinin ızgara kuralı çizgi yerleştiremiyor: değer pozitif bir sayı olmalı, sabit sayı en çok 150 olabilir, açı her yönde en çok 60 derece olmalı ve iki yön neredeyse paralel kalmamalı.
 ab-model-curtain-panel = Perde duvar tipinin sistem paneli camlı, dolu ya da boştur. Kapı veya pencereyi gözün paneli olarak o göze verin.
 ab-model-curtain-mullion = Bir perde duvar tipinde boyutu kullanılamaz bir doğrama ya da panel var: genişlik ve derinlik pozitif ve sınırlar içinde olmalı.

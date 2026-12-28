@@ -218,6 +218,7 @@ pub fn plan_points(snapshot: &Snapshot, id: ObjectId) -> Vec<[f64; 2]> {
             key @ (types::TERRAIN
             | types::PAD
             | types::PROPERTY_LINE
+            | types::SITE_REGION
             | types::LINK
             | types::UNDERLAY),
         ) => archbuilder_model::topo::plan_points(key, &object),

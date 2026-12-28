@@ -269,6 +269,8 @@ pub const TERRAIN: &str = "archbuilder.terrain";
 pub const PAD: &str = "archbuilder.pad";
 /// The type key of a property line, owned by the site.
 pub const PROPERTY_LINE: &str = "archbuilder.property_line";
+/// The type key of a region of the site or a parking row, owned by the site.
+pub const SITE_REGION: &str = "archbuilder.site_region";
 /// An area scheme: the rule that draws area boundaries.
 pub const AREA_SCHEME: &str = "archbuilder.area_scheme";
 /// An area of a scheme on a storey.
@@ -336,7 +338,7 @@ pub const MASS: &str = "archbuilder.mass";
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 40] = [
+pub const ELEMENTS: [&str; 41] = [
     UNDERLAY,
     MASS,
     CONNECTION,
@@ -377,11 +379,12 @@ pub const ELEMENTS: [&str; 40] = [
     TERRAIN,
     PAD,
     PROPERTY_LINE,
+    SITE_REGION,
 ];
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 32] = [
+pub const PARAMETER_HOSTS: [&str; 33] = [
     CONNECTION,
     REBAR,
     BEAM_SYSTEM,
@@ -414,6 +417,7 @@ pub const PARAMETER_HOSTS: [&str; 32] = [
     TERRAIN,
     PAD,
     PROPERTY_LINE,
+    SITE_REGION,
 ];
 
 /// The datums a building owns directly: they have no storey and span levels.
@@ -469,7 +473,7 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 91] = [
+pub const KEYS: [&str; 92] = [
     TITLE_BLOCK,
     UNDERLAY,
     MASS,
@@ -490,6 +494,7 @@ pub const KEYS: [&str; 91] = [
     TERRAIN,
     PAD,
     PROPERTY_LINE,
+    SITE_REGION,
     SECTION_TYPE,
     COLUMN,
     BEAM,
@@ -2098,6 +2103,29 @@ pub mod property_line {
     pub const POINTS: usize = 1;
     /// Whether it is pinned.
     pub const PINNED: usize = 2;
+    /// The setback of each side as text ([`crate::site_region::setbacks`]), behind the fields
+    /// every element has.
+    pub const SETBACK: usize = 7;
+}
+
+/// Field positions of `archbuilder.site_region`.
+pub mod site_region {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The outline, or the start and the end of a parking row; records of x and y.
+    pub const POINTS: usize = 1;
+    /// The material's name.
+    pub const MATERIAL: usize = 2;
+    /// The width of a parking stall, in meters; absent for a region.
+    pub const STALL_WIDTH: usize = 3;
+    /// The depth of a parking stall, in meters.
+    pub const STALL_DEPTH: usize = 4;
+    /// The angle of the stalls to their row, in radians.
+    pub const STALL_ANGLE: usize = 5;
+    /// The number of accessible stalls.
+    pub const ACCESSIBLE: usize = 6;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 7;
 }
 
 /// Field positions of `archbuilder.mass`.
@@ -2780,6 +2808,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (LINK, link_fields()),
         (UNDERLAY, underlay_fields()),
         (PROPERTY_LINE, property_line_fields()),
+        (SITE_REGION, site_region_fields()),
         (AREA_SCHEME, area_scheme_fields()),
         (AREA, area_fields()),
         (DORMER, dormer_fields()),
@@ -3968,6 +3997,33 @@ fn property_line_fields() -> Vec<FieldDecl> {
     ]
 }
 
+#[expect(clippy::cast_possible_wrap, reason = "a small constant")]
+fn site_region_fields() -> Vec<FieldDecl> {
+    use crate::site_region::{ANGLE_RANGE, MAX_STALLS, STALL_RANGE};
+    let quantity = |name, dimension, range| {
+        FieldDecl::new(name, ValueType::Quantity(dimension))
+            .optional()
+            .with_bound(real(range))
+            .in_aspect("geometry")
+    };
+    vec![
+        name_field("identity"),
+        point_list("points", &["x", "y"], crate::topo::MAX_CORNERS),
+        text_field("material", NAME_BYTES),
+        quantity("stall_width", Dimension::LENGTH, STALL_RANGE),
+        quantity("stall_depth", Dimension::LENGTH, STALL_RANGE),
+        quantity("stall_angle", Dimension::ANGLE, ANGLE_RANGE),
+        FieldDecl::new("accessible", ValueType::I64)
+            .optional()
+            .with_bound(Bound::Int {
+                min: 0,
+                max: MAX_STALLS as i64,
+            })
+            .in_aspect("geometry"),
+        pinned_field(0),
+    ]
+}
+
 fn mass_fields() -> Vec<FieldDecl> {
     use crate::mass::HEIGHT_RANGE;
     vec![
@@ -4786,6 +4842,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             optional_length("label_x", COORDINATE_RANGE),
             optional_length("label_y", COORDINATE_RANGE),
         ]],
+        PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![crate::material::texture_fields()],
         SCHEDULE => vec![
             crate::schedule::rule_fields(),
@@ -5088,6 +5145,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         LINK => link::PINNED,
         UNDERLAY => underlay::PINNED,
         PROPERTY_LINE => property_line::PINNED,
+        SITE_REGION => site_region::PINNED,
         AREA => area::PINNED,
         WALL => wall::PINNED,
         DOOR | WINDOW => insert::PINNED,
@@ -5426,10 +5484,25 @@ mod tests {
             ),
             (
                 PROPERTY_LINE,
+                SITE_REGION,
                 &[
                     ("name", property_line::NAME),
                     ("points", property_line::POINTS),
                     ("pinned", property_line::PINNED),
+                    ("setback", property_line::SETBACK),
+                ],
+            ),
+            (
+                SITE_REGION,
+                &[
+                    ("name", site_region::NAME),
+                    ("points", site_region::POINTS),
+                    ("material", site_region::MATERIAL),
+                    ("stall_width", site_region::STALL_WIDTH),
+                    ("stall_depth", site_region::STALL_DEPTH),
+                    ("stall_angle", site_region::STALL_ANGLE),
+                    ("accessible", site_region::ACCESSIBLE),
+                    ("pinned", site_region::PINNED),
                 ],
             ),
             (

@@ -1066,6 +1066,15 @@ pub fn product_with(clock: Arc<dyn Clock>, owner: LockOwner, notices: Notices) -
         }),
     })?;
     builder.extractor(Extractor {
+        id: "archbuilder.site_region".into(),
+        types: vec![archbuilder_model::types::SITE_REGION.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_topo::extract_region(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
         id: "archbuilder.site_line".into(),
         types: vec![
             archbuilder_model::types::PAD.to_owned(),
@@ -1445,7 +1454,11 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                         language,
                         &|id| room_view::shared().is_hidden(id),
                     ));
-                    out.extend(annotation_view::service_labels(&snapshot, view));
+                    out.extend(annotation_view::service_labels(
+                        &snapshot,
+                        view,
+                        archbuilder_model::units::decimal_separator(language),
+                    ));
                     out.extend(annotation_view::overlays(
                         &snapshot,
                         view,

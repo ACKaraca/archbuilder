@@ -123,6 +123,42 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "setback",
+        Message {
+            message_id: "ab-prop-setback",
+        },
+    ),
+    (
+        "stall_width",
+        Message {
+            message_id: "ab-prop-stall-width",
+        },
+    ),
+    (
+        "stall_depth",
+        Message {
+            message_id: "ab-prop-stall-depth",
+        },
+    ),
+    (
+        "stall_angle",
+        Message {
+            message_id: "ab-prop-stall-angle",
+        },
+    ),
+    (
+        "accessible",
+        Message {
+            message_id: "ab-prop-accessible",
+        },
+    ),
+    (
+        "stall_count",
+        Message {
+            message_id: "ab-prop-stall-count",
+        },
+    ),
+    (
         "domain",
         Message {
             message_id: "ab-prop-run-domain",
@@ -2026,6 +2062,12 @@ const KINDS: &[(&str, Message)] = &[
         types::PROPERTY_LINE,
         Message {
             message_id: "ab-kind-property-line",
+        },
+    ),
+    (
+        types::SITE_REGION,
+        Message {
+            message_id: "ab-kind-site-region",
         },
     ),
     (
@@ -4807,7 +4849,7 @@ fn shown(
             }
         }
         // The points of a site element are edited by its commands; the grid shows what they give.
-        types::TERRAIN | types::PAD | types::PROPERTY_LINE => {
+        types::TERRAIN | types::PAD | types::PROPERTY_LINE | types::SITE_REGION => {
             use archbuilder_model::topo;
             if let Some(at) = fields
                 .iter()
@@ -4843,6 +4885,16 @@ fn shown(
                     }
                     derived.push(("earth_cut", format!("{cut:.2} m³")));
                     derived.push(("earth_fill", format!("{fill:.2} m³")));
+                }
+                types::SITE_REGION => {
+                    if let Some(r) =
+                        archbuilder_model::site_region::Region::from_values(&object.values)
+                    {
+                        derived.push(("area_size", format!("{:.2} m²", r.area())));
+                        if r.stalls.is_some() {
+                            derived.push(("stall_count", r.stall_count().to_string()));
+                        }
+                    }
                 }
                 _ => {
                     if let Some(points) = topo::line_points(&object.values) {

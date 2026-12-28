@@ -2,6 +2,7 @@
 //! symbols, pipes and ducts are told apart by color and line type, and everywhere a circuit is
 //! drawn as arcs from device to device with a home run toward its board.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use arc_base::{Color, ObjectId, Tolerance};
@@ -462,17 +463,87 @@ static LABELS: Store<Vec<DatumText>> = Mutex::new(Vec::new());
 
 /// The texts of the services on the mechanical or electrical plan view `view`: circuit numbers at
 /// the devices, the board and circuit at each home run, sizes on the longer pipes and ducts. No
-/// text covers another or a symbol. They are made again only when what the drawing reads changed.
+/// text covers another or a symbol. On any other plan that draws the site: the heights of the main
+/// contour lines. They are made again only when what the drawing reads changed.
 #[must_use]
 pub fn service_labels(snapshot: &Snapshot, view: &Arc<Object>) -> Arc<Vec<DatumText>> {
-    let Some(electrical) = discipline(snapshot, view.id) else {
-        return Arc::default();
-    };
     let mut deps = super::deps(snapshot, view, super::Pass::Geometry);
+    let Some(electrical) = discipline(snapshot, view.id) else {
+        return cached(&LABELS, view.id, 1, deps, || contour_labels(snapshot, view));
+    };
     deps.extend(spatial::objects(snapshot, types::ROOM));
     cached(&LABELS, view.id, 0, deps, || {
         made_labels(snapshot, view, electrical)
     })
+}
+
+/// The heights on the main contour lines of the terrains, once per line, on a view that draws the
+/// site; on every line where a terrain rises over fewer than two main ones.
+fn contour_labels(snapshot: &Snapshot, view: &Object) -> Vec<DatumText> {
+    use crate::topo::{Terrain, contours, draws_site, graded};
+    use crate::types::TERRAIN;
+    let (Some(settings), Some((storey, ..))) = (
+        crate::view::settings_of(snapshot, view),
+        crate::view::levels_of(snapshot, view),
+    ) else {
+        return Vec::new();
+    };
+    let site = super::discipline(snapshot, view.id).is_some_and(|d| d == "site");
+    if !(site || draws_site(snapshot, storey) && !super::unmarked(snapshot, view.id)) {
+        return Vec::new();
+    }
+    let crop = crate::crop::of(&crate::crop::effective(snapshot, view).values);
+    let height = TEXT * settings.scale / 1000.0;
+    let mut out = Vec::new();
+    for object in spatial::objects(snapshot, TERRAIN) {
+        let shown = Terrain::from_values(&object.values).zip(graded(snapshot, &object).ok());
+        let Some((terrain, graded)) = shown.filter(|_| !settings.hidden.contains(&object.id))
+        else {
+            continue;
+        };
+        // The longest piece of each line inside the crop carries its height.
+        let mut lines: BTreeMap<i64, (f64, [[f64; 2]; 2])> = BTreeMap::new();
+        for c in contours(&graded.pieces, terrain.interval) {
+            let [a, b] = c.ends;
+            let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let middle = [f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1])];
+            #[expect(clippy::cast_possible_truncation, reason = "a bounded level number")]
+            let level = (c.z / terrain.interval).round() as i64;
+            let best = lines.get(&level).map_or(0.0, |l| l.0);
+            if length > best && crop.as_ref().is_none_or(|c| c.contains(middle)) {
+                lines.insert(level, (length, c.ends));
+            }
+        }
+        let main = lines.keys().filter(|l| *l % 5 == 0).count() > 1;
+        for (level, (length, [a, b])) in lines {
+            if (main && level % 5 != 0) || length < 1.0e-6 {
+                continue;
+            }
+            // Read from below or from the right, and just above the line.
+            let mut u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+            if u[0] < -1.0e-9 || (u[0].abs() <= 1.0e-9 && u[1] < 0.0) {
+                u = [-u[0], -u[1]];
+            }
+            let up = height * 0.8;
+            #[expect(clippy::cast_precision_loss, reason = "a bounded level number")]
+            let z = level as f64 * terrain.interval;
+            out.push(DatumText {
+                source: object.id,
+                at: [
+                    f64::midpoint(a[0], b[0]) - u[1] * up,
+                    f64::midpoint(a[1], b[1]) + u[0] * up,
+                ],
+                height,
+                name: String::new(),
+                elevation: Some(z),
+                centered: true,
+                right: false,
+                rotation: u[1].atan2(u[0]),
+                muted: false,
+            });
+        }
+    }
+    out
 }
 
 fn made_labels(snapshot: &Snapshot, view: &Object, electrical: bool) -> Vec<DatumText> {
