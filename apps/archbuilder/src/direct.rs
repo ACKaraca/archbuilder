@@ -1264,11 +1264,15 @@ fn elements_under(i: &Input<'_>) -> Vec<ObjectId> {
     hits.sort_by(|x, y| x.0.total_cmp(&y.0));
     let mut found: Vec<ObjectId> = hits.into_iter().map(|(_, id)| id).collect();
     if let Some(at) = i.at {
-        found.extend(
-            archbuilder_model::pick::stack(i.snapshot, &[], at, aperture, Some(ray))
-                .into_iter()
-                .filter(|id| i.selection.contains(id)),
-        );
+        let selected = i.selection.iter().copied().collect();
+        found.extend(archbuilder_model::pick::stack_of(
+            i.snapshot,
+            &[],
+            at,
+            aperture,
+            Some(ray),
+            Some(&selected),
+        ));
     }
     found
 }

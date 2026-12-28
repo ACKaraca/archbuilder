@@ -1721,7 +1721,7 @@ fn plan_content(
         .collect();
     let elements = crate::warnings_panel::extent(snapshot, &ids)?;
     // The annotations and the grid heads stand around the elements.
-    let notes = archbuilder_model::annotation::drawing(snapshot, view, '.');
+    let notes = crate::annotation_view::drawing(snapshot, view, '.');
     let mut around: Vec<[f64; 2]> = notes.texts.iter().map(|t| t.at).collect();
     for stroke in &notes.strokes {
         around.extend(archbuilder_model::plan::flatten(&stroke.curve));

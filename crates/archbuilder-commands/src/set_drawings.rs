@@ -1,22 +1,28 @@
 //! `archbuilder.set.draw`: the shop drawing of a selection set, such as a wall panel or a stair. A
 //! plan, an elevation of its long side, a section across it and a 3D view show the members and
-//! nothing else; the drawings stand on a sheet with a parts list.
+//! nothing else, with their overall sizes; the drawings stand on a sheet with a parts list.
 
-use arc_base::{Error, ObjectId, Result};
+use arc_base::{Cancel, Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::Snapshot;
 use archbuilder_model::crop::Crop;
 use archbuilder_model::model_view::{Camera, DEFAULT_FOV, ModelView, ViewKind};
 use archbuilder_model::schedule::{Category as Listed, Schedule};
 use archbuilder_model::sheet_layout::{BLOCK_HEIGHT, BORDER};
-use archbuilder_model::types::{self, MODEL_VIEW, PLAN_VIEW, SCHEDULE, SELECTION_SET, SHEET};
+use archbuilder_model::types::{
+    self, GRID, MODEL_VIEW, PLAN_VIEW, SCHEDULE, SELECTION_SET, SHEET, WALL,
+};
 use archbuilder_model::view::{Category, PlanView};
-use archbuilder_model::{defaults, plan, selection, sheet, spatial, structural};
+use archbuilder_model::wall::Wall;
+use archbuilder_model::{defaults, drawing, plan, selection, sheet, spatial, structural};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::annotation::{
+    AnchorParam, MakeDimension, RoleParam, WallDimension, dimension, wall_dimension,
+};
 use crate::error::codes;
-use crate::model_view::free_name;
+use crate::model_view::{free_name, replace};
 use crate::selection::{CreateSet, make};
 use crate::sheet::{CreateSheet, PlaceItem, PlaceView, place_item, place_view};
 use crate::structure::{create, ensure_valid, expect, language};
@@ -28,7 +34,7 @@ pub const SET_DRAW: &str = "archbuilder.set.draw";
 /// The space around the members in their drawings, in meters.
 const AROUND: f64 = 0.2;
 /// The scales a drawing takes, the largest that fits.
-const SCALES: [f64; 8] = [1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0];
+const SCALES: [f64; 9] = [1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0];
 /// The paper.
 const PAPER: &str = "A3";
 /// How much of the paper's width the plan and the elevation take.
@@ -37,6 +43,13 @@ const LEFT: f64 = 0.62;
 const TITLE: f64 = 16.0;
 /// The room the level heads take on both sides of a drawing together, in millimeters.
 const HEADS: f64 = 70.0;
+/// The distance of the first dimension line from the members and of the next from it, in
+/// millimeters.
+const DIMENSIONS: f64 = 8.0;
+/// The most walls whose openings the plan measures.
+const MAX_WALLS: usize = 24;
+/// The most members whose list leaves room for the 3D view below it.
+const SHORT_LIST: usize = 6;
 
 struct MessageId {
     message_id: &'static str,
@@ -160,7 +173,7 @@ fn scale_for(drawings: &[(f64, f64)]) -> f64 {
                 .iter()
                 .all(|(size, room)| size * 1000.0 / s <= *room)
         })
-        .unwrap_or(100.0)
+        .unwrap_or(200.0)
 }
 
 /// The members with their storey and building; the storey is the lowest one of them.
@@ -223,12 +236,12 @@ fn draw(ctx: &mut Context<'_>, p: DrawSet) -> Result<SetDrawn> {
     let (columns, rows) = (width - 2.0 * BORDER, height - 2.0 * BORDER - BLOCK_HEIGHT);
     let (left, right) = (columns * LEFT, columns * (1.0 - LEFT));
     let crop = plan_crop(&points).ok_or_else(empty)?;
-    let room = rows / 2.0 - TITLE;
+    let room = rows / 2.0 - TITLE - 2.0 * DIMENSIONS;
     let scale = scale_for(&[
         (frame.size(0), left - HEADS),
         (frame.size(2), room),
         (frame.size(1), right - HEADS),
-        (crop.max[0] - crop.min[0], left - TITLE),
+        (crop.max[0] - crop.min[0], left - TITLE - 2.0 * DIMENSIONS),
         (crop.max[1] - crop.min[1], room),
     ]);
 
@@ -238,6 +251,7 @@ fn draw(ctx: &mut Context<'_>, p: DrawSet) -> Result<SetDrawn> {
     for view in views {
         set_setting(ctx, view, selection::SETTING, Some(&set.to_string()))?;
     }
+    measure(ctx, (plan, front, across), &members, scale, &frame)?;
     let schedule = parts_list(ctx, set, &name)?;
     let sheet = sheet_of(ctx, &tongue, &name)?;
     let (upper, lower) = (
@@ -259,6 +273,13 @@ fn draw(ctx: &mut Context<'_>, p: DrawSet) -> Result<SetDrawn> {
         };
         place_view(ctx, at)?;
     }
+    // Under a short list there is room for the 3D view.
+    let quarter = rows / 4.0;
+    let short = members.len() <= SHORT_LIST;
+    if short {
+        let at = (east, BORDER + BLOCK_HEIGHT + quarter / 2.0 + TITLE / 4.0);
+        place_solid(ctx, (sheet, solid), at, (right - TITLE, quarter - TITLE))?;
+    }
     let list = PlaceItem {
         sheet: IdParam(sheet),
         kind: "schedule".to_owned(),
@@ -266,7 +287,7 @@ fn draw(ctx: &mut Context<'_>, p: DrawSet) -> Result<SetDrawn> {
         viewport: None,
         x: Some(BORDER + left + TITLE / 4.0),
         y: Some(BORDER + BLOCK_HEIGHT + rows / 2.0),
-        size: Some(rows / 2.0 - TITLE / 2.0),
+        size: Some(if short { quarter } else { rows / 2.0 } - TITLE / 2.0),
     };
     place_item(ctx, list)?;
     ensure_valid(ctx)?;
@@ -317,12 +338,134 @@ fn plan_of(
     {
         *rooms = false;
     }
+    // Their bubbles would stand in the dimensions; the elevation has them.
+    view.hidden = spatial::objects(ctx.snapshot(), GRID)
+        .iter()
+        .map(|g| g.id)
+        .collect();
     let mut values = view.values();
     values.resize(values.len().max(types::plan_view::CROP + 1), None);
     if let Some(slot) = values.get_mut(types::plan_view::CROP) {
         *slot = Some(crop.value());
     }
     create(ctx, PLAN_VIEW, Some(storey), values)
+}
+
+/// Puts the 3D view on the sheet with its center at `at`, at the scale that fits the room, in
+/// millimeters. A view of members without a drawing of their own stays off it.
+fn place_solid(
+    ctx: &mut Context<'_>,
+    (sheet, view): (ObjectId, ObjectId),
+    (x, y): (f64, f64),
+    (wide, high): (f64, f64),
+) -> Result<()> {
+    let object = std::sync::Arc::new(expect(ctx.snapshot(), view, MODEL_VIEW)?);
+    let drawn = drawing::view_drawing(ctx.snapshot(), &object, &Cancel::new());
+    let Some((lo, hi)) = drawn.and_then(|d| d.bounds()) else {
+        return Ok(());
+    };
+    if let Some(mut settings) = ModelView::from_values(&object.values) {
+        settings.scale = scale_for(&[(hi[0] - lo[0], wide), (hi[1] - lo[1], high)]);
+        replace(ctx, view, &settings)?;
+    }
+    let at = PlaceView {
+        sheet: IdParam(sheet),
+        view: IdParam(view),
+        x: Some(x),
+        y: Some(y),
+        title: None,
+    };
+    place_view(ctx, at).map(|_| ())
+}
+
+/// Writes the overall sizes beside the plan, the elevation and the section, and in the plan the
+/// chain of openings along each straight wall.
+///
+/// shortcut: the overall sizes are free points, right until a member changes; drawing the set again
+/// measures it anew. Anchor them to the members when they must follow by themselves.
+fn measure(
+    ctx: &mut Context<'_>,
+    (plan, front, across): (ObjectId, ObjectId, ObjectId),
+    members: &[ObjectId],
+    scale: f64,
+    frame: &Frame,
+) -> Result<()> {
+    let step = DIMENSIONS * scale / 1000.0;
+    let mut walls = 0;
+    for id in members {
+        if walls == MAX_WALLS || spatial::type_of(ctx.snapshot(), *id).as_deref() != Some(WALL) {
+            continue;
+        }
+        let straight = spatial::get(ctx.snapshot(), *id)
+            .and_then(|o| Wall::of(ctx.snapshot(), &o))
+            .filter(|w| !w.is_arc());
+        let Some(wall) = straight else {
+            continue;
+        };
+        // Above a wall that runs along the drawing, whose title stands below it; else on the side
+        // away from the middle.
+        let middle = frame.at(
+            f64::midpoint(frame.lo[0], frame.hi[0]),
+            f64::midpoint(frame.lo[1], frame.hi[1]),
+        );
+        let (dx, dy) = (wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]);
+        let forward = dx * frame.along[0] + dy * frame.along[1];
+        let sideways = dy * frame.along[0] - dx * frame.along[1];
+        let right = if forward.abs() > sideways.abs() {
+            forward < 0.0
+        } else {
+            dx * (middle[1] - wall.start[1]) - dy * (middle[0] - wall.start[0]) > 1.0e-6
+        };
+        let away = wall.thickness + step;
+        let made = wall_dimension(
+            ctx,
+            WallDimension {
+                view: Some(IdParam(plan)),
+                wall: IdParam(*id),
+                openings: Some(true),
+                walls: Some(false),
+                offset: Some(if right { -away } else { away }),
+            },
+        );
+        // A wall of another storey is not in this plan.
+        walls += usize::from(made.is_ok());
+    }
+    let ([u0, v0, z0], [u1, v1, z1]) = (frame.lo, frame.hi);
+    let far = if walls > 0 { 2.0 * step } else { step };
+    let side = |from: f64, to: f64| {
+        let (a, b) = (AROUND, AROUND + to - from);
+        [([a, z0], [b, z0]), ([b, z0], [b, z1])]
+    };
+    let flat = [
+        (frame.at(u1, v1), frame.at(u0, v1)),
+        (frame.at(u1, v0), frame.at(u1, v1)),
+    ];
+    // The height stands between the members and the level heads.
+    let near = 0.6 * step;
+    for (view, lines, away) in [
+        (plan, flat, [far, step]),
+        (front, side(u0, u1), [step, near]),
+        (across, side(v0, v1), [step, near]),
+    ] {
+        for ((a, b), away) in lines.into_iter().zip(away) {
+            let anchors = [a, b].map(|at| AnchorParam {
+                role: RoleParam::Free,
+                object: None,
+                other: None,
+                at: Some(at),
+            });
+            let line = MakeDimension {
+                view: Some(IdParam(view)),
+                anchors: anchors.to_vec(),
+                style: None,
+                rotation: None,
+                offset: Some(-away),
+                text: None,
+            };
+            dimension(ctx, line)?;
+        }
+    }
+    Ok(())
 }
 
 /// The elevation of the long side, the section across the middle and the 3D view.

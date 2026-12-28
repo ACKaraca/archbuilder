@@ -11,7 +11,9 @@
 //! export goes on with the rest.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use arc_base::math::{Point3, Vector3};
 use arc_base::{Cancel, Error, Limits, ObjectId, Result, Tolerance};
@@ -364,6 +366,91 @@ fn crossing([a, b, c]: [Point3; 3], origin: Point3, direction: Vector3) -> Optio
     (x >= 0.0 && y >= 0.0 && x + y <= 1.0 && t >= 0.0).then_some(t)
 }
 
+/// The box around the bodies of an element, lowest and highest corner; `None` without a body.
+type Extent = Option<([f64; 3], [f64; 3])>;
+
+/// The boxes of the elements of one state of the document.
+static EXTENTS: Mutex<Option<(Snapshot, HashMap<ObjectId, Extent>)>> = Mutex::new(None);
+
+/// The solids of the element `id`, none for one without a body.
+fn solids_of(snapshot: &Snapshot, id: ObjectId) -> Bodies {
+    spatial::get(snapshot, id)
+        .zip(spatial::type_of(snapshot, id))
+        .and_then(|(object, key)| bodies(snapshot, &key, &object).ok().flatten())
+        .unwrap_or_default()
+}
+
+fn extent(snapshot: &Snapshot, id: ObjectId) -> Extent {
+    solids_of(snapshot, id)
+        .iter()
+        .map(|(_, solid)| {
+            let b = solid.bounding_box();
+            let (lo, hi) = (b.min(), b.max());
+            ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z])
+        })
+        .reduce(|(lo, hi), (l, h)| {
+            (
+                [0, 1, 2].map(|k: usize| lo[k].min(l[k])),
+                [0, 1, 2].map(|k: usize| hi[k].max(h[k])),
+            )
+        })
+}
+
+/// Those of `candidates` whose box the ray enters. The bodies of a large project take about a
+/// second to derive, so the boxes are derived on all processors and kept until the document changes.
+fn on_ray(
+    snapshot: &Snapshot,
+    candidates: &[ObjectId],
+    origin: [f64; 3],
+    direction: [f64; 3],
+) -> Vec<ObjectId> {
+    let mut kept = EXTENTS
+        .lock()
+        .ok()
+        .and_then(|mut held| held.take())
+        .filter(|(of, _)| of.ptr_eq(snapshot))
+        .map(|(_, boxes)| boxes)
+        .unwrap_or_default();
+    let missing: Vec<ObjectId> = candidates
+        .iter()
+        .copied()
+        .filter(|id| !kept.contains_key(id))
+        .collect();
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let next = AtomicUsize::new(0);
+    let derive = || {
+        let mut out = Vec::new();
+        while let Some(id) = missing.get(next.fetch_add(1, Ordering::Relaxed)) {
+            out.push((*id, extent(snapshot, *id)));
+        }
+        out
+    };
+    let found: Vec<(ObjectId, Extent)> = std::thread::scope(|scope| {
+        let helpers = if missing.len() < 64 { 0 } else { threads - 1 };
+        let running: Vec<_> = (0..helpers).map(|_| scope.spawn(derive)).collect();
+        let mut out = derive();
+        for helper in running {
+            out.extend(helper.join().unwrap_or_default());
+        }
+        out
+    });
+    kept.extend(found);
+    let entered = candidates
+        .iter()
+        .copied()
+        .filter(|id| {
+            kept.get(id)
+                .copied()
+                .flatten()
+                .is_some_and(|(lo, hi)| enters(lo, hi, origin, direction))
+        })
+        .collect();
+    if let Ok(mut held) = EXTENTS.lock() {
+        *held = Some((snapshot.clone(), kept));
+    }
+    entered
+}
+
 /// The element of `candidates` whose body the ray from `origin` along `direction` enters first,
 /// with the distance as a multiple of `direction`. A candidate without a body is passed over.
 #[must_use]
@@ -374,22 +461,9 @@ pub fn first_hit(
     direction: [f64; 3],
 ) -> Option<(ObjectId, f64)> {
     let mut best: Option<(ObjectId, f64)> = None;
-    for id in candidates {
-        let (Some(object), Some(key)) =
-            (spatial::get(snapshot, *id), spatial::type_of(snapshot, *id))
-        else {
-            continue;
-        };
-        let Ok(Some(found)) = bodies(snapshot, &key, &object) else {
-            continue;
-        };
-        for (_, solid) in &found {
-            let b = solid.bounding_box();
-            let (lo, hi) = (b.min(), b.max());
-            if !enters([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z], origin, direction) {
-                continue;
-            }
-            let Ok(mesh) = mesh_of(solid, 1.0, &Limits::DEFAULT) else {
+    for id in on_ray(snapshot, candidates, origin, direction) {
+        for (_, solid) in solids_of(snapshot, id) {
+            let Ok(mesh) = mesh_of(&solid, 1.0, &Limits::DEFAULT) else {
                 continue;
             };
             let points = mesh.positions();
@@ -400,7 +474,7 @@ pub fn first_hit(
                 if let Some(at) = crossing([*a, *b, *c], origin.into(), direction.into())
                     && best.is_none_or(|(_, d)| at < d)
                 {
-                    best = Some((*id, at));
+                    best = Some((id, at));
                 }
             }
         }

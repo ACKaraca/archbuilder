@@ -256,6 +256,21 @@ pub fn service_labels(snapshot: &Snapshot, view: arc_base::ObjectId) -> Vec<Prod
         .collect()
 }
 
+/// The annotations of `view` as drawn, kept while the document stays as it is.
+#[must_use]
+pub fn drawing(
+    snapshot: &Snapshot,
+    view: arc_base::ObjectId,
+    separator: char,
+) -> std::sync::Arc<annotation::Drawing> {
+    static DRAWN: crate::kept::Kept<(arc_base::ObjectId, char), annotation::Drawing> =
+        crate::kept::Kept::new();
+    let make = || std::sync::Arc::new(annotation::drawing(snapshot, view, separator));
+    DRAWN
+        .get(snapshot, (view, separator), || Some(make()))
+        .unwrap_or_else(make)
+}
+
 /// The overlays of the annotations of the plan view `view` of `snapshot`; none for a storey
 /// without a view record or for anything that is not a plan view.
 #[must_use]
@@ -270,10 +285,7 @@ pub fn overlays(
     let Some((_, level, _)) = archbuilder_model::view::levels_of(snapshot, &object) else {
         return Vec::new();
     };
-    of_drawing(
-        &annotation::drawing(snapshot, view, separator),
-        level + RISE,
-    )
+    of_drawing(&drawing(snapshot, view, separator), level + RISE)
 }
 
 /// The overlays of annotation `id` of the plan view `view` while it is dragged from `from` to

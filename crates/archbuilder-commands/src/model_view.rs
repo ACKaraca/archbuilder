@@ -370,7 +370,7 @@ fn three_d(ctx: &Context<'_>, id: ObjectId) -> Result<ModelView> {
 }
 
 /// Writes the fields of `view` that differ from the record `id`'s.
-fn replace(ctx: &mut Context<'_>, id: ObjectId, view: &ModelView) -> Result<()> {
+pub(crate) fn replace(ctx: &mut Context<'_>, id: ObjectId, view: &ModelView) -> Result<()> {
     let before = expect(ctx.snapshot(), id, MODEL_VIEW)?.values.clone();
     let names: Vec<String> = ctx
         .snapshot()

@@ -122,7 +122,15 @@ impl WallInteraction {
                     && self.habits.plan.is_none() =>
             {
                 let at = self.under(event)?;
-                let found = self.drawn_at(cx, view, at)?;
+                let mut found = self.drawn_at(cx, view, at)?;
+                if found.is_empty() {
+                    // Between the lines: the level or the face that shows there.
+                    let snapshot = cx.document().ok()?.snapshot();
+                    let reach = super::PICK_PIXELS / self.ppu.max(1.0e-6);
+                    found.extend(spatial::get(&snapshot, view).and_then(|object| {
+                        crate::section_view::pick(&snapshot, &object, at, reach, cx.language())
+                    }));
+                }
                 let mode = self.pick_mode(event);
                 let id = found.first();
                 if secondary {

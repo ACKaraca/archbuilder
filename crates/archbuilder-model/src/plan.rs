@@ -238,6 +238,7 @@ fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
 }
 
 pub mod legend;
+pub(crate) mod pictorial;
 mod services;
 pub mod symbols;
 
@@ -2306,12 +2307,12 @@ fn storey_of_element(snapshot: &Snapshot, id: ObjectId) -> Option<ObjectId> {
     None
 }
 
-/// The objects of a building in a vertical drawing: what the plan views of its storeys draw, but
+/// The objects of buildings in a vertical drawing: what the plan views of its storeys draw, but
 /// with the solids only (the plan symbols are drawn in plan coordinates and have no place in a
 /// vertical frame), every part of an element (none is dropped above a cut) and no rooms.
 struct VerticalSource<'a> {
     snapshot: &'a Snapshot,
-    building: ObjectId,
+    buildings: Vec<ObjectId>,
     scale: f64,
     materials: std::cell::OnceCell<Arc<Library>>,
     /// The elements the view's phase draws differently.
@@ -2348,10 +2349,16 @@ impl VerticalSource<'_> {
         })
     }
 
+    fn storeys(&self) -> impl Iterator<Item = spatial::StoreyLevel> {
+        self.buildings
+            .iter()
+            .flat_map(|b| spatial::storeys(self.snapshot, *b))
+    }
+
     fn ids(&self) -> Vec<ObjectId> {
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
-        for entry in spatial::storeys(self.snapshot, self.building) {
+        for entry in self.storeys() {
             let Some(source) = self.storey_source(entry.storey.id) else {
                 continue;
             };
@@ -2389,8 +2396,8 @@ impl ViewSource for VerticalSource<'_> {
         // A link stands on no storey either.
         let link = spatial::type_of(self.snapshot, id).as_deref() == Some(LINK);
         let storey = storey_of_element(self.snapshot, id).or_else(|| {
-            link.then(|| spatial::storeys(self.snapshot, self.building))
-                .and_then(|s| s.first().map(|s| s.storey.id))
+            link.then(|| self.storeys().next().map(|s| s.storey.id))
+                .flatten()
         });
         let Some(source) = storey.and_then(|s| self.storey_source(s)) else {
             return Ok(None);
@@ -2447,7 +2454,7 @@ impl ViewSource for VerticalSource<'_> {
 pub fn corners(snapshot: &Snapshot, building: ObjectId, ids: &[ObjectId]) -> Vec<[f64; 3]> {
     let source = VerticalSource {
         snapshot,
-        building,
+        buildings: vec![building],
         scale: crate::view::DEFAULT_SCALE,
         materials: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
@@ -2541,7 +2548,7 @@ pub fn build_vertical(
     let building = view.header.owner?;
     let mut source = VerticalSource {
         snapshot,
-        building,
+        buildings: vec![building],
         scale: settings.scale,
         materials: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
@@ -2860,6 +2867,12 @@ pub struct Hits {
 }
 
 impl Hits {
+    /// Every object the drawing has under the point.
+    #[must_use]
+    pub fn all(&self) -> std::collections::BTreeSet<ObjectId> {
+        self.direct.iter().chain(&self.joined).copied().collect()
+    }
+
     /// Orders `stack` (the objects under a point in picking order, from the model) by what the
     /// drawing shows: only objects the drawing has under the point stay, in the order of the
     /// stack; direct hits the stack lacks come after.

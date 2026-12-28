@@ -9,7 +9,7 @@
 //! shortcut: a filter is keyed by its view alone, so two open copies of one file, which have the
 //! same identifiers, share it. Key it by document too once the extractor is told the document.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use arc_app::application::TabId;
@@ -17,6 +17,8 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use archbuilder_model::plan::Filter;
 use archbuilder_model::{spatial, view};
+
+use crate::kept::Kept;
 
 static CURRENT: Mutex<BTreeMap<TabId, ObjectId>> = Mutex::new(BTreeMap::new());
 static FILTERS: Mutex<BTreeMap<ObjectId, Arc<Filter>>> = Mutex::new(BTreeMap::new());
@@ -191,8 +193,48 @@ pub fn storey_of(snapshot: &Snapshot, id: ObjectId) -> Option<(ObjectId, f64)> {
 /// built here).
 #[must_use]
 pub fn peek(snapshot: &Snapshot, id: ObjectId) -> Option<Arc<archbuilder_model::plan::Built>> {
-    let object = spatial::get(snapshot, id)?;
-    archbuilder_model::plan::peek(snapshot, &object, &filter(id))
+    static BUILT: Kept<(ObjectId, Arc<Filter>), archbuilder_model::plan::Built> = Kept::new();
+    let filter = filter(id);
+    BUILT.get(snapshot, (id, Arc::clone(&filter)), || {
+        let object = spatial::get(snapshot, id)?;
+        archbuilder_model::plan::peek(snapshot, &object, &filter)
+    })
+}
+
+/// What the drawing of the plan view `id` has within `aperture` of `at`, when it is built already.
+/// One move of the pointer asks this more than once.
+#[must_use]
+pub fn hits(
+    snapshot: &Snapshot,
+    id: ObjectId,
+    at: [f64; 2],
+    aperture: f64,
+) -> Option<Arc<archbuilder_model::plan::Hits>> {
+    type Asked = (ObjectId, Arc<Filter>, [f64; 2], f64);
+    static HITS: Kept<Asked, archbuilder_model::plan::Hits> = Kept::new();
+    HITS.get(snapshot, (id, filter(id), at, aperture), || {
+        let built = peek(snapshot, id)?;
+        Some(Arc::new(archbuilder_model::plan::hits(
+            &built, at, aperture,
+        )))
+    })
+}
+
+/// Every object the drawing of the plan view `id` holds, when it is built already.
+#[must_use]
+pub fn drawn(snapshot: &Snapshot, id: ObjectId) -> Option<Arc<BTreeSet<ObjectId>>> {
+    static DRAWN: Kept<(ObjectId, Arc<Filter>), BTreeSet<ObjectId>> = Kept::new();
+    DRAWN.get(snapshot, (id, filter(id)), || {
+        let built = peek(snapshot, id)?;
+        Some(Arc::new(
+            built
+                .results()
+                .iter()
+                .flat_map(|r| r.links.iter())
+                .flat_map(|l| std::iter::once(l.source).chain(l.joined.iter().map(|j| j.0)))
+                .collect(),
+        ))
+    })
 }
 
 #[cfg(test)]

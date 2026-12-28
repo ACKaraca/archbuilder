@@ -134,18 +134,6 @@ fn a_view_is_on_one_sheet_and_viewports_are_numbered_in_placing_order() {
             .unwrap_err();
         assert_eq!(error.code(), "ab.model.view_on_two_sheets");
     }
-    // A 3D view has no drawing on paper.
-    let three = id(
-        &env.run("archbuilder.view.create_3d", json!({})).unwrap(),
-        "view",
-    );
-    let error = env
-        .run(
-            "archbuilder.sheet.place_view",
-            json!({"sheet": a1.to_string(), "view": three.to_string()}),
-        )
-        .unwrap_err();
-    assert_eq!(error.code(), "ab.model.viewport_view_kind");
 
     let section = id(
         &env.run(

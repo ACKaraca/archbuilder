@@ -1027,6 +1027,26 @@ shadows of December are the longest.
 **T-5.39.7 Sun path.** In 3D open **Display options**, group Light, tick **Sun path**, turn shadows on and press **Run through
 the day**. **Expect:** a ring with N, E, S, W, the arcs of the sun with the hours, and shadows that turn without stutter.
 
+### 5.40 Release 0.2.11: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.11.
+
+**T-5.40.1 Large project.** In a new project ask the assistant panel for `5 storey apartment with 20 flats and balconies` and
+apply the proposal. Orbit, pan, click walls and windows in 3D; open the plan of a middle storey and move the pointer over it.
+**Expect:** the outline follows the pointer and a click answers at once.
+
+**T-5.40.2 Picking in a section.** Open a section. Click in the middle of a door leaf, on an empty part of a wall behind the cut
+and on the name of a level. **Expect:** the door, the wall and the storey are selected in turn.
+
+**T-5.40.3 Level names in 3D.** Click the name of a level in 3D. **Expect:** its frame lights up and Properties shows the storey.
+Delete takes it away; Ctrl+Z brings it back.
+
+**T-5.40.4 3D view on a sheet.** Right click a saved 3D view in the project browser, **Place on sheet**. **Expect:** the sheet
+shows it as a line drawing; a perspective view keeps its perspective.
+
+**T-5.40.5 Assembly.** Select a wall and a column beside it, **Manage > Assembly**. **Expect:** the sheet has overall dimensions
+and a 3D view.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

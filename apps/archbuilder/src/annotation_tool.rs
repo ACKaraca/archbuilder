@@ -140,7 +140,15 @@ pub fn hover(
 ) -> Option<Hit> {
     // What the view does not show, such as the storey above, is not taken.
     let seen = |id: ObjectId| unseen.binary_search(&id).is_err();
-    let stack = archbuilder_model::pick::stack(snapshot, &[], at, aperture, None);
+    // A dimension takes four kinds: the bodies of all others need no look.
+    let only = (mode != Mode::Tag).then(|| {
+        [WALL, DOOR, WINDOW, GRID]
+            .into_iter()
+            .flat_map(|key| spatial::objects(snapshot, key))
+            .map(|o| o.id)
+            .collect()
+    });
+    let stack = archbuilder_model::pick::stack_of(snapshot, &[], at, aperture, None, only.as_ref());
     for id in stack.into_iter().filter(|id| seen(*id)) {
         let key = spatial::type_of(snapshot, id)?;
         let accepted = match mode {
@@ -849,7 +857,7 @@ pub fn annotations_in(
     band: ([f64; 2], [f64; 2]),
     crossing: bool,
 ) -> Vec<ObjectId> {
-    let drawing = model::drawing(snapshot, view, '.');
+    let drawing = crate::annotation_view::drawing(snapshot, view, '.');
     let mut found = std::collections::BTreeMap::new();
     let lines = drawing
         .strokes
@@ -892,7 +900,7 @@ pub fn annotation_at(
     at: [f64; 2],
     aperture: f64,
 ) -> Option<ObjectId> {
-    let drawing = model::drawing(snapshot, view, '.');
+    let drawing = crate::annotation_view::drawing(snapshot, view, '.');
     let mut found: Option<(f64, ObjectId)> = None;
     let mut offer = |d: f64, id: ObjectId| {
         if d <= aperture && found.as_ref().is_none_or(|(b, _)| d < *b) {

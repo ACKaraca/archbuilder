@@ -611,15 +611,20 @@ fn plan_candidates(
     aperture: f64,
     selection: &[ObjectId],
 ) -> Vec<ObjectId> {
-    let stack = || archbuilder_model::pick::stack(snapshot, &[], at, aperture, None);
-    match crate::plan_state::peek(snapshot, view) {
-        Some(built) => archbuilder_model::plan::hits(&built, at, aperture).filter(stack()),
+    let stack = |only: &std::collections::BTreeSet<ObjectId>| {
+        archbuilder_model::pick::stack_of(snapshot, &[], at, aperture, None, Some(only))
+    };
+    match crate::plan_state::hits(snapshot, view, at, aperture) {
+        Some(hits) => {
+            let under = stack(&hits.all());
+            hits.filter(under)
+        }
         None if selection.is_empty() => Vec::new(),
         None => {
             let shown = in_plan(snapshot, view);
-            stack()
+            stack(&selection.iter().copied().collect())
                 .into_iter()
-                .filter(|id| selection.contains(id) && shown(*id))
+                .filter(|id| shown(*id))
                 .collect()
         }
     }
@@ -5527,9 +5532,16 @@ impl WallInteraction {
         let Some(snapshot) = cx.document().ok().map(arc_doc::Document::snapshot) else {
             return false;
         };
-        let Some(id) = archbuilder_model::insert::pick(&snapshot, ray)
-            .filter(|id| self.habits.vis.shows(&snapshot, *id))
-        else {
+        let scale = event.pixels_per_unit.filter(|p| *p > 0.0);
+        let found = scale
+            .and_then(|scale| {
+                crate::labels::level_at(&snapshot, cx.language(), cx.camera(), model, scale)
+            })
+            .or_else(|| {
+                archbuilder_model::insert::pick(&snapshot, ray)
+                    .filter(|id| self.habits.vis.shows(&snapshot, *id))
+            });
+        let Some(id) = found else {
             return false;
         };
         let mode = self.pick_mode(event);
@@ -5588,17 +5600,8 @@ impl WallInteraction {
             return Vec::new();
         };
         let snapshot = document.snapshot();
-        let drawn: Option<std::collections::BTreeSet<ObjectId>> =
-            crate::plan_state::current_in(cx.tab(), &snapshot)
-                .and_then(|view| crate::plan_state::peek(&snapshot, view))
-                .map(|built| {
-                    built
-                        .results()
-                        .iter()
-                        .flat_map(|r| r.links.iter())
-                        .flat_map(|l| std::iter::once(l.source).chain(l.joined.iter().map(|j| j.0)))
-                        .collect()
-                });
+        let drawn = crate::plan_state::current_in(cx.tab(), &snapshot)
+            .and_then(|view| crate::plan_state::drawn(&snapshot, view));
         // What an open plan shows, for while its drawing is being rebuilt.
         let plan = self.habits.plan.map(|view| in_plan(&snapshot, view));
         // A section or an elevation lists only itself: its drawing holds the rest.
@@ -5894,6 +5897,9 @@ impl WallInteraction {
                 .collect();
             return;
         }
+        let levels =
+            crate::section_view::selected_levels(&snapshot, self.habits.model, cx.selection());
+        self.highlight.extend(levels);
         for id in cx.selection().iter().take(1000) {
             let Some(object) = spatial::get(&snapshot, *id) else {
                 continue;
@@ -6996,9 +7002,9 @@ impl WallInteraction {
         // In a plan view only what its drawing has under the pointer is a candidate.
         // While the drawing is still being built after an edit, nothing is under the pointer.
         let hits = self.habits.plan.map(|view| {
-            crate::plan_state::peek(&snapshot, view).map_or_else(Default::default, |built| {
-                archbuilder_model::plan::hits(&built, [model.x, model.y], aperture)
-            })
+            crate::plan_state::hits(&snapshot, view, [model.x, model.y], aperture)
+                .map(|hits| (*hits).clone())
+                .unwrap_or_default()
         });
         self.picker.set_view_hits(hits);
         // A dimension, note or tag under the pointer comes before everything under it.
