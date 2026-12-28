@@ -330,3 +330,38 @@ fn the_display_of_a_3d_view_is_one_step_and_a_template_sets_it() {
     .unwrap();
     assert_eq!(shown(b), plain);
 }
+
+#[test]
+fn a_line_type_breaks_the_lines_of_its_category_only() {
+    use arc_draft::display::Shape;
+    let env = Env(common::Env::new());
+    let (first, _) = walls(&env);
+    let view = env.view();
+    // How many pieces the lines of the wall are drawn in, and how many lines there are.
+    let pieces = |category: &str, value: Json| {
+        env.run(
+            "archbuilder.view.set_setting",
+            json!({"view": view.to_string(), "key": format!("line.{category}"), "value": value}),
+        )
+        .unwrap();
+        let snapshot = env.0.snapshot();
+        let object = spatial::get(&snapshot, view).unwrap();
+        let drawn = drawing::view_drawing(&snapshot, &object, &Cancel::new()).unwrap();
+        drawn
+            .primitives
+            .iter()
+            .filter(|p| p.source == first)
+            .map(|p| match &p.shape {
+                Shape::Stroke { drawn: Some(d), .. } => d.len(),
+                Shape::Stroke { .. } => 1,
+                _ => 0,
+            })
+            .sum::<usize>()
+    };
+    let usual = pieces("wall", Json::Null);
+    let dashed = pieces("wall", json!("dashed"));
+    assert!(usual > 0 && dashed > usual + 10, "{usual} {dashed}");
+    assert!(pieces("wall", json!("dotted")) > dashed);
+    assert_eq!(pieces("wall", Json::Null), usual);
+    assert_eq!(pieces("roof", json!("dashed")), usual);
+}

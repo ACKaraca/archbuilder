@@ -19,6 +19,8 @@ use crate::types::{
 pub const MAX_POINTS: usize = 200;
 /// The most members one beam system derives.
 pub const MAX_MEMBERS: i64 = 500;
+/// The most pieces of the members that run across the first ones.
+pub const MAX_CROSS: usize = 5000;
 /// The range of a spacing, in meters.
 pub const SPACING_RANGE: (f64, f64) = (0.1, 100.0);
 /// The range of a truss's height, in meters.
@@ -95,6 +97,8 @@ pub struct BeamSystem {
     pub z: f64,
     /// The section type.
     pub section: ObjectId,
+    /// Whether members run across the first ones as well, cut at them: the ribs of a waffle slab.
+    pub both_ways: bool,
 }
 
 /// The authored data of a truss.
@@ -169,6 +173,7 @@ impl BeamSystem {
             count: integer(values, b::COUNT, 3),
             z: m(b::Z).unwrap_or(0.0),
             section: reference(values, b::SECTION)?,
+            both_ways: matches!(values.get(b::BOTH_WAYS), Some(Some(Value::Bool(true)))),
         })
     }
 
@@ -246,6 +251,56 @@ impl BeamSystem {
                     let back = |u: f64| [u * c - v * s, u * s + v * c];
                     out.push([back(a), back(z)]);
                 }
+            }
+        }
+        out
+    }
+
+    /// The plan segments of the members `width` wide: those of [`Self::lines`], then, for a system
+    /// of both ways, the pieces between them of the members that run across.
+    #[must_use]
+    pub fn all_lines(&self, width: f64) -> Vec<[[f64; 2]; 2]> {
+        let mut out = self.lines();
+        if !self.both_ways {
+            return out;
+        }
+        let across = Self {
+            direction: self.direction + std::f64::consts::FRAC_PI_2,
+            ..self.clone()
+        };
+        let (s, c) = across.direction.sin_cos();
+        let along = |p: [f64; 2]| p[0] * c + p[1] * s;
+        let side = |p: [f64; 2]| p[1] * c - p[0] * s;
+        // The first members stand square to these: each is one place along them.
+        let first: Vec<(f64, [f64; 2])> = out
+            .iter()
+            .map(|[a, z]| {
+                let (p, q) = (side(*a), side(*z));
+                (along(*a), [p.min(q), p.max(q)])
+            })
+            .collect();
+        for [a, z] in across.lines() {
+            let v = side(a);
+            let mut stops: Vec<f64> = first
+                .iter()
+                .filter(|(_, [lo, hi])| (*lo..=*hi).contains(&v))
+                .map(|(u, _)| *u)
+                .collect();
+            stops.sort_by(f64::total_cmp);
+            let mut from = along(a);
+            let ends = stops
+                .iter()
+                .map(|u| (u - width / 2.0, u + width / 2.0))
+                .chain([(along(z), f64::MAX)]);
+            for (to, next) in ends {
+                if to - from >= LENGTH_RANGE.0 {
+                    let back = |u: f64| [u * c - v * s, u * s + v * c];
+                    out.push([back(from), back(to)]);
+                    if out.len() >= MAX_CROSS {
+                        return out;
+                    }
+                }
+                from = from.max(next);
             }
         }
         out
@@ -429,7 +484,8 @@ pub fn pieces(snapshot: &Snapshot, object: &Object) -> Vec<Piece> {
     BeamSystem::from_values(&object.values)
         .filter(BeamSystem::sizes_ok)
         .map(|d| {
-            d.lines()
+            let width = structural::section(snapshot, d.section).map_or(0.0, |s| s.width);
+            d.all_lines(width)
                 .into_iter()
                 .map(|[a, z]| Piece {
                     from: Point3::new(a[0], a[1], level + d.z),
@@ -567,6 +623,7 @@ mod tests {
             count: 3,
             z: 3.0,
             section: id,
+            both_ways: false,
         };
         let ys = |d: &BeamSystem| d.lines().iter().map(|l| l[0][1]).collect::<Vec<_>>();
         assert_eq!(ys(&system), [1.25, 2.75]);

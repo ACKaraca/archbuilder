@@ -8,7 +8,7 @@ use arc_doc::{Object, Snapshot, Value};
 use arc_ui::egui::{self, Ui};
 use arc_ui::{Intent, Localize};
 use archbuilder_commands::graphics as commands;
-use archbuilder_model::graphics::{self, Override};
+use archbuilder_model::graphics::{self, LineType, Override};
 use archbuilder_model::view::Category;
 use archbuilder_model::{spatial, types};
 
@@ -99,7 +99,7 @@ const KINDS: Message = Message {
     message_id: "ab-graphics-categories",
 };
 /// The width of the table of categories, in row heights.
-const TABLE: f32 = 26.0;
+const TABLE: f32 = 32.0;
 const VIEW: Message = Message {
     message_id: "ab-graphics-view",
 };
@@ -130,7 +130,7 @@ const EXTRA_LEVELS: Message = Message {
 const CONTROLLED: Message = Message {
     message_id: "ab-graphics-controlled",
 };
-const HEADINGS: [Message; 6] = [
+const HEADINGS: [Message; 7] = [
     Message {
         message_id: "ab-graphics-category",
     },
@@ -144,12 +144,61 @@ const HEADINGS: [Message; 6] = [
         message_id: "ab-graphics-weight",
     },
     Message {
+        message_id: "ab-graphics-line",
+    },
+    Message {
         message_id: "ab-graphics-halftone",
     },
     Message {
         message_id: "ab-graphics-style",
     },
 ];
+/// The name of a line type.
+const fn line_name(line: LineType) -> Message {
+    match line {
+        LineType::Usual => Message {
+            message_id: "ab-graphics-line-usual",
+        },
+        LineType::Dashed => Message {
+            message_id: "ab-graphics-line-dashed",
+        },
+        LineType::Dotted => Message {
+            message_id: "ab-graphics-line-dotted",
+        },
+        LineType::DashDot => Message {
+            message_id: "ab-graphics-line-dash-dot",
+        },
+    }
+}
+
+/// The choice of the line type of `category` in `view`.
+fn line_cell(
+    ui: &mut Ui,
+    localize: &dyn Localize,
+    (snapshot, view): (&Snapshot, &Object),
+    category: Category,
+    actions: &mut Vec<Intent>,
+) {
+    let current = LineType::of(snapshot, view, category);
+    kit::combo(("ab-graphics-line", category.key()))
+        .selected_text(say(localize, line_name(current).message_id))
+        .show_ui(ui, |ui| {
+            for line in LineType::ALL {
+                let name = say(localize, line_name(line).message_id);
+                if ui.selectable_label(line == current, name).clicked() && line != current {
+                    let set = Intent::new(archbuilder_commands::view::VIEW_SET_SETTING)
+                        .with("view", view.id.to_string())
+                        .with("key", LineType::setting(category));
+                    actions.push(if line == LineType::Usual {
+                        set
+                    } else {
+                        set.with("value", line.name())
+                    });
+                }
+            }
+        });
+}
+
 const RESET: Message = Message {
     message_id: "ab-graphics-reset",
 };
@@ -471,6 +520,7 @@ impl GraphicsPanel {
                             }
                         }
                     });
+                    line_cell(ui, localize, (snapshot, view), category, actions);
                     ui.add_enabled_ui(!overrides_locked, |ui| {
                         let mut faint = current.halftone == Some(true);
                         if ui.checkbox(&mut faint, "").changed() {

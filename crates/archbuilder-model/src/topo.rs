@@ -600,7 +600,12 @@ pub fn contours(pieces: &[Piece], interval: f64) -> Vec<Contour> {
 pub fn is_site_key(key: &str) -> bool {
     matches!(
         key,
-        TERRAIN | PAD | PROPERTY_LINE | crate::types::LINK | crate::types::UNDERLAY
+        TERRAIN
+            | PAD
+            | PROPERTY_LINE
+            | crate::types::SITE_REGION
+            | crate::types::LINK
+            | crate::types::UNDERLAY
     )
 }
 
@@ -619,6 +624,8 @@ pub fn plan_points(key: &str, object: &Object) -> Vec<[f64; 2]> {
         }),
         PAD => Pad::from_values(&object.values).map_or_else(Vec::new, |p| p.boundary),
         PROPERTY_LINE => line_points(&object.values).unwrap_or_default(),
+        crate::types::SITE_REGION => crate::site_region::Region::from_values(&object.values)
+            .map_or_else(Vec::new, |r| r.outline()),
         crate::types::UNDERLAY => crate::underlay::corners(&object.values),
         crate::types::LINK => crate::link::bounds(&object.values)
             .map_or_else(Vec::new, |(a, b)| {

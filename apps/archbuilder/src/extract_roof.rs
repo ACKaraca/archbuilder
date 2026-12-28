@@ -46,7 +46,7 @@ pub fn extract_roof(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
         &mut extraction,
         snapshot,
         &archbuilder_model::material::Library::of(snapshot),
-        &crate::material_panel::face_material(
+        &archbuilder_model::material::face_material(
             snapshot,
             archbuilder_model::element_type::TypeKind::Roof,
             &object.values,

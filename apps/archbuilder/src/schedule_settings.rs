@@ -49,6 +49,15 @@ const DESCENDING: Message = Message {
 const GROUP: Message = Message {
     message_id: "ab-schedule-settings-group",
 };
+const ACROSS: Message = Message {
+    message_id: "ab-schedule-settings-across",
+};
+const ACROSS_SUM: Message = Message {
+    message_id: "ab-schedule-settings-across-sum",
+};
+const COUNTED: Message = Message {
+    message_id: "ab-schedule-settings-counted",
+};
 const NOTHING: Message = Message {
     message_id: "ab-schedule-settings-nothing",
 };
@@ -181,6 +190,12 @@ fn intent(saved: &Schedule, draft: &Schedule) -> Intent {
     }
     if draft.group != saved.group {
         out = out.with("group", draft.group.clone().unwrap_or_default());
+    }
+    if draft.across != saved.across {
+        out = out.with("across", draft.across.clone().unwrap_or_default());
+    }
+    if draft.across_sum != saved.across_sum {
+        out = out.with("across_sum", draft.across_sum.clone().unwrap_or_default());
     }
     if draft.itemized != saved.itemized {
         out = out.with("itemized", draft.itemized);
@@ -404,6 +419,31 @@ impl Settings {
                 )
                 .labelled_by(label);
             });
+            // A field spread over columns makes a table of two directions.
+            kit::field(ui, &say(&ACROSS), |ui, label| {
+                key_combo(
+                    ui,
+                    localize,
+                    "ab-schedule-across",
+                    Some(&nothing),
+                    &keys,
+                    &mut draft.across,
+                )
+                .labelled_by(label);
+            });
+            if draft.across.is_some() {
+                kit::field(ui, &say(&ACROSS_SUM), |ui, label| {
+                    key_combo(
+                        ui,
+                        localize,
+                        "ab-schedule-across-sum",
+                        Some(&say(&COUNTED)),
+                        &keys,
+                        &mut draft.across_sum,
+                    )
+                    .labelled_by(label);
+                });
+            }
             ui.checkbox(&mut draft.itemized, say(&ITEMIZED));
         });
     }

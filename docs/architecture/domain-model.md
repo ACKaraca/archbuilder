@@ -1895,6 +1895,10 @@ occurrence's); a window type is `SINGLE_PANEL` or `DOUBLE_PANEL_VERTICAL`.
 | `DetailLayer` | Drafting entities, annotations | Owned by one model view |
 | `Annotation` | Kind, anchors, style, overrides, state (record `archbuilder.annotation`, schema 1.0, owned by a plan view; fields in `types::annotation`: kind, anchors with role, object, other, point; style, rotation, offset, text, wrap, x, y, leader; refs clear on delete, state is derived) | Owned by a detail layer, drafting view or sheet |
 | `Annotation`, plan region and matchline | Kind 11: outline in the anchors, `offset` = cut height above the level, `wrap` = depth below the cut (absent = the range of the view). Kind 12: line in the anchors, `text` beside its middle | A plan region cuts the plan at its own height inside the outline; its outline is not printed. Views that share the annotations of a plan share its regions |
+| `Annotation`, walking path | Kind 14: the two ends in the anchors, `offset` = the clear width, `leader` set when the escape route command drew it | The way between the ends is found when the view is drawn and is not stored |
+| `WorkItem` | Record `archbuilder.work_item`: `name` (its number), description, unit, price, chapter, source (a schedule category), measure (a column), filter, factor, typed quantity | Owned by the project; the quantity is measured when the bill is shown and is not stored |
+| `Foundation`, retaining wall | Kind 5: path, `width` and `thickness` of the base, `length` = height of the stem, `stem_top`, `stem_bottom`, `toe` | The front is on the left of the path |
+| `Column`, `Beam`, widened and pierced | Column: `capital_size`, `capital_depth`, `drop_size`, `drop_depth`. Beam: `holes` (distance from the start, height above the middle, width, height, round), at most 100 | A hole that no longer lies in the beam is left out of its body |
 | `DraftingView`, `DetachedDrawing` | Drafting document; for detached: source view and revision, copied detail IDs | Independent of the model |
 | `Schedule` | Query, fields, formatting | Placed on sheets |
 | `Sheet`, `Viewport`, `Revision`, `SheetSet` | Paper geometry, sources, numbering | Publishing |

@@ -500,7 +500,7 @@ impl Toolbox<'_> {
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
-        let commands: Vec<Value> = self
+        let mut commands: Vec<(bool, Value)> = self
             .registry
             .iter()
             .filter(|spec| allowed(spec))
@@ -515,10 +515,14 @@ impl Toolbox<'_> {
                     } else {
                         description
                     };
-                    json!([spec.id(), text])
+                    let named = words.iter().all(|w| spec.id().contains(w.as_str()));
+                    (!named, json!([spec.id(), text]))
                 })
             })
             .collect();
+        // What carries the words in its name comes before what only mentions them.
+        commands.sort_by_key(|c| c.0);
+        let commands: Vec<Value> = commands.into_iter().map(|c| c.1).collect();
         json!({ "commands": commands })
     }
 

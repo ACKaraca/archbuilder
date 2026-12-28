@@ -491,6 +491,7 @@ pub fn stack_of(
     // The site is picked on its lines, under everything that stands on it.
     for key in [
         crate::types::PROPERTY_LINE,
+        crate::types::SITE_REGION,
         crate::types::PAD,
         crate::types::TERRAIN,
         crate::types::LINK,
@@ -560,7 +561,7 @@ fn near_level_outline(plane: ([f64; 2], [f64; 2]), at: [f64; 2], aperture: f64) 
 }
 
 /// The distance from `p` to the segment `ab`, in meters.
-fn segment_distance(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
+pub(crate) fn segment_distance(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
     let d = [b[0] - a[0], b[1] - a[1]];
     let length2 = d[0] * d[0] + d[1] * d[1];
     let t = if length2 > 0.0 {
@@ -679,6 +680,7 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
             key @ (crate::types::TERRAIN
             | crate::types::PAD
             | crate::types::PROPERTY_LINE
+            | crate::types::SITE_REGION
             | crate::types::LINK
             | crate::types::UNDERLAY),
         ) => {
@@ -736,8 +738,11 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
                 e.loops.iter().map(|l| close(l, z)).collect()
             })
             .unwrap_or_default(),
-        Some(crate::types::ELEVATOR) => crate::elevator::span(snapshot, &object)
-            .map(|s| vec![close(&s.outline, s.z.0), close(&s.outline, s.z.1)])
+        Some(crate::types::ELEVATOR) => crate::elevator::derived(snapshot, &object)
+            .map(|d| {
+                let (outline, z) = (d.elevator.shaft_outline(), d.z());
+                vec![close(&outline, z.0), close(&outline, z.1)]
+            })
             .unwrap_or_default(),
         Some(crate::types::DORMER) => crate::dormer::Derived::of(snapshot, &object)
             .map(|d| {

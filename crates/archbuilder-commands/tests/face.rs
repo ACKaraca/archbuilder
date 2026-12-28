@@ -906,6 +906,66 @@ fn an_elevation_has_the_outline_of_a_painted_region() {
 }
 
 #[test]
+fn an_elevation_draws_the_joints_of_the_texture_of_a_material() {
+    use arc_base::Cancel;
+    use arc_draft::display::Shape;
+    use archbuilder_model::plan::{self, Filter, surface::JOINT_KEY};
+    let env = Env::new();
+    let c = [[0.0, 0.0], [0.0, 4.0], [6.0, 4.0], [6.0, 0.0]];
+    let walls: Vec<ObjectId> = (0..4)
+        .map(|k| plain_wall(&env, c[k], c[(k + 1) % 4]))
+        .collect();
+    let views = run(&env, "archbuilder.view.create_elevations", json!({}));
+    let south = id(&views["views"][2]);
+    band(&env, walls[3], "exterior", (1.0, 3.0), "Tile");
+    // The level and the upright joints in the south elevation.
+    let joints = || -> (Vec<f64>, usize) {
+        let s = env.snapshot();
+        let view = spatial::get(&s, south).unwrap();
+        let built = plan::build_vertical(&s, &view, &Filter::default(), &Cancel::new()).unwrap();
+        let (mut level, mut upright) = (Vec::new(), 0);
+        for (link, primitive) in built.links.iter().zip(&built.list.primitives) {
+            let Shape::Stroke {
+                curve: arc_geom::Curve2::Segment(g),
+                ..
+            } = &primitive.shape
+            else {
+                continue;
+            };
+            if link.sub_key < JOINT_KEY {
+                continue;
+            }
+            assert!(link.source == walls[3] || link.source == walls[1]);
+            if (g.start().y - g.end().y).abs() < 1.0e-9 {
+                level.push(g.start().y);
+            } else {
+                assert!((g.start().x - g.end().x).abs() < 1.0e-9);
+                upright += 1;
+            }
+        }
+        level.sort_by(f64::total_cmp);
+        level.dedup_by(|a, b| (*a - *b).abs() < 1.0e-6);
+        (level, upright)
+    };
+    assert_eq!(joints(), (Vec::new(), 0));
+    run(
+        &env,
+        "archbuilder.material.create",
+        json!({"name": "Tile", "texture": "tile"}),
+    );
+    // Tiles of 0.3 m on the band up to 1 m, whose upper part belongs to the wall.
+    let (level, upright) = joints();
+    for (k, at) in [0.3, 0.6, 0.9].into_iter().enumerate() {
+        assert!(
+            level.iter().any(|y| (y - at).abs() < 1.0e-6),
+            "{k}: {level:?}"
+        );
+    }
+    assert!(level.iter().all(|y| *y <= 1.0 + 1.0e-6), "{level:?}");
+    assert!(upright >= 6, "{upright}");
+}
+
+#[test]
 fn the_paint_of_a_wall_under_a_roof_ends_where_the_wall_ends() {
     let env = Env::new();
     // A house of 10 by 6 m under a hip roof of 30 degrees that starts at 3 m; one of its long

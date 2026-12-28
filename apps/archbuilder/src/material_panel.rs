@@ -18,7 +18,6 @@ use archbuilder_commands::material::{
     MATERIAL_CREATE, MATERIAL_CREATE_MISSING, MATERIAL_DELETE, MATERIAL_SET, color_text,
 };
 use archbuilder_io::material::MATERIAL_SET_PICTURE;
-use archbuilder_model::element_type::{Layers, TypeKind, type_of};
 use archbuilder_model::material::{Class, Library, Material, Pattern};
 use archbuilder_model::spatial;
 use archbuilder_model::texture::{self, Texture};
@@ -452,21 +451,6 @@ pub fn cover(
         None => RenderItem::Mesh(mesh),
     });
     Ok(())
-}
-
-/// The material name of the first layer of the type of `object` that has a thickness: the top of
-/// a floor, the outside of a roof. Empty without one.
-#[must_use]
-pub fn face_material(
-    snapshot: &Snapshot,
-    kind: TypeKind,
-    values: &[Option<arc_doc::Value>],
-) -> String {
-    type_of(snapshot, kind, values)
-        .and_then(|t| Layers::from_values(&t.values))
-        .and_then(|l| l.layers.into_iter().find(|l| l.thickness > 1.0e-9))
-        .map(|l| l.material)
-        .unwrap_or_default()
 }
 
 /// The elements to draw again after a commit that changed a material: every layered element.

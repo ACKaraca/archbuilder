@@ -689,6 +689,45 @@ pub fn outline(snapshot: &Snapshot, component: &Component) -> Vec<[f64; 2]> {
     }
 }
 
+/// The corners in plan and the lowest and highest point ([`standing`]).
+pub type Standing = (Vec<[f64; 2]>, (f64, f64));
+
+/// What a component takes from the floor: the corners in plan of the box around its solids along
+/// its own axes, and its lowest and highest point above the storey. `None` when it has no solid.
+#[must_use]
+pub fn standing(snapshot: &Snapshot, component: &Component) -> Option<Standing> {
+    let evaluation = resolve(snapshot, component)
+        .and_then(|r| evaluation(snapshot, &r, &component.values))
+        .ok()?;
+    let (lo, hi) = evaluation
+        .solids
+        .iter()
+        .flat_map(|s| s.solid.vertices())
+        .fold(None, |found: Option<([f64; 3], [f64; 3])>, v| {
+            let p = [v.x, v.y, v.z];
+            let (lo, hi) = found.unwrap_or((p, p));
+            Some((
+                [0, 1, 2].map(|i| lo[i].min(p[i])),
+                [0, 1, 2].map(|i| hi[i].max(p[i])),
+            ))
+        })?;
+    let transform = super::eval::to_transform(&placement(snapshot, component));
+    let corners = [
+        [lo[0], lo[1]],
+        [hi[0], lo[1]],
+        [hi[0], hi[1]],
+        [lo[0], hi[1]],
+    ]
+    .map(|[x, y]| {
+        let q = transform.transform_point(&Point3::new(x, y, 0.0));
+        [q.x, q.y]
+    });
+    Some((
+        corners.to_vec(),
+        (lo[2] + component.offset, hi[2] + component.offset),
+    ))
+}
+
 /// A connector of a placed component, in project coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Connector {

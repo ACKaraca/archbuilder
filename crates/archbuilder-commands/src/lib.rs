@@ -39,6 +39,7 @@ pub mod circuit;
 pub mod circulation;
 pub mod clip;
 pub mod color_scheme;
+pub mod concrete;
 pub mod connection;
 pub mod coordinates;
 pub mod corner;
@@ -102,6 +103,7 @@ pub mod structure;
 pub mod sun;
 pub mod title_block;
 pub mod transfer;
+pub mod travel;
 pub mod vault;
 pub mod view;
 pub mod walk;
@@ -109,6 +111,7 @@ pub mod wall;
 pub mod wall_band;
 pub mod wall_draw;
 pub mod wall_shape;
+pub mod work_item;
 
 use std::sync::Arc;
 
@@ -245,6 +248,7 @@ pub fn registry() -> Result<Registry> {
     roof_extrusion::register(&mut registry)?;
     vault::register(&mut registry)?;
     member_shape::register(&mut registry)?;
+    concrete::register(&mut registry)?;
     ceiling::register(&mut registry)?;
     opening::register(&mut registry)?;
     datum::register(&mut registry)?;
@@ -256,6 +260,8 @@ pub fn registry() -> Result<Registry> {
     graphics::register(&mut registry)?;
     crop::register(&mut registry)?;
     detail::register(&mut registry)?;
+    travel::register(&mut registry)?;
+    work_item::register(&mut registry)?;
     revision::register(&mut registry)?;
     phase::register(&mut registry)?;
     options::register(&mut registry)?;

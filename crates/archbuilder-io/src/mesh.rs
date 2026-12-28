@@ -247,12 +247,13 @@ const BODY_KINDS: [&str; 24] = [
 
 /// The kinds that are not geometry, with what the report says of each: rooms are volumes of air,
 /// the others are drawing aids and lists.
-const BODYLESS: [&str; 13] = [
+const BODYLESS: [&str; 14] = [
     types::MASS,
     types::LINK,
     types::UNDERLAY,
     types::PAD,
     types::PROPERTY_LINE,
+    types::SITE_REGION,
     types::SEPARATION,
     types::AREA,
     types::ANNOTATION,
@@ -698,18 +699,8 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
             let Some(derived) = archbuilder_model::elevator::derived(snapshot, object) else {
                 return Ok(None);
             };
-            let region =
-                archbuilder_model::floor::Boundary::polygons(vec![derived.elevator.car_outline()])
-                    .region()?;
-            let solid = arc_geom::prism(
-                &region,
-                derived.base,
-                ELEVATOR_CAR_HEIGHT,
-                0.01,
-                &Tolerance::DEFAULT,
-                &Limits::DEFAULT,
-            )?;
-            out.push(("elevator.car".into(), solid));
+            let solids = derived.solids()?.into_iter();
+            out.extend(solids.map(|s| ("elevator.car".into(), s)));
         }
         _ => return Ok(None),
     }
@@ -787,9 +778,6 @@ fn dress(
         }
     }
 }
-
-/// The height of the car of an elevator, as the viewport draws it, in meters.
-const ELEVATOR_CAR_HEIGHT: f64 = 2.4;
 
 /// The triangles of `solid` with every coordinate multiplied by `scale`.
 fn mesh_of(solid: &Polyhedron, scale: f64, limits: &Limits) -> Result<TriMesh> {

@@ -175,7 +175,22 @@ fn elevator_cuts(objects: &[Value], z: (f64, f64)) -> Vec<Vec<[f64; 2]>> {
                     .filter_map(|o| number(&o["values"], "elevation"))
                     .fold(base, f64::max),
             };
-            let outline = archbuilder_model::elevator::Elevator {
+            let conveyor = n("incline").map(|incline| archbuilder_model::elevator::Conveyor {
+                incline,
+                length: n("length").unwrap_or_default(),
+            });
+            let top = match (conveyor, v["top_level"].as_str()) {
+                (Some(c), _) if c.is_level() => return None,
+                // A conveyor ends on the next level.
+                (Some(_), None) => objects
+                    .iter()
+                    .filter(|o| o["type_key"] == LEVEL)
+                    .filter_map(|o| number(&o["values"], "elevation"))
+                    .filter(|e| *e > base + 0.1)
+                    .min_by(f64::total_cmp)?,
+                _ => top,
+            };
+            let elevator = archbuilder_model::elevator::Elevator {
                 center: [n("x")?, n("y")?],
                 direction: n("direction")?,
                 car: [n("car_width")?, n("car_depth")?],
@@ -185,9 +200,18 @@ fn elevator_cuts(objects: &[Value], z: (f64, f64)) -> Vec<Vec<[f64; 2]>> {
                 overrun: n("overrun")?,
                 top_level: None,
                 stops: Vec::new(),
+                conveyor,
             }
-            .shaft_outline();
-            let top = top + n("overrun")?;
+            .laid(top - base);
+            let top = top + elevator.overrun;
+            let outline = archbuilder_model::elevator::Derived {
+                elevator,
+                storey: None,
+                base,
+                top,
+                stops: Vec::new(),
+            }
+            .opening();
             (top > z.0 + 1.0e-6 && base < z.1 - 1.0e-6).then_some(outline)
         })
         .collect()

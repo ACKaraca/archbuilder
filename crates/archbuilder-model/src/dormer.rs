@@ -206,7 +206,7 @@ impl Dormer {
 }
 
 /// A prism: the planar polygon `poly` swept by `offset`, closed; `None` when the kernel refuses.
-fn thick(poly: &[[f64; 3]], offset: [f64; 3]) -> Result<Polyhedron> {
+pub(crate) fn thick(poly: &[[f64; 3]], offset: [f64; 3]) -> Result<Polyhedron> {
     let n = poly.len();
     let mut vertices: Vec<Point3> = poly.iter().map(|p| Point3::new(p[0], p[1], p[2])).collect();
     vertices.extend(

@@ -1047,6 +1047,33 @@ shows it as a line drawing; a perspective view keeps its perspective.
 **T-5.40.5 Assembly.** Select a wall and a column beside it, **Manage > Assembly**. **Expect:** the sheet has overall dimensions
 and a 3D view.
 
+### 5.41 Release 0.2.12: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.12.
+
+**T-5.41.1 Joints and line types.** In the **Materials** panel give the brick of the outer walls the
+texture **Brick**, then open an elevation. In **Display options** set the line type
+of a category to dashed. **Expect:** the joints of the brick, and dashed lines of that category only.
+
+**T-5.41.2 Site.** On a terrain draw a **Region** and a **Parking** row; type a **Setback** for a parcel. **Expect:** the region has its
+material in plan and 3D, the stalls stand on the left of the line, a wall over the setback gives a warning.
+
+**T-5.41.3 Ways.** Click two rooms with **Walking path**, then press **Escape routes** and **Access check**. **Expect:** a dashed
+way through the doors with its length; the longest way out; new findings in Issues.
+
+**T-5.41.4 Escalator.** In a project with two storeys place an **Escalator**. **Expect:** it climbs to the next level in 3D and the
+floor above has an opening.
+
+**T-5.41.5 Bill.** Schedules panel, **+**, **Bill of Quantities**. Type a unit price. **Expect:** the amount and the totals follow. Draw another
+wall: the quantity of its item grows. Moving to a row selects what it measures.
+
+**T-5.41.6 Table of two directions.** In a door schedule open the settings and choose **Spread Over Columns: Storey**. **Expect:** a
+column per storey with the number of doors and a total.
+
+**T-5.41.7 Concrete.** Draw a **Retaining wall**; select a column and press **Column capital**; select a floor and press **Ribbed
+slab**, then tick **Both directions**; press **Lintels**; click a beam with **Hole in beam**. **Expect:** each shows in 3D; Ctrl+Z
+takes it back.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

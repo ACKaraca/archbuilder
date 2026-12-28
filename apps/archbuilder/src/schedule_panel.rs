@@ -13,6 +13,7 @@ use arc_doc::Snapshot;
 use arc_ui::egui::{self, Ui};
 use arc_ui::{CellLook, ColumnInfo, Intent, Localize, Sort, TableCommands, TableSource, TableView};
 use archbuilder_commands::schedules::{SCHEDULE_CREATE, SCHEDULE_SELECT, SCHEDULE_SET_CELL};
+use archbuilder_commands::work_item::{BILL_CREATE, WORK_ITEM_DELETE, WORK_ITEM_SAVE};
 use archbuilder_model::schedule::{self as sched, Category, Cell, Measure, Schedule, Table};
 use archbuilder_model::units::{UnitKind, UnitSettings};
 
@@ -37,10 +38,22 @@ const COUNT: Message = Message {
 const SAVE_XLSX: Message = Message {
     message_id: "ab-schedules-save-xlsx",
 };
+const ITEM_ADD: Message = Message {
+    message_id: "ab-bill-add-item",
+};
+const ITEM_DELETE: Message = Message {
+    message_id: "ab-bill-delete-item",
+};
 const ADD: Message = Message {
     message_id: "ab-schedules-add",
 };
-const NEW: [(Category, Message); 26] = [
+const NEW: [(Category, Message); 27] = [
+    (
+        Category::Bill,
+        Message {
+            message_id: "ab-schedules-new-bill",
+        },
+    ),
     (
         Category::Connections,
         Message {
@@ -208,7 +221,73 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 68] = [
+const COLUMNS: [(&str, Message); 79] = [
+    (
+        "code",
+        Message {
+            message_id: "ab-schedule-col-code",
+        },
+    ),
+    (
+        "unit",
+        Message {
+            message_id: "ab-schedule-col-unit",
+        },
+    ),
+    (
+        "quantity",
+        Message {
+            message_id: "ab-schedule-col-quantity",
+        },
+    ),
+    (
+        "unit_price",
+        Message {
+            message_id: "ab-schedule-col-unit-price",
+        },
+    ),
+    (
+        "amount",
+        Message {
+            message_id: "ab-schedule-col-amount",
+        },
+    ),
+    (
+        "chapter",
+        Message {
+            message_id: "ab-schedule-col-chapter",
+        },
+    ),
+    (
+        "source",
+        Message {
+            message_id: "ab-schedule-col-source",
+        },
+    ),
+    (
+        "measure",
+        Message {
+            message_id: "ab-schedule-col-measure",
+        },
+    ),
+    (
+        "filter",
+        Message {
+            message_id: "ab-schedule-col-filter",
+        },
+    ),
+    (
+        "factor",
+        Message {
+            message_id: "ab-schedule-col-factor",
+        },
+    ),
+    (
+        "total",
+        Message {
+            message_id: "ab-schedule-col-total",
+        },
+    ),
     (
         "bolt",
         Message {
@@ -713,8 +792,11 @@ impl TableSource for Shown {
         let name = self.headers.get(index)?.clone();
         let rows = self.table.rows.len().min(SIZING_ROWS);
         let cells = self.cells(0..rows, index..index + 1);
+        // The amounts are nil until prices are typed in: they need room from the start.
+        let money = self.table.columns.get(index)?.key == "amount";
+        let least = if money { 120.0 } else { 0.0 };
         Some(ColumnInfo {
-            width: column_width(&name, cells.iter().flatten()),
+            width: column_width(&name, cells.iter().flatten()).max(least),
             name,
             sortable: false,
         })
@@ -816,7 +898,10 @@ impl SchedulePanel {
                         .columns
                         .iter()
                         .map(|c| {
-                            let name = column_name(localize, &c.key);
+                            let name = c
+                                .title
+                                .clone()
+                                .unwrap_or_else(|| column_name(localize, &c.key));
                             match sched::unit_of(&units, c.measure) {
                                 Some(u) => format!("{name} ({})", u.symbol),
                                 None => name,
@@ -885,12 +970,24 @@ impl Panel for SchedulePanel {
                     for (category, message) in &NEW {
                         if ui.button(say(cx.localize, message.message_id)).clicked() {
                             let name = free_name(&all, &say(cx.localize, message.message_id));
-                            *created = Some(name.clone());
-                            cx.actions.push(Action::Intent(
-                                Intent::new(SCHEDULE_CREATE)
-                                    .with("name", name)
-                                    .with("category", category.name()),
-                            ));
+                            // A project has one bill: asked for again, it is shown.
+                            let bill = all.iter().find(|s| s.category == Category::Bill);
+                            let (intent, name) = match (category, bill) {
+                                (Category::Bill, Some(bill)) => {
+                                    (Intent::new(BILL_CREATE), bill.name.clone())
+                                }
+                                (Category::Bill, None) => {
+                                    (Intent::new(BILL_CREATE).with("name", name.clone()), name)
+                                }
+                                _ => (
+                                    Intent::new(SCHEDULE_CREATE)
+                                        .with("name", name.clone())
+                                        .with("category", category.name()),
+                                    name,
+                                ),
+                            };
+                            *created = Some(name);
+                            cx.actions.push(Action::Intent(intent));
                             ui.close();
                         }
                     }
@@ -985,9 +1082,14 @@ impl SchedulePanel {
         let totals = shown.table.total.count;
         let units = shown.units;
         let table = shown.table.clone();
+        let current = self.view.cursor().and_then(|c| table.rows.get(c.row));
         ui.horizontal(|ui| {
             kit::muted(ui, format!("{}: {totals}", say(localize, TOTAL.message_id)));
             button(ui);
+            if table.category == Category::Bill && bill_buttons(ui, cx, current) {
+                // The rows move: a kept cursor would stand on another item.
+                self.view = TableView::default();
+            }
             if kit::action(
                 ui,
                 "export-data",
@@ -1065,6 +1167,24 @@ impl SchedulePanel {
     }
 }
 
+/// The buttons that add a work item to the bill of quantities and delete the one of the row
+/// `current`; whether one was clicked.
+fn bill_buttons(ui: &mut Ui, cx: &mut PanelContext<'_>, current: Option<&sched::Row>) -> bool {
+    let label = say(cx.localize, ITEM_ADD.message_id);
+    let added = kit::action(ui, "plus", &label, true).clicked();
+    if added {
+        cx.actions.push(Action::Intent(Intent::new(WORK_ITEM_SAVE)));
+    }
+    let label = say(cx.localize, ITEM_DELETE.message_id);
+    let button = kit::action(ui, "delete", &label, current.is_some());
+    if let Some(row) = current.filter(|_| button.clicked()) {
+        cx.actions.push(Action::Intent(
+            Intent::new(WORK_ITEM_DELETE).with("items", arc_ui::object_list(&row.elements)),
+        ));
+    }
+    added || button.clicked()
+}
+
 /// What `edit` makes of the row, the column and the text of an edited cell.
 fn edited(
     intent: &Intent,
@@ -1123,6 +1243,7 @@ mod tests {
             category: Category::Doors,
             columns: vec![sched::TableColumn {
                 key: "width".to_owned(),
+                title: None,
                 measure: Measure::Length,
                 edit: sched::Edit::Field("width"),
                 calculated: false,

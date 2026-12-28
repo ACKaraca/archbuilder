@@ -31,6 +31,8 @@ pub const ISSUE_SET: &str = "archbuilder.issue.set";
 pub const ISSUE_DELETE: &str = "archbuilder.issue.delete";
 /// Records an issue for each clash that has none yet.
 pub const ISSUE_FROM_CLASHES: &str = "archbuilder.issue.from_clashes";
+/// The identifier of the command that makes issues of what is in the way of a wheelchair.
+pub const ISSUE_FROM_ACCESS: &str = "archbuilder.issue.from_access";
 /// Records an issue for each information requirement the model fails.
 pub const ISSUE_FROM_IDS: &str = "archbuilder.issue.from_ids";
 /// Records what differs from another saved model as issues, one each for added, changed and
@@ -280,6 +282,86 @@ fn from_clashes(ctx: &mut Context<'_>, p: CheckParams) -> Result<Issued> {
             status: "open".to_owned(),
             elements: ids,
             point: Some(clash.point),
+            guid: None,
+        };
+        made.push(IdParam(create_record(ctx, &record)?));
+    }
+    Ok(Issued { issues: made })
+}
+
+/// Parameters of `archbuilder.issue.from_access`, in meters; the usual values when absent
+/// ([`archbuilder_model::travel::Rules`]).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AccessParams {
+    /// The least width of a door; 0.9.
+    #[serde(default)]
+    pub door: Option<f64>,
+    /// The least clear width of the way to a room; 0.9.
+    #[serde(default)]
+    pub way: Option<f64>,
+    /// The turning circle in a bathroom, a WC and a hall; 1.5.
+    #[serde(default)]
+    pub turning: Option<f64>,
+    /// The steepest ramp, rise over run; 0.08.
+    #[serde(default)]
+    pub slope: Option<f64>,
+}
+
+fn from_access(ctx: &mut Context<'_>, p: AccessParams) -> Result<Issued> {
+    use archbuilder_model::travel::{Barrier, Rules, barriers};
+    ctx.checkpoint()?;
+    let usual = Rules::default();
+    let given = |value: Option<f64>, usual: f64, most: f64| match value {
+        None => Ok(usual),
+        Some(v) if v > 0.0 && v <= most => Ok(v),
+        Some(_) => Err(Error::new(arc_command::error::codes::PARAMS_INVALID)),
+    };
+    let rules = Rules {
+        door: given(p.door, usual.door, 3.0)?,
+        way: given(p.way, usual.way, 3.0)?,
+        turning: given(p.turning, usual.turning, 3.0)?,
+        slope: given(p.slope, usual.slope, 1.0)?,
+        ..usual
+    };
+    let language = spatial::language(ctx.snapshot()).unwrap_or("en-US");
+    let known: BTreeSet<(String, Vec<ObjectId>)> = spatial::objects(ctx.snapshot(), ISSUE)
+        .iter()
+        .filter_map(|o| {
+            let name = types::text(&o.values, field::NAME)?;
+            Some((name.to_owned(), elements_of(&o.values)))
+        })
+        .collect();
+    let mut made = Vec::new();
+    for found in barriers(ctx.snapshot(), &rules) {
+        let title = format!(
+            "{} ({})",
+            archbuilder_model::defaults::barrier(language, found.barrier),
+            found.name
+        );
+        let title = clip(&title, MAX_TITLE);
+        if known.contains(&(title.clone(), vec![found.object])) {
+            continue;
+        }
+        let say = |v: f64| match found.barrier {
+            Barrier::Slope => format!("{:.1} %", v * 100.0),
+            _ => format!("{v:.2} m"),
+        };
+        let sign = if found.barrier == Barrier::Slope {
+            '>'
+        } else {
+            '<'
+        };
+        let note = match found.value {
+            Some(value) => format!("{} {sign} {}", say(value), say(found.asked)),
+            None => say(found.asked),
+        };
+        let record = Record {
+            title,
+            note,
+            status: "open".to_owned(),
+            elements: vec![found.object],
+            point: Some(found.at),
             guid: None,
         };
         made.push(IdParam(create_record(ctx, &record)?));
@@ -701,6 +783,21 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             }
             .message_id,
             from_clashes,
+        )
+        .with_permissions(edit),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            ISSUE_FROM_ACCESS,
+            Msg {
+                message_id: "ab-cmd-issue-from-access-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-issue-from-access-description",
+            }
+            .message_id,
+            from_access,
         )
         .with_permissions(edit),
     )?;

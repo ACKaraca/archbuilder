@@ -102,6 +102,8 @@ pub enum CategoryParam {
     BarList,
     /// The steel connections.
     Connections,
+    /// The work items of the bill of quantities.
+    Bill,
 }
 
 impl From<CategoryParam> for Category {
@@ -133,6 +135,7 @@ impl From<CategoryParam> for Category {
             CategoryParam::Members => Self::Members,
             CategoryParam::BarList => Self::BarList,
             CategoryParam::Connections => Self::Connections,
+            CategoryParam::Bill => Self::Bill,
         }
     }
 }
@@ -263,6 +266,14 @@ pub struct CreateSchedule {
     #[serde(default)]
     #[schemars(length(max = 32))]
     pub rules: Option<Vec<RuleParam>>,
+    /// The key of the field whose values become columns, such as `storey`; an empty text goes
+    /// back to a list.
+    #[serde(default)]
+    pub across: Option<String>,
+    /// The key of the column summed under each of those values; the elements are counted without
+    /// one. An empty text counts again.
+    #[serde(default)]
+    pub across_sum: Option<String>,
 }
 
 /// What `archbuilder.schedule.create` returns.
@@ -464,6 +475,14 @@ pub struct UpdateSchedule {
     #[serde(default)]
     #[schemars(length(max = 32))]
     pub rules: Option<Vec<RuleParam>>,
+    /// The key of the field whose values become columns, such as `storey`; an empty text goes
+    /// back to a list.
+    #[serde(default)]
+    pub across: Option<String>,
+    /// The key of the column summed under each of those values; the elements are counted without
+    /// one. An empty text counts again.
+    #[serde(default)]
+    pub across_sum: Option<String>,
 }
 
 /// Parameters of `archbuilder.schedule.delete`, `table` and `export_csv`'s reading half.
@@ -572,6 +591,8 @@ fn make(ctx: &mut Context<'_>, p: CreateSchedule) -> Result<ScheduleMade> {
     s.group = p.group.filter(|g| !g.is_empty());
     s.itemized = p.itemized.unwrap_or(true);
     s.rules = rules_of(p.rules.unwrap_or_default())?;
+    s.across = p.across.filter(|k| !k.is_empty());
+    s.across_sum = p.across_sum.filter(|k| !k.is_empty());
     let id = create(ctx, SCHEDULE, Some(owner), s.values())?;
     ensure_valid(ctx)?;
     Ok(ScheduleMade {
@@ -603,6 +624,12 @@ fn update(ctx: &mut Context<'_>, p: UpdateSchedule) -> Result<ScheduleMade> {
     if let Some(rules) = p.rules {
         s.rules = rules_of(rules)?;
     }
+    if let Some(across) = p.across {
+        s.across = Some(across).filter(|k| !k.is_empty());
+    }
+    if let Some(sum) = p.across_sum {
+        s.across_sum = Some(sum).filter(|k| !k.is_empty());
+    }
     if recomputed {
         // A filter or a rule that no row can answer would leave the table empty.
         sched::table(ctx.snapshot(), &s)?;
@@ -618,6 +645,8 @@ fn update(ctx: &mut Context<'_>, p: UpdateSchedule) -> Result<ScheduleMade> {
             sched::field::GROUP => "group",
             sched::field::ITEMIZED => "itemized",
             sched::field::RULES => "rules",
+            sched::field::ACROSS => "across",
+            sched::field::ACROSS_SUM => "across_sum",
             _ => continue,
         };
         txn.modify(s.id, arc_doc::FieldPath::new(name), value)?;
@@ -705,10 +734,20 @@ fn select_row(ctx: &mut Context<'_>, p: SelectRow) -> Result<()> {
         Error::new(codes::SCHEDULE_ROW_UNKNOWN)
             .with_arg("row", i64::try_from(p.row).unwrap_or(i64::MAX))
     })?;
+    // A row of the bill shows what it measures.
+    let elements = if table.category == sched::Category::Bill {
+        archbuilder_model::work_item::lines(ctx.snapshot())
+            .into_iter()
+            .filter(|l| row.elements.contains(&l.id))
+            .flat_map(|l| l.elements)
+            .collect()
+    } else {
+        row.elements.clone()
+    };
     select_objects(
         ctx,
         SelectObjects {
-            objects: row.elements.iter().copied().map(IdParam).collect(),
+            objects: elements.into_iter().map(IdParam).collect(),
             mode: p.mode,
             gesture: None,
         },
@@ -761,6 +800,15 @@ fn set_cell(ctx: &mut Context<'_>, p: SetCell) -> Result<CellSet> {
     let Edit::Field(name) = edit else {
         return Err(Error::new(codes::SCHEDULE_CELL_DERIVED).with_arg("column", p.column.as_str()));
     };
+    if s.category == sched::Category::Bill {
+        for IdParam(id) in &p.elements {
+            crate::work_item::set_cell(ctx, *id, name, &p.value)?;
+        }
+        return Ok(CellSet {
+            changed: p.elements.len(),
+            types: Vec::new(),
+        });
+    }
     let kind = sched::type_kind(s.category);
     let mut out = CellSet::default();
     let mut handled: Vec<ObjectId> = Vec::new();

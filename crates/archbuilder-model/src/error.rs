@@ -702,6 +702,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-model-datum-label-duplicate",
     };
+    /// Walls of a building reach over the setback of its parcel (a warning).
+    pub const SETBACK_CROSSED: ErrorCode = ErrorCode {
+        code: "ab.model.location_setback",
+        category: Category::Conflict,
+        message_id: "ab-model-location-setback",
+    };
     /// Geometry lies farther from the internal origin than the document's precision distance (a
     /// warning).
     pub const LOCATION_DISTANT: ErrorCode = ErrorCode {

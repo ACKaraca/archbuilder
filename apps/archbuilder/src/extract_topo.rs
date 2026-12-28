@@ -10,9 +10,11 @@ use arc_gpu::{
     Extraction, LineItem, LinePath, LineStyle, LineWidth, MeshInstance, MeshItem, RenderItem,
 };
 use arc_mesh::TriMesh;
+use archbuilder_model::material::Library;
+use archbuilder_model::site_region::{self, Region};
 use archbuilder_model::spatial;
 use archbuilder_model::topo;
-use archbuilder_model::types::{PAD, TERRAIN};
+use archbuilder_model::types::{MATERIAL, PAD, SITE_REGION, TERRAIN};
 
 const EARTH: Color = Color {
     r: 0.52,
@@ -26,6 +28,21 @@ const PAD_LINE: Color = Color {
     b: 0.38,
     a: 1.0,
 };
+/// A region without a material, and the painted lines of a parking row.
+const PAVING: Color = Color {
+    r: 0.45,
+    g: 0.46,
+    b: 0.48,
+    a: 1.0,
+};
+const PAINT: Color = Color {
+    r: 0.95,
+    g: 0.95,
+    b: 0.95,
+    a: 1.0,
+};
+/// How far a region lies above the terrain, so that it shows whole, in meters.
+const LIFT: f64 = 0.02;
 const LINKED: Color = Color {
     r: 0.62,
     g: 0.66,
@@ -135,24 +152,103 @@ pub fn extract_line(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
     })
 }
 
-/// The terrains to extract again after a commit: all of them when a pad changed.
+/// A region of the site: its material laid on the terrain, and the painted lines of a parking
+/// row.
+///
+/// # Errors
+/// The errors of a mesh that is too large.
+pub fn extract_region(
+    snapshot: &Snapshot,
+    object: &Object,
+    _cancel: &Cancel,
+) -> Result<Extraction> {
+    let mut extraction = Extraction::default();
+    let Some(region) = Region::from_values(&object.values) else {
+        return Ok(extraction);
+    };
+    let ground = site_region::ground(snapshot);
+    let mut points: Vec<Point3> = Vec::new();
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
+    for piece in site_region::laid(&ground, &region.outline()) {
+        let Ok(first) = u32::try_from(points.len()) else {
+            break;
+        };
+        let mut corners = 0_u32;
+        for &p in &piece.points {
+            points.push(Point3::new(p[0], p[1], piece.plane.z(p) + LIFT));
+            corners += 1;
+        }
+        triangles.extend((2..corners).map(|k| [first, first + k - 1, first + k]));
+    }
+    let Some(&origin) = points.first() else {
+        return Ok(extraction);
+    };
+    for p in &mut points {
+        *p = Point3::new(p.x - origin.x, p.y - origin.y, p.z - origin.z);
+    }
+    let mesh = TriMesh::new(points, triangles, &Limits::DEFAULT)?;
+    crate::material_panel::cover(
+        &mut extraction,
+        snapshot,
+        &Library::of(snapshot),
+        &region.material,
+        PAVING,
+        (mesh, origin),
+    )?;
+    let paint = region.paint();
+    if !paint.is_empty() {
+        #[expect(clippy::cast_possible_truncation, reason = "display precision")]
+        let paths = paint
+            .iter()
+            .map(|[a, b]| LinePath {
+                // A point per quarter follows the slope of the ground.
+                points: (0..=4)
+                    .map(|k| {
+                        let t = f64::from(k) / 4.0;
+                        let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                        let z = site_region::height(&ground, p) + 2.0 * LIFT;
+                        [
+                            (p[0] - origin.x) as f32,
+                            (p[1] - origin.y) as f32,
+                            (z - origin.z) as f32,
+                        ]
+                    })
+                    .collect(),
+                closed: false,
+            })
+            .collect();
+        extraction.items.push(RenderItem::Lines(LineItem {
+            origin,
+            paths,
+            style: LineStyle::round(LineWidth::Screen(1.5)),
+            color: PAINT,
+        }));
+    }
+    Ok(extraction)
+}
+
+/// What to extract again after a commit: every terrain when a pad changed, every region when the
+/// ground under it or a material did.
 #[must_use]
 pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
     let Changes::Listed(by_type) = changes else {
         return Vec::new();
     };
-    let any = by_type.iter().any(|(key, g)| {
-        key.as_str() == PAD
-            && (!g.created.is_empty()
-                || !g.modified.is_empty()
-                || !g.recreated.is_empty()
-                || !g.deleted.is_empty())
-    });
-    if !any {
-        return Vec::new();
-    }
-    spatial::objects(snapshot, TERRAIN)
+    let changed = |keys: &[&str]| {
+        by_type.iter().any(|(key, g)| {
+            keys.contains(&key.as_str())
+                && (!g.created.is_empty()
+                    || !g.modified.is_empty()
+                    || !g.recreated.is_empty()
+                    || !g.deleted.is_empty())
+        })
+    };
+    let terrains = changed(&[PAD]).then_some(TERRAIN);
+    let regions = changed(&[PAD, TERRAIN, MATERIAL]).then_some(SITE_REGION);
+    terrains
         .into_iter()
+        .chain(regions)
+        .flat_map(|key| spatial::objects(snapshot, key))
         .map(|o| o.id)
         .collect()
 }

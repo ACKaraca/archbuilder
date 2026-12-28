@@ -153,6 +153,10 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         "archbuilder.property_line.create",
         json!({"points": [[-35.0, -35.0], [35.0, -35.0], [35.0, 35.0]]}),
     );
+    r(
+        "archbuilder.site_region.create",
+        json!({"points": [[-15.0, -25.0], [-10.0, -25.0], [-10.0, -20.0]]}),
+    );
     let roof = r(
         "archbuilder.roof.create",
         json!({"picks": [[5.0, 3.0]], "slope": 0.5}),
@@ -245,6 +249,22 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     r(
         "archbuilder.beam.bend",
         json!({"beams": [bent["member"]], "rise": 1.5}),
+    );
+    r(
+        "archbuilder.retaining_wall.create",
+        json!({"points": [[75.0, 10.0], [83.0, 10.0], [83.0, 14.0]]}),
+    );
+    r(
+        "archbuilder.column.capital",
+        json!({"columns": [column], "drop_size": 1.0, "size": 0.7}),
+    );
+    r(
+        "archbuilder.beam.hole",
+        json!({"at": [32.0, 3.0], "width": 0.15}),
+    );
+    r(
+        "archbuilder.beam_system.create",
+        json!({"points": [[60.0, 30.0], [66.0, 30.0], [66.0, 34.0], [60.0, 34.0]]}),
     );
     let storey = {
         let s = document.snapshot();

@@ -129,6 +129,7 @@ pub mod separation;
 pub mod shape;
 pub mod sheet;
 pub mod sheet_layout;
+pub mod site_region;
 pub mod sizing;
 pub mod sketch;
 pub mod spatial;
@@ -143,6 +144,7 @@ pub mod time;
 pub mod title_block;
 pub mod topo;
 pub mod transform;
+pub mod travel;
 pub mod types;
 pub mod underlay;
 pub mod units;
@@ -154,6 +156,7 @@ pub mod view_settings;
 pub mod walk;
 pub mod wall;
 pub mod wall_shape;
+pub mod work_item;
 
 use arc_base::Result;
 use arc_doc::TypeRegistry;
@@ -245,10 +248,22 @@ pub mod defaults {
             crate::types::TERRAIN => "Terrain",
             crate::types::PAD if tr => "Platform",
             crate::types::PAD => "Pad",
+            crate::types::SITE_REGION if tr => "Zemin Bölgesi",
+            crate::types::SITE_REGION => "Site Region",
             _ if tr => "Parsel Sınırı",
             _ => "Property Line",
         };
         format!("{word} {n}")
+    }
+
+    /// The name of the parking row numbered `n` in `language`: `Parking 1`, `Otopark 1`.
+    #[must_use]
+    pub fn parking(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Otopark {n}")
+        } else {
+            format!("Parking {n}")
+        }
     }
 
     /// The name of the 3D view numbered `n` in `language`: `3D View 2`, `3B Görünüm 2`.
@@ -639,6 +654,36 @@ pub mod defaults {
             format!("Asansör {n}")
         } else {
             format!("Elevator {n}")
+        }
+    }
+
+    /// The name of the escalator or, without steps, the moving walk numbered `n` in `language`.
+    #[must_use]
+    pub fn conveyor(language: &str, steps: bool, n: usize) -> String {
+        let word = match (turkish(language), steps) {
+            (true, true) => "Yürüyen merdiven",
+            (true, false) => "Yürüyen bant",
+            (false, true) => "Escalator",
+            (false, false) => "Moving walk",
+        };
+        format!("{word} {n}")
+    }
+
+    /// The title of the issue the accessibility check makes of a finding.
+    #[must_use]
+    pub fn barrier(language: &str, barrier: crate::travel::Barrier) -> &'static str {
+        use crate::travel::Barrier;
+        match (turkish(language), barrier) {
+            (true, Barrier::Door) => "Erişim: dar kapı",
+            (true, Barrier::Way) => "Erişim: yeterli genişlikte yol yok",
+            (true, Barrier::Turning) => "Erişim: dönüş dairesi sığmıyor",
+            (true, Barrier::Slope) => "Erişim: dik rampa",
+            (true, Barrier::Car) => "Erişim: küçük asansör kabini",
+            (false, Barrier::Door) => "Access: narrow door",
+            (false, Barrier::Way) => "Access: no way wide enough",
+            (false, Barrier::Turning) => "Access: no room to turn",
+            (false, Barrier::Slope) => "Access: steep ramp",
+            (false, Barrier::Car) => "Access: small elevator car",
         }
     }
 

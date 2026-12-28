@@ -79,6 +79,8 @@ pub const REVISION: &str = "archbuilder.revision";
 pub const SHEET_SET: &str = "archbuilder.sheet_set";
 /// A title block type: where it stands, rows and a logo (see [`crate::title_block`]).
 pub const TITLE_BLOCK: &str = "archbuilder.title_block";
+/// The type key of a work item of the bill of quantities, owned by the project.
+pub const WORK_ITEM: &str = "archbuilder.work_item";
 
 /// Field positions of `archbuilder.revision`.
 pub mod revision {
@@ -269,6 +271,8 @@ pub const TERRAIN: &str = "archbuilder.terrain";
 pub const PAD: &str = "archbuilder.pad";
 /// The type key of a property line, owned by the site.
 pub const PROPERTY_LINE: &str = "archbuilder.property_line";
+/// The type key of a region of the site or a parking row, owned by the site.
+pub const SITE_REGION: &str = "archbuilder.site_region";
 /// An area scheme: the rule that draws area boundaries.
 pub const AREA_SCHEME: &str = "archbuilder.area_scheme";
 /// An area of a scheme on a storey.
@@ -336,7 +340,7 @@ pub const MASS: &str = "archbuilder.mass";
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 40] = [
+pub const ELEMENTS: [&str; 41] = [
     UNDERLAY,
     MASS,
     CONNECTION,
@@ -377,11 +381,12 @@ pub const ELEMENTS: [&str; 40] = [
     TERRAIN,
     PAD,
     PROPERTY_LINE,
+    SITE_REGION,
 ];
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 32] = [
+pub const PARAMETER_HOSTS: [&str; 33] = [
     CONNECTION,
     REBAR,
     BEAM_SYSTEM,
@@ -414,6 +419,7 @@ pub const PARAMETER_HOSTS: [&str; 32] = [
     TERRAIN,
     PAD,
     PROPERTY_LINE,
+    SITE_REGION,
 ];
 
 /// The datums a building owns directly: they have no storey and span levels.
@@ -469,7 +475,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 91] = [
+pub const KEYS: [&str; 93] = [
+    WORK_ITEM,
     TITLE_BLOCK,
     UNDERLAY,
     MASS,
@@ -490,6 +497,7 @@ pub const KEYS: [&str; 91] = [
     TERRAIN,
     PAD,
     PROPERTY_LINE,
+    SITE_REGION,
     SECTION_TYPE,
     COLUMN,
     BEAM,
@@ -1331,6 +1339,14 @@ pub mod column {
     pub const LEAN_X: usize = 17;
     /// How far the top stands from the base along y.
     pub const LEAN_Y: usize = 18;
+    /// The size of the capital at its top, its section scaled.
+    pub const CAPITAL_SIZE: usize = 19;
+    /// The height of the capital.
+    pub const CAPITAL_DEPTH: usize = 20;
+    /// The side of the square drop panel.
+    pub const DROP_SIZE: usize = 21;
+    /// The thickness of the drop panel.
+    pub const DROP_DEPTH: usize = 22;
 }
 
 /// Field positions of `archbuilder.beam`.
@@ -1369,6 +1385,8 @@ pub mod beam {
     pub const PINNED: usize = 15;
     /// How far the middle of the axis lies from the line between the ends (absent: straight).
     pub const BEND: usize = 20;
+    /// The holes through it.
+    pub const HOLES: usize = 21;
 }
 
 /// Field positions of `archbuilder.foundation`.
@@ -1409,6 +1427,12 @@ pub mod foundation {
     pub const PILE_LENGTH: usize = 16;
     /// The field `pinned`.
     pub const PINNED: usize = 17;
+    /// The thickness of a retaining wall's stem at its top.
+    pub const STEM_TOP: usize = 22;
+    /// Its thickness at the base.
+    pub const STEM_BOTTOM: usize = 23;
+    /// How far the base reaches in front of the stem.
+    pub const TOE: usize = 24;
 }
 
 /// Field positions of `archbuilder.beam_system`.
@@ -1431,6 +1455,8 @@ pub mod beam_system {
     pub const SECTION: usize = 7;
     /// The field `pinned`.
     pub const PINNED: usize = 8;
+    /// Whether members run across the first ones as well.
+    pub const BOTH_WAYS: usize = 13;
 }
 
 /// Field positions of `archbuilder.truss`.
@@ -2006,6 +2032,34 @@ pub mod elevator {
     pub const STOPS: usize = 11;
     /// Whether the elevator is pinned.
     pub const PINNED: usize = 12;
+    /// The incline of an escalator or a moving walk, an angle; absent for an elevator.
+    pub const INCLINE: usize = 17;
+    /// The length in plan of a level moving walk, in meters.
+    pub const LENGTH: usize = 18;
+}
+
+/// Field positions of a work item.
+pub mod work_item {
+    /// Its code in the price list: the record's name.
+    pub const NAME: usize = 0;
+    /// What is done.
+    pub const DESCRIPTION: usize = 1;
+    /// The unit it is paid by.
+    pub const UNIT: usize = 2;
+    /// The price of one unit.
+    pub const PRICE: usize = 3;
+    /// The part of the bill it is in.
+    pub const CHAPTER: usize = 4;
+    /// The name of the schedule category that is measured.
+    pub const SOURCE: usize = 5;
+    /// The key of the column that is summed.
+    pub const MEASURE: usize = 6;
+    /// The formula that chooses the elements.
+    pub const FILTER: usize = 7;
+    /// What the sum is multiplied by.
+    pub const FACTOR: usize = 8;
+    /// The quantity typed by hand.
+    pub const QUANTITY: usize = 9;
 }
 
 /// Field positions of a terrain.
@@ -2098,6 +2152,29 @@ pub mod property_line {
     pub const POINTS: usize = 1;
     /// Whether it is pinned.
     pub const PINNED: usize = 2;
+    /// The setback of each side as text ([`crate::site_region::setbacks`]), behind the fields
+    /// every element has.
+    pub const SETBACK: usize = 7;
+}
+
+/// Field positions of `archbuilder.site_region`.
+pub mod site_region {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The outline, or the start and the end of a parking row; records of x and y.
+    pub const POINTS: usize = 1;
+    /// The material's name.
+    pub const MATERIAL: usize = 2;
+    /// The width of a parking stall, in meters; absent for a region.
+    pub const STALL_WIDTH: usize = 3;
+    /// The depth of a parking stall, in meters.
+    pub const STALL_DEPTH: usize = 4;
+    /// The angle of the stalls to their row, in radians.
+    pub const STALL_ANGLE: usize = 5;
+    /// The number of accessible stalls.
+    pub const ACCESSIBLE: usize = 6;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 7;
 }
 
 /// Field positions of `archbuilder.mass`.
@@ -2735,6 +2812,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (REVISION, revision_fields()),
         (SHEET_SET, sheet_set_fields()),
         (TITLE_BLOCK, crate::title_block::fields()),
+        (WORK_ITEM, crate::work_item::fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
@@ -2780,6 +2858,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (LINK, link_fields()),
         (UNDERLAY, underlay_fields()),
         (PROPERTY_LINE, property_line_fields()),
+        (SITE_REGION, site_region_fields()),
         (AREA_SCHEME, area_scheme_fields()),
         (AREA, area_fields()),
         (DORMER, dormer_fields()),
@@ -3968,6 +4047,33 @@ fn property_line_fields() -> Vec<FieldDecl> {
     ]
 }
 
+#[expect(clippy::cast_possible_wrap, reason = "a small constant")]
+fn site_region_fields() -> Vec<FieldDecl> {
+    use crate::site_region::{ANGLE_RANGE, MAX_STALLS, STALL_RANGE};
+    let quantity = |name, dimension, range| {
+        FieldDecl::new(name, ValueType::Quantity(dimension))
+            .optional()
+            .with_bound(real(range))
+            .in_aspect("geometry")
+    };
+    vec![
+        name_field("identity"),
+        point_list("points", &["x", "y"], crate::topo::MAX_CORNERS),
+        text_field("material", NAME_BYTES),
+        quantity("stall_width", Dimension::LENGTH, STALL_RANGE),
+        quantity("stall_depth", Dimension::LENGTH, STALL_RANGE),
+        quantity("stall_angle", Dimension::ANGLE, ANGLE_RANGE),
+        FieldDecl::new("accessible", ValueType::I64)
+            .optional()
+            .with_bound(Bound::Int {
+                min: 0,
+                max: MAX_STALLS as i64,
+            })
+            .in_aspect("geometry"),
+        pinned_field(0),
+    ]
+}
+
 fn mass_fields() -> Vec<FieldDecl> {
     use crate::mass::HEIGHT_RANGE;
     vec![
@@ -4786,10 +4892,19 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             optional_length("label_x", COORDINATE_RANGE),
             optional_length("label_y", COORDINATE_RANGE),
         ]],
+        ELEVATOR => vec![vec![
+            FieldDecl::new("incline", ValueType::Quantity(Dimension::ANGLE))
+                .optional()
+                .with_bound(real(crate::elevator::INCLINE_RANGE))
+                .in_aspect("geometry"),
+            optional_length("length", crate::elevator::LENGTH_RANGE),
+        ]],
+        PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![crate::material::texture_fields()],
         SCHEDULE => vec![
             crate::schedule::rule_fields(),
             crate::schedule::set_fields(),
+            crate::schedule::across_fields(),
         ],
         SHEET => {
             let mut block = reference_to(TITLE_BLOCK);
@@ -4802,11 +4917,23 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             ]]
         }
         STAIR => vec![vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)]],
-        COLUMN => vec![vec![
-            optional_length("lean_x", crate::structural::LEAN_RANGE),
-            optional_length("lean_y", crate::structural::LEAN_RANGE),
+        COLUMN => vec![
+            vec![
+                optional_length("lean_x", crate::structural::LEAN_RANGE),
+                optional_length("lean_y", crate::structural::LEAN_RANGE),
+            ],
+            crate::structural::capital_fields(),
+        ],
+        BEAM => vec![
+            vec![optional_length("bend", crate::structural::BEND_RANGE)],
+            vec![crate::structural::holes_field()],
+        ],
+        FOUNDATION => vec![crate::foundation::stem_fields()],
+        BEAM_SYSTEM => vec![vec![
+            FieldDecl::new("both_ways", ValueType::Bool)
+                .optional()
+                .in_aspect("geometry"),
         ]],
-        BEAM => vec![vec![optional_length("bend", crate::structural::BEND_RANGE)]],
         REBAR => vec![crate::rebar::late_fields()],
         CONNECTION => vec![crate::connection::late_fields()],
         ROOF_EXTRUSION => vec![vec![
@@ -5088,6 +5215,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         LINK => link::PINNED,
         UNDERLAY => underlay::PINNED,
         PROPERTY_LINE => property_line::PINNED,
+        SITE_REGION => site_region::PINNED,
         AREA => area::PINNED,
         WALL => wall::PINNED,
         DOOR | WINDOW => insert::PINNED,
@@ -5308,7 +5436,22 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 29] = [
+        let expect: [(&str, &[(&str, usize)]); 31] = [
+            (
+                WORK_ITEM,
+                &[
+                    ("name", work_item::NAME),
+                    ("description", work_item::DESCRIPTION),
+                    ("unit", work_item::UNIT),
+                    ("price", work_item::PRICE),
+                    ("chapter", work_item::CHAPTER),
+                    ("source", work_item::SOURCE),
+                    ("measure", work_item::MEASURE),
+                    ("filter", work_item::FILTER),
+                    ("factor", work_item::FACTOR),
+                    ("quantity", work_item::QUANTITY),
+                ],
+            ),
             (
                 MASS,
                 &[
@@ -5369,6 +5512,8 @@ mod tests {
                     ("top_level", elevator::TOP_LEVEL),
                     ("stops", elevator::STOPS),
                     ("pinned", elevator::PINNED),
+                    ("incline", elevator::INCLINE),
+                    ("length", elevator::LENGTH),
                 ],
             ),
             (
@@ -5430,6 +5575,20 @@ mod tests {
                     ("name", property_line::NAME),
                     ("points", property_line::POINTS),
                     ("pinned", property_line::PINNED),
+                    ("setback", property_line::SETBACK),
+                ],
+            ),
+            (
+                SITE_REGION,
+                &[
+                    ("name", site_region::NAME),
+                    ("points", site_region::POINTS),
+                    ("material", site_region::MATERIAL),
+                    ("stall_width", site_region::STALL_WIDTH),
+                    ("stall_depth", site_region::STALL_DEPTH),
+                    ("stall_angle", site_region::STALL_ANGLE),
+                    ("accessible", site_region::ACCESSIBLE),
+                    ("pinned", site_region::PINNED),
                 ],
             ),
             (

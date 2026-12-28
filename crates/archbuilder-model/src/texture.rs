@@ -1,6 +1,6 @@
 //! What a material looks like close up: a pattern made here from the color of the material, or a
 //! picture of the user. The pattern repeats over the faces that show the material in 3D; drawings
-//! keep the cut pattern ([`crate::material::Pattern`]).
+//! show its joints ([`crate::plan`]) and keep the cut pattern ([`crate::material::Pattern`]).
 
 use std::sync::{Arc, Mutex};
 
@@ -60,7 +60,7 @@ coded! {
 
 impl Texture {
     /// The usual width and height of one repeat, in meters.
-    const fn size(self) -> [f64; 2] {
+    pub(crate) const fn size(self) -> [f64; 2] {
         match self {
             Self::Block => [0.8, 0.8],
             Self::Tile | Self::Parquet => [0.6, 0.6],
@@ -195,6 +195,28 @@ fn on_joint([x, y]: [f32; 2], [wide, high]: [f32; 2], joint: f32) -> bool {
     near(x, wide) || near(y, high)
 }
 
+/// Where the boards of the `row`th row from below end, 0 to 1 along the repeat.
+pub(crate) fn board_end(row: u8) -> f64 {
+    // The rows of an image count from its top.
+    f64::from(1.0 - chance(7 - i32::from(row), 0, 5)).rem_euclid(1.0)
+}
+
+/// Where the stones of the `row`th course from below end, 0 to 1 along the repeat.
+pub(crate) fn stone_ends(row: u8) -> [f64; 3] {
+    let row = 3 - i32::from(row);
+    let from = f64::from(chance(row, 2, 17));
+    let [first, second] = stones(row).map(f64::from);
+    [0.0, first, second].map(|at| (at - from).rem_euclid(1.0))
+}
+
+/// Where the first and the second of the three stones in the course `row` end.
+fn stones(row: i32) -> [f32; 2] {
+    [
+        0.22 + 0.16 * chance(row, 3, 17),
+        0.6 + 0.14 * chance(row, 4, 17),
+    ]
+}
+
 /// How bright the texture is at a place of the image, 1 for the color of the material; `None` on
 /// a joint.
 fn shade(texture: Texture, at: [f32; 2]) -> Option<f32> {
@@ -243,8 +265,7 @@ fn shade(texture: Texture, at: [f32; 2]) -> Option<f32> {
             let from = chance(row, 2, 17);
             let along = (x + from).fract();
             // Three stones in a course, the joints at a place of their own.
-            let first = 0.22 + 0.16 * chance(row, 3, 17);
-            let second = 0.6 + 0.14 * chance(row, 4, 17);
+            let [first, second] = stones(row);
             let (stone, start, end) = if along < first {
                 (0, 0.0, first)
             } else if along < second {

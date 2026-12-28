@@ -105,6 +105,9 @@ impl Mapper<'_> {
             FoundationKind::PileCap => (ElementKind::Footing, "PILE_CAP", FOOTING_SET),
             FoundationKind::Raft => (ElementKind::Slab, "BASESLAB", "Qto_SlabBaseQuantities"),
             FoundationKind::Pile => (ElementKind::Pile, "BORED", "Qto_PileBaseQuantities"),
+            FoundationKind::RetainingWall => {
+                (ElementKind::Wall, "SOLIDWALL", "Qto_WallBaseQuantities")
+            }
         };
         // A cap is its own element and each of its piles another.
         let own = if d.kind == FoundationKind::PileCap {
@@ -296,7 +299,7 @@ impl Mapper<'_> {
         element.element_type = Some(type_id);
         let (from, to, u) = body.frame;
         let axis = to - from;
-        if body.path.is_empty() {
+        if body.path.is_empty() && !body.shaped {
             element.placement =
                 Placement::new(Point3::new(from.x, from.y, from.z - level), axis, u);
             let mut loops = section.loops().into_iter();
@@ -308,7 +311,7 @@ impl Mapper<'_> {
                 depth: axis.norm(),
             });
         } else {
-            // A bent beam and a leaning column with level ends: their faces.
+            // A bent beam, a leaning column with level ends, a capital, a hole: their faces.
             element.body = brep(&body.solids, &WORLD, level);
         }
         element.quantity_sets.push(QuantitySet::new(
@@ -345,10 +348,10 @@ impl Mapper<'_> {
             ),
             _ => (
                 ElementKind::Beam,
-                if usage == Some(BeamUsage::Joist) {
-                    "JOIST"
-                } else {
-                    "BEAM"
+                match usage {
+                    Some(BeamUsage::Joist) => "JOIST",
+                    Some(BeamUsage::Lintel) => "LINTEL",
+                    _ => "BEAM",
                 },
                 "Pset_BeamCommon",
                 "Qto_BeamBaseQuantities",

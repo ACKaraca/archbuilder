@@ -12,7 +12,6 @@ use arc_geom::Polyhedron;
 use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
 use arc_mesh::TriMesh;
 use archbuilder_model::dormer::PartKind;
-use archbuilder_model::elevator::CAR_HEIGHT;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{DORMER, ELEVATOR, LEVEL, ROOF, ROOF_EDGE, STOREY, WALL};
 
@@ -121,17 +120,9 @@ pub fn extract_elevator(
     let Some(derived) = archbuilder_model::elevator::derived(snapshot, object) else {
         return Ok(extraction);
     };
-    let region = archbuilder_model::floor::Boundary::polygons(vec![derived.elevator.car_outline()])
-        .region()?;
-    let solid = arc_geom::prism(
-        &region,
-        derived.base,
-        CAR_HEIGHT,
-        0.01,
-        &Tolerance::DEFAULT,
-        &Limits::DEFAULT,
-    )?;
-    add(&mut extraction, &solid, CAR)?;
+    for solid in derived.solids()? {
+        add(&mut extraction, &solid, CAR)?;
+    }
     Ok(extraction)
 }
 

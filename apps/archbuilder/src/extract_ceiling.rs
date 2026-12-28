@@ -54,7 +54,7 @@ pub fn extract_ceiling(
         &mut extraction,
         snapshot,
         &archbuilder_model::material::Library::of(snapshot),
-        &crate::material_panel::face_material(
+        &archbuilder_model::material::face_material(
             snapshot,
             archbuilder_model::element_type::TypeKind::Ceiling,
             &object.values,

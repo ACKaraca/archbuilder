@@ -20,7 +20,7 @@ const OPEN: &str = "/* ARCBUILDER-RECORDS 1 ";
 const CLOSE: &str = "*/\n";
 
 /// Drawing content: not part of a model exchange.
-const DRAWING: [&str; 12] = [
+const DRAWING: [&str; 13] = [
     PLAN_VIEW,
     types::MODEL_VIEW,
     types::SHEET,
@@ -28,6 +28,7 @@ const DRAWING: [&str; 12] = [
     types::SHEET_VIEWPORT,
     types::SHEET_SET,
     types::TITLE_BLOCK,
+    types::WORK_ITEM,
     types::SCHEDULE,
     types::ANNOTATION,
     types::LINK,

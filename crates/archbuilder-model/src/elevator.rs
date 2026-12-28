@@ -12,9 +12,15 @@
 //! floor, roof and ceiling its span passes through, like a shaft element ([`crate::opening`] reads
 //! [`span`]): from the base level to the top level plus the overrun. The pit lies below the base
 //! level and cuts nothing. Nothing of this is stored.
+//!
+//! An escalator or a moving walk is a record of the same kind with a [`Conveyor`]: its middle is
+//! the edge of its lower landing, its direction the way up, its car width the width of a step and
+//! its clearance the width of a balustrade. [`derived`] turns it into the box it fills in plan, so
+//! that everything that reads a car reads the whole length of it.
 
-use arc_base::ObjectId;
+use arc_base::{Limits, ObjectId, Result, Tolerance};
 use arc_doc::{Object, Snapshot, Value};
+use arc_geom::Polyhedron;
 
 use crate::floor::Boundary;
 use crate::opening::ShaftSpan;
@@ -44,6 +50,48 @@ pub const CAR_HEIGHT: f64 = 2.4;
 /// The thickness of the shaft wall drawn in plan, in meters.
 pub const WALL_DRAWN: f64 = 0.2;
 
+/// The range of the incline, in radians: up to 35 degrees.
+pub const INCLINE_RANGE: (f64, f64) = (0.0, 0.611);
+/// The range of the length of a level moving walk, in meters.
+pub const LENGTH_RANGE: (f64, f64) = (3.0, 200.0);
+/// The steepest incline of a moving walk, in radians (12 degrees); a steeper one has steps.
+pub const WALK_INCLINE: f64 = 0.2095;
+/// The level part at each end of a conveyor, in meters.
+pub const LANDING: f64 = 1.2;
+/// The width of a balustrade: the clearance of a conveyor, in meters.
+pub const BALUSTRADE: f64 = 0.28;
+/// The height of a balustrade, in meters.
+const BALUSTRADE_HEIGHT: f64 = 0.95;
+/// The depth of the truss under the steps, in meters.
+const TRUSS: f64 = 0.9;
+/// The headroom the opening over a conveyor leaves, in meters.
+const HEADROOM: f64 = 2.3;
+/// The depth of a step, in meters.
+pub const STEP: f64 = 0.4;
+
+/// What makes an elevator record an escalator or a moving walk.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Conveyor {
+    /// The incline, in radians; 0 for a level moving walk.
+    pub incline: f64,
+    /// The length in plan, in meters: authored for a level one, else derived from the rise.
+    pub length: f64,
+}
+
+impl Conveyor {
+    /// Whether it has steps: an escalator, not a moving walk.
+    #[must_use]
+    pub fn has_steps(&self) -> bool {
+        self.incline > WALK_INCLINE
+    }
+
+    /// Whether it stays on its level.
+    #[must_use]
+    pub fn is_level(&self) -> bool {
+        self.incline < 1.0e-3
+    }
+}
+
 /// The authored data of an elevator, lengths in meters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Elevator {
@@ -65,6 +113,8 @@ pub struct Elevator {
     pub top_level: Option<ObjectId>,
     /// The levels served; every level from the base to the top when empty.
     pub stops: Vec<ObjectId>,
+    /// Set for an escalator or a moving walk.
+    pub conveyor: Option<Conveyor>,
 }
 
 impl Elevator {
@@ -103,13 +153,23 @@ impl Elevator {
                 _ => None,
             },
             stops,
+            conveyor: values
+                .get(elevator::INCLINE)
+                .and_then(|v| match v {
+                    Some(Value::Quantity(q)) => Some(q.value()),
+                    _ => None,
+                })
+                .map(|incline| Conveyor {
+                    incline,
+                    length: m(elevator::LENGTH).unwrap_or(LENGTH_RANGE.0),
+                }),
         })
     }
 
     /// The field values of a record of this elevator named `name`.
     #[must_use]
     pub fn values(&self, name: &str) -> Vec<Option<Value>> {
-        let mut values: Vec<Option<Value>> = vec![None; elevator::STOPS + 1];
+        let mut values: Vec<Option<Value>> = vec![None; elevator::LENGTH + 1];
         values[elevator::NAME] = Some(Value::String(name.to_owned()));
         values[elevator::X] = Some(types::length(self.center[0]));
         values[elevator::Y] = Some(types::length(self.center[1]));
@@ -122,6 +182,10 @@ impl Elevator {
         values[elevator::OVERRUN] = Some(types::length(self.overrun));
         values[elevator::TOP_LEVEL] = self.top_level.map(Value::Reference);
         values[elevator::STOPS] = (!self.stops.is_empty()).then(|| Self::stops_value(&self.stops));
+        // The record's default stands where nothing is authored.
+        values[elevator::PINNED] = Some(Value::Bool(false));
+        values[elevator::INCLINE] = self.conveyor.map(|c| crate::stair::angle(c.incline));
+        values[elevator::LENGTH] = self.conveyor.map(|c| types::length(c.length));
         values
     }
 
@@ -148,6 +212,9 @@ impl Elevator {
             && within(self.clearance, CLEARANCE_RANGE)
             && within(self.pit, PIT_RANGE)
             && within(self.overrun, PIT_RANGE)
+            && self
+                .conveyor
+                .is_none_or(|c| within(c.incline, INCLINE_RANGE) && within(c.length, LENGTH_RANGE))
     }
 
     /// The elevator under the plane motion `xf`: the middle moved, the direction turned.
@@ -170,6 +237,34 @@ impl Elevator {
         [
             self.center[0] + c * along - s * across,
             self.center[1] + s * along + c * across,
+        ]
+    }
+
+    /// A conveyor that climbs `rise` as the box it fills in plan: its middle and its length in the
+    /// place of the car's. An elevator is returned as it is.
+    #[must_use]
+    pub fn laid(mut self, rise: f64) -> Self {
+        if let Some(c) = &mut self.conveyor {
+            if !c.is_level() {
+                c.length = rise / c.incline.tan() + 2.0 * LANDING;
+            }
+            let length = c.length;
+            // From the edge of the lower landing to the middle of the box.
+            self.center = self.at(length / 2.0, 0.0);
+            self.car[1] = length;
+            self.overrun = 0.0;
+        }
+        self
+    }
+
+    /// The corners of the stretch from `from` to `to` along the direction, as wide as the shaft.
+    fn stretch(&self, from: f64, to: f64) -> Vec<[f64; 2]> {
+        let w = self.car[0] / 2.0 + self.clearance;
+        vec![
+            self.at(from, -w),
+            self.at(to, -w),
+            self.at(to, w),
+            self.at(from, w),
         ]
     }
 
@@ -245,13 +340,121 @@ impl Derived {
     pub fn z(&self) -> (f64, f64) {
         (self.base, self.top + self.elevator.overrun)
     }
+
+    /// The outline of what it cuts from the floors it passes: the shaft; for a conveyor that
+    /// climbs the part from where the headroom under the upper floor ends to its upper landing.
+    #[must_use]
+    pub fn opening(&self) -> Vec<[f64; 2]> {
+        let Some(conveyor) = self.elevator.conveyor else {
+            return self.elevator.shaft_outline();
+        };
+        let half = self.elevator.car[1] / 2.0;
+        let back = LANDING + HEADROOM / conveyor.incline.tan().max(0.01);
+        self.elevator
+            .stretch((half - back).max(-half), half - LANDING)
+    }
+
+    /// The lines of the steps of an escalator, or of the pallets of a moving walk every meter,
+    /// across it in plan, and the arrow up along its middle.
+    #[must_use]
+    pub fn step_lines(&self) -> Vec<Vec<[f64; 2]>> {
+        let e = &self.elevator;
+        let Some(conveyor) = e.conveyor else {
+            return Vec::new();
+        };
+        let (half, w) = (e.car[1] / 2.0, e.car[0] / 2.0);
+        let by = if conveyor.has_steps() { STEP } else { 1.0 };
+        let mut lines = Vec::new();
+        let mut s = -half + LANDING;
+        while s <= half - LANDING + 1.0e-6 && lines.len() < 1000 {
+            lines.push(vec![e.at(s, -w), e.at(s, w)]);
+            s += by;
+        }
+        let tip = half - LANDING / 2.0;
+        lines.push(vec![e.at(-half + LANDING / 2.0, 0.0), e.at(tip, 0.0)]);
+        lines.push(vec![
+            e.at(tip - 0.3, 0.12),
+            e.at(tip, 0.0),
+            e.at(tip - 0.3, -0.12),
+        ]);
+        lines
+    }
+
+    /// The solids: the car of an elevator at its base level; the truss with its steps and the two
+    /// balustrades of a conveyor.
+    ///
+    /// # Errors
+    /// The solid kernel's errors.
+    pub fn solids(&self) -> Result<Vec<Polyhedron>> {
+        let e = &self.elevator;
+        let Some(conveyor) = e.conveyor else {
+            let region = Boundary::polygons(vec![e.car_outline()]).region()?;
+            return arc_geom::prism(
+                &region,
+                self.base,
+                CAR_HEIGHT,
+                0.01,
+                &Tolerance::DEFAULT,
+                &Limits::DEFAULT,
+            )
+            .map(|s| vec![s]);
+        };
+        let half = e.car[1] / 2.0;
+        let (low, high) = (-half + LANDING, half - LANDING);
+        // The walking surface, from the lower end to the upper one.
+        let mut top = vec![[-half, self.base], [low, self.base]];
+        if conveyor.has_steps() {
+            let count = ((high - low) / STEP).round().max(1.0);
+            let (run, rise) = ((high - low) / count, (self.top - self.base) / count);
+            let mut k = 0.0;
+            while k < count {
+                top.push([low + run * k, self.base + rise * (k + 1.0)]);
+                top.push([low + run * (k + 1.0), self.base + rise * (k + 1.0)]);
+                k += 1.0;
+            }
+        } else {
+            top.push([high, self.top]);
+        }
+        top.push([half, self.top]);
+        let under = |by: f64| {
+            [
+                [half, self.top + by],
+                [high, self.top + by],
+                [low, self.base + by],
+                [-half, self.base + by],
+            ]
+        };
+        let sweep = |side: &[[f64; 2]], from: f64, to: f64| {
+            let (a, b) = (e.at(0.0, from), e.at(0.0, to));
+            let poly: Vec<[f64; 3]> = side
+                .iter()
+                .map(|[s, z]| {
+                    let p = e.at(*s, from);
+                    [p[0], p[1], *z]
+                })
+                .collect();
+            crate::dormer::thick(&poly, [b[0] - a[0], b[1] - a[1], 0.0])
+        };
+        let w = e.car[0] / 2.0;
+        let mut truss = top;
+        truss.extend(under(-TRUSS));
+        let mut rail: Vec<[f64; 2]> = under(-TRUSS).into_iter().rev().collect();
+        rail.extend(under(BALUSTRADE_HEIGHT));
+        // The rail stands a little apart from the steps, so that no two faces fall together.
+        let gap = 0.005;
+        Ok(vec![
+            sweep(&truss, -w, w)?,
+            sweep(&rail, w + gap, w + e.clearance.max(0.05))?,
+            sweep(&rail, -w - e.clearance.max(0.05), -w - gap)?,
+        ])
+    }
 }
 
 /// Reads the elevator `object` of `snapshot`; `None` when its record, its sizes or its levels
 /// cannot be read, or the top is not above the base.
 #[must_use]
 pub fn derived(snapshot: &Snapshot, object: &Object) -> Option<Derived> {
-    let elevator = Elevator::from_values(&object.values)?;
+    let mut elevator = Elevator::from_values(&object.values)?;
     if !elevator.sizes_ok() {
         return None;
     }
@@ -263,14 +466,32 @@ pub fn derived(snapshot: &Snapshot, object: &Object) -> Option<Derived> {
     let building = storey.header.owner?;
     let levels = spatial::levels(snapshot, building);
     let at = |l: &Object| types::meters(&l.values, types::level::ELEVATION);
+    let next = || {
+        let above = levels.iter().filter_map(|l| at(l));
+        above
+            .filter(|e| *e > base + types::HEIGHT_RANGE.0)
+            .min_by(f64::total_cmp)
+    };
     let top = match elevator.top_level {
+        _ if elevator.conveyor.is_some_and(|c| c.is_level()) => base,
+        None if elevator.conveyor.is_some() => next()?,
         Some(id) => at(&*spatial::get(snapshot, id)?)?,
         None => levels.iter().filter_map(|l| at(l)).fold(base, f64::max),
     };
-    if top < base + types::HEIGHT_RANGE.0 {
+    let level = elevator.conveyor.is_some_and(|c| c.is_level());
+    if !level && top < base + types::HEIGHT_RANGE.0 {
         return None;
     }
-    let reach = |e: f64| e >= base - 1.0e-6 && e <= top + 1.0e-6;
+    elevator = elevator.laid(top - base);
+    // A conveyor stops at its two ends only.
+    let ends = elevator.conveyor.is_some();
+    let reach = |e: f64| {
+        if ends {
+            (e - base).abs() < 1.0e-6 || (e - top).abs() < 1.0e-6
+        } else {
+            e >= base - 1.0e-6 && e <= top + 1.0e-6
+        }
+    };
     let mut stops: Vec<Stop> = if elevator.stops.is_empty() {
         levels
             .iter()
@@ -315,7 +536,7 @@ pub fn derived(snapshot: &Snapshot, object: &Object) -> Option<Derived> {
 #[must_use]
 pub fn span(snapshot: &Snapshot, object: &Object) -> Option<ShaftSpan> {
     let d = derived(snapshot, object)?;
-    let outline = d.elevator.shaft_outline();
+    let outline = d.opening();
     Some(ShaftSpan {
         id: object.id,
         storey: d.storey,
@@ -332,6 +553,8 @@ pub fn spans(snapshot: &Snapshot) -> Vec<ShaftSpan> {
         .iter()
         .take(crate::opening::MAX_CUTS)
         .filter_map(|o| span(snapshot, o))
+        // A level moving walk cuts nothing.
+        .filter(|s| s.z.1 > s.z.0)
         .collect()
 }
 
@@ -350,6 +573,7 @@ mod tests {
             overrun: 1.0,
             top_level: None,
             stops: Vec::new(),
+            conveyor: None,
         }
     }
 

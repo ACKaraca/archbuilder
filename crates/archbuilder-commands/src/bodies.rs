@@ -87,7 +87,12 @@ fn bonded(snapshot: &Snapshot, a: ObjectId, b: ObjectId) -> Bonded {
 }
 
 /// Writes the state of the join of the pair, making the record when there is none.
-fn set_state(ctx: &mut Context<'_>, a: ObjectId, b: ObjectId, state: State) -> Result<()> {
+pub(crate) fn set_state(
+    ctx: &mut Context<'_>,
+    a: ObjectId,
+    b: ObjectId,
+    state: State,
+) -> Result<()> {
     match bodies::join_of(ctx.snapshot(), a, b) {
         Some(join) => ctx.txn()?.modify(
             join.id,

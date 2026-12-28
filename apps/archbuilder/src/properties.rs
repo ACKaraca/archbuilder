@@ -123,6 +123,42 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "setback",
+        Message {
+            message_id: "ab-prop-setback",
+        },
+    ),
+    (
+        "stall_width",
+        Message {
+            message_id: "ab-prop-stall-width",
+        },
+    ),
+    (
+        "stall_depth",
+        Message {
+            message_id: "ab-prop-stall-depth",
+        },
+    ),
+    (
+        "stall_angle",
+        Message {
+            message_id: "ab-prop-stall-angle",
+        },
+    ),
+    (
+        "accessible",
+        Message {
+            message_id: "ab-prop-accessible",
+        },
+    ),
+    (
+        "stall_count",
+        Message {
+            message_id: "ab-prop-stall-count",
+        },
+    ),
+    (
         "domain",
         Message {
             message_id: "ab-prop-run-domain",
@@ -2029,6 +2065,12 @@ const KINDS: &[(&str, Message)] = &[
         },
     ),
     (
+        types::SITE_REGION,
+        Message {
+            message_id: "ab-kind-site-region",
+        },
+    ),
+    (
         types::AREA_SCHEME,
         Message {
             message_id: "ab-kind-area-scheme",
@@ -2162,7 +2204,7 @@ const SPACE_LABELS: [(&str, Message); 7] = [
 ];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
-const ROOF_LABELS: [(&str, Message); 35] = [
+const ROOF_LABELS: [(&str, Message); 37] = [
     (
         "component_shape",
         Message {
@@ -2185,6 +2227,12 @@ const ROOF_LABELS: [(&str, Message); 35] = [
         "component_turn",
         Message {
             message_id: "ab-prop-component-turn",
+        },
+    ),
+    (
+        "travel_width",
+        Message {
+            message_id: "ab-prop-travel-width",
         },
     ),
     (
@@ -2287,6 +2335,12 @@ const ROOF_LABELS: [(&str, Message); 35] = [
         "direction",
         Message {
             message_id: "ab-prop-direction",
+        },
+    ),
+    (
+        "incline",
+        Message {
+            message_id: "ab-prop-incline",
         },
     ),
     (
@@ -2799,6 +2853,72 @@ const CIRC_LABELS: [(&str, Message); 26] = [
 
 /// The names of the fields and choices of structural elements.
 const STRUCTURE_LABELS: &[(&str, Message)] = &[
+    (
+        "capital_size",
+        Message {
+            message_id: "ab-prop-struct-capital-size",
+        },
+    ),
+    (
+        "capital_depth",
+        Message {
+            message_id: "ab-prop-struct-capital-depth",
+        },
+    ),
+    (
+        "drop_size",
+        Message {
+            message_id: "ab-prop-struct-drop-size",
+        },
+    ),
+    (
+        "drop_depth",
+        Message {
+            message_id: "ab-prop-struct-drop-depth",
+        },
+    ),
+    (
+        "both_ways",
+        Message {
+            message_id: "ab-prop-struct-both-ways",
+        },
+    ),
+    (
+        "stem_top",
+        Message {
+            message_id: "ab-prop-struct-stem-top",
+        },
+    ),
+    (
+        "stem_bottom",
+        Message {
+            message_id: "ab-prop-struct-stem-bottom",
+        },
+    ),
+    (
+        "toe",
+        Message {
+            message_id: "ab-prop-struct-toe",
+        },
+    ),
+    (
+        "retaining_wall",
+        Message {
+            message_id: "ab-prop-struct-retaining-wall",
+        },
+    ),
+    (
+        "lintel",
+        Message {
+            message_id: "ab-prop-struct-lintel",
+        },
+    ),
+    (
+        "holes",
+        Message {
+            message_id: "ab-prop-struct-holes",
+        },
+    ),
     (
         "lean_x",
         Message {
@@ -4711,6 +4831,23 @@ fn shown(
         // An elevator shows its sizes, the levels it stops at and the span of its shaft.
         types::ELEVATOR => {
             let derived = archbuilder_model::elevator::derived(snapshot, object);
+            let conveyor = archbuilder_model::elevator::Elevator::from_values(&values)
+                .and_then(|e| e.conveyor);
+            if let Some(conveyor) = conveyor {
+                // The width of a step, the incline and, on a level walk, the length.
+                use types::elevator as at;
+                let mut rows = vec![at::NAME, at::X, at::Y, at::DIRECTION, at::CAR_WIDTH];
+                rows.push(at::INCLINE);
+                rows.extend(conveyor.is_level().then_some(at::LENGTH));
+                fields = rows
+                    .iter()
+                    .filter_map(|k| fields.get(*k).cloned())
+                    .collect();
+                values = rows
+                    .iter()
+                    .filter_map(|k| values.get(*k).cloned())
+                    .collect();
+            }
             fields.truncate(types::elevator::TOP_LEVEL);
             values.truncate(types::elevator::TOP_LEVEL);
             for (name, value) in [
@@ -4807,7 +4944,7 @@ fn shown(
             }
         }
         // The points of a site element are edited by its commands; the grid shows what they give.
-        types::TERRAIN | types::PAD | types::PROPERTY_LINE => {
+        types::TERRAIN | types::PAD | types::PROPERTY_LINE | types::SITE_REGION => {
             use archbuilder_model::topo;
             if let Some(at) = fields
                 .iter()
@@ -4843,6 +4980,16 @@ fn shown(
                     }
                     derived.push(("earth_cut", format!("{cut:.2} m³")));
                     derived.push(("earth_fill", format!("{fill:.2} m³")));
+                }
+                types::SITE_REGION => {
+                    if let Some(r) =
+                        archbuilder_model::site_region::Region::from_values(&object.values)
+                    {
+                        derived.push(("area_size", format!("{:.2} m²", r.area())));
+                        if r.stalls.is_some() {
+                            derived.push(("stall_count", r.stall_count().to_string()));
+                        }
+                    }
                 }
                 _ => {
                     if let Some(points) = topo::line_points(&object.values) {
@@ -5017,6 +5164,7 @@ fn shown(
                     (types::annotation::WRAP, "wrap"),
                 ],
                 Some(Kind::Matchline) => &[(types::annotation::TEXT, "text")],
+                Some(Kind::TravelPath) => &[(types::annotation::OFFSET, "travel_width")],
                 Some(Kind::PlanRegion) => &[
                     (types::annotation::OFFSET, "region_cut"),
                     (types::annotation::WRAP, "region_below"),
@@ -5667,7 +5815,7 @@ pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
             ("wrap", v.filter(|v| v.is_number()).cloned())
         }
         (Some("component_turn"), v) => ("rotation", v.filter(|v| v.is_number()).cloned()),
-        (Some("region_cut" | "component_size"), v) => {
+        (Some("region_cut" | "component_size" | "travel_width"), v) => {
             ("offset", v.filter(|v| v.is_number()).cloned())
         }
         _ => return Vec::new(),

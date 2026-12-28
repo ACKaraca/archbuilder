@@ -1,6 +1,7 @@
 //! The commands of the site ([`archbuilder_model::topo`]): `archbuilder.terrain.create`,
 //! `import_points` and `edit_points`, `archbuilder.pad.create`,
-//! `archbuilder.property_line.create` and the query `archbuilder.site.earthwork`. Site elements
+//! `archbuilder.property_line.create`, `archbuilder.site_region.create`,
+//! `archbuilder.parking.create` and the query `archbuilder.site.earthwork`. Site elements
 //! belong to the site, not to a storey. Each change is one transaction, so one undo step.
 
 use std::io::Read;
@@ -9,9 +10,10 @@ use std::sync::Arc;
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use arc_doc::{FieldPath, Value};
+use archbuilder_model::site_region::{self, Region, Stalls};
 use archbuilder_model::topo::{self, MAX_CORNERS, MAX_POINTS, Pad, Terrain};
 use archbuilder_model::transform::Xform;
-use archbuilder_model::types::{self, PAD, PROPERTY_LINE, TERRAIN};
+use archbuilder_model::types::{self, PAD, PROPERTY_LINE, SITE_REGION, TERRAIN};
 use archbuilder_model::{defaults, names, spatial};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -30,6 +32,10 @@ pub const TERRAIN_EDIT_POINTS: &str = "archbuilder.terrain.edit_points";
 pub const PAD_CREATE: &str = "archbuilder.pad.create";
 /// The identifier of the property line command.
 pub const PROPERTY_LINE_CREATE: &str = "archbuilder.property_line.create";
+/// The identifier of the site region command.
+pub const REGION_CREATE: &str = "archbuilder.site_region.create";
+/// The identifier of the parking row command.
+pub const PARKING_CREATE: &str = "archbuilder.parking.create";
 /// The identifier of the cut and fill query.
 pub const EARTHWORK: &str = "archbuilder.site.earthwork";
 
@@ -147,6 +153,62 @@ pub struct CreateLine {
     #[serde(default)]
     #[schemars(length(max = 500))]
     pub courses: Vec<Course>,
+    /// How far the building stays inside, in meters: one distance for every side, or one per
+    /// side in drawing order parted by semicolons, `5; 3; 3; 3`.
+    #[serde(default)]
+    #[schemars(length(max = 256))]
+    pub setback: Option<String>,
+}
+
+/// Parameters of `archbuilder.site_region.create`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateRegion {
+    /// The name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The corners of the outline in meters.
+    #[schemars(length(max = 500))]
+    pub points: Vec<[f64; 2]>,
+    /// The material's name: lawn, paving, asphalt.
+    #[serde(default)]
+    pub material: Option<String>,
+}
+
+/// Parameters of `archbuilder.parking.create`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateParking {
+    /// The name; numbered when several rows are made.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The line the stalls open to, in meters; each of its segments gets a row, on its left.
+    #[schemars(length(max = 500))]
+    pub points: Vec<[f64; 2]>,
+    /// The width of a stall; 2.5 m when absent.
+    #[serde(default)]
+    pub stall_width: Option<f64>,
+    /// The length of a stall; 5 m when absent.
+    #[serde(default)]
+    pub stall_depth: Option<f64>,
+    /// The angle of the stalls to the line in degrees, 30 to 150; 90 when absent.
+    #[serde(default)]
+    pub stall_angle: Option<f64>,
+    /// How many stalls from the start are accessible, with a marked free strip beside each.
+    #[serde(default)]
+    pub accessible: usize,
+    /// The material's name.
+    #[serde(default)]
+    pub material: Option<String>,
+}
+
+/// What `archbuilder.parking.create` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ParkingCreated {
+    /// The new rows.
+    pub elements: Vec<IdParam>,
+    /// The stalls of all of them.
+    pub stalls: usize,
 }
 
 /// What the create commands return.
@@ -434,12 +496,85 @@ fn create_line(ctx: &mut Context<'_>, p: CreateLine) -> Result<LineCreated> {
     };
     let measured = topo::measure(&points);
     let name = name_of(ctx, PROPERTY_LINE, p.name);
-    let id = add(ctx, PROPERTY_LINE, topo::line_values(&name, &points))?;
+    let mut values = topo::line_values(&name, &points);
+    if let Some(setback) = p.setback.filter(|s| !s.trim().is_empty()) {
+        site_region::setbacks(&setback).ok_or_else(invalid)?;
+        values.resize(types::property_line::SETBACK + 1, None);
+        if let Some(slot) = values.get_mut(types::property_line::SETBACK) {
+            *slot = Some(Value::String(setback));
+        }
+    }
+    let id = add(ctx, PROPERTY_LINE, values)?;
     Ok(LineCreated {
         element: IdParam(id),
         length: measured.length,
         closure: measured.closure,
         area: measured.area,
+    })
+}
+
+fn create_region(ctx: &mut Context<'_>, p: CreateRegion) -> Result<SiteCreated> {
+    checked_corners(&p.points, 3)?;
+    let region = Region {
+        points: p.points,
+        material: p.material.unwrap_or_default(),
+        stalls: None,
+    };
+    let name = name_of(ctx, SITE_REGION, p.name);
+    add(ctx, SITE_REGION, region.values(&name)).map(|id| SiteCreated {
+        element: IdParam(id),
+    })
+}
+
+fn create_parking(ctx: &mut Context<'_>, p: CreateParking) -> Result<ParkingCreated> {
+    checked_corners(&p.points, 2)?;
+    let stalls = Stalls {
+        width: p.stall_width.unwrap_or(2.5),
+        depth: p.stall_depth.unwrap_or(5.0),
+        angle: p.stall_angle.unwrap_or(90.0).to_radians(),
+        accessible: p.accessible.min(site_region::MAX_STALLS),
+    };
+    let in_range = |v: f64, (lo, hi): (f64, f64)| (lo - 1.0e-9..=hi + 1.0e-9).contains(&v);
+    if !in_range(stalls.width, site_region::STALL_RANGE)
+        || !in_range(stalls.depth, site_region::STALL_RANGE)
+        || !in_range(stalls.angle, site_region::ANGLE_RANGE)
+    {
+        return Err(invalid());
+    }
+    let site = site(ctx)?;
+    let language = language(ctx);
+    let first = p
+        .name
+        .map(|n| n.trim().to_owned())
+        .filter(|n| !n.is_empty());
+    let taken = spatial::objects(ctx.snapshot(), SITE_REGION).len();
+    let (mut ids, mut count) = (Vec::new(), 0);
+    for (k, segment) in p.points.windows(2).enumerate() {
+        let row = Region {
+            points: segment.to_vec(),
+            material: p.material.clone().unwrap_or_default(),
+            stalls: Some(stalls),
+        };
+        // A short segment has no room for a stall.
+        if !row.is_valid() {
+            continue;
+        }
+        let name = match &first {
+            Some(name) if k == 0 => name.clone(),
+            Some(name) => format!("{name} {}", k + 1),
+            None => defaults::parking(&language, taken + ids.len() + 1),
+        };
+        count += row.stall_count();
+        ids.push(create(ctx, SITE_REGION, Some(site), row.values(&name))?);
+    }
+    if ids.is_empty() {
+        return Err(Error::new(codes::PARKING_SHORT));
+    }
+    ensure_valid(ctx)?;
+    ctx.set_selection_after(ids.clone());
+    Ok(ParkingCreated {
+        elements: ids.into_iter().map(IdParam).collect(),
+        stalls: count,
     })
 }
 
@@ -550,6 +685,15 @@ fn moved_values(
         PAD => (
             types::pad::BOUNDARY,
             topo::list(&Pad::from_values(values).ok_or_else(bad)?.moved(xf).boundary),
+        ),
+        SITE_REGION => (
+            types::site_region::POINTS,
+            topo::list(
+                &Region::from_values(values)
+                    .ok_or_else(bad)?
+                    .moved(xf)
+                    .points,
+            ),
         ),
         _ => {
             let points = topo::line_points(values).ok_or_else(bad)?;
@@ -675,7 +819,67 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             }
             .message_id,
             least: 3,
-            keep: &[],
+            keep: &["setback"],
+            shapes: false,
+        })),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            REGION_CREATE,
+            Msg {
+                message_id: "ab-cmd-site-region-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-site-region-description",
+            }
+            .message_id,
+            create_region,
+        )
+        .with_prompt(Arc::new(PointsPrompts {
+            first: Msg {
+                message_id: "ab-prompt-site-region-first",
+            }
+            .message_id,
+            next: Msg {
+                message_id: "ab-prompt-property-line-next",
+            }
+            .message_id,
+            least: 3,
+            keep: &["material"],
+            shapes: false,
+        })),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            PARKING_CREATE,
+            Msg {
+                message_id: "ab-cmd-parking-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-parking-description",
+            }
+            .message_id,
+            create_parking,
+        )
+        .with_prompt(Arc::new(PointsPrompts {
+            first: Msg {
+                message_id: "ab-prompt-parking-first",
+            }
+            .message_id,
+            next: Msg {
+                message_id: "ab-prompt-parking-next",
+            }
+            .message_id,
+            least: 2,
+            keep: &[
+                "stall_width",
+                "stall_depth",
+                "stall_angle",
+                "accessible",
+                "material",
+            ],
             shapes: false,
         })),
     )?;

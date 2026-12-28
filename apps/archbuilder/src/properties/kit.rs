@@ -672,6 +672,7 @@ pub fn element_icon(key: &str) -> &'static str {
         t::TERRAIN => "terrain",
         t::PAD => "pad",
         t::PROPERTY_LINE => "property-line",
+        t::SITE_REGION => "site-region",
         t::LINK => "link",
         t::UNDERLAY => "underlay",
         t::PLAN_VIEW => "plan-view",

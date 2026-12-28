@@ -288,6 +288,7 @@ pub fn takes(kind: &str) -> bool {
             | types::TERRAIN
             | types::PAD
             | types::PROPERTY_LINE
+            | types::SITE_REGION
             | types::LINK
             | types::UNDERLAY
             | types::ELEVATOR
@@ -350,7 +351,12 @@ pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<S
             Some(types::ROOF_EXTRUSION) => set.extruded.push(id),
             Some(types::SEPARATION | types::AREA | types::MASS) => set.marks.push(id),
             Some(
-                types::TERRAIN | types::PAD | types::PROPERTY_LINE | types::LINK | types::UNDERLAY,
+                types::TERRAIN
+                | types::PAD
+                | types::PROPERTY_LINE
+                | types::SITE_REGION
+                | types::LINK
+                | types::UNDERLAY,
             ) => {
                 set.site.push(id);
             }

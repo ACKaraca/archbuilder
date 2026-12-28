@@ -123,6 +123,11 @@ impl Rig {
             &[],
         );
         self.run(
+            "archbuilder.site_region.create",
+            json!({"points": [[-15.0, -25.0], [-10.0, -25.0], [-10.0, -20.0]]}),
+            &[],
+        );
+        self.run(
             "archbuilder.separation.create",
             json!({"points": [[-9.0, -9.0], [-6.0, -9.0]]}),
             &[],

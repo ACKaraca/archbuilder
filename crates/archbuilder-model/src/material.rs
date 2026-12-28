@@ -532,6 +532,21 @@ impl Library {
     }
 }
 
+/// The material name of the first layer of the type of `object` that has a thickness: the top of
+/// a floor, the outside of a roof. Empty without one.
+#[must_use]
+pub fn face_material(
+    snapshot: &Snapshot,
+    kind: crate::element_type::TypeKind,
+    values: &[Option<Value>],
+) -> String {
+    crate::element_type::type_of(snapshot, kind, values)
+        .and_then(|t| crate::element_type::Layers::from_values(&t.values))
+        .and_then(|l| l.layers.into_iter().find(|l| l.thickness > 1.0e-9))
+        .map(|l| l.material)
+        .unwrap_or_default()
+}
+
 /// The names of every material that a layer of a layered type uses, each once, in name order.
 #[must_use]
 pub fn used_names(snapshot: &Snapshot) -> Vec<String> {
