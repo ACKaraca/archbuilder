@@ -463,7 +463,13 @@ pub(crate) fn make(ctx: &mut Context<'_>, p: CreateSheet) -> Result<SheetMade> {
         height,
     );
     value.date = p.date.unwrap_or_default().trim().to_owned();
-    let id = create(ctx, SHEET, Some(project.id), value.values())?;
+    // A new sheet has the title block of the last one.
+    let block = sheet::sheets(ctx.snapshot())
+        .last()
+        .and_then(|last| archbuilder_model::title_block::of_sheet(ctx.snapshot(), last.id));
+    let mut values = value.values();
+    values.push(block.map(|(id, _)| Value::Reference(id)));
+    let id = create(ctx, SHEET, Some(project.id), values)?;
     ensure_valid(ctx)?;
     ctx.set_selection_after(vec![id]);
     Ok(SheetMade { sheet: IdParam(id) })

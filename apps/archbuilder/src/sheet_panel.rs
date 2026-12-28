@@ -41,6 +41,15 @@ const SHEET_PUBLISH: Message = Message {
 const SHEET_PUBLISH_DXF: Message = Message {
     message_id: "ab-sheet-publish-dxf",
 };
+const SHEET_PUBLISH_DWG: Message = Message {
+    message_id: "ab-sheet-publish-dwg",
+};
+const SHEET_PUBLISH_EACH: Message = Message {
+    message_id: "ab-sheet-publish-each",
+};
+const SHEET_SET_PUBLISH_EACH: Message = Message {
+    message_id: "ab-sheet-set-publish-each",
+};
 const SHEET_DELETE: Message = Message {
     message_id: "ab-sheet-delete",
 };
@@ -101,6 +110,15 @@ const SHEET_SET_PUBLISH: Message = Message {
 const SHEET_SET_DELETE: Message = Message {
     message_id: "ab-sheet-set-delete",
 };
+const SHEET_TITLE_BLOCK: Message = Message {
+    message_id: "ab-sheet-title-block",
+};
+const SHEET_TITLE_BLOCK_BUILT_IN: Message = Message {
+    message_id: "ab-sheet-title-block-built-in",
+};
+const SHEET_TITLE_BLOCK_EDIT: Message = Message {
+    message_id: "ab-sheet-title-block-edit",
+};
 const SHEET_ALIGN: Message = Message {
     message_id: "ab-sheet-align",
 };
@@ -119,6 +137,8 @@ struct Shown {
     sheet: ObjectId,
     revision: u64,
     data: Option<archbuilder_io::publish::Preview>,
+    /// The logo of the title block on the graphics card.
+    logo: Option<egui::TextureHandle>,
     zoom: Zoom,
 }
 
@@ -128,6 +148,7 @@ impl Shown {
             sheet,
             revision: 0,
             data: None,
+            logo: None,
             zoom: Zoom::default(),
         }
     }
@@ -171,6 +192,8 @@ pub struct SheetsBranch {
     shown: Option<Shown>,
     /// The viewport or item being dragged in the window.
     drag: Option<Drag>,
+    /// The window of the title block types, when it is open.
+    blocks: Option<crate::title_block_panel::Editor>,
 }
 
 /// The numbers the next `count` new sheets take: `A-101`, `A-102`, those not in use.
@@ -323,6 +346,56 @@ fn part<'a>(label: &'a str, icon: &'a str) -> Row<'a> {
     }
 }
 
+/// The menu of the title block types of a sheet; whether their window is asked for.
+fn title_block_menu(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    snapshot: &Snapshot,
+    sheet: ObjectId,
+) -> bool {
+    let mut edit = false;
+    ui.menu_button(say(cx.localize, &SHEET_TITLE_BLOCK), |ui| {
+        let now = archbuilder_model::title_block::of_sheet(snapshot, sheet).map(|(id, _)| id);
+        let built_in = (None, say(cx.localize, &SHEET_TITLE_BLOCK_BUILT_IN));
+        let types = archbuilder_model::title_block::all(snapshot);
+        let types = types.iter().map(|o| {
+            let name = archbuilder_model::types::text(&o.values, 0).unwrap_or_default();
+            (Some(o.id), name.to_owned())
+        });
+        for (id, name) in std::iter::once(built_in).chain(types) {
+            if ui.selectable_label(id == now, name).clicked() {
+                let mut intent =
+                    Intent::new(archbuilder_commands::title_block::SHEET_SET_TITLE_BLOCK)
+                        .with("sheets", arc_ui::object_list(&[sheet]));
+                if let Some(id) = id {
+                    intent = intent.with("title_block", id.to_string());
+                }
+                cx.actions.push(Action::Intent(intent));
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui
+            .button(say(cx.localize, &SHEET_TITLE_BLOCK_EDIT))
+            .clicked()
+        {
+            edit = true;
+            ui.close();
+        }
+    });
+    edit
+}
+
+fn logo_texture(ui: &Ui, pixels: &arc_base::bitmap::Bitmap) -> egui::TextureHandle {
+    let side = |n: u32| usize::try_from(n).unwrap_or_default();
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [side(pixels.width()), side(pixels.height())],
+        pixels.rgba(),
+    );
+    ui.ctx()
+        .load_texture("ab-title-block-logo", image, egui::TextureOptions::LINEAR)
+}
+
 impl SheetsBranch {
     /// Draws the branch, narrowed to what matches `filter`, and, when a sheet is open, its window.
     #[allow(clippy::too_many_lines, reason = "one menu per kind of row")]
@@ -367,6 +440,19 @@ impl SheetsBranch {
                         make = Some(new_sheets(snapshot, count));
                         ui.close();
                     }
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        !sheets.is_empty(),
+                        egui::Button::new(say(cx.localize, &SHEET_PUBLISH_EACH)),
+                    )
+                    .clicked()
+                {
+                    make = Some(
+                        Intent::new(archbuilder_io::publish::PUBLISH_PDF).with("separate", true),
+                    );
+                    ui.close();
                 }
             });
         });
@@ -480,12 +566,19 @@ impl SheetsBranch {
                             }
                         }
                     });
-                    if ui.button(say(cx.localize, &SHEET_PUBLISH_DXF)).clicked() {
-                        cx.actions.push(Action::Intent(
-                            Intent::new(archbuilder_io::publish_dxf::PUBLISH_DXF)
-                                .with("sheet", object.id.to_string()),
-                        ));
-                        ui.close();
+                    for (label, command) in [
+                        (&SHEET_PUBLISH_DXF, archbuilder_io::publish_dxf::PUBLISH_DXF),
+                        (&SHEET_PUBLISH_DWG, archbuilder_io::publish_dxf::PUBLISH_DWG),
+                    ] {
+                        if ui.button(say(cx.localize, label)).clicked() {
+                            cx.actions.push(Action::Intent(
+                                Intent::new(command).with("sheet", object.id.to_string()),
+                            ));
+                            ui.close();
+                        }
+                    }
+                    if title_block_menu(ui, cx, snapshot, object.id) {
+                        self.blocks.get_or_insert_default();
                     }
                     ui.menu_button(say(cx.localize, &SHEET_SETS), |ui| {
                         let names = set_names(snapshot);
@@ -601,6 +694,17 @@ impl SheetsBranch {
                         ));
                         ui.close();
                     }
+                    if ui
+                        .button(say(cx.localize, &SHEET_SET_PUBLISH_EACH))
+                        .clicked()
+                    {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(archbuilder_io::publish::PUBLISH_PDF)
+                                .with("set", name.clone())
+                                .with("separate", true),
+                        ));
+                        ui.close();
+                    }
                     if ui.button(say(cx.localize, &SHEET_SET_DELETE)).clicked() {
                         cx.actions.push(Action::Intent(
                             Intent::new(commands::SHEET_SET_DELETE).with("name", name.clone()),
@@ -619,7 +723,16 @@ impl SheetsBranch {
         reason = "one pass over the layers of the preview"
     )]
     fn window(&mut self, ui: &Ui, snapshot: &Snapshot, cx: &mut PanelContext<'_>) {
-        let Self { shown, drag } = self;
+        let Self {
+            shown,
+            drag,
+            blocks,
+        } = self;
+        if let Some(editor) = blocks
+            && !editor.show(ui, cx, snapshot)
+        {
+            *blocks = None;
+        }
         let Some(open_sheet) = shown.as_mut() else {
             return;
         };
@@ -629,6 +742,11 @@ impl SheetsBranch {
             let language = archbuilder_model::spatial::language(snapshot).unwrap_or(cx.language);
             open_sheet.data =
                 archbuilder_io::publish::preview(snapshot, open_sheet.sheet, language).ok();
+            open_sheet.logo = open_sheet
+                .data
+                .as_ref()
+                .and_then(|d| d.logo.as_ref())
+                .map(|(_, pixels)| logo_texture(ui, pixels));
         }
         let title = sheet::sheets(snapshot)
             .iter()
@@ -710,6 +828,16 @@ impl SheetsBranch {
                     let stroke = Stroke::new(((line_width * k) as f32).max(0.6), gray_color(*gray));
                     let path: Vec<Pos2> = points.iter().map(point).collect();
                     painter.add(egui::Shape::line(path, stroke));
+                }
+                if let Some(((area, _), texture)) = data.logo.as_ref().zip(open_sheet.logo.as_ref())
+                {
+                    let [x0, y0, x1, y1] = *area;
+                    painter.image(
+                        texture.id(),
+                        egui::Rect::from_two_pos(point(&[x0, y0]), point(&[x1, y1])),
+                        egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
                 }
                 for t in &data.texts {
                     #[expect(clippy::cast_possible_truncation, reason = "screen points")]

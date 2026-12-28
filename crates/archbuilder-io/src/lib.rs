@@ -24,6 +24,7 @@ pub mod publish;
 pub mod publish_dxf;
 pub mod sheet_items;
 pub mod standards;
+pub mod title_block;
 pub mod underlay;
 pub use archbuilder_model::time;
 mod validate;

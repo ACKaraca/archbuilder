@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{Accept, Point, PromptInput};
 use arc_command::{CommandLine, LineStep, Submitted, Target};
+use archbuilder_commands::detail::DETAIL_COMPONENT;
 use archbuilder_commands::measure::MEASURE;
 use archbuilder_commands::outline;
 use archbuilder_commands::roof_extrusion::PROFILE_PROMPT;
@@ -171,6 +172,7 @@ impl StairTool {
             .iter()
             .any(|a| matches!(&a.input, PromptInput::Keyword(k) if k == "sketch"));
         match self.command {
+            DETAIL_COMPONENT => self.shapes(points, at),
             c if !points.is_empty()
                 && ([
                     archbuilder_commands::circulation::RAILING_CREATE,
@@ -199,6 +201,35 @@ impl StairTool {
             },
             _ => None,
         }
+    }
+
+    /// The detail components the pointer at `at` would place after `points`.
+    fn shapes(&self, points: Vec<[f64; 2]>, at: [f64; 2]) -> Option<Sketch> {
+        use archbuilder_model::detail_shape::{along, of_key, pieces};
+        let preset = self.once.as_ref()?;
+        let shape = of_key(preset.get("shape")?.as_str()?)?;
+        let number = |key: &str| preset.get(key).and_then(Value::as_f64);
+        let size = number("size").unwrap_or(shape.size);
+        let mut path = points;
+        path.push(at);
+        let places = if path.len() < 2 {
+            vec![(at, 0.0)]
+        } else {
+            let spacing = number("spacing").unwrap_or(shape.spacing * size);
+            along(&path, spacing, shape.stacked)
+        };
+        let lines = pieces(shape.key, size);
+        let mut out = Vec::new();
+        // A long repeat shows its first places only.
+        for (at, angle) in places.into_iter().take(100) {
+            let (sin, cos) = angle.sin_cos();
+            out.extend(lines.iter().map(|p| {
+                let place =
+                    |[x, y]: &[f64; 2]| [at[0] + x * cos - y * sin, at[1] + x * sin + y * cos];
+                p.points.iter().map(place).collect::<Vec<_>>()
+            }));
+        }
+        Some(Sketch { lines: out })
     }
 
     /// The command the tool runs, while it runs.
@@ -322,6 +353,8 @@ impl StairTool {
                 self.error = Some(error);
                 Ok(())
             }
+            // Detail components are placed one after the other until Escape.
+            Ok(Submitted::Ran(_)) if self.command == DETAIL_COMPONENT => self.next(env, run),
             Ok(Submitted::Ran(_)) if self.once.is_some() => {
                 self.stop();
                 Ok(())

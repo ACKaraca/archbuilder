@@ -2150,7 +2150,31 @@ const SPACE_LABELS: [(&str, Message); 7] = [
 ];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
-const ROOF_LABELS: [(&str, Message); 31] = [
+const ROOF_LABELS: [(&str, Message); 35] = [
+    (
+        "component_shape",
+        Message {
+            message_id: "ab-prop-component-shape",
+        },
+    ),
+    (
+        "component_size",
+        Message {
+            message_id: "ab-prop-component-size",
+        },
+    ),
+    (
+        "component_spacing",
+        Message {
+            message_id: "ab-prop-component-spacing",
+        },
+    ),
+    (
+        "component_turn",
+        Message {
+            message_id: "ab-prop-component-turn",
+        },
+    ),
     (
         "region_cut",
         Message {
@@ -2340,7 +2364,103 @@ const ROOF_LABELS: [(&str, Message); 31] = [
 ];
 
 /// Labels of the fields and choices of model views (3D views, sections, elevations).
-const VIEW_LABELS: [(&str, Message); 27] = [
+const VIEW_LABELS: [(&str, Message); 43] = [
+    (
+        "decimals_project",
+        Message {
+            message_id: "ab-prop-dimension-decimals-project",
+        },
+    ),
+    (
+        "aligned",
+        Message {
+            message_id: "ab-prop-dimension-style-aligned",
+        },
+    ),
+    (
+        "linear",
+        Message {
+            message_id: "ab-prop-dimension-style-linear",
+        },
+    ),
+    (
+        "angular",
+        Message {
+            message_id: "ab-prop-dimension-style-angular",
+        },
+    ),
+    (
+        "radial",
+        Message {
+            message_id: "ab-prop-dimension-style-radial",
+        },
+    ),
+    (
+        "baseline",
+        Message {
+            message_id: "ab-prop-dimension-style-baseline",
+        },
+    ),
+    (
+        "ordinate",
+        Message {
+            message_id: "ab-prop-dimension-style-ordinate",
+        },
+    ),
+    (
+        "dimension_terminator",
+        Message {
+            message_id: "ab-prop-dimension-terminator",
+        },
+    ),
+    (
+        "dimension_text_height",
+        Message {
+            message_id: "ab-prop-dimension-text-height",
+        },
+    ),
+    (
+        "dimension_decimals",
+        Message {
+            message_id: "ab-prop-dimension-decimals",
+        },
+    ),
+    (
+        "dimension_units",
+        Message {
+            message_id: "ab-prop-dimension-units",
+        },
+    ),
+    (
+        "terminator_tick",
+        Message {
+            message_id: "ab-prop-terminator-tick",
+        },
+    ),
+    (
+        "terminator_arrow",
+        Message {
+            message_id: "ab-prop-terminator-arrow",
+        },
+    ),
+    (
+        "terminator_open",
+        Message {
+            message_id: "ab-prop-terminator-open",
+        },
+    ),
+    (
+        "terminator_dot",
+        Message {
+            message_id: "ab-prop-terminator-dot",
+        },
+    ),
+    (
+        "terminator_none",
+        Message {
+            message_id: "ab-prop-terminator-none",
+        },
+    ),
     (
         "view_template",
         Message {
@@ -3278,6 +3398,11 @@ fn label_text(localize: &dyn Localize, name: &str) -> String {
     const OVERHANG: Message = Message {
         message_id: "ab-prop-roof-edge-overhang",
     };
+    if let Some(shape) = name.strip_prefix(SHAPE_NAME) {
+        return crate::detail_picker::name_of(shape)
+            .and_then(|id| localize.message(id, &[]))
+            .unwrap_or_else(|| shape.to_owned());
+    }
     if let Some(layer) = name.strip_prefix(UNDERLAY_LAYER) {
         return localize
             .message(
@@ -3376,9 +3501,105 @@ fn view_rows(
             })
             .map(|f| f.name.clone()),
     );
+    dimension_rows(snapshot, object, fields, values);
+    if follows {
+        read_only.extend(DIMENSION_ROWS.iter().map(|row| (*row).to_owned()));
+    }
     fields.push(text_field("view_template"));
     values.push(Some(Value::String(template.unwrap_or_default())));
     read_only.push("view_template".to_owned());
+}
+
+/// The rows of the dimension style of a view; edits are
+/// `archbuilder.annotation.dimension_style` ([`dimension_edits`]).
+const DIMENSION_ROWS: [&str; 4] = [
+    archbuilder_model::annotation::DIMENSION_TERMINATOR,
+    archbuilder_model::annotation::DIMENSION_TEXT,
+    archbuilder_model::annotation::DIMENSION_DECIMALS,
+    archbuilder_model::annotation::DIMENSION_UNITS,
+];
+
+/// Adds the rows of the dimension style of a plan view, section or elevation.
+fn dimension_rows(
+    snapshot: &Snapshot,
+    object: &Object,
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+) {
+    use archbuilder_model::annotation::{DimensionStyle, MAX_DECIMALS, TERMINATORS, TEXT_RANGE};
+    // A 3D view has no dimensions.
+    if archbuilder_model::model_view::settings(snapshot, object.id).is_some_and(|s| !s.is_drawing())
+    {
+        return;
+    }
+    let style = DimensionStyle::of(snapshot, object.id);
+    let marks = (0_u32..)
+        .zip(TERMINATORS)
+        .map(|(code, key)| arc_doc::EnumVariant::new(format!("terminator_{key}"), code))
+        .collect();
+    // The decimals of the project's units first, then each number of them.
+    let places = std::iter::once(arc_doc::EnumVariant::new("decimals_project", 0))
+        .chain(
+            (0..=MAX_DECIMALS).map(|d| arc_doc::EnumVariant::new(d.to_string(), u32::from(d) + 1)),
+        )
+        .collect();
+    let [mark, text, decimals, units] = DIMENSION_ROWS;
+    for (field, value) in [
+        (
+            FieldDecl::new(mark, ValueType::Enum(marks)),
+            u32::try_from(style.terminator).ok().map(Value::Enum),
+        ),
+        (
+            FieldDecl::new(text, ValueType::F64).with_bound(Bound::Real {
+                min: TEXT_RANGE.0,
+                max: TEXT_RANGE.1,
+            }),
+            Some(Value::F64(style.text_height)),
+        ),
+        (
+            FieldDecl::new(decimals, ValueType::Enum(places)),
+            Some(Value::Enum(style.decimals.map_or(0, |d| u32::from(d) + 1))),
+        ),
+        (
+            FieldDecl::new(units, ValueType::Bool),
+            Some(Value::Bool(!style.plain)),
+        ),
+    ] {
+        fields.push(field.in_aspect("graphics"));
+        values.push(value);
+    }
+}
+
+/// The commands that make the grid edit `intent` of a view's dimension style, one per view; `None`
+/// for any other field.
+#[must_use]
+pub fn dimension_edits(intent: &Intent) -> Option<Vec<Intent>> {
+    let params = &intent.params;
+    let field = params.get("field")?.as_str()?;
+    let at = DIMENSION_ROWS.iter().position(|row| *row == field)?;
+    let value = params.get("value").cloned().unwrap_or_default();
+    let value = match at {
+        0 => value
+            .as_u64()
+            .and_then(|code| usize::try_from(code).ok())
+            .and_then(|code| archbuilder_model::annotation::TERMINATORS.get(code))
+            .map(|key| serde_json::Value::from(*key))?,
+        // The first choice, -1 for the command, is the decimals of the project's units.
+        2 => serde_json::Value::from(value.as_i64()? - 1),
+        _ => value,
+    };
+    let name = ["terminator", "text_height", "decimals", "units"].get(at)?;
+    let views = params.get("objects")?.as_array()?;
+    Some(
+        views
+            .iter()
+            .map(|view| {
+                Intent::new(archbuilder_commands::annotation::DIMENSION_STYLE)
+                    .with("view", view.clone())
+                    .with(name, value.clone())
+            })
+            .collect(),
+    )
 }
 
 /// The elevation field of a storey, with the range of a level's elevation, so a value outside it is
@@ -4660,25 +4881,34 @@ fn shown(
         // `archbuilder.annotation.set` ([`annotation_edits`]).
         types::ANNOTATION => {
             use archbuilder_model::annotation::Kind;
-            let keep: &[(usize, &str)] =
-                match archbuilder_model::annotation::Annotation::from_values(&object.values)
-                    .map(|a| a.kind)
-                {
-                    Some(Kind::Dimension) => &[
-                        (types::annotation::STYLE, "style"),
-                        (types::annotation::TEXT, "override_text"),
-                    ],
-                    Some(Kind::Text) => &[
-                        (types::annotation::TEXT, "text"),
-                        (types::annotation::WRAP, "wrap"),
-                    ],
-                    Some(Kind::Matchline) => &[(types::annotation::TEXT, "text")],
-                    Some(Kind::PlanRegion) => &[
-                        (types::annotation::OFFSET, "region_cut"),
-                        (types::annotation::WRAP, "region_below"),
-                    ],
-                    _ => &[],
-                };
+            let annotation = archbuilder_model::annotation::Annotation::from_values(&object.values);
+            let keep: &[(usize, &str)] = match annotation.as_ref().map(|a| a.kind) {
+                Some(Kind::Component) => {
+                    let rows: &[(usize, &str)] = &[
+                        (types::annotation::TEXT, "component_shape"),
+                        (types::annotation::OFFSET, "component_size"),
+                        (types::annotation::ROTATION, "component_turn"),
+                        (types::annotation::WRAP, "component_spacing"),
+                    ];
+                    // One that stands alone has no spacing.
+                    let alone = annotation.is_some_and(|a| a.anchors.len() < 2);
+                    &rows[..rows.len() - usize::from(alone)]
+                }
+                Some(Kind::Dimension) => &[
+                    (types::annotation::STYLE, "style"),
+                    (types::annotation::TEXT, "override_text"),
+                ],
+                Some(Kind::Text) => &[
+                    (types::annotation::TEXT, "text"),
+                    (types::annotation::WRAP, "wrap"),
+                ],
+                Some(Kind::Matchline) => &[(types::annotation::TEXT, "text")],
+                Some(Kind::PlanRegion) => &[
+                    (types::annotation::OFFSET, "region_cut"),
+                    (types::annotation::WRAP, "region_below"),
+                ],
+                _ => &[],
+            };
             let (mut kept_fields, mut kept_values) = (Vec::new(), Vec::new());
             for (at, name) in keep {
                 if let (Some(decl), Some(value)) = (fields.get(*at), values.get(*at)) {
@@ -4690,6 +4920,13 @@ fn shown(
             }
             fields = kept_fields;
             values = kept_values;
+            // The name of the shape; another shape is another component.
+            if let (Some("component_shape"), Some(Some(Value::String(key)))) =
+                (fields.first().map(|f| f.name.as_str()), values.first_mut())
+            {
+                *key = label(&format!("{SHAPE_NAME}{key}"));
+                read_only.push("component_shape".to_owned());
+            }
         }
         // The building's base elevation has no effect yet: the levels carry the elevations.
         BUILDING => read_only.push("elevation".to_owned()),
@@ -4769,6 +5006,8 @@ fn phase_rows(
 
 /// The row of a layer of an underlay: whether it is drawn. Its label is the name after the colon.
 const UNDERLAY_LAYER: &str = "underlay_layer:";
+/// Before the key of the shape of a detail component whose name is asked for.
+const SHAPE_NAME: &str = "component_shape:";
 /// The most layers of an underlay with a row; `archbuilder.underlay.set` takes every one.
 const MAX_LAYER_ROWS: usize = 300;
 
@@ -5295,8 +5534,13 @@ pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
             ("style", style.map(serde_json::Value::from))
         }
         (Some("text" | "override_text"), Some(v)) => ("text", v.is_string().then(|| v.clone())),
-        (Some("wrap" | "region_below"), v) => ("wrap", v.filter(|v| v.is_number()).cloned()),
-        (Some("region_cut"), v) => ("offset", v.filter(|v| v.is_number()).cloned()),
+        (Some("wrap" | "region_below" | "component_spacing"), v) => {
+            ("wrap", v.filter(|v| v.is_number()).cloned())
+        }
+        (Some("component_turn"), v) => ("rotation", v.filter(|v| v.is_number()).cloned()),
+        (Some("region_cut" | "component_size"), v) => {
+            ("offset", v.filter(|v| v.is_number()).cloned())
+        }
         _ => return Vec::new(),
     };
     let Some(objects) = params.get("objects").and_then(|o| o.as_array()) else {
@@ -5312,6 +5556,11 @@ pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
                     let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;
                     let note = Annotation::from_values(&object.values)?;
                     serde_json::Value::from(note.wrap.unwrap_or(0.0) + change)
+                }
+                Some(change) if name == "rotation" => {
+                    let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;
+                    let component = Annotation::from_values(&object.values)?;
+                    serde_json::Value::from(component.rotation + change)
                 }
                 Some(change) if name == "offset" => {
                     let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;
@@ -5671,7 +5920,9 @@ impl Panel for PropertiesPanel {
                     ),
                 None => intent,
             };
-            if first_key == types::ANNOTATION && !mixed {
+            if let Some(edits) = dimension_edits(&intent) {
+                cx.actions.extend(edits.into_iter().map(Action::Intent));
+            } else if first_key == types::ANNOTATION && !mixed {
                 cx.actions.extend(
                     annotation_edits(&intent, &snapshot)
                         .into_iter()

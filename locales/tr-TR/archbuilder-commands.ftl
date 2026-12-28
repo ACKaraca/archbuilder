@@ -1062,6 +1062,8 @@ ab-cmd-detail-region-label = Taralı bölge
 ab-cmd-detail-region-description = Taramalı veya dolu kapalı bir bölge çizer
 ab-cmd-detail-mask-label = Maskeleme bölgesi
 ab-cmd-detail-mask-description = Arkasındaki modeli örten bir bölge çizer
+ab-cmd-detail-component-label = Detay bileşeni
+ab-cmd-detail-component-description = Bir yapı parçasının çizimini kendi ölçüsünde bir kez ya da bir yol boyunca tekrarlayarak yerleştirir
 ab-cmd-detail-insulation-label = Yalıtım
 ab-cmd-detail-insulation-description = İki nokta arasına şilte yalıtım çizer
 ab-cmd-detail-break-label = Kesme çizgisi
@@ -1262,3 +1264,17 @@ ab-prompt-outline-point = { $shape ->
        *[second] Dikdörtgen: karşı köşeyi belirtin
     }
 }
+ab-cmd-annotation-chain-label = Zincir ölçü
+ab-cmd-annotation-chain-description = İstenen sayıda nokta arasında, tek çizgi üzerinde birbirini izleyen ölçüler çizer.
+ab-cmd-annotation-baseline-label = Kademeli ölçü
+ab-cmd-annotation-baseline-description = Her noktanın ilk noktadan uzaklığını üst üste dizilen çizgilerde ölçülendirir.
+ab-cmd-annotation-ordinate-label = Ordinat ölçü
+ab-cmd-annotation-ordinate-description = Her noktanın ilk noktadan uzaklığını uzatma çizgisinin ucuna yazar.
+ab-cmd-annotation-dimension-style-label = Ölçü stili
+ab-cmd-annotation-dimension-style-description = Bir görünümün, görünüm verilmezse bütün görünümlerin ölçülerinin uç işaretini, yazı yüksekliğini, ondalık sayısını ve birimini ayarlar.
+ab-cmd-title-block-save-label = Anteti Kaydet
+ab-cmd-title-block-save-description = Bir antet tipi oluşturur veya değiştirir: kâğıttaki yeri ve kendi satırlarınız.
+ab-cmd-title-block-delete-label = Anteti Sil
+ab-cmd-title-block-delete-description = Bir antet tipini siler; paftaları hazır antete döner.
+ab-cmd-sheet-set-title-block-label = Paftalara Antet Ver
+ab-cmd-sheet-set-title-block-description = Adı verilen paftalara veya bütün paftalara bir antet tipi verir.

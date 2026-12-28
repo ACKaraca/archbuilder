@@ -788,3 +788,75 @@ fn a_sheet_is_written_as_svg() {
         &svg[..200]
     );
 }
+
+#[test]
+fn a_sheet_draws_the_rows_and_the_logo_of_its_title_block() {
+    let (env, _) = plan_set();
+    let mut file = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(40, 20, image::Rgba([10, 200, 30, 255]))
+        .write_to(&mut file, image::ImageFormat::Png)
+        .unwrap();
+    let path = std::env::temp_dir().join(format!("ab-logo-{}.png", std::process::id()));
+    std::fs::write(&path, file.get_ref()).unwrap();
+    let sheet_id = sheet::sheets(&env.document.snapshot())[0].id;
+    let texts = |sheet: arc_base::ObjectId| {
+        let shown =
+            archbuilder_io::publish::preview(&env.document.snapshot(), sheet, "en").unwrap();
+        let texts: Vec<_> = shown.texts.iter().map(|t| t.text.clone()).collect();
+        (texts, shown.logo)
+    };
+    let (built_in, logo) = texts(sheet_id);
+    assert!(logo.is_none());
+
+    for place in ["corner", "side", "bottom"] {
+        env.run(
+            "archbuilder.title_block.save",
+            json!({"name": "Büro", "place": place,
+                   "rows": "Çizen: A. Yılmaz\nPafta: {sheet_number} / {sheet_count}"}),
+        );
+        if place == "corner" {
+            let logo = Invocation::new(
+                "archbuilder.title_block.set_logo",
+                json!({"title_block": "büro", "path": path}),
+            );
+            let mut session = Session::new(
+                Surface::Ui,
+                [Permission::Read, Permission::Edit, Permission::FileRead],
+            );
+            let dir = std::env::temp_dir();
+            session.roots = arc_command::Roots::new([&dir], [&dir]).unwrap();
+            let mut registry = archbuilder_commands::registry().unwrap();
+            archbuilder_io::title_block::register(&mut registry).unwrap();
+            Invoker::new(&registry)
+                .invoke(&env.document, &session, logo)
+                .unwrap();
+            std::fs::remove_file(&path).unwrap();
+            env.run(
+                "archbuilder.sheet.set_title_block",
+                json!({"title_block": "Büro"}),
+            );
+        }
+        let (now, logo) = texts(sheet_id);
+        for text in built_in
+            .iter()
+            .map(String::as_str)
+            .chain(["Çizen", "A. Yılmaz", "A-101 / 1"])
+        {
+            assert!(now.iter().any(|t| t == text), "{place}: {text} in {now:?}");
+        }
+        let ([x0, y0, x1, y1], pixels) = logo.unwrap();
+        assert_eq!(pixels.width(), 40);
+        assert!(((x1 - x0) / (y1 - y0) - 2.0).abs() < 1e-6);
+        assert!(publish(&env, "en").bytes.len() > 1000);
+    }
+
+    // A new sheet follows the last one; without the type, both have the built-in block.
+    let made = env.run("archbuilder.sheet.create", json!({"number": "A-102"}));
+    let second: arc_base::ObjectId = made["sheet"].as_str().unwrap().parse().unwrap();
+    assert!(texts(second).0.iter().any(|t| t == "A-102 / 2"));
+    env.run(
+        "archbuilder.title_block.delete",
+        json!({"title_block": "Büro"}),
+    );
+    assert_eq!(texts(sheet_id).0, built_in);
+}

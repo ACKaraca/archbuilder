@@ -18,7 +18,7 @@
 
 use std::path::Path;
 
-use arc_base::math::{Matrix3, Point2, Transform2};
+use arc_base::math::{Matrix3, Point2, Transform2, Vector2};
 use arc_base::{Cancel, Color, Error, Limits, ObjectId, Result, Tolerance};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry};
 use arc_doc::{Header, Object, Snapshot};
@@ -49,8 +49,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::codes;
 use crate::time::iso8601;
 
+pub(crate) use archbuilder_model::sheet_layout::BLOCK_HEIGHT;
 pub use archbuilder_model::sheet_layout::BORDER;
-pub(crate) use archbuilder_model::sheet_layout::{BLOCK_HEIGHT, BLOCK_WIDTH};
+use archbuilder_model::title_block::{Area, Parts};
 
 /// The options of [`publish_pdf`].
 #[derive(Debug, Clone)]
@@ -452,14 +453,12 @@ fn revisions(
     fonts: &Fonts,
     id: ObjectId,
     paper: &Sheet,
+    (left, right, mut foot): (f64, f64, f64),
     notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
-    let width = BLOCK_WIDTH.min(paper.width - 2.0 * BORDER);
-    let right = paper.width - BORDER;
-    let left = right - width;
+    let width = right - left;
     let (thin, value_pen) = (ink(0.0, 0.25), ink(0.0, 0.1));
     let mut items = Vec::new();
-    let mut foot = BORDER + BLOCK_HEIGHT;
     for r in archbuilder_model::revision::on_sheet(snapshot, id) {
         if foot + 6.0 > paper.height - BORDER {
             break;
@@ -486,6 +485,175 @@ fn revisions(
     Ok(items)
 }
 
+/// A label and a value in the rectangle `area`: above each other, or in a low one side by side.
+fn title_cell(
+    fonts: &Fonts,
+    id: ObjectId,
+    (label, value, height): (&str, &str, f64),
+    area: Area,
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let [x0, y0, x1, y1] = area;
+    let high = y1 - y0;
+    let (label_pen, value_pen) = (ink(0.35, 0.1), ink(0.0, 0.1));
+    let mut items = Vec::new();
+    let beside = high < 9.0;
+    let mut left = x0 + 1.5;
+    if !label.is_empty() {
+        let (at, wide) = if beside {
+            ((left, y0 + high / 2.0 - 0.8), (x1 - x0) * 0.35 - 2.0)
+        } else {
+            ((left, y1 - 3.4), x1 - x0 - 3.0)
+        };
+        let (label, size) = fitted(fonts, label, 2.2_f64.min(high * 0.5), wide)?;
+        items.extend(text_items(fonts, id, &label, size, at, label_pen, notes)?);
+        if beside {
+            left = x0 + (x1 - x0) * 0.35;
+        }
+    }
+    let height = if beside {
+        height.min(high * 0.5)
+    } else {
+        height
+    };
+    let (value, height) = fitted(fonts, value, height, x1 - left - 1.5)?;
+    // One line stands on its baseline; several are stacked from the foot of the cell.
+    let (anchor, y) = if value.contains('\n') {
+        (VAlign::Bottom, y0 + 1.0_f64.min(high * 0.1))
+    } else if beside {
+        (VAlign::Baseline, y0 + (high - height * 0.7) / 2.0)
+    } else {
+        (VAlign::Baseline, y0 + 2.0)
+    };
+    items.extend(text_block(
+        fonts,
+        id,
+        &value,
+        height,
+        (shift(left, y), HAlign::Left, anchor),
+        value_pen,
+        notes,
+    )?);
+    Ok(items)
+}
+
+/// What the project and the sheet `id` say, by the words of
+/// [`archbuilder_model::title_block::WORDS`].
+fn title_words(snapshot: &Snapshot, id: ObjectId, paper: &Sheet) -> [(&'static str, String); 11] {
+    let info = spatial::project(snapshot);
+    let field = |at: usize| {
+        info.as_ref()
+            .and_then(|p| types::text(&p.values, at))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let date = if paper.date.is_empty() {
+        field(project::ISSUE_DATE)
+    } else {
+        paper.date.clone()
+    };
+    let values = [
+        field(project::NAME),
+        field(project::NUMBER),
+        field(project::CLIENT),
+        field(project::ADDRESS),
+        field(project::AUTHOR),
+        field(project::ORGANIZATION),
+        paper.name.clone(),
+        paper.number.clone(),
+        date,
+        scales(snapshot, id),
+        sheet::sheets(snapshot).len().to_string(),
+    ];
+    let mut words = archbuilder_model::title_block::WORDS.into_iter();
+    values.map(|value| (words.next().unwrap_or_default(), value))
+}
+
+/// The label, the value, its height and the cell of each part of the built-in block in `area`.
+fn standard_cells<'a>(
+    l: &Labels,
+    words: &'a [(&'static str, String); 11],
+    parts: &Parts,
+) -> [(&'static str, String, f64, Area); 7] {
+    let word = |name: &str| -> &'a str {
+        words
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or("", |(_, v)| v.as_str())
+    };
+    let joined = |names: [&str; 2]| {
+        names
+            .map(word)
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let project_line = if word("project_number").is_empty() {
+        word("project").to_owned()
+    } else {
+        format!(
+            "{}  ({}: {})",
+            word("project"),
+            l.project_number,
+            word("project_number")
+        )
+    };
+    let [left, bottom, right, top] = parts.standard;
+    let (width, height) = (right - left, top - bottom);
+    let (split, row) = (left + width * 0.62, height / 3.0);
+    let half = (split + right) / 2.0;
+    let (first, second) = (bottom + 2.0 * row, bottom + row);
+    let mut cells = [
+        (l.project, project_line, 4.5, [left, first, split, top]),
+        (
+            l.sheet_number,
+            word("sheet_number").to_owned(),
+            6.0,
+            [split, first, right, top],
+        ),
+        (
+            l.sheet,
+            word("sheet").to_owned(),
+            5.0,
+            [left, second, split, first],
+        ),
+        (
+            l.date,
+            word("date").to_owned(),
+            4.0,
+            [split, second, half, first],
+        ),
+        (
+            l.scale,
+            word("scale").to_owned(),
+            4.0,
+            [half, second, right, first],
+        ),
+        (
+            l.client,
+            joined(["client", "address"]),
+            3.5,
+            [left, bottom, split, second],
+        ),
+        (
+            l.issued_by,
+            joined(["author", "organization"]),
+            3.5,
+            [split, bottom, right, second],
+        ),
+    ];
+    if parts.stacked {
+        // From the top: client, issued by, project, sheet, date, scale and the number at the foot.
+        let one = height / 7.0;
+        for (cell, from_foot) in cells.iter_mut().zip([4.0, 0.0, 3.0, 2.0, 1.0, 6.0, 5.0]) {
+            let y = bottom + one * from_foot;
+            cell.3 = [left, y, right, y + one];
+        }
+    }
+    cells
+}
+
 fn title_block(
     snapshot: &Snapshot,
     fonts: &Fonts,
@@ -494,105 +662,93 @@ fn title_block(
     l: &Labels,
     notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
-    let info = spatial::project(snapshot);
-    let field = |at: usize| {
-        info.as_ref()
-            .and_then(|p| types::text(&p.values, at))
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let width = BLOCK_WIDTH.min(paper.width - 2.0 * BORDER);
-    let (right, bottom) = (paper.width - BORDER, BORDER);
-    let (left, top) = (right - width, bottom + BLOCK_HEIGHT);
-    let split = left + width * 0.62;
-    let thin = ink(0.0, 0.25);
-    let mut items = vec![rectangle(id, (left, right), (bottom, top), ink(0.0, 0.5))?];
-    let row = BLOCK_HEIGHT / 3.0;
-    items.push(line(id, (left, bottom + row), (right, bottom + row), thin)?);
-    items.push(line(
-        id,
-        (left, bottom + 2.0 * row),
-        (right, bottom + 2.0 * row),
-        thin,
-    )?);
-    items.push(line(id, (split, bottom), (split, top), thin)?);
-    let half = (split + right) / 2.0;
-    items.push(line(
-        id,
-        (half, bottom + row),
-        (half, bottom + 2.0 * row),
-        thin,
-    )?);
-    let date = if paper.date.is_empty() {
-        field(project::ISSUE_DATE)
-    } else {
-        paper.date.clone()
-    };
-    let project_name = field(project::NAME);
-    let number = field(project::NUMBER);
-    let project_line = if number.is_empty() {
-        project_name
-    } else {
-        format!("{project_name}  ({}: {number})", l.project_number)
-    };
-    let issued = [field(project::AUTHOR), field(project::ORGANIZATION)]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let client = [field(project::CLIENT), field(project::ADDRESS)]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(", ");
-    // (label, value, column left, row from the top, value height)
-    let cells: [(&str, String, f64, usize, f64); 7] = [
-        (l.project, project_line, left, 0, 4.5),
-        (l.sheet_number, paper.number.clone(), split, 0, 6.0),
-        (l.sheet, paper.name.clone(), left, 1, 5.0),
-        (l.date, date, split, 1, 4.0),
-        (l.scale, scales(snapshot, id), half, 1, 4.0),
-        (l.client, client, left, 2, 3.5),
-        (l.issued_by, issued, split, 2, 3.5),
-    ];
-    let label_pen = ink(0.35, 0.1);
-    let value_pen = ink(0.0, 0.1);
-    items.extend(revisions(snapshot, fonts, id, paper, notes)?);
-    for (label, value, x, from_top, height) in cells {
-        let row_bottom = bottom + (2.0 - f64::from(u8::try_from(from_top).unwrap_or(0))) * row;
-        items.extend(text_items(
+    let named = archbuilder_model::title_block::of_sheet(snapshot, id);
+    let block = named.as_ref().map(|(_, b)| b.clone()).unwrap_or_default();
+    let parts = Parts::new(paper.width, paper.height, &block);
+    let words = title_words(snapshot, id, paper);
+    let (thin, thick) = (ink(0.0, 0.25), ink(0.0, 0.5));
+    let mut items = Vec::new();
+    for (label, value, height, area) in standard_cells(l, &words, &parts) {
+        items.push(frame_of(id, area, thin)?);
+        items.extend(title_cell(fonts, id, (label, &value, height), area, notes)?);
+    }
+    for ((label, value), area) in block.rows().into_iter().zip(&parts.rows) {
+        let filled = |text: &str| {
+            words.iter().fold(text.to_owned(), |text, (word, value)| {
+                text.replace(&format!("{{{word}}}"), value)
+            })
+        };
+        items.push(frame_of(id, *area, thin)?);
+        items.extend(title_cell(
             fonts,
             id,
-            label,
-            2.2,
-            (x + 1.5, row_bottom + row - 3.4),
-            label_pen,
-            notes,
-        )?);
-        let end = match from_top {
-            _ if x < split => split,
-            1 if x < half => half,
-            _ => right,
-        };
-        let cell = end - x - 3.0;
-        let (value, height) = fitted(fonts, &value, height, cell)?;
-        // One line stands on its baseline; several are stacked from the foot of the cell.
-        let (anchor, y) = if value.contains('\n') {
-            (VAlign::Bottom, row_bottom + 1.0)
-        } else {
-            (VAlign::Baseline, row_bottom + 2.0)
-        };
-        items.extend(text_block(
-            fonts,
-            id,
-            &value,
-            height,
-            (shift(x + 1.5, y), HAlign::Left, anchor),
-            value_pen,
+            (&filled(label), &filled(value), 3.5),
+            *area,
             notes,
         )?);
     }
+    if let (Some(area), Some((named, _))) = (parts.logo, &named) {
+        items.push(frame_of(id, area, thin)?);
+        items.extend(logo_item(snapshot, *named, area)?);
+    }
+    // A strip is framed whole, also where nothing stands in it.
+    let outer = if parts.stacked {
+        parts.area(paper.height)
+    } else {
+        parts.standard
+    };
+    items.push(frame_of(id, outer, thick)?);
+    items.extend(revisions(
+        snapshot,
+        fonts,
+        id,
+        paper,
+        parts.revisions(),
+        notes,
+    )?);
     Ok(items)
+}
+
+fn frame_of(id: ObjectId, [x0, y0, x1, y1]: Area, pen: Pen) -> Result<Item> {
+    rectangle(id, (x0, x1), (y0, y1), pen)
+}
+
+/// The logo of the title block type `block`, as large as `area` allows and centered in it.
+fn logo_item(snapshot: &Snapshot, block: ObjectId, area: Area) -> Result<Option<Item>> {
+    let Some(pixels) = archbuilder_model::title_block::logo(snapshot, block) else {
+        return Ok(None);
+    };
+    let [x0, y0, x1, y1] = area;
+    let (wide, high) = (f64::from(pixels.width()), f64::from(pixels.height()));
+    let k = ((x1 - x0 - 3.0) / wide).min((y1 - y0 - 3.0) / high);
+    if k <= 0.0 {
+        return Ok(None);
+    }
+    let (wide, high) = (wide * k, high * k);
+    let (x, y) = ((x0 + x1 - wide) / 2.0, (y0 + y1 - high) / 2.0);
+    let corners = [(x, y), (x + wide, y), (x + wide, y + high), (x, y + high)];
+    let vertices = corners
+        .iter()
+        .map(|(x, y)| PolylineVertex::new(Point2::new(*x, *y), 0.0))
+        .collect();
+    Ok(Some(Item {
+        source: block,
+        part: 0,
+        layer: None,
+        clip: None,
+        kind: ItemKind::Image {
+            image: arc_draft::image::Placed {
+                path: block.to_string(),
+                boundary: Polyline2::new(vertices, true)?,
+                position: Point2::new(x, y),
+                width: Vector2::new(wide, 0.0),
+                height: Vector2::new(0.0, high),
+                adjust: arc_draft::image::Adjust::default(),
+            },
+            opacity: 1.0,
+            pixels: Some(pixels),
+        },
+    }))
 }
 
 /// The ink of a screen color on paper: a line is the lightness reversed, a fill a light tone.
@@ -1124,6 +1280,8 @@ pub struct Preview {
     pub fills: Vec<(Vec<Vec<[f64; 2]>>, Color)>,
     /// The texts.
     pub texts: Vec<PreviewText>,
+    /// The logo of the title block: its rectangle in millimeters and its pixels.
+    pub logo: Option<(Area, std::sync::Arc<arc_base::bitmap::Bitmap>)>,
     /// The viewports and sheet items, in drawing order.
     pub handles: Vec<Handle>,
 }
@@ -1196,6 +1354,26 @@ fn handles(
     out
 }
 
+/// The texts of a preview; each counts for what its source covers.
+fn preview_texts(notes: &[Note], cover: &mut impl FnMut(ObjectId, [f64; 2])) -> Vec<PreviewText> {
+    notes
+        .iter()
+        .map(|n| {
+            let m = n.placement.matrix();
+            let at = n.placement.transform_point(&Point2::new(0.0, 0.0));
+            cover(n.source, [at.x, at.y]);
+            PreviewText {
+                text: n.text.clone(),
+                at: [at.x, at.y],
+                height_mm: n.height,
+                rotation_rad: m[(1, 0)].atan2(m[(0, 0)]),
+                halign: n.halign,
+                valign: n.valign,
+            }
+        })
+        .collect()
+}
+
 /// The preview of `sheet` as the publication would draw it from `snapshot`.
 ///
 /// # Errors
@@ -1231,8 +1409,18 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
     };
     let mut lines = Vec::new();
     let mut fills = Vec::new();
+    let mut logo = None;
+    let block = archbuilder_model::title_block::of_sheet(snapshot, sheet).map(|(id, _)| id);
     for item in &built.stream.items {
         match &item.kind {
+            ItemKind::Image {
+                image,
+                pixels: Some(pixels),
+                ..
+            } if Some(item.source) == block => {
+                let (p, w, h) = (image.position, image.width, image.height);
+                logo = Some(([p.x, p.y, p.x + w.x, p.y + h.y], pixels.clone()));
+            }
             ItemKind::Stroke { curve, pieces, pen } => {
                 let curves: Vec<&Curve2> = match pieces {
                     Some(pieces) => pieces
@@ -1276,23 +1464,7 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
             | ItemKind::Image { .. } => {}
         }
     }
-    let texts: Vec<PreviewText> = built
-        .notes
-        .iter()
-        .map(|n| {
-            let m = n.placement.matrix();
-            let at = n.placement.transform_point(&Point2::new(0.0, 0.0));
-            cover(n.source, [at.x, at.y]);
-            PreviewText {
-                text: n.text.clone(),
-                at: [at.x, at.y],
-                height_mm: n.height,
-                rotation_rad: m[(1, 0)].atan2(m[(0, 0)]),
-                halign: n.halign,
-                valign: n.valign,
-            }
-        })
-        .collect();
+    let texts = preview_texts(&built.notes, &mut cover);
     let handles = handles(snapshot, sheet, &built.frames, &covers);
     Ok(Preview {
         width: paper.width,
@@ -1300,6 +1472,7 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
         lines,
         fills,
         texts,
+        logo,
         handles,
     })
 }

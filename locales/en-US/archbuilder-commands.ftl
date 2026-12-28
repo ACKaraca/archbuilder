@@ -1063,6 +1063,8 @@ ab-cmd-detail-region-label = Filled region
 ab-cmd-detail-region-description = Draws a closed region with a hatch or solid fill
 ab-cmd-detail-mask-label = Masking region
 ab-cmd-detail-mask-description = Draws a region that covers the model behind it
+ab-cmd-detail-component-label = Detail component
+ab-cmd-detail-component-description = Places a shape of a building part at its size, once or repeated along a path
 ab-cmd-detail-insulation-label = Insulation
 ab-cmd-detail-insulation-description = Draws batt insulation between two points
 ab-cmd-detail-break-label = Break line
@@ -1263,3 +1265,17 @@ ab-prompt-outline-point = { $shape ->
        *[second] Rectangle: specify the opposite corner
     }
 }
+ab-cmd-annotation-chain-label = Chain dimension
+ab-cmd-annotation-chain-description = Dimensions between any number of anchors that continue each other on one line.
+ab-cmd-annotation-baseline-label = Baseline dimension
+ab-cmd-annotation-baseline-description = Dimensions of every anchor from the first one, on lines stacked above each other.
+ab-cmd-annotation-ordinate-label = Ordinate dimension
+ab-cmd-annotation-ordinate-description = Writes the distance of every anchor from the first one at the end of its extension line.
+ab-cmd-annotation-dimension-style-label = Dimension style
+ab-cmd-annotation-dimension-style-description = Sets the end mark, text height, decimals and unit of the dimensions of a view, or of every view when none is named.
+ab-cmd-title-block-save-label = Save Title Block
+ab-cmd-title-block-save-description = Makes or changes a title block type: its place on the paper and rows of your own.
+ab-cmd-title-block-delete-label = Delete Title Block
+ab-cmd-title-block-delete-description = Deletes a title block type; its sheets get the built-in one.
+ab-cmd-sheet-set-title-block-label = Set Title Block of Sheets
+ab-cmd-sheet-set-title-block-description = Gives the named sheets, or all sheets, a title block type.

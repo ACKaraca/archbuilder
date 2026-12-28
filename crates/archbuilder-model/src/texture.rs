@@ -138,7 +138,8 @@ fn place([wide, high]: [f64; 2], angle: f64) -> [[f32; 3]; 2] {
     .map(|row| row.map(|v| v as f32))
 }
 
-fn shrunk(mut picture: Bitmap) -> Bitmap {
+/// `picture` halved until it is not larger than a covering is drawn.
+pub(crate) fn shrunk(mut picture: Bitmap) -> Bitmap {
     while picture.width().max(picture.height()) > MAX_SIDE {
         match picture.half() {
             Some(half) => picture = half,

@@ -51,6 +51,7 @@ pub mod component_picker;
 pub mod corner_tool;
 pub mod datum_tool;
 pub mod datum_view;
+pub mod detail_picker;
 pub mod direct;
 mod display_dialog;
 pub mod extract_ceiling;
@@ -108,6 +109,7 @@ pub mod snap;
 pub mod stair_tool;
 pub mod stair_view;
 mod style_menu;
+pub mod title_block_panel;
 pub mod tool_type;
 pub mod type_panel;
 pub mod view_tint;
@@ -330,6 +332,10 @@ fn underlay_dialog() -> PathDialog {
     }
 }
 
+const LOGO_TITLE: Message = Message {
+    message_id: "ab-title-block-logo-title",
+};
+
 /// The dialog that asks for the picture of a material.
 fn picture_dialog() -> PathDialog {
     PathDialog {
@@ -465,16 +471,21 @@ const PUBLISH_DXF_TITLE: Message = Message {
     message_id: "ab-publish-dxf-title",
 };
 
-/// The save dialog of File > Export > DXF: the plan view that is shown, or the sheet the command names.
-fn publish_dxf_dialog() -> PathDialog {
+const PUBLISH_DWG_TITLE: Message = Message {
+    message_id: "ab-publish-dwg-title",
+};
+
+/// The save dialog of File > Export > DXF or DWG: the plan view that is shown, or the sheet the
+/// command names.
+fn publish_cad_dialog(title: &Message, filter: &Message, extension: &str) -> PathDialog {
     PathDialog {
         mode: PathMode::Save,
-        title: PUBLISH_DXF_TITLE.message_id.into(),
+        title: title.message_id.into(),
         filters: vec![PathFilter {
-            message_id: "ab-publish-dxf-filter".into(),
-            extensions: vec!["dxf".into()],
+            message_id: filter.message_id.into(),
+            extensions: vec![extension.into()],
         }],
-        default_name: Some("{document}.dxf".into()),
+        default_name: Some(format!("{{document}}.{extension}")),
     }
 }
 
@@ -571,6 +582,13 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
         archbuilder_io::material::MATERIAL_SET_PICTURE,
         picture_dialog(),
     );
+    add(
+        archbuilder_io::title_block::TITLE_BLOCK_SET_LOGO,
+        PathDialog {
+            title: LOGO_TITLE.message_id.into(),
+            ..picture_dialog()
+        },
+    );
     add(archbuilder_io::picture::SAVE_IMAGE, save_picture_dialog());
     add(archbuilder_io::picture::SAVE_VIDEO, save_video_dialog());
     add(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
@@ -601,7 +619,23 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     );
     add(
         archbuilder_io::publish_dxf::PUBLISH_DXF,
-        publish_dxf_dialog(),
+        publish_cad_dialog(
+            &PUBLISH_DXF_TITLE,
+            &Message {
+                message_id: "ab-publish-dxf-filter",
+            },
+            "dxf",
+        ),
+    );
+    add(
+        archbuilder_io::publish_dxf::PUBLISH_DWG,
+        publish_cad_dialog(
+            &PUBLISH_DWG_TITLE,
+            &Message {
+                message_id: "ab-publish-dwg-filter",
+            },
+            "dwg",
+        ),
     );
     // The shortcut table goes to and comes from a small JSON file.
     add(
@@ -1179,6 +1213,7 @@ fn menu() -> Result<Menu> {
                     archbuilder_io::command::EXPORT_MESH,
                     archbuilder_io::publish::PUBLISH_PDF,
                     archbuilder_io::publish_dxf::PUBLISH_DXF,
+                    archbuilder_io::publish_dxf::PUBLISH_DWG,
                     archbuilder_io::command::EXPORT_SHORTCUTS,
                 ]
                 .into_iter()

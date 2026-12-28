@@ -60,6 +60,14 @@ pub(crate) fn spot_prompt() -> &'static str {
     .message_id
 }
 
+/// The id of the prompt of a chain, baseline or ordinate dimension with two anchors or more.
+pub(crate) fn running_prompt() -> &'static str {
+    Message {
+        message_id: "ab-prompt-annotation-running",
+    }
+    .message_id
+}
+
 /// The words of the command line that the buttons of the application start besides registered
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
@@ -2035,6 +2043,39 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-chain-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-chain-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::CHAIN_DIMENSION,
+                            "dimension-chain",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-baseline-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-baseline-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::BASELINE_DIMENSION,
+                            "dimension-baseline",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-ordinate-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-ordinate-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::ORDINATE_DIMENSION,
+                            "dimension-ordinate",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-angle-dimension",
                             },
                             Some(Message {
@@ -2137,6 +2178,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::detail::DETAIL_INSULATION,
                             "detail-insulation",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-component",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-component-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_COMPONENT,
+                            "detail-component",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -3407,6 +3459,7 @@ pub fn icons() -> Vec<(String, String)> {
         "detail-region",
         "detail-mask",
         "detail-insulation",
+        "detail-component",
         "detail-break",
         "view-drafting",
         "save-camera",
@@ -3450,6 +3503,9 @@ pub fn icons() -> Vec<(String, String)> {
         "compare",
         "dimension-angle",
         "dimension-arc",
+        "dimension-chain",
+        "dimension-baseline",
+        "dimension-ordinate",
         "dimension-diameter",
         "dimension-radius",
         "edit",

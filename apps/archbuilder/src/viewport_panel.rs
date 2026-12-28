@@ -121,7 +121,10 @@ impl Panel for HeaderViewport {
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         arrow_nudge(ui, cx);
         next_snap(ui, cx);
+        let ground = arc_ui::theme::tokens(ui).colors.viewport;
+        crate::annotation_view::set_ground(ground.to_array());
         crate::component_picker::show(ui, cx);
+        crate::detail_picker::show(ui, cx);
         crate::color_legend::show(ui, cx);
         crate::interaction::set_pixels_per_point(ui.ctx().pixels_per_point());
         crate::style_menu::show(ui, cx);

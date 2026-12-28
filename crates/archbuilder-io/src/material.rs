@@ -36,7 +36,7 @@ pub struct PictureSet {
 
 fn set(ctx: &mut Context<'_>, p: SetPicture) -> Result<PictureSet> {
     let id = archbuilder_commands::material::find(ctx.snapshot(), &p.material)?;
-    let file = picture_file(ctx, &p.path)?;
+    let file = picture_file(ctx, &p.path, MAX_FILE)?;
     let txn = ctx.txn()?;
     let picture = Value::Geometry(GeometryBytes(file));
     txn.modify(id, FieldPath::new("picture"), Some(picture))?;
@@ -47,10 +47,10 @@ fn set(ctx: &mut Context<'_>, p: SetPicture) -> Result<PictureSet> {
     })
 }
 
-/// The bytes of a file that is a picture.
-fn picture_file(ctx: &Context<'_>, path: &str) -> Result<Vec<u8>> {
+/// The bytes of a file that is a picture of at most `most` bytes.
+pub(crate) fn picture_file(ctx: &Context<'_>, path: &str, most: usize) -> Result<Vec<u8>> {
     let file = crate::underlay::content(ctx, Path::new(path))?;
-    if file.len() > MAX_FILE || underlay::pixels(&file).is_none() {
+    if file.len() > most || underlay::pixels(&file).is_none() {
         return Err(Error::new(codes::PICTURE_UNREADABLE));
     }
     Ok(file)

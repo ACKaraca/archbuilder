@@ -68,6 +68,17 @@ pub fn write_path(path: &Path, bytes: &[u8]) -> Result<()> {
     std::fs::write(path, bytes).map_err(io)
 }
 
+/// Creates the file `path` for an export that is written piece by piece, under the rules of
+/// [`write_path`].
+///
+/// # Errors
+/// `ab.cmd.export_over_project` when the target is a project; `cmd.path.io`.
+pub fn create_path(path: &Path) -> Result<File> {
+    named_as_project(path)?;
+    holds_project(path)?;
+    File::create(path).map_err(io)
+}
+
 /// Puts the finished file `from` in place of `path` under the rules of [`write_path`].
 ///
 /// # Errors

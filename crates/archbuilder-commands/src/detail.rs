@@ -29,6 +29,9 @@ pub const DETAIL_INSULATION: &str = "archbuilder.detail.insulation";
 /// The identifier of the break-line command.
 pub const DETAIL_BREAK: &str = "archbuilder.detail.break_line";
 
+/// The identifier of the detail-component command.
+pub const DETAIL_COMPONENT: &str = "archbuilder.detail.component";
+
 /// The identifier of the plan-region command.
 pub const PLAN_REGION: &str = "archbuilder.view.plan_region";
 /// The identifier of the matchline command.
@@ -219,6 +222,90 @@ fn legend(ctx: &mut Context<'_>, category: &str, p: MakeLegend) -> Result<Detail
     })
 }
 
+/// Parameters of `archbuilder.detail.component`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeComponent {
+    /// The view; else the open one.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// One point for one component; more for the path along which it repeats.
+    #[schemars(length(min = 1, max = 64))]
+    pub points: Vec<[f64; 2]>,
+    /// The shape: `i_section` (default), `h_section`, `channel`, `angle`, `square_tube`,
+    /// `round_tube`, `rebar`, `stirrup`, `bolt`, `anchor`, `timber`, `board`, `brick`, `block`,
+    /// `roof_tile` or `gutter`.
+    #[serde(default)]
+    pub shape: Option<String>,
+    /// Its height, in meters (0.002 to 20); the usual size of the shape by default.
+    #[serde(default)]
+    pub size: Option<f64>,
+    /// The spacing of a repeat, in meters (0.01 to 1000), changed a little so that whole gaps
+    /// fit; the usual one of the shape by default.
+    #[serde(default)]
+    pub spacing: Option<f64>,
+    /// The turn, in radians: from the horizontal, or from the path of a repeat.
+    #[serde(default)]
+    pub rotation: Option<f64>,
+    /// `false` takes one point only.
+    #[serde(default)]
+    pub repeat: Option<bool>,
+}
+
+fn component(ctx: &mut Context<'_>, p: MakeComponent) -> Result<DetailMade> {
+    use archbuilder_model::detail_shape::{SHAPES, SIZE_RANGE, of_key};
+    let invalid = || Error::new(arc_command::error::codes::PARAMS_INVALID);
+    let shape = match p.shape.as_deref() {
+        Some(key) => of_key(key).ok_or_else(invalid)?,
+        None => &SHAPES[0],
+    };
+    let size = p.size.unwrap_or(shape.size);
+    let most = if p.repeat == Some(false) {
+        1
+    } else {
+        model::MAX_ANCHORS
+    };
+    if !(1..=most).contains(&p.points.len())
+        || !p
+            .points
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1)
+        || !(SIZE_RANGE.0..=SIZE_RANGE.1).contains(&size)
+        || p.spacing
+            .is_some_and(|s| !(model::WRAP_RANGE.0..=model::WRAP_RANGE.1).contains(&s))
+        || p.rotation.is_some_and(|r| !r.is_finite())
+    {
+        return Err(invalid());
+    }
+    if p.points
+        .windows(2)
+        .any(|w| (w[0][0] - w[1][0]).hypot(w[0][1] - w[1][1]) < 1.0e-6)
+    {
+        return Err(Error::new(codes::DETAIL_POINTS_COINCIDE));
+    }
+    let view = view_of(ctx, p.view)?;
+    let repeats = p.points.len() > 1;
+    let a = Annotation {
+        kind: Kind::Component,
+        anchors: p.points.into_iter().map(Anchor::free).collect(),
+        style: Style::Aligned,
+        rotation: p.rotation.unwrap_or(0.0),
+        offset: size,
+        text: Some(shape.key.to_owned()),
+        wrap: repeats.then(|| {
+            p.spacing
+                .unwrap_or(shape.spacing * size)
+                .max(model::WRAP_RANGE.0)
+        }),
+        position: None,
+        leader: false,
+    };
+    Ok(DetailMade {
+        annotation: IdParam(make(ctx, view, &a)?),
+    })
+}
+
 struct Msg {
     message_id: &'static str,
 }
@@ -251,11 +338,15 @@ impl PromptMachine for PathPrompt {
                 _ => {}
             }
         }
-        if (done && points.len() >= self.least) || points.len() >= self.most {
+        // A component that does not repeat is placed by one point.
+        let single = state.preset.get("repeat") == Some(&Json::Bool(false));
+        let most = if single { 1 } else { self.most };
+        if (done && points.len() >= self.least) || points.len() >= most {
             let mut params = Map::new();
             params.insert("points".into(), Json::Array(points));
             for key in [
                 "view", "pattern", "width", "revision", "cut", "below", "text", "depth", "storey",
+                "shape", "size", "spacing", "rotation", "repeat",
             ] {
                 if let Some(v) = state.preset.get(key) {
                     params.insert(key.into(), v.clone());
@@ -284,7 +375,9 @@ impl PromptMachine for PathPrompt {
     }
 }
 
-fn register_legends(registry: &mut Registry) -> Result<()> {
+/// The commands that place something at a point: the components and the legends.
+fn register_placed(registry: &mut Registry) -> Result<()> {
+    register_component(registry)?;
     let legends = [
         (
             LEGENDS[0],
@@ -334,12 +427,33 @@ fn register_legends(registry: &mut Registry) -> Result<()> {
     Ok(())
 }
 
+fn register_component(registry: &mut Registry) -> Result<()> {
+    let label = Msg {
+        message_id: "ab-cmd-detail-component-label",
+    };
+    let description = Msg {
+        message_id: "ab-cmd-detail-component-description",
+    };
+    registry.register(
+        CommandSpec::new(
+            DETAIL_COMPONENT,
+            label.message_id,
+            description.message_id,
+            component,
+        )
+        .with_prompt(Arc::new(PathPrompt {
+            least: 1,
+            most: model::MAX_ANCHORS,
+        })),
+    )
+}
+
 /// Registers the commands of this module.
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
-    register_legends(registry)?;
+    register_placed(registry)?;
     let commands = [
         (
             DETAIL_LINE,

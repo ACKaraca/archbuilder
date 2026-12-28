@@ -92,7 +92,14 @@ pub enum Target {
     Plan(ObjectId),
 }
 
-/// The options of [`publish_dxf`].
+/// The file format of a publication of this module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Dxf,
+    Dwg,
+}
+
+/// The options of [`publish_dxf`] and [`publish_dwg`].
 #[derive(Debug, Clone)]
 pub struct DxfOptions {
     /// What to publish.
@@ -101,10 +108,10 @@ pub struct DxfOptions {
     pub language: String,
 }
 
-/// A DXF publication.
+/// A DXF or DWG publication.
 #[derive(Debug, Clone)]
 pub struct PublishedDxf {
-    /// The DXF file.
+    /// The file.
     pub bytes: Vec<u8>,
     /// The document revision the drawing was made from.
     pub revision: u64,
@@ -834,6 +841,19 @@ fn add_losses(
 /// for one that is not a plan view that draws something, `ab.io.publish_failed` when a sheet cannot
 /// be drawn, and the errors of `arc-io-dxf`'s writer.
 pub fn publish_dxf(snapshot: &Snapshot, options: &DxfOptions) -> Result<PublishedDxf> {
+    publish_as(snapshot, options, Format::Dxf)
+}
+
+/// Publishes what [`publish_dxf`] does as a DWG file of the same version. The file is read again
+/// after the write, and the report names what it does not hold.
+///
+/// # Errors
+/// Those of [`publish_dxf`], and those of `arc-io-dwg`'s writer.
+pub fn publish_dwg(snapshot: &Snapshot, options: &DxfOptions) -> Result<PublishedDxf> {
+    publish_as(snapshot, options, Format::Dwg)
+}
+
+fn publish_as(snapshot: &Snapshot, options: &DxfOptions, format: Format) -> Result<PublishedDxf> {
     let fonts = Fonts::default();
     let cancel = Cancel::new();
     let l = labels(&options.language);
@@ -899,12 +919,20 @@ pub fn publish_dxf(snapshot: &Snapshot, options: &DxfOptions) -> Result<Publishe
         (sink.counts, sink.elements.len(), sink.layers, sink.entities);
     let count = entities.len();
     let built = drawing(entities, &layers, paper, extents);
-    let written = write(&built, &mut WriteOptions::for_version(Version::R2018))?;
-    let mut report = written.report;
+    let (bytes, mut report) = match format {
+        Format::Dxf => {
+            let written = write(&built, &mut WriteOptions::for_version(Version::R2018))?;
+            (written.bytes, written.report)
+        }
+        Format::Dwg => {
+            let written = arc_io_dwg::write(&built, &arc_io_dwg::WriteOptions::default())?;
+            (written.bytes, written.report)
+        }
+    };
     add_losses(&mut report, (&counts, elements), (viewports, skipped));
-    let checksum = blake3::hash(&written.bytes).to_hex().to_string();
+    let checksum = blake3::hash(&bytes).to_hex().to_string();
     Ok(PublishedDxf {
-        bytes: written.bytes,
+        bytes,
         revision: snapshot.revision(),
         sheets,
         checksum,
@@ -917,7 +945,10 @@ pub fn publish_dxf(snapshot: &Snapshot, options: &DxfOptions) -> Result<Publishe
 /// The identifier of the publish command.
 pub const PUBLISH_DXF: &str = "archbuilder.file.publish_dxf";
 
-/// Parameters of `archbuilder.file.publish_dxf`.
+/// The identifier of the command that publishes the same as a DWG file.
+pub const PUBLISH_DWG: &str = "archbuilder.file.publish_dwg";
+
+/// Parameters of `archbuilder.file.publish_dxf` and `archbuilder.file.publish_dwg`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PublishDxfParams {
@@ -938,7 +969,7 @@ pub struct PublishDxfParams {
     pub language: Option<String>,
 }
 
-/// What `archbuilder.file.publish_dxf` returns.
+/// What `archbuilder.file.publish_dxf` and `archbuilder.file.publish_dwg` return.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PublishedDxfResult {
     /// The name of the file written, without its directory.
@@ -967,7 +998,11 @@ fn is_exportable(snapshot: &Snapshot, id: ObjectId) -> bool {
         || archbuilder_model::model_view::settings(snapshot, id).is_some_and(|s| s.is_drawing())
 }
 
-fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<PublishedDxfResult> {
+fn publish_command(
+    ctx: &mut Context<'_>,
+    p: PublishDxfParams,
+    format: Format,
+) -> Result<PublishedDxfResult> {
     ctx.checkpoint()?;
     let target = match (p.sheet, p.view) {
         (Some(reference), None) => sheet::find(ctx.snapshot(), &reference)
@@ -990,7 +1025,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<Publish
         .unwrap_or_default()
         .to_owned();
     let language = crate::publish::sheet_language(ctx, p.language);
-    let mut published = publish_dxf(ctx.snapshot(), &DxfOptions { target, language })?;
+    let mut published = publish_as(ctx.snapshot(), &DxfOptions { target, language }, format)?;
     // The command's own snapshot is a candidate one revision above the document it started from;
     // the publication froze the document's revision.
     published.revision = ctx.txn()?.base().revision();
@@ -1035,7 +1070,14 @@ const DESCRIPTION: Message = Message {
     message_id: "ab-io-command-publish-dxf-description",
 };
 
-/// Registers `archbuilder.file.publish_dxf`: it writes the file and records the publication in
+const DWG_LABEL: Message = Message {
+    message_id: "ab-io-command-publish-dwg-label",
+};
+const DWG_DESCRIPTION: Message = Message {
+    message_id: "ab-io-command-publish-dwg-description",
+};
+
+/// Registers `archbuilder.file.publish_dxf` and `archbuilder.file.publish_dwg`: each writes the file and records the publication in
 /// one undoable transaction (the file stays when the record is undone).
 ///
 /// # Errors
@@ -1046,7 +1088,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             PUBLISH_DXF,
             LABEL.message_id,
             DESCRIPTION.message_id,
-            publish_command,
+            |ctx: &mut Context<'_>, p| publish_command(ctx, p, Format::Dxf),
+        )
+        .with_permissions([Permission::Read, Permission::Edit, Permission::FileWrite]),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            PUBLISH_DWG,
+            DWG_LABEL.message_id,
+            DWG_DESCRIPTION.message_id,
+            |ctx: &mut Context<'_>, p| publish_command(ctx, p, Format::Dwg),
         )
         .with_permissions([Permission::Read, Permission::Edit, Permission::FileWrite]),
     )

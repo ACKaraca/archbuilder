@@ -98,6 +98,7 @@ pub mod stats;
 pub mod structural;
 pub mod structure;
 pub mod sun;
+pub mod title_block;
 pub mod transfer;
 pub mod vault;
 pub mod view;
@@ -262,6 +263,7 @@ pub fn registry() -> Result<Registry> {
     walk::register(&mut registry)?;
     selection::register(&mut registry)?;
     sheet::register(&mut registry)?;
+    title_block::register(&mut registry)?;
     schedule::register(&mut registry)?;
     schedules::register(&mut registry)?;
     stats::register(&mut registry)?;

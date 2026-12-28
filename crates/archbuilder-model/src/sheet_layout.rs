@@ -305,7 +305,7 @@ pub fn free_place(
     };
     let size = half_size(snapshot, view).unwrap_or((0.0, 0.0));
     let [x0, y0, x1, y1] = frame(paper.width, paper.height);
-    let mut taken = vec![[x1 - BLOCK_WIDTH.min(x1 - x0), y0, x1, y0 + BLOCK_HEIGHT]];
+    let mut taken = vec![title_area(snapshot, sheet, paper)];
     for placed in sheet::viewports(snapshot, sheet) {
         let v = &placed.viewport;
         taken.push(around(
@@ -484,16 +484,14 @@ pub fn title_length(snapshot: &Snapshot, viewport: &sheet::Viewport) -> usize {
 /// The title block of a sheet with the revisions listed above it.
 #[must_use]
 pub fn title_area(snapshot: &Snapshot, sheet: ObjectId, paper: &sheet::Sheet) -> [f64; 4] {
-    let [x0, y0, x1, _] = frame(paper.width, paper.height);
+    let parts = crate::title_block::parts(snapshot, sheet, paper);
+    let mut area = parts.area(paper.height);
     // A count of revisions is small enough for the conversion to be exact.
     #[expect(clippy::cast_precision_loss, reason = "a count of revisions")]
     let rows = crate::revision::on_sheet(snapshot, sheet).len() as f64;
-    [
-        x1 - BLOCK_WIDTH.min(x1 - x0),
-        y0,
-        x1,
-        y0 + BLOCK_HEIGHT + rows * REVISION,
-    ]
+    let (_, _, foot) = parts.revisions();
+    area[3] = area[3].max(foot + rows * REVISION);
+    area
 }
 
 /// The box of an item as it is printed: [`extent`], with the bar of a scale bar and the letter of

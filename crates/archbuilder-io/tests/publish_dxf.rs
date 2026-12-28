@@ -7,7 +7,7 @@ mod common;
 
 use arc_command::{Invocation, Invoker, Permission, Session, Surface};
 use arc_io_dxf::{Drawing, EntityKind, ReadOptions, read};
-use archbuilder_io::publish_dxf::{DxfOptions, Target, publish_dxf};
+use archbuilder_io::publish_dxf::{DxfOptions, Target, publish_dwg, publish_dxf};
 use archbuilder_model::sheet;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{PLAN_VIEW, PUBLICATION, SHEET, WALL};
@@ -370,5 +370,57 @@ fn the_annotations_of_a_section_are_written_alone_and_on_its_sheet() {
         let found = texts(&back(&publish(&env, target).bytes));
         assert!(found.iter().any(|t| t.contains("Saçak")), "{found:?}");
         assert!(found.iter().any(|t| t.contains("2,75")), "{found:?}");
+    }
+}
+
+#[test]
+fn a_dwg_holds_what_the_dxf_does() {
+    let (env, view, sheet_id) = plan_set();
+    for target in [Target::Sheet(sheet_id), Target::Plan(view)] {
+        let dxf = publish(&env, target);
+        let dwg = publish_dwg(
+            &env.document.snapshot(),
+            &DxfOptions {
+                target,
+                language: "tr".into(),
+            },
+        )
+        .unwrap();
+        let text = back(&dxf.bytes);
+        let mut options = ReadOptions::default();
+        let binary = arc_io_dwg::read(&dwg.bytes, &mut options).unwrap().drawing;
+        assert_eq!(binary.entities.len(), text.entities.len());
+        let notes = |d: &Drawing| {
+            let mut notes: Vec<String> = d
+                .entities
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    EntityKind::Text(t) => Some(t.value.clone()),
+                    EntityKind::MText(t) => Some(t.text.clone()),
+                    _ => None,
+                })
+                .collect();
+            notes.sort();
+            notes
+        };
+        assert_eq!(notes(&binary), notes(&text));
+        for layer in ["A-WALL", "A-DOOR"] {
+            let (a, b) = (extent(&binary, layer), extent(&text, layer));
+            for (p, q) in [(a.0, b.0), (a.1, b.1)] {
+                assert!((p[0] - q[0]).abs() < 1e-6 && (p[1] - q[1]).abs() < 1e-6);
+            }
+        }
+        // The report names nothing that the DXF does not lose too.
+        let kinds = |p: &archbuilder_io::publish_dxf::PublishedDxf| {
+            p.report
+                .items
+                .iter()
+                .map(|i| format!("{i:?}"))
+                .collect::<Vec<_>>()
+        };
+        let known = kinds(&dxf);
+        for item in kinds(&dwg) {
+            assert!(known.contains(&item), "{item}");
+        }
     }
 }

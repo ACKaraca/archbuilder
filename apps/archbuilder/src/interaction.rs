@@ -138,7 +138,8 @@ const REPEATED: [&str; 19] = [
 ];
 
 /// The detail commands and those that draw a path of clicked points in the plan.
-pub(crate) const DETAILS: [&str; 12] = [
+pub(crate) const DETAILS: [&str; 13] = [
+    archbuilder_commands::detail::DETAIL_COMPONENT,
     archbuilder_commands::detail::PLAN_REGION,
     archbuilder_commands::detail::MATCHLINE,
     archbuilder_commands::model_view::VIEW_CREATE_STEPPED,
@@ -908,13 +909,14 @@ fn mesh_line(text: &str) -> Option<Option<String>> {
     command_path(text, archbuilder_io::command::EXPORT_MESH)
 }
 
-/// The publication a typed `archbuilder.file.publish_pdf path=<file>` (or `publish_dxf`) line
+/// The publication a typed `archbuilder.file.publish_pdf path=<file>` (or `publish_dxf`, `publish_dwg`) line
 /// names, with its file; `None` for any other line and for a publication without a file, which
 /// asks for one in a dialog.
 fn publish_line(text: &str) -> Option<(&'static str, String)> {
     [
         archbuilder_io::publish::PUBLISH_PDF,
         archbuilder_io::publish_dxf::PUBLISH_DXF,
+        archbuilder_io::publish_dxf::PUBLISH_DWG,
     ]
     .into_iter()
     .find_map(|command| Some((command, command_path(text, command)??)))
@@ -2482,6 +2484,7 @@ impl Interaction for WallInteraction {
             {
                 self.stop_all();
                 crate::component_picker::close();
+                crate::detail_picker::close();
             }
             cx.ask(intent);
             return Ok(());
@@ -2531,6 +2534,7 @@ impl Interaction for WallInteraction {
         let action = if kept { LineAction::Cancel } else { action };
         if matches!(action, LineAction::Cancel | LineAction::ClearInput) {
             crate::component_picker::close();
+            crate::detail_picker::close();
             self.picker.reset();
             self.direct.cancel();
             self.band = None;
@@ -4657,6 +4661,25 @@ impl WallInteraction {
             self.stop_all();
             return self.with_stairs(cx, |tool, env, run| tool.begin(env, run, command));
         }
+        // The button opens the list of shapes; its choice comes back without points.
+        if command == archbuilder_commands::detail::DETAIL_COMPONENT
+            && !intent.params.contains_key("points")
+        {
+            if intent.params.is_empty() {
+                self.stop_all();
+                crate::detail_picker::open();
+                return Ok(());
+            }
+            let preset = intent.params.clone();
+            return self.with_stairs(cx, |tool, env, run| {
+                tool.begin_once(
+                    env,
+                    run,
+                    archbuilder_commands::detail::DETAIL_COMPONENT,
+                    preset,
+                )
+            });
+        }
         if let Some(command) = DETAILS
             .into_iter()
             .find(|c| *c == command)
@@ -6306,6 +6329,9 @@ fn annotation_mode(command: &str) -> Option<crate::annotation_tool::Mode> {
         a::RADIUS_DIMENSION => Some(Mode::RadiusDimension),
         a::DIAMETER_DIMENSION => Some(Mode::DiameterDimension),
         a::ARC_DIMENSION => Some(Mode::ArcLengthDimension),
+        a::CHAIN_DIMENSION => Some(Mode::ChainDimension),
+        a::BASELINE_DIMENSION => Some(Mode::BaselineDimension),
+        a::ORDINATE_DIMENSION => Some(Mode::OrdinateDimension),
         _ => None,
     }
 }
@@ -6371,6 +6397,13 @@ impl WallInteraction {
                 1 => point("point-1", "ab-prompt-annotation-dimension-second"),
                 _ => point("point-2", "ab-prompt-annotation-dimension-line"),
             },
+            Mode::ChainDimension | Mode::BaselineDimension | Mode::OrdinateDimension => {
+                match self.annotate.anchors().len() {
+                    0 => point("point-0", "ab-prompt-annotation-dimension-first"),
+                    1 => point("point-1", "ab-prompt-annotation-dimension-second"),
+                    _ => point("point-2", crate::chrome::running_prompt()),
+                }
+            }
             Mode::WallDimension => pick(
                 "ab-prompt-annotation-wall",
                 &[archbuilder_model::types::WALL],
@@ -6495,7 +6528,21 @@ impl WallInteraction {
                         dashed: false,
                     });
                 }
+                let running = self.annotate.running(&snapshot, at);
+                let shown = self.annotate.side_view(&snapshot).or(self.habits.plan);
                 match self.annotate.anchors() {
+                    _ if running.is_some() => {
+                        if let Some((view, a)) = shown.zip(running) {
+                            // The dimension is not stored yet, so it borrows the view's identifier.
+                            out.extend(crate::annotation_view::changed_overlays(
+                                &snapshot,
+                                view,
+                                view,
+                                a,
+                                cx.decimal_separator(),
+                            ));
+                        }
+                    }
                     [a] => out.push(ProductOverlay::Path {
                         points: vec![at3(a.at), at3(at)],
                         dashed: true,

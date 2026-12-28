@@ -943,6 +943,37 @@ axes or selection. With **Transparent**, a PNG has no background.
 counts the pictures; you can go on working in the view; the AVI file plays in the media player of the system
 and takes that time. Esc while it is saved leaves no file.
 
+### 5.37 Release 0.2.8: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.8.
+
+**T-5.37.1 Detail component.** In a plan or a drafting view, **Annotate > Component**, choose Steel I section,
+**Place**, click two places, Esc. **Expect:** the shape follows the pointer and stands at both places; what lies
+under it is hidden. Select one: **Height** and **Turn** change it in Properties.
+
+**T-5.37.2 Repeat.** The same with Reinforcing bar, **Repeat along a path** and a spacing of 150 mm; click a
+path with a corner, Enter. **Expect:** filled bars at even gaps, one at each end. Change **Spacing**: the count
+follows. With Brick along a line straight up, the bricks lie level.
+
+**T-5.37.3 Chain, baseline and ordinate.** In a plan, **Annotate > Chain**, click four grid lines, then an
+empty place above them. The dimensions follow each other on one line. The same with **Baseline**: every
+dimension starts at the first line, stacked. The same with **Ordinate**: the distances stand at the line ends.
+Move a grid line: all three follow.
+
+**T-5.37.4 Dimension style.** With nothing selected, in the Properties of the plan set **Dimension end mark**
+to Filled arrow, **Dim. text** to 4 and **Dimension decimals** to 1. All dimensions of this plan change; those of
+another plan do not.
+
+**T-5.37.5 Title blocks.** In the project browser right-click a sheet, **Title block > Edit title blocks…**,
+**New title block**. Set a name, **Along the right side**, the rows `Architect: {author}` and
+`Sheet: {sheet_number} / {sheet_count}`, **Save**, **Choose a logo…** (a PNG), **Use on all sheets**. Open a sheet:
+the strip shows the logo, both rows with their values and the project, sheet, date and scale. Publish it as PDF:
+the same. A new sheet has the same title block; **Built-in** in the menu takes the first one back.
+
+**T-5.37.6 DWG and one PDF per sheet.** Right-click a sheet, **Publish this sheet as DWG…**; the file opens in
+another CAD program with the lines and texts of the sheet, without the logo. In the menu of **Sheets**, **Publish
+all sheets, one PDF each…** writes one file per sheet.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

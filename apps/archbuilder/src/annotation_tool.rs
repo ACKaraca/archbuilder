@@ -16,8 +16,8 @@ use arc_command::Invocation;
 use arc_command::prompt::{Feedback, Point, PointEntry, PromptInput, PromptSession};
 use arc_doc::Snapshot;
 use archbuilder_commands::annotation::{
-    ANGLE_DIMENSION, ARC_DIMENSION, DIAMETER_DIMENSION, DIMENSION, RADIUS_DIMENSION, SET, SPOT,
-    TAG, TEXT, WALL_DIMENSION,
+    ANGLE_DIMENSION, ARC_DIMENSION, BASELINE_DIMENSION, CHAIN_DIMENSION, DIAMETER_DIMENSION,
+    DIMENSION, ORDINATE_DIMENSION, RADIUS_DIMENSION, SET, SPOT, TAG, TEXT, WALL_DIMENSION,
 };
 use archbuilder_model::annotation::{self as model, Anchor, Annotation, Kind, Role};
 use archbuilder_model::spatial;
@@ -50,9 +50,32 @@ pub enum Mode {
     DiameterDimension,
     /// The length of a picked arc wall.
     ArcLengthDimension,
+    /// Dimensions between any number of anchors that continue each other.
+    ChainDimension,
+    /// Dimensions of every anchor from the first, on stacked lines.
+    BaselineDimension,
+    /// The distance of every anchor from the first, at the end of its extension line.
+    OrdinateDimension,
 }
 
 impl Mode {
+    /// The command of a dimension of any number of anchors, which a click beside every object
+    /// places; `None` for the other modes.
+    #[must_use]
+    pub const fn running(self) -> Option<&'static str> {
+        match self {
+            Self::ChainDimension => Some(CHAIN_DIMENSION),
+            Self::BaselineDimension => Some(BASELINE_DIMENSION),
+            Self::OrdinateDimension => Some(ORDINATE_DIMENSION),
+            _ => None,
+        }
+    }
+
+    /// Whether the mode dimensions between picked anchors.
+    const fn between_anchors(self) -> bool {
+        matches!(self, Self::Dimension) || self.running().is_some()
+    }
+
     /// How many walls a dimension of an angle or an arc takes before its place; `None` for the
     /// other modes.
     #[must_use]
@@ -121,7 +144,10 @@ pub fn hover(
     for id in stack.into_iter().filter(|id| seen(*id)) {
         let key = spatial::type_of(snapshot, id)?;
         let accepted = match mode {
-            Mode::Dimension => matches!(key.as_str(), WALL | DOOR | WINDOW | GRID),
+            Mode::Dimension
+            | Mode::ChainDimension
+            | Mode::BaselineDimension
+            | Mode::OrdinateDimension => matches!(key.as_str(), WALL | DOOR | WINDOW | GRID),
             Mode::WallDimension
             | Mode::AngleDimension
             | Mode::RadiusDimension
@@ -134,7 +160,7 @@ pub fn hover(
             continue;
         }
         let roles: &[Role] = match key.as_str() {
-            WALL if mode == Mode::Dimension => &WALL_ROLES,
+            WALL if mode.between_anchors() => &WALL_ROLES,
             // A straight wall has no center, so only arc walls are taken.
             WALL if mode.walls() == Some(1) => &[Role::ArcCenter],
             WALL if mode != Mode::Tag => &[Role::Start],
@@ -179,7 +205,7 @@ pub fn hover(
             outline,
         });
     }
-    if mode != Mode::Dimension {
+    if !mode.between_anchors() {
         return None;
     }
     let ends: Vec<[f64; 2]> = spatial::objects(snapshot, WALL)
@@ -217,7 +243,11 @@ pub fn side_hover(
                 outline: vec![low, [high[0], low[1]], high, [low[0], high[1]], low],
             })
         }
-        Mode::Dimension | Mode::SpotElevation => {
+        Mode::Dimension
+        | Mode::ChainDimension
+        | Mode::BaselineDimension
+        | Mode::OrdinateDimension
+        | Mode::SpotElevation => {
             let anchor = model::side_snap(snapshot, view, at, aperture);
             // A snapped height is shown as a short level line.
             let outline = anchor.object.map_or_else(Vec::new, |_| {
@@ -292,6 +322,44 @@ pub fn placement(a: [f64; 2], b: [f64; 2], through: [f64; 2]) -> (&'static str, 
     } else {
         ("linear", std::f64::consts::FRAC_PI_2, a[0] - through[0])
     }
+}
+
+/// The direction a dimension of the anchors at `places` measures when its line goes through
+/// `through`: along the row they stand in (a slanted one only when `slant`), else along x for a
+/// line above or below them and along y for one beside them.
+fn running_direction(places: &[[f64; 2]], through: [f64; 2], slant: bool) -> Option<f64> {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let (first, last) = (*places.first()?, *places.last()?);
+    let d = [last[0] - first[0], last[1] - first[1]];
+    let length = d[0].hypot(d[1]);
+    // Points this near a common line stand in one row (meters).
+    let near = 1e-3;
+    let row = length > near
+        && places
+            .iter()
+            .all(|p| ((p[0] - first[0]) * d[1] - (p[1] - first[1]) * d[0]).abs() <= near * length);
+    let straight = d[0].abs() <= near || d[1].abs() <= near;
+    if row && (straight || (slant && places.len() > 2)) {
+        let angle = d[1].atan2(d[0]);
+        // The same line read from left to right, or upward.
+        return Some(if angle > quarter {
+            angle - 2.0 * quarter
+        } else if angle <= -quarter {
+            angle + 2.0 * quarter
+        } else {
+            angle
+        });
+    }
+    // How far the line stands outside the anchors along each axis.
+    let [aside, above] = [0, 1].map(|k| {
+        let low = places.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min);
+        let high = places
+            .iter()
+            .map(|p| p[k])
+            .fold(f64::NEG_INFINITY, f64::max);
+        (low - through[k]).max(through[k] - high)
+    });
+    Some(if above >= aside { 0.0 } else { quarter })
 }
 
 /// The rubber band of a dimension through `through`: its line, the extension lines from the two
@@ -546,6 +614,19 @@ impl AnnotationTool {
                 }
                 self.place(env, run, at)
             }
+            Mode::ChainDimension | Mode::BaselineDimension | Mode::OrdinateDimension => {
+                let hit = hit.map(|h| h.anchor);
+                match hit.filter(|a| a.object.is_some() || self.anchors.len() < 2) {
+                    Some(anchor) => {
+                        // An anchor taken twice would measure nothing.
+                        if self.anchors.iter().all(|a| dist(a.at, anchor.at) > 1e-4) {
+                            self.anchors.push(anchor);
+                        }
+                        Ok(None)
+                    }
+                    None => self.place_running(env, run, at),
+                }
+            }
             Mode::AngleDimension
             | Mode::RadiusDimension
             | Mode::DiameterDimension
@@ -593,6 +674,50 @@ impl AnnotationTool {
         made.map(Some)
     }
 
+    /// The dimension of the taken anchors with its line through `through`: as the command makes it.
+    /// The anchors of a chain are put in order along the measured direction.
+    #[must_use]
+    pub fn running(&self, snapshot: &Snapshot, through: [f64; 2]) -> Option<Annotation> {
+        let mode = self.mode?;
+        mode.running()?;
+        let mut anchors = self.anchors.clone();
+        let places: Vec<[f64; 2]> = anchors.iter().map(|a| a.at).collect();
+        let rotation = running_direction(&places, through, self.side_view(snapshot).is_none())?;
+        let u = [rotation.cos(), rotation.sin()];
+        if mode == Mode::ChainDimension {
+            let along = |p: [f64; 2]| p[0] * u[0] + p[1] * u[1];
+            anchors.sort_by(|p, q| along(p.at).total_cmp(&along(q.at)));
+        }
+        let first = anchors.first()?.at;
+        let offset = (through[1] - first[1]) * u[0] - (through[0] - first[0]) * u[1];
+        let style = match mode {
+            Mode::BaselineDimension => model::Style::Baseline,
+            Mode::OrdinateDimension => model::Style::Ordinate,
+            _ => model::Style::Linear,
+        };
+        let mut a = Annotation::dimension(anchors, style, offset);
+        a.rotation = rotation;
+        (a.anchors.len() > 1).then_some(a)
+    }
+
+    /// Places the dimension of the taken anchors and starts over.
+    fn place_running(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        through: [f64; 2],
+    ) -> Result<Option<Value>> {
+        let made = self.running(&env.document.snapshot(), through);
+        let Some((command, a)) = self.mode.and_then(Mode::running).zip(made) else {
+            return Ok(None);
+        };
+        let anchors: Vec<Value> = a.anchors.iter().map(param).collect();
+        let params = json!({"anchors": anchors, "rotation": a.rotation, "offset": a.offset});
+        let made = self.run(env, run, command, params);
+        self.anchors.clear();
+        made.map(Some)
+    }
+
     /// The third point of a dimension: places the line through `through` and starts over.
     fn place(
         &mut self,
@@ -635,7 +760,8 @@ impl AnnotationTool {
             return self.type_text(env, run, text);
         }
         let Some(mode) = self.mode.filter(|m| {
-            matches!(m, Mode::Dimension | Mode::Text)
+            m.between_anchors()
+                || *m == Mode::Text
                 || m.walls().is_some_and(|n| self.anchors.len() >= n)
         }) else {
             return Ok(None);
@@ -653,6 +779,9 @@ impl AnnotationTool {
         if self.anchors.len() < 2 {
             self.anchors.push(Anchor::free(at));
             return Ok(None);
+        }
+        if mode.running().is_some() {
+            return self.place_running(env, run, at);
         }
         self.place(env, run, at)
     }
@@ -863,7 +992,7 @@ pub fn dragged(
                 return Some(a);
             }
             let u = match a.style {
-                model::Style::Linear => [a.rotation.cos(), a.rotation.sin()],
+                style if style.directed() => [a.rotation.cos(), a.rotation.sin()],
                 _ => {
                     let d = [last[0] - first[0], last[1] - first[1]];
                     let l = d[0].hypot(d[1]);
@@ -883,6 +1012,7 @@ pub fn dragged(
         | Kind::RevisionCloud
         | Kind::PlanRegion
         | Kind::Matchline
+        | Kind::Component
         | Kind::Legend => {
             for anchor in &mut a.anchors {
                 anchor.at = [anchor.at[0] + delta[0], anchor.at[1] + delta[1]];
@@ -921,6 +1051,7 @@ pub fn drag_params(
         | Kind::RevisionCloud
         | Kind::PlanRegion
         | Kind::Matchline
+        | Kind::Component
         | Kind::Legend => {
             json!({"annotation": id.to_string(), "shift": [to[0] - from[0], to[1] - from[1]]})
         }
