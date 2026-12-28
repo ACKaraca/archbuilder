@@ -10,6 +10,8 @@
 //!   drawn beyond it, what lies in front of the cut is not drawn. With `crop` on, the drawing is
 //!   cropped to the length of the line and, when they are set, between the elevations `bottom`
 //!   and `top`. A section is owned by a building.
+//!   A section may be **stepped**: from given lengths along its line on, the cut lies at another
+//!   distance from it ([`ModelView::steps`]), and each stretch is drawn from its own cut.
 //! - An **elevation** is a section whose line lies outside the building, so nothing is cut: four
 //!   are made per building, one for each side of its extent, facing it.
 //!
@@ -36,6 +38,10 @@ pub const ELEVATION_OFFSET: f64 = 5.0;
 pub const DEFAULT_FOV: f64 = 0.872_664_625_997_164_8;
 /// The range of a camera's vertical field of view, in radians.
 pub const FOV_RANGE: (f64, f64) = (0.01, 3.0);
+/// The key of the view setting that steps a section: `length:offset` pairs joined by `;`.
+pub const STEPS_SETTING: &str = "section.steps";
+/// The most steps of a section.
+pub const MAX_STEPS: usize = 32;
 /// The range of a section's far clip distance, in meters.
 pub const DEPTH_RANGE: (f64, f64) = (0.01, 10_000.0);
 
@@ -125,6 +131,33 @@ pub struct ModelView {
     pub bottom: Option<f64>,
     /// The highest elevation drawn, when cropped.
     pub top: Option<f64>,
+    /// The steps of a section: from the length along the line on, the cut lies the offset further in
+    /// the direction the section looks (negative: nearer). Kept in the named settings, so
+    /// [`ModelView::values`] leaves them out.
+    pub steps: Vec<(f64, f64)>,
+}
+
+/// The value of [`STEPS_SETTING`] for `steps`; `None` without any.
+#[must_use]
+pub fn steps_text(steps: &[(f64, f64)]) -> Option<String> {
+    let pairs: Vec<String> = steps.iter().map(|(s, o)| format!("{s}:{o}")).collect();
+    (!pairs.is_empty()).then(|| pairs.join(";"))
+}
+
+/// The steps the text of [`STEPS_SETTING`] gives: in order along the line; what cannot be read is
+/// left out.
+fn steps_of(text: &str) -> Vec<(f64, f64)> {
+    let mut steps: Vec<(f64, f64)> = text
+        .split(';')
+        .take(MAX_STEPS)
+        .filter_map(|pair| {
+            let (s, o) = pair.split_once(':')?;
+            let (s, o) = (s.parse::<f64>().ok()?, o.parse::<f64>().ok()?);
+            (s > 0.0 && s.is_finite() && o.abs() <= DEPTH_RANGE.1).then_some((s, o))
+        })
+        .collect();
+    steps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    steps
 }
 
 fn flag(values: &[Option<Value>], at: usize, default: bool) -> bool {
@@ -169,6 +202,7 @@ impl ModelView {
             crop: true,
             bottom: None,
             top: None,
+            steps: Vec::new(),
         }
     }
 
@@ -225,6 +259,9 @@ impl ModelView {
             crop: flag(values, f::CROP, true),
             bottom: crate::types::meters(values, f::BOTTOM),
             top: crate::types::meters(values, f::TOP),
+            steps: crate::view_settings::get(values, f::SETTINGS, STEPS_SETTING)
+                .map(steps_of)
+                .unwrap_or_default(),
         })
     }
 
@@ -306,6 +343,49 @@ impl ModelView {
     pub fn width(&self) -> f64 {
         self.line
             .map_or(0.0, |(a, b)| (b[0] - a[0]).hypot(b[1] - a[1]))
+    }
+
+    /// The stretches of the cut of a section, along the line: where each starts and ends and how
+    /// far its cut lies beyond the line. One stretch without an offset for a view without steps.
+    #[must_use]
+    pub fn stretches(&self) -> Vec<(f64, f64, f64)> {
+        let width = self.width();
+        let mut out = Vec::new();
+        let (mut from, mut offset) = (0.0, 0.0);
+        if self.kind == ViewKind::Section {
+            for (s, next) in self.steps.iter().copied().filter(|(s, _)| *s < width) {
+                if s > from {
+                    out.push((from, s, offset));
+                }
+                (from, offset) = (s, next);
+            }
+        }
+        out.push((from, width, offset));
+        out
+    }
+
+    /// The cut of a section or elevation in plan, from its start to its end, with the steps.
+    #[must_use]
+    pub fn path(&self) -> Vec<[f64; 2]> {
+        let (Some((a, b)), width) = (self.line, self.width()) else {
+            return Vec::new();
+        };
+        if width <= 0.0 {
+            return Vec::new();
+        }
+        let along = [(b[0] - a[0]) / width, (b[1] - a[1]) / width];
+        let look = self.looking();
+        self.stretches()
+            .into_iter()
+            .flat_map(|(from, to, o)| {
+                [from, to].map(|s| {
+                    [
+                        a[0] + along[0] * s + look[0] * o,
+                        a[1] + along[1] * s + look[1] * o,
+                    ]
+                })
+            })
+            .collect()
     }
 
     /// The orthographic frame of a section or elevation: view x along the line from its start,

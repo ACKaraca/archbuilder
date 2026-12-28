@@ -1673,7 +1673,8 @@ impl PlanSource<'_> {
     fn marker_object(&self, object: &Object) -> Option<SourceObject> {
         use crate::model_view::{ModelView, ViewKind};
         let view = ModelView::from_values(&object.values)?;
-        let (a, b) = view.line?;
+        let path = view.path();
+        let (a, b) = (*path.first()?, *path.last()?);
         let look = view.looking();
         let size = 0.004 * self.scale;
         let mut out = SourceObject::new(MARKER_CATEGORY, styles(self.scale, self.tone));
@@ -1689,7 +1690,7 @@ impl PlanSource<'_> {
         let mut symbols: Vec<(Vec<[f64; 2]>, bool)> = Vec::new();
         match view.kind {
             ViewKind::Section => {
-                symbols.push((vec![a, b], false));
+                symbols.push((path, false));
                 symbols.push((triangle(a), true));
                 symbols.push((triangle(b), true));
             }
@@ -1872,6 +1873,11 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
     }
     deps.extend(crate::graphics::dependencies(snapshot));
     if !matches!(pass, Pass::Notes | Pass::Sheets) {
+        deps.extend(
+            crate::annotation::plan_regions(snapshot, view.id)
+                .into_iter()
+                .filter_map(|r| spatial::get(snapshot, r.id)),
+        );
         // The place of the project turns the shadows, and the rooms carry the colors: read only by
         // a view that shows them, so renaming either leaves the drawing of the others.
         if crate::sun::of_view(snapshot, view.id).is_some() {
@@ -1962,10 +1968,76 @@ fn build_or_report(
     })
 }
 
+/// A plan region of a view: the part of the view it covers and the range it is drawn with.
+struct Zone {
+    crop: Region,
+    range: (f64, f64, Option<f64>),
+}
+
+/// The plan regions of `view` (a dependent view has those of its parent), each without what an
+/// earlier one covers, and the crop of the rest of the view. The outer `None` stands for a view
+/// without regions, the inner one for a view its regions cover whole.
+fn zones(
+    snapshot: &Snapshot,
+    view: &Object,
+    settings: &PlanView,
+    (level, above): (f64, Option<f64>),
+) -> Option<(Option<Region>, Vec<Zone>)> {
+    use arc_geom::{BooleanOp, boolean};
+    let regions = crate::annotation::plan_regions(snapshot, view.id);
+    if regions.is_empty() {
+        return None;
+    }
+    let far = VERTICAL_REACH;
+    let mut rest = Some(
+        match crate::crop::of(&view.values).and_then(|c| c.region()) {
+            Some(crop) => crop,
+            None => arc_view::crop_rectangle(
+                arc_base::math::Point2::new(-far, -far),
+                arc_base::math::Point2::new(far, far),
+                &Tolerance::DEFAULT,
+            )
+            .ok()?,
+        },
+    );
+    let mut out = Vec::new();
+    for region in regions {
+        let Some(left) = &rest else { break };
+        let part = |op| {
+            boolean(
+                left,
+                &region.area,
+                op,
+                &Tolerance::DEFAULT,
+                &Limits::DEFAULT,
+            )
+        };
+        // A region that cannot be cut out leaves the view as it is.
+        let (Ok(inside), Ok(outside)) =
+            (part(BooleanOp::Intersection), part(BooleanOp::Difference))
+        else {
+            continue;
+        };
+        if let Some(crop) = inside {
+            let mut own = settings.clone();
+            own.cut = region.cut;
+            if let Some(below) = region.below {
+                (own.bottom, own.depth) = (region.cut - below, region.cut - below);
+            }
+            out.push(Zone {
+                crop,
+                range: own.range(level, above),
+            });
+        }
+        rest = outside;
+    }
+    Some((rest, out))
+}
+
 fn pass_result(
     snapshot: &Snapshot,
     view: &Arc<Object>,
-    (pass, source): (Pass, &PlanSource<'_>),
+    (pass, sources): (Pass, &[(Option<Region>, PlanSource<'_>)]),
     (settings, filter): (&PlanView, &Filter),
     cancel: &Cancel,
 ) -> Option<Arc<ViewResult>> {
@@ -1976,57 +2048,25 @@ fn pass_result(
         Pass::Notes => &NOTES,
     };
     let key = filter.key();
+    let make = |crop: &Option<Region>, source: &PlanSource<'_>| {
+        draw_pass(
+            snapshot,
+            view,
+            (pass, source, crop.clone()),
+            (settings, filter),
+            cancel,
+        )
+    };
     // One filter per view is kept: the one the view is shown with.
     cleanup::keep_only(store, view.id, key);
     // The definition is the view record, which is among the dependencies, and the filter, which
     // is the key.
     let stored = cached(store, view.id, key, deps(snapshot, view, pass), || {
-        let filtered: Vec<ObjectId> = if filter.is_empty() {
-            Vec::new()
-        } else {
-            source
-                .ids()
-                .into_iter()
-                .filter(|id| !filter.shows(*id))
-                .collect()
-        };
-        let mut def = definition(
-            settings,
-            (source.bottom, source.cut, source.top),
-            false,
-            &filtered,
-        );
-        def.crop = crate::crop::of(&view.values).and_then(|c| c.region());
-        let shown = crate::crop::effective(snapshot, view);
-        crate::graphics::apply(snapshot, Some(&shown), || source.ids(), &mut def.overrides);
-        phase_overrides(&mut def, &source.phased);
-        hide_structure(&mut def, crate::types::PLAN_VIEW, view);
-        apply_discipline(&mut def, snapshot, view.id);
-        if let Some(temporary) = &filter.reveal {
-            for id in settings.hidden.iter().chain(temporary) {
-                let over = def.overrides.by_object.entry(*id).or_default();
-                over.visible = None;
-                over.color = Some(ColorValue {
-                    rgba: Color::from_srgb8(REVEALED),
-                    source: None,
-                });
-            }
+        let mut whole = ViewResult::default();
+        for (crop, source) in sources {
+            append(&mut whole, make(crop, source));
         }
-        let mut result = build_or_report(view.id, &def, source, cancel);
-        dash(&mut result, &source.phased);
-        if pass == Pass::Sheets {
-            crate::underlay::fill(snapshot, &mut result);
-            let hidden = |o: Option<&GraphicOverride>| o.is_some_and(|o| o.visible == Some(false));
-            let over = &def.overrides;
-            if !hidden(over.by_category.get("underlay")) {
-                let ids = source.ids().into_iter();
-                let ids = ids.filter(|id| {
-                    filtered.binary_search(id).is_err() && !hidden(over.by_object.get(id))
-                });
-                crate::underlay::pictures(snapshot, ids, def.crop.as_ref(), &mut result);
-            }
-        }
-        result
+        whole
     });
     if cancel.is_cancelled() {
         // A cancelled build is no result: it is not kept.
@@ -2034,6 +2074,62 @@ fn pass_result(
         return None;
     }
     Some(stored)
+}
+
+/// What one pass draws of `source` inside `crop`.
+fn draw_pass(
+    snapshot: &Snapshot,
+    view: &Arc<Object>,
+    (pass, source, crop): (Pass, &PlanSource<'_>, Option<Region>),
+    (settings, filter): (&PlanView, &Filter),
+    cancel: &Cancel,
+) -> ViewResult {
+    let filtered: Vec<ObjectId> = if filter.is_empty() {
+        Vec::new()
+    } else {
+        source
+            .ids()
+            .into_iter()
+            .filter(|id| !filter.shows(*id))
+            .collect()
+    };
+    let mut def = definition(
+        settings,
+        (source.bottom, source.cut, source.top),
+        false,
+        &filtered,
+    );
+    def.crop = crop;
+    let shown = crate::crop::effective(snapshot, view);
+    crate::graphics::apply(snapshot, Some(&shown), || source.ids(), &mut def.overrides);
+    phase_overrides(&mut def, &source.phased);
+    hide_structure(&mut def, crate::types::PLAN_VIEW, view);
+    apply_discipline(&mut def, snapshot, view.id);
+    if let Some(temporary) = &filter.reveal {
+        for id in settings.hidden.iter().chain(temporary) {
+            let over = def.overrides.by_object.entry(*id).or_default();
+            over.visible = None;
+            over.color = Some(ColorValue {
+                rgba: Color::from_srgb8(REVEALED),
+                source: None,
+            });
+        }
+    }
+    let mut result = build_or_report(view.id, &def, source, cancel);
+    dash(&mut result, &source.phased);
+    if pass == Pass::Sheets {
+        crate::underlay::fill(snapshot, &mut result);
+        let hidden = |o: Option<&GraphicOverride>| o.is_some_and(|o| o.visible == Some(false));
+        let over = &def.overrides;
+        if !hidden(over.by_category.get("underlay")) {
+            let ids = source.ids().into_iter();
+            let ids = ids.filter(|id| {
+                filtered.binary_search(id).is_err() && !hidden(over.by_object.get(id))
+            });
+            crate::underlay::pictures(snapshot, ids, def.crop.as_ref(), &mut result);
+        }
+    }
+    result
 }
 
 /// The drawing of the plan view record `view` with the temporary `filter` laid over it: both
@@ -2053,7 +2149,7 @@ pub fn build(
     let level_id = spatial::get(snapshot, storey)
         .and_then(|s| spatial::level_of(snapshot, &s))
         .map(|l| l.id);
-    let source = |pass| PlanSource {
+    let source = |pass, range: (f64, f64, Option<f64>)| PlanSource {
         snapshot,
         storey,
         level,
@@ -2080,8 +2176,8 @@ pub fn build(
         view: Some(view.id),
         signs: std::cell::OnceCell::new(),
     };
-    let source = |pass| {
-        let mut made = source(pass);
+    let source = |pass, range| {
+        let mut made = source(pass, range);
         made.phased = phased(
             snapshot,
             &crate::crop::effective(snapshot, view),
@@ -2089,34 +2185,33 @@ pub fn build(
         );
         made
     };
-    let floors = pass_result(
-        snapshot,
-        view,
-        (Pass::Floors, &source(Pass::Floors)),
-        (&settings, filter),
-        cancel,
-    )?;
-    let sheets = pass_result(
-        snapshot,
-        view,
-        (Pass::Sheets, &source(Pass::Sheets)),
-        (&settings, filter),
-        cancel,
-    )?;
-    let geometry = pass_result(
-        snapshot,
-        view,
-        (Pass::Geometry, &source(Pass::Geometry)),
-        (&settings, filter),
-        cancel,
-    )?;
-    let notes = pass_result(
-        snapshot,
-        view,
-        (Pass::Notes, &source(Pass::Notes)),
-        (&settings, filter),
-        cancel,
-    )?;
+    let zones = zones(snapshot, view, &settings, (level, above));
+    let drawn = |pass| {
+        let sources = match &zones {
+            // Only the model is cut: images and notes lie in the plan.
+            Some((rest, zones)) if matches!(pass, Pass::Floors | Pass::Geometry) => rest
+                .iter()
+                .map(|crop| (crop, range))
+                .chain(zones.iter().map(|z| (&z.crop, z.range)))
+                .map(|(crop, range)| (Some(crop.clone()), source(pass, range)))
+                .collect(),
+            _ => vec![(
+                crate::crop::of(&view.values).and_then(|c| c.region()),
+                source(pass, range),
+            )],
+        };
+        pass_result(
+            snapshot,
+            view,
+            (pass, &sources),
+            (&settings, filter),
+            cancel,
+        )
+    };
+    let floors = drawn(Pass::Floors)?;
+    let sheets = drawn(Pass::Sheets)?;
+    let geometry = drawn(Pass::Geometry)?;
+    let notes = drawn(Pass::Notes)?;
     Some(Arc::new(Built {
         source_revision: snapshot.revision(),
         storey,
@@ -2345,12 +2440,14 @@ static VERTICAL: Store<ViewResult> = Mutex::new(Vec::new());
 
 /// The definition of the section or elevation `settings`: its frame, the cut at the line, the far
 /// clip behind it, nothing in front, the crop to the line and the vertical range, and the
-/// visibility of the view.
+/// visibility of the view. `stretch` is the part of a stepped section drawn: from, to and how far
+/// its cut lies beyond the line.
 fn vertical_definition(
     settings: &crate::model_view::ModelView,
     filtered: &[ObjectId],
+    (from, to, offset): (f64, f64, f64),
 ) -> Result<ViewDef> {
-    let mut def = ViewDef::plan(PlanRange::new(0.0, -settings.depth, None));
+    let mut def = ViewDef::plan(PlanRange::new(-offset, -settings.depth, None));
     def.crease_angle = CREASE;
     def.direction = settings.direction()?;
     def.scale = settings.scale;
@@ -2359,12 +2456,17 @@ fn vertical_definition(
         Detail::Medium => DetailLevel::Medium,
         Detail::Fine => DetailLevel::Fine,
     };
-    if settings.crop {
-        // Without a vertical range the crop is the line's length only.
+    let (first, last) = (from <= 0.0, to >= settings.width());
+    if settings.crop || !(first && last) {
+        // Without a vertical range the crop is the line's length only; without a crop the first
+        // and the last stretch run on.
         let far = VERTICAL_REACH;
+        let kept = |v: Option<f64>| v.filter(|_| settings.crop);
+        let left = if first && !settings.crop { -far } else { from };
+        let right = if last && !settings.crop { far } else { to };
         def.crop = Some(arc_view::crop_rectangle(
-            arc_base::math::Point2::new(0.0, settings.bottom.unwrap_or(-far)),
-            arc_base::math::Point2::new(settings.width(), settings.top.unwrap_or(far)),
+            arc_base::math::Point2::new(left, kept(settings.bottom).unwrap_or(-far)),
+            arc_base::math::Point2::new(right, kept(settings.top).unwrap_or(far)),
             &Tolerance::DEFAULT,
         )?);
     }
@@ -2429,25 +2531,29 @@ pub fn build_vertical(
                     .filter(|id| !filter.shows(*id))
                     .collect()
             };
-            match vertical_definition(&settings, &filtered) {
-                Ok(mut def) => {
-                    crate::graphics::apply(
-                        snapshot,
-                        Some(view),
-                        || source.ids(),
-                        &mut def.overrides,
-                    );
-                    phase_overrides(&mut def, &source.phased);
-                    hide_structure(&mut def, MODEL_VIEW, view);
-                    let mut result = occluded::seen(&source, &def)
-                        .and_then(|seen| build_view(&def, &seen, &Tolerance::DEFAULT, cancel))
-                        .unwrap_or_else(|error| failed(view.id, error));
-                    dash(&mut result, &source.phased);
-                    without_seams(snapshot, &settings, &mut result);
-                    result
-                }
-                Err(error) => failed(view.id, error),
+            let mut whole = ViewResult::default();
+            for stretch in settings.stretches() {
+                let drawn =
+                    vertical_definition(&settings, &filtered, stretch).and_then(|mut def| {
+                        crate::graphics::apply(
+                            snapshot,
+                            Some(view),
+                            || source.ids(),
+                            &mut def.overrides,
+                        );
+                        phase_overrides(&mut def, &source.phased);
+                        hide_structure(&mut def, MODEL_VIEW, view);
+                        let seen = occluded::seen(&source, &def)?;
+                        build_view(&def, &seen, &Tolerance::DEFAULT, cancel)
+                    });
+                append(
+                    &mut whole,
+                    drawn.unwrap_or_else(|error| failed(view.id, error)),
+                );
             }
+            dash(&mut whole, &source.phased);
+            without_seams(snapshot, &settings, &mut whole);
+            whole
         },
     );
     if cancel.is_cancelled() {
@@ -2455,6 +2561,15 @@ pub fn build_vertical(
         return None;
     }
     Some(stored)
+}
+
+/// Adds what `part` draws, which lies beside what `whole` draws, to `whole`.
+fn append(whole: &mut ViewResult, part: ViewResult) {
+    whole.list.primitives.extend(part.list.primitives);
+    whole.list.failed.extend(part.list.failed);
+    whole.list.problems.extend(part.list.problems);
+    whole.links.extend(part.links);
+    whole.diagnostics.extend(part.diagnostics);
 }
 
 /// The line styles of a section or elevation: what is cut is heavy and what is seen beyond it a

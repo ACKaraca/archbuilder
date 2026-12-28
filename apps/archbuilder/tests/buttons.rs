@@ -596,14 +596,19 @@ fn the_join_cut_corner_and_paint_buttons_start_their_tools_and_fit_the_window() 
 
 #[test]
 fn the_detail_buttons_draw_through_points_in_the_plan() {
-    use archbuilder_commands::detail;
+    use archbuilder_commands::{detail, model_view};
+    use archbuilder_model::types::{ANNOTATION, MODEL_VIEW};
     let mut ui = Ui::new("detail-buttons");
     ui.draw_walls();
     ui.invoke(ui::OPEN_VIEW, json!({"view": "plan"}));
+    let before = ui.count(MODEL_VIEW);
     for (k, command) in [
         detail::DETAIL_LINE,
         detail::DETAIL_REGION,
         detail::DETAIL_MASK,
+        detail::PLAN_REGION,
+        detail::MATCHLINE,
+        model_view::VIEW_CREATE_STEPPED,
     ]
     .into_iter()
     .enumerate()
@@ -615,7 +620,7 @@ fn the_detail_buttons_draw_through_points_in_the_plan() {
         ui.key(egui::Key::Enter);
         ui.key(egui::Key::Escape);
         ui.key(egui::Key::Escape);
-        let made = ui.count(archbuilder_model::types::ANNOTATION);
+        let made = ui.count(ANNOTATION) + ui.count(MODEL_VIEW) - before;
         assert_eq!(made, k + 1, "{command}: {}", ui.labels());
     }
 }

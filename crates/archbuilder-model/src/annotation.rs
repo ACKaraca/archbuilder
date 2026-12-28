@@ -31,6 +31,7 @@ use arc_draft::dimension::{self, Definition, Sizes, ToleranceText};
 use arc_draft::leader::leader_geometry;
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
 
+use crate::crop::Crop;
 use crate::element_type::{self, TypeKind};
 use crate::insert::Insert;
 use crate::types::{
@@ -112,6 +113,11 @@ coded! {
         Legend = 9, "legend";
         /// The elevation of a point of a section or elevation, with its marker.
         SpotElevation = 10, "spot_elevation";
+        /// A closed region of a plan that is cut at a height of its own: the offset above the
+        /// level, looking as far down as the wrap says (as far as the view when there is none).
+        PlanRegion = 11, "plan_region";
+        /// The line along which a plan is divided between views, with its text.
+        Matchline = 12, "matchline";
     }
 }
 
@@ -649,6 +655,42 @@ pub fn of_view(snapshot: &Snapshot, view: ObjectId) -> Vec<Entry> {
         .collect()
 }
 
+/// A plan region: a part of a plan view that is cut at a height of its own.
+#[derive(Debug, Clone)]
+pub struct PlanRegion {
+    /// The annotation.
+    pub id: ObjectId,
+    /// What it covers, in plan coordinates.
+    pub area: arc_geom::Region,
+    /// The height of its cut above the level, in meters.
+    pub cut: f64,
+    /// How far below its cut it looks; `None` looks as far down as the view.
+    pub below: Option<f64>,
+}
+
+/// The plan regions that hold in the plan view `view`: its own, and those of the views that share
+/// their annotations with it, in identifier order.
+#[must_use]
+pub fn plan_regions(snapshot: &Snapshot, view: ObjectId) -> Vec<PlanRegion> {
+    crate::crop::family(snapshot, view)
+        .into_iter()
+        .flat_map(|v| of_view(snapshot, v))
+        .filter(|e| e.annotation.kind == Kind::PlanRegion)
+        .filter_map(|e| {
+            let corners: Vec<[f64; 2]> = e.annotation.anchors.iter().map(|n| n.at).collect();
+            let area = crate::floor::Boundary::polygons(vec![corners])
+                .region()
+                .ok()?;
+            Some(PlanRegion {
+                id: e.id,
+                area,
+                cut: e.annotation.offset,
+                below: e.annotation.wrap,
+            })
+        })
+        .collect()
+}
+
 /// The orphaned annotations of the document, in identifier order.
 #[must_use]
 pub fn orphans(snapshot: &Snapshot) -> Vec<Entry> {
@@ -793,6 +835,8 @@ pub struct Stroke {
     pub curve: Curve2,
     /// Whether the annotation is orphaned (drawn with an orphan marker).
     pub orphaned: bool,
+    /// The lineweight on paper, in millimeters; `None` for a line that is not printed.
+    pub lineweight: Option<f64>,
 }
 
 /// A filled region of an annotation (a filled arrowhead).
@@ -1113,6 +1157,7 @@ impl Pen<'_> {
                 part,
                 curve,
                 orphaned,
+                lineweight: Some(LINEWEIGHT),
             });
         }
         for (_, outline) in drawn.fills {
@@ -1210,6 +1255,88 @@ impl Pen<'_> {
                 }
             }
             _ => {}
+        }
+        self.add(id, drawn, false);
+    }
+
+    /// The dashed outline of a plan region, seen in the window and not printed.
+    fn region(&mut self, id: ObjectId, a: &Annotation) {
+        let mut points: Vec<[f64; 2]> = a.anchors.iter().map(|n| n.at).collect();
+        points.extend(points.first().copied());
+        let from = self.out.strokes.len();
+        self.dashes(id, &points, &[1.2 * self.height, 0.6 * self.height]);
+        for stroke in self.out.strokes.iter_mut().skip(from) {
+            stroke.lineweight = None;
+        }
+    }
+
+    /// A matchline inside `crop`: heavy dashes and dots, with its text at the middle of its
+    /// longest stretch.
+    fn matchline(&mut self, id: ObjectId, a: &Annotation, crop: Option<Crop>) {
+        let h = self.height;
+        let from = self.out.strokes.len();
+        let mut longest: Option<(f64, Point2, Vector2)> = None;
+        for w in a.anchors.windows(2) {
+            let (p, q) = (w[0].at, w[1].at);
+            let Some((p, q)) = (match crop {
+                Some(crop) => crate::section_datums::clipped(p, q, crop).map(|c| (c.0, c.1)),
+                None => Some((p, q)),
+            }) else {
+                continue;
+            };
+            self.dashes(id, &[p, q], &[4.0 * h, 0.8 * h, 0.8 * h, 0.8 * h]);
+            let d = point(q) - point(p);
+            let length = d.norm();
+            if length > longest.map_or(0.0, |l| l.0) {
+                longest = Some((length, point(p) + d * 0.5, d / length));
+            }
+        }
+        for stroke in self.out.strokes.iter_mut().skip(from) {
+            stroke.lineweight = Some(MATCHLINE_WEIGHT);
+        }
+        let (Some((_, middle, u)), Some(text)) = (longest, a.text.clone()) else {
+            return;
+        };
+        // Readable from the bottom or the right.
+        let u = if u.x < -1.0e-9 || (u.x.abs() <= 1.0e-9 && u.y < 0.0) {
+            -u
+        } else {
+            u
+        };
+        let at = middle + perp(u) * h;
+        self.out.texts.push(Text {
+            annotation: id,
+            text,
+            at: [at.x, at.y],
+            align: Align::Center,
+            rotation: angle_of(u),
+            height: h,
+            overridden: false,
+            orphaned: false,
+        });
+    }
+
+    /// Strokes along `points` with the dashes and gaps of `pattern` by turns, in meters; the
+    /// pattern starts again at each point.
+    fn dashes(&mut self, id: ObjectId, points: &[[f64; 2]], pattern: &[f64]) {
+        let mut drawn = Drawn::default();
+        let mut left = MAX_DASHES;
+        for w in points.windows(2) {
+            let (p, q) = (point(w[0]), point(w[1]));
+            let length = (q - p).norm();
+            let mut s = 0.0;
+            for (k, piece) in pattern.iter().cycle().enumerate() {
+                if s >= length || left == 0 || *piece <= 0.0 {
+                    break;
+                }
+                let end = (s + piece).min(length);
+                if k % 2 == 0 {
+                    let at = |s: f64| p + (q - p) * (s / length);
+                    let _ = drawn.polyline(Part::Frame, &[at(s), at(end)]);
+                    left -= 1;
+                }
+                s = end;
+            }
         }
         self.add(id, drawn, false);
     }
@@ -1661,12 +1788,13 @@ pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing 
     if let Some(crop) = crop {
         entries.retain(|e| {
             let a = &e.annotation;
-            a.anchors.iter().any(|n| crop.contains(n.at))
+            a.kind == Kind::Matchline
+                || a.anchors.iter().any(|n| crop.contains(n.at))
                 || a.position
                     .is_some_and(|p| a.kind == Kind::Text && crop.contains(p))
         });
     }
-    let mut out = draw(snapshot, view, separator, &entries);
+    let mut out = draw(snapshot, view, separator, (&entries, crop));
     out.texts.extend(callout_names(snapshot, view));
     out
 }
@@ -1848,10 +1976,15 @@ pub fn preview(
         view,
         annotation: moved,
     };
-    draw(snapshot, view, separator, &[entry])
+    draw(snapshot, view, separator, (&[entry], None))
 }
 
-fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry]) -> Drawing {
+fn draw(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    separator: char,
+    (entries, crop): (&[Entry], Option<Crop>),
+) -> Drawing {
     let out = Drawing {
         source_revision: snapshot.revision(),
         ..Drawing::default()
@@ -1896,6 +2029,8 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
             Kind::Text => pen.note(entry.id, a, orphaned),
             Kind::RevisionCloud => pen.cloud(entry.id, a),
             Kind::Legend => pen.legend(entry.id, a),
+            Kind::PlanRegion => pen.region(entry.id, a),
+            Kind::Matchline => pen.matchline(entry.id, a, crop),
             Kind::Line | Kind::Region | Kind::Mask | Kind::Insulation | Kind::BreakLine => {
                 pen.detail(entry.id, a);
             }
@@ -1908,6 +2043,10 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
 
 /// The lineweight of annotation strokes, in millimeters.
 pub const LINEWEIGHT: f64 = 0.18;
+/// The lineweight of a matchline, in millimeters.
+const MATCHLINE_WEIGHT: f64 = 0.7;
+/// The most dashes of one annotation.
+const MAX_DASHES: usize = 5_000;
 
 /// A display primitive of `shape` drawn by the record `source`, in `color` and `lineweight`
 /// millimeters, continuous and at every scale.
@@ -1965,16 +2104,16 @@ pub const MASK_PART: u32 = u32::MAX - 1;
 pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
     use arc_base::Color;
     use arc_draft::display::Shape;
-    let make = |annotation: ObjectId, shape: Shape, part: u32, orphaned: bool| {
+    let make = |annotation: ObjectId, shape: Shape, part: u32, orphaned: bool, weight: f64| {
         let color = if orphaned {
             Color::new(0.5, 0.5, 0.5, 1.0)
         } else {
             Color::WHITE
         };
-        primitive(annotation, shape, part, color, LINEWEIGHT)
+        primitive(annotation, shape, part, color, weight)
     };
-    let strokes = drawing.strokes.iter().map(|s| {
-        make(
+    let strokes = drawing.strokes.iter().filter_map(|s| {
+        Some(make(
             s.annotation,
             Shape::Stroke {
                 curve: s.curve.clone(),
@@ -1982,7 +2121,8 @@ pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
             },
             s.part as u32,
             s.orphaned,
-        )
+            s.lineweight?,
+        ))
     });
     let fill = |f: &Fill| {
         let shape = Shape::Fill(f.outline.clone());
@@ -1996,7 +2136,13 @@ pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
                 };
                 primitive(f.annotation, shape, part, color, LINEWEIGHT)
             }
-            None => make(f.annotation, shape, Part::Arrow as u32, f.orphaned),
+            None => make(
+                f.annotation,
+                shape,
+                Part::Arrow as u32,
+                f.orphaned,
+                LINEWEIGHT,
+            ),
         }
     };
     // A region lies under every line, so a mask covers the model and no annotation.

@@ -814,13 +814,13 @@ pub struct SetAnnotation {
     /// How a dimension is measured.
     #[serde(default)]
     pub style: Option<StyleParam>,
-    /// A dimension's offset, in meters.
+    /// A dimension's offset, or the cut of a plan region above the level, in meters.
     #[serde(default)]
     pub offset: Option<f64>,
     /// A linear dimension's direction, in radians.
     #[serde(default)]
     pub rotation: Option<f64>,
-    /// A note's wrap width, in meters.
+    /// A note's wrap width, or how far below its cut a plan region looks, in meters.
     #[serde(default)]
     pub wrap: Option<f64>,
     /// A note's position (top left) or a tag's offset, `[x, y]` in meters.
@@ -845,7 +845,7 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
             {
                 a.text = text;
             }
-            Kind::Text if text.is_some() => a.text = text,
+            Kind::Text | Kind::Matchline if text.is_some() => a.text = text,
             Kind::Region if text.as_deref().is_some_and(crate::detail::is_pattern) => a.text = text,
             Kind::Dimension => return Err(Error::new(codes::ANNOTATION_ANCHORS)),
             _ => return Err(Error::new(codes::ANNOTATION_TEXT_EMPTY)),

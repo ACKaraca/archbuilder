@@ -1812,6 +1812,39 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-section-stepped",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-section-stepped-hint",
+                            }),
+                            archbuilder_commands::model_view::VIEW_CREATE_STEPPED,
+                            "section-stepped",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-plan-region",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-plan-region-hint",
+                            }),
+                            archbuilder_commands::detail::PLAN_REGION,
+                            "plan-region",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-matchline",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-matchline-hint",
+                            }),
+                            archbuilder_commands::detail::MATCHLINE,
+                            "matchline",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-elevations",
                             },
                             Some(Message {
@@ -3325,6 +3358,9 @@ pub fn icons() -> Vec<(String, String)> {
         "save-camera",
         "section-box",
         "section",
+        "section-stepped",
+        "plan-region",
+        "matchline",
         "elevation",
         "style-wireframe",
         "style-hidden-line",

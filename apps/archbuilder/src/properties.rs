@@ -2150,7 +2150,19 @@ const SPACE_LABELS: [(&str, Message); 7] = [
 ];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
-const ROOF_LABELS: [(&str, Message); 29] = [
+const ROOF_LABELS: [(&str, Message); 31] = [
+    (
+        "region_cut",
+        Message {
+            message_id: "ab-prop-region-cut",
+        },
+    ),
+    (
+        "region_below",
+        Message {
+            message_id: "ab-prop-region-below",
+        },
+    ),
     (
         "text",
         Message {
@@ -4660,6 +4672,11 @@ fn shown(
                         (types::annotation::TEXT, "text"),
                         (types::annotation::WRAP, "wrap"),
                     ],
+                    Some(Kind::Matchline) => &[(types::annotation::TEXT, "text")],
+                    Some(Kind::PlanRegion) => &[
+                        (types::annotation::OFFSET, "region_cut"),
+                        (types::annotation::WRAP, "region_below"),
+                    ],
                     _ => &[],
                 };
             let (mut kept_fields, mut kept_values) = (Vec::new(), Vec::new());
@@ -5278,7 +5295,8 @@ pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
             ("style", style.map(serde_json::Value::from))
         }
         (Some("text" | "override_text"), Some(v)) => ("text", v.is_string().then(|| v.clone())),
-        (Some("wrap"), v) => ("wrap", v.filter(|v| v.is_number()).cloned()),
+        (Some("wrap" | "region_below"), v) => ("wrap", v.filter(|v| v.is_number()).cloned()),
+        (Some("region_cut"), v) => ("offset", v.filter(|v| v.is_number()).cloned()),
         _ => return Vec::new(),
     };
     let Some(objects) = params.get("objects").and_then(|o| o.as_array()) else {
@@ -5294,6 +5312,11 @@ pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
                     let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;
                     let note = Annotation::from_values(&object.values)?;
                     serde_json::Value::from(note.wrap.unwrap_or(0.0) + change)
+                }
+                Some(change) if name == "offset" => {
+                    let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;
+                    let region = Annotation::from_values(&object.values)?;
+                    serde_json::Value::from(region.offset + change)
                 }
                 _ => value.clone()?,
             };

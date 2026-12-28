@@ -135,8 +135,11 @@ const REPEATED: [&str; 19] = [
     archbuilder_commands::site::PROPERTY_LINE_CREATE,
 ];
 
-/// The detail commands, whose points are clicked in the plan.
-pub(crate) const DETAILS: [&str; 9] = [
+/// The detail commands and those that draw a path of clicked points in the plan.
+pub(crate) const DETAILS: [&str; 12] = [
+    archbuilder_commands::detail::PLAN_REGION,
+    archbuilder_commands::detail::MATCHLINE,
+    archbuilder_commands::model_view::VIEW_CREATE_STEPPED,
     archbuilder_commands::detail::LEGENDS[0].0,
     archbuilder_commands::detail::LEGENDS[1].0,
     archbuilder_commands::detail::LEGENDS[2].0,
