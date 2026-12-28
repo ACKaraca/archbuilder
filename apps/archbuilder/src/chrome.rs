@@ -73,6 +73,7 @@ pub(crate) fn running_prompt() -> &'static str {
 pub const TYPED_WORDS: &[&str] = &[
     "results",
     "performance",
+    "macros",
     "hide",
     "isolate",
     "unhide",
@@ -3051,6 +3052,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-macros",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-macros-hint",
+                            }),
+                            "macros",
+                            "macros",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-transfer-standards",
                             },
                             Some(Message {
@@ -3911,6 +3923,7 @@ pub fn icons() -> Vec<(String, String)> {
         "analytical-solve",
         "results",
         "performance",
+        "macros",
         "check-rules",
         "circuit",
         "compare",

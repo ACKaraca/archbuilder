@@ -86,6 +86,7 @@ pub mod interaction;
 pub mod issue_panel;
 pub mod kept;
 pub mod labels;
+mod macro_window;
 pub mod material_panel;
 pub mod menu;
 pub mod modify_tool;

@@ -1148,6 +1148,27 @@ and lets light through, and the images of the materials. Esc during the work sav
 
 **Expect:** the lamp lights the room, the corners are darker, and the second picture is warmer.
 
+### 5.46 Macros
+
+**T-5.46.1 Record and repeat**
+
+1. In a project with one storey open **Macros** in the Manage tab and choose **Record**.
+2. Draw a wall, place a door in it, choose **Stop recording**.
+3. Open **Steps**, change the height of the wall, type a name and choose **Save**.
+4. Set **Offset** to 0 and 4 m and **Times** to 3, then **Run**.
+
+**Expect:** three more walls with a door each, 4 m apart, with the new height. One Undo takes all
+three back. A step undone during the recording is not in the macro.
+
+**T-5.46.2 On other elements, in another project**
+
+1. Select a wall and place a window in it. Set **Last steps** to 1 and choose **Make macro**, then
+   save it as `Window`.
+2. Select three other walls and choose **Run**.
+3. Open another project, select a wall there and type `macro window` in the command line.
+
+**Expect:** each selected wall has the window. Without a selection the message asks for one.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

@@ -2573,3 +2573,52 @@ ab-performance-heat-carbon = Isıtma karbonu
 ab-performance-power-carbon = Elektrik karbonu
 ab-performance-glass = Camın ışık geçirgenliği
 ab-performance-desk = Çalışma yüksekliği
+ab-tool-macros = Makrolar
+ab-tool-macros-hint = Adımları kaydeder ve yeniden çalıştırır
+ab-macro-title = Makrolar
+ab-macro-record = Kaydı başlat
+ab-macro-stop = Kaydı bitir
+ab-macro-recording = Kaydediliyor. Her zamanki gibi çalışın; bitirince adımlar makro olur. Geri aldığınız adım alınmaz.
+ab-macro-last = Son adımlar
+ab-macro-take = Makro yap
+ab-macro-new-name = Yeni makro
+ab-macro-none = Henüz makro yok. Bir tane kaydedin ya da az önce yaptığınız adımlardan oluşturun.
+ab-macro-name = Ad
+ab-macro-steps = Adımlar
+ab-macro-param = { $name ->
+    [base_offset] Taban kayması
+    [diameter] Çap
+    [displacement] Yer değiştirme
+    [distance] Uzaklık
+    [elevation] Kot
+    [end] Bitiş
+    [height] Yükseklik
+    [length] Uzunluk
+    [name] Ad
+    [offset] Kayma
+    [point] Nokta
+    [sill] Parapet yüksekliği
+    [start] Başlangıç
+    [thickness] Kalınlık
+    [type] Tip
+    [value] Değer
+    [width] Genişlik
+   *[other] { $name }
+}
+ab-macro-ask = Bu değeri pencerenin üstünde göster
+ab-macro-remove-step = Adımı kaldır
+ab-macro-works-on = { $count } öğe üzerinde kaydedildi. { $selected ->
+    [0] Başkalarında çalıştırmak için onları seçin.
+   *[other] Seçili { $selected } öğede çalışır.
+}
+ab-macro-on-storey = Açık planın katında
+ab-macro-offset = Kaydırma
+ab-macro-times = Kaç kez
+ab-macro-run = Çalıştır
+ab-macro-save = Sakla
+ab-macro-delete = Sil
+ab-macro-folder = Klasör: { $folder }
+ab-macro-ran = { $name }: { $count ->
+    [0] tamamlandı
+   *[other] { $count } nesne oluştu
+}

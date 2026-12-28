@@ -96,6 +96,7 @@ status per capability lives in issues.
   the overcast sky of the CIE, with everything that has a shape in its way, drawn as a color map in plans and 3D. The
   climate and the values are kept with the project (`archbuilder.analysis.settings`); the figures are never stored. Not
   built: hourly simulation, weather files, skylights, shading of the sun by neighbors, life cycle modules, design codes.
+- Macros (AB-AUTO-005, a part): the **Macros** window takes steps from the undo history (`archbuilder_commands::macros`), keeps them in the `macros` folder of the application data and runs them on the selection, on another storey, with an offset or in another project. Binding a macro to a shortcut or a button is open.
 - Point clouds (AB-LINK-006, a subset): a scan (LAS, LAZ, E57, PLY, PTS, XYZ or text) linked with **Link**; the project keeps
   the path, the place and the bounds, not the points, which are read again in the background when the project opens. In 3D
   at most one million points of a scan are drawn, in their colors; a plan shows the slice of 10 cm at its cut. A scan in

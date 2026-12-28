@@ -2535,3 +2535,57 @@ ab-performance-heat-carbon = Carbon of heating
 ab-performance-power-carbon = Carbon of electricity
 ab-performance-glass = Light through glass
 ab-performance-desk = Work height
+ab-tool-macros = Macros
+ab-tool-macros-hint = Record steps and run them again
+ab-macro-title = Macros
+ab-macro-record = Record
+ab-macro-stop = Stop recording
+ab-macro-recording = Recording. Work as usual; the steps become the macro when you stop. A step you undo is left out.
+ab-macro-last = Last steps
+ab-macro-take = Make macro
+ab-macro-new-name = New macro
+ab-macro-none = No macros yet. Record one, or make one of the steps you just did.
+ab-macro-name = Name
+ab-macro-steps = Steps
+ab-macro-param = { $name ->
+    [base_offset] Base offset
+    [diameter] Diameter
+    [displacement] Displacement
+    [distance] Distance
+    [elevation] Elevation
+    [end] End
+    [height] Height
+    [length] Length
+    [name] Name
+    [offset] Offset
+    [point] Point
+    [sill] Sill height
+    [start] Start
+    [thickness] Thickness
+    [type] Type
+    [value] Value
+    [width] Width
+   *[other] { $name }
+}
+ab-macro-ask = Show this value on top of the window
+ab-macro-remove-step = Remove step
+ab-macro-works-on = Recorded on { $count ->
+    [one] 1 element
+   *[other] { $count } elements
+}. { $selected ->
+    [0] Select others to run it on them.
+    [one] It runs on the selected element.
+   *[other] It runs on the { $selected } selected elements.
+}
+ab-macro-on-storey = On the storey of the open plan
+ab-macro-offset = Offset
+ab-macro-times = Times
+ab-macro-run = Run
+ab-macro-save = Save
+ab-macro-delete = Delete
+ab-macro-folder = Folder: { $folder }
+ab-macro-ran = { $name }: { $count ->
+    [0] done
+    [one] 1 object made
+   *[other] { $count } objects made
+}

@@ -66,6 +66,7 @@ pub mod group;
 pub mod in_place;
 pub mod insert;
 pub mod loads;
+pub mod macros;
 pub mod mass;
 pub mod material;
 pub mod measure;
