@@ -266,8 +266,13 @@ window in a part cut off are refused; `except` lists walls that are passed over.
   profile has no join cleanup, and is not cut by slabs or a roof. Doors and windows must lie in
   its material.
 - **Bands.** A projecting band is united with the layer it stands on, a recessed one is cut from the
-  layers it meets; both stop at doors and windows. A band does not continue around a corner, and
-  bands apply to a straight, vertical wall without a profile.
+  layers it meets; both stop at doors and windows. At a joined end a projecting band goes on to
+  the next wall on its side of the corner: to its band at the same height, so equal bands miter,
+  else to its face. It runs through a wall that ends on it. Bands apply to a straight, vertical
+  wall without a profile.
+  `archbuilder.wall.add_band` adds the usual ones to the walls named or selected: a plinth, a
+  cornice (three steps from the top), a string course or a groove, on the exterior or the interior
+  face, or takes the bands off a face.
 
 A wall type has one more optional field in schema 1.6, `stack`: records of a wall type (a reference
 that blocks deleting the type) and a height, 0 for the one variable segment. The type's own layers
@@ -582,6 +587,23 @@ a new hole; across the slab's edge it is subtracted as a notch; an opening that 
 leaves the slab whole with a warning (`ab.model.stair_opening_uncut`). The floor's area, volume,
 solid, picking and IFC body follow; moving or deleting the stair moves or removes the opening.
 
+#### Winders and spirals
+
+Three shapes turn while they climb. `l_winder` and `u_winder` are the L and U turn with winders in
+place of the landing: three treads in each quarter turn, their riser lines at equal angles around
+the inner corner; the risers that are not between winders are shared between the two runs as with a
+landing, and each run has two at least. A `spiral` has no run: its steps turn around a center
+beside the start, on the side of `turn`, with the inner edge at `radius` (schema 1.3, optional;
+0.1 m when absent) and the tread depth measured on the middle of the width. Up to an inner radius
+of 0.3 m a column fills it, up to the top rail at the arrival, and takes the place of the inner
+railing. A turning tread is a solid of one riser and the waist, straight down at its edges; there
+is no smooth underside. Under a spiral's arrival the floor above stays closed over 60 degrees, so
+that the last step is reached; the rest of the last turn is its shaft opening (up to an inner
+radius of 0.6 m including the middle). In IFC the stair is a `QUARTER_WINDING_STAIR`, a
+`HALF_WINDING_STAIR` or a `SPIRAL_STAIR`, and its turning treads (with the column) are one
+`IfcStairFlight` `WINDER` or `SPIRAL` after the flights of the runs. Known limits: always three
+winders in a quarter turn, no winders in a stair by sketch, no center other than from the radius.
+
 #### Stairs by sketch and the headroom check
 
 A stair of the shape `sketch` takes its runs from `runs` (schema 1.2, optional): one record per run
@@ -637,6 +659,40 @@ IFC: IFC4 has no dormer. The dormer is written as the `IfcOpeningElement` voidin
 `IfcWall` for the front wall and one for the cheek walls, and an `IfcRoof` (`GABLE_ROOF` or `SHED_ROOF`)
 for its roof, each with its faceted body, with the loss report entry `ab.io.ifc.dormer_as_parts`.
 
+#### Skylights
+
+A skylight is a record of the same type with the `style` `skylight`, made by `archbuilder.skylight.create`:
+placed by its middle on a roof, 0.8 m wide and 1.2 m long along the slope (`length`; the record holds the depth in
+plan). A frame (`thickness`, 0.06 m) lines the opening from the underside of the roof up to `wall_height` (0.1 m)
+above its top and holds one glass pane; both lie in the slope. The corners must lie on one plane of the roof,
+otherwise the command refuses it; one that loses its plane later keeps its opening and has no body. `pitch` is not
+read. IFC: an `IfcWindow` `SKYLIGHT` that fills the `IfcOpeningElement` in the roof. Known limits: no skylight
+types, no sash that opens, none on a roof by extrusion.
+
+#### Vaults and domes
+
+Both are roofs by extrusion whose profile is an arch (`arc_profile`): a segment of a circle up to a half
+circle, a half ellipse where it rises higher than its half width, in chords at most 10 mm off the curve.
+`archbuilder.vault.create` takes the two ends of the arch and a point on the far end and extrudes the arch.
+`archbuilder.dome.create` takes a middle and a radius and stores half of the arch with `revolved`: the profile
+turns about the vertical line through the plane's origin, in 24 to 64 flat sectors, and `start` and `end` are
+not read. `height` is that of the springing above the storey, `rise` that of the crown above the springing.
+Volume, surface, rooms, plan, 3D, mesh and IFC (`IfcRoof`, `DOME_ROOF` for a dome, else `FREEFORM`) read the same
+faceted shell. Known limits: no crossing vaults, no opening or skylight in either.
+
+#### Leaning columns and bent beams
+
+A column stores how far its top stands from its base in plan (`lean_x`, `lean_y`), set by
+`archbuilder.column.lean`: at most twice its height. Its section is square to the axis and its foot and head
+are level, so the length is that of the axis and the height that of the storey. A beam stores the rise of its
+arc in plan (`bend`, positive to the left of its direction, at most half the distance of its ends), set by
+`archbuilder.beam.bend`; the axis is a chain of chords at most 10 mm off the arc, mitered at the corners, with
+the heights of the ends spread evenly along it. Cuts at columns and extensions are measured along the axis. Both
+turn and mirror with the element, and `Body::path` holds the axis for readers that need more than its ends.
+IFC gets the faces of the body with the section's type and profile; the analytical model gets one member for
+each chord. Known limits: a leaning column takes no space from a wall, floor or roof and gives none; a bent beam
+holds no reinforcement.
+
 #### Roof edge elements
 
 `archbuilder.roof_edge` is owned by its roof. Stored: `role` (`fascia` or `gutter`), `profile` (a
@@ -674,8 +730,8 @@ the stair, the risers above it lighter and dashed, and the walking line with an 
 text (`UP`, `YUKARI`) just outside the foot. On the storey of the top level the arriving stair shows
 the risers above that cut normal and the rest lighter, the break line, the opening's outline and
 the walking line from the arrival down to the foot, with the down text (`DN`, `AŞAĞI`) just outside
-the arrival. Known limits: no winders, spiral or sketched stairs, no stringers, nosings or
-assembled construction, no headroom check, no multistorey repeat.
+the arrival. Known limits: no stringers, nosings or
+assembled construction, no multistorey repeat.
 
 IFC mapping: an `IfcStair` (`STRAIGHT_RUN_STAIR`, `QUARTER_TURN_STAIR` for an L, `HALF_TURN_STAIR` for a U) with no body of
 its own, contained in its storey, aggregating (`IfcRelAggregates`, parts not contained) an `IfcStairFlight` per run (`STRAIGHT`;

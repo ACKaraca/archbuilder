@@ -1646,7 +1646,12 @@ impl PlanSource<'_> {
                     .with_join(join),
             );
         }
-        let outlines = if join.is_some() { 0 } else { 600 };
+        // A leaning column shows its cut and a line from its foot to its head.
+        let outlines = if join.is_some() || body.path.len() == 2 {
+            0
+        } else {
+            600
+        };
         for (k, outline) in body.outlines.iter().enumerate().take(outlines) {
             if let Some(c) = curve(outline, true) {
                 let key = AREA_KEY + u32::try_from(k).unwrap_or(0);

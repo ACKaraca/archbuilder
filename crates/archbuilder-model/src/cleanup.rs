@@ -1048,6 +1048,7 @@ fn make_parts(snapshot: &Snapshot, object: &Object, openings: bool) -> Option<Ve
             })
             .collect()
     };
+    let meets = wall_shape::meets(snapshot, &layers, object.id, &wall, &bands);
     let mut marks: Vec<f64> = vec![0.0, height];
     for i in &inserts {
         marks.extend([i.sill.clamp(0.0, height), i.top().clamp(0.0, height)]);
@@ -1096,7 +1097,7 @@ fn make_parts(snapshot: &Snapshot, object: &Object, openings: bool) -> Option<Ve
             .filter(|i| i.sill <= (a + b) / 2.0 && (a + b) / 2.0 < i.top())
             .map(Insert::extent)
             .collect();
-        for (face, rect) in wall_shape::band_rects(&wall, &bands, a, b, &gaps) {
+        for (face, rect) in wall_shape::band_rects(&wall, &bands, (a, b), &gaps, &meets) {
             let spec = layers.specs.get(layers.indexes(object.id)[0]);
             let layer = spec.and_then(|s| match face {
                 BandFace::Exterior => s.layers.iter().position(|l| l.thickness > 0.0),

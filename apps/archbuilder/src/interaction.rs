@@ -49,6 +49,7 @@ use archbuilder_commands::coordinates::COORDINATES_QUERY;
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
 use archbuilder_commands::measure::MEASURE;
+use archbuilder_commands::member_shape::{BEAM_BEND, COLUMN_LEAN};
 use archbuilder_commands::modify::MODIFY_MOVE;
 use archbuilder_commands::outline;
 use archbuilder_commands::roof::ROOF_CREATE;
@@ -86,7 +87,12 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 16] = [
+const PROMPTED: [&str; 22] = [
+    COLUMN_LEAN,
+    BEAM_BEND,
+    archbuilder_commands::vault::VAULT_CREATE,
+    archbuilder_commands::vault::DOME_CREATE,
+    archbuilder_commands::wall_band::WALL_ADD_BAND,
     archbuilder_io::underlay::UNDERLAY_ALIGN,
     archbuilder_commands::annotation::REPLACE_TEXT,
     archbuilder_commands::run::DUCT_CREATE,
@@ -99,6 +105,7 @@ const PROMPTED: [&str; 16] = [
     FLOOR_SET_SLOPE,
     ROOF_EXTRUSION_CREATE,
     archbuilder_commands::roof_parts::DORMER_CREATE,
+    archbuilder_commands::roof_parts::SKYLIGHT_CREATE,
     archbuilder_commands::stair::STAIR_CREATE_SKETCH,
     SET_CREATE,
     SET_SELECT,
@@ -129,7 +136,7 @@ const REPEATED: [&str; 19] = [
 ];
 
 /// The detail commands, whose points are clicked in the plan.
-const DETAILS: [&str; 9] = [
+pub(crate) const DETAILS: [&str; 9] = [
     archbuilder_commands::detail::LEGENDS[0].0,
     archbuilder_commands::detail::LEGENDS[1].0,
     archbuilder_commands::detail::LEGENDS[2].0,
@@ -2010,7 +2017,11 @@ mod entry_tests {
 }
 
 /// The English shortcut letter of each keyword of the wall prompts.
-const ENGLISH_SHORTCUTS: [(&str, char); 27] = [
+const ENGLISH_SHORTCUTS: [(&str, char); 31] = [
+    ("l_winder", 'i'),
+    ("u_winder", 'n'),
+    ("spiral", 'p'),
+    ("radius", 'r'),
     ("straight", 's'),
     ("l_turn", 'l'),
     ("u_turn", 'u'),
@@ -4359,9 +4370,11 @@ impl WallInteraction {
                 if self.direct.take_swallow() {
                     Some(true)
                 } else if !input.frame.top
-                    && let Some(id) = crate::direct::body_at(&input)
+                    && let Some((id, _)) =
+                        event.model.and_then(|m| self.first_seen(cx, &snapshot, m))
                 {
-                    // The press was the engine's, so the viewport did not see it: select here.
+                    // The press was the engine's, so the viewport did not see it: select here,
+                    // what is seen at the pointer and not what a roof or a slab hides.
                     let mode = self.pick_mode(event);
                     let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
                     intent.params = serde_json::json!({
@@ -4687,7 +4700,12 @@ impl WallInteraction {
                 .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_FLOOR_SELECTED))?;
             preset.insert("floor".into(), serde_json::Value::from(floor.to_string()));
         }
-        if command == archbuilder_commands::roof_parts::DORMER_CREATE {
+        if [
+            archbuilder_commands::roof_parts::DORMER_CREATE,
+            archbuilder_commands::roof_parts::SKYLIGHT_CREATE,
+        ]
+        .contains(&command)
+        {
             let roof = cx
                 .selection()
                 .iter()
@@ -4698,6 +4716,30 @@ impl WallInteraction {
                 })
                 .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_ROOF_SELECTED))?;
             preset.insert("roof".into(), serde_json::Value::from(roof.to_string()));
+        }
+        // What works on the selection keeps it while its points are clicked.
+        let shaped = [
+            (
+                archbuilder_commands::wall_band::WALL_ADD_BAND,
+                archbuilder_model::types::WALL,
+                "walls",
+            ),
+            (COLUMN_LEAN, archbuilder_model::types::COLUMN, "columns"),
+            (BEAM_BEND, archbuilder_model::types::BEAM, "beams"),
+        ];
+        if let Some((_, kind, param)) = shaped.iter().find(|(c, ..)| *c == command) {
+            let ids: Vec<String> = cx
+                .selection()
+                .iter()
+                .filter(|id| spatial::type_of(&snapshot, **id).as_deref() == Some(*kind))
+                .map(ToString::to_string)
+                .collect();
+            if ids.is_empty() {
+                return Err(Error::new(
+                    archbuilder_commands::error::codes::NOTHING_SELECTED,
+                ));
+            }
+            preset.insert((*param).into(), serde_json::json!(ids));
         }
         if command == archbuilder_io::underlay::UNDERLAY_ALIGN {
             // The selected one; the command finds the only one of the project itself.
@@ -4710,6 +4752,8 @@ impl WallInteraction {
             }
         }
         if (command == ROOF_EXTRUSION_CREATE
+            || command == archbuilder_commands::vault::VAULT_CREATE
+            || command == archbuilder_commands::vault::DOME_CREATE
             || command == archbuilder_commands::stair::STAIR_CREATE_SKETCH
             || command == archbuilder_commands::run::DUCT_CREATE
             || command == archbuilder_commands::run::PIPE_CREATE
@@ -6643,7 +6687,20 @@ impl WallInteraction {
         scene.ends = vec![[0.0, 0.0]];
         let from = self.stairs.line().base_point().map(|p| [p.x, p.y]);
         let tracked = self.tracked(from);
-        let hit = event.model.and_then(|m| {
+        // What stands on a roof goes where the roof is clicked in the 3D view, not where the
+        // view ray meets the level.
+        let on_roof = event.kind == PointerKind::Click
+            && cx.camera().forward().z >= -0.98
+            && [
+                archbuilder_commands::roof_parts::DORMER_CREATE,
+                archbuilder_commands::roof_parts::SKYLIGHT_CREATE,
+            ]
+            .contains(&self.stairs.command());
+        let model = event.model.map(|m| {
+            let seen = on_roof.then(|| self.first_seen(cx, &snapshot, m)).flatten();
+            seen.map_or(m, |(_, p)| Point3::new(p[0], p[1], m.z))
+        });
+        let hit = model.and_then(|m| {
             let mut input = self.snap_input(&scene, [m.x, m.y], event, from, &centers, &tracked);
             input.axis_end = false;
             crate::snap::snap(&input)

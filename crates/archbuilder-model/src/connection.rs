@@ -215,7 +215,17 @@ pub fn parts(snapshot: &Snapshot, object: &Object) -> Option<Parts> {
     }
     let body = structural::body(snapshot, &host)?;
     let section = &body.section;
-    let (from, to, u) = body.frame;
+    let (mut from, mut to, mut u) = body.frame;
+    // The end of a bent beam is that of its first or last segment.
+    if let [a, b, .., y, z] = *body.path.as_slice() {
+        (from, to) = if d.end == BeamEnd::Start {
+            (a, b)
+        } else {
+            (y, z)
+        };
+        let roll = structural::Beam::from_values(&host.values)?.rotation;
+        u = structural::section_axes((to - from).try_normalize(1.0e-12)?, roll)[0];
+    }
     let axis = (to - from).try_normalize(1.0e-12)?;
     let (width, height) = d.plate(section);
     let v = axis.cross(&u);

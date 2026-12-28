@@ -216,7 +216,8 @@ fn cage(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
     };
     // shortcut: rectangular concrete sections only; circular cages when a circular tie is drawn.
     let s = &body.section;
-    if s.shape != Shape::Rect || s.class != Material::Concrete {
+    // shortcut: no bars along a bent axis; bend them along `path` when bent beams are detailed.
+    if s.shape != Shape::Rect || s.class != Material::Concrete || body.path.len() > 2 {
         return Vec::new();
     }
     let (from, to, u) = body.frame;

@@ -278,7 +278,8 @@ impl StairTool {
             } else {
                 Map::new()
             };
-            if self.command != MEASURE {
+            // The detail commands draw in the view shown and take no storey.
+            if self.command != MEASURE && !crate::interaction::DETAILS.contains(&self.command) {
                 preset.insert("storey".into(), Value::from(storey.to_string()));
             }
             if let Some((key, id)) = &self.similar {
@@ -356,6 +357,9 @@ impl StairTool {
             .insert("turn".into(), Value::from(stair.turn.name()));
         self.last.insert("width".into(), Value::from(stair.width));
         self.last.insert("tread".into(), Value::from(stair.tread));
+        if stair.shape == archbuilder_model::stair::Shape::Spiral {
+            self.last.insert("radius".into(), Value::from(stair.radius));
+        }
     }
 
     /// A click at `at` (project coordinates, on the storey's level plane).

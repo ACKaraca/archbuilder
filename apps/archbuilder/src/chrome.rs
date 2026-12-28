@@ -278,6 +278,16 @@ fn bodies_group() -> CommandGroup {
                 archbuilder_commands::face::FACE_PAINT,
                 "materials",
             ),
+            button(
+                Message {
+                    message_id: "ab-tool-wall-band",
+                },
+                Message {
+                    message_id: "ab-tool-wall-band-hint",
+                },
+                archbuilder_commands::wall_band::WALL_ADD_BAND,
+                "wall-band",
+            ),
         ],
     )
 }
@@ -289,6 +299,7 @@ fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
     };
     use archbuilder_commands::corner::WALL_CORNER;
     use archbuilder_commands::face::FACE_PAINT;
+    use archbuilder_commands::wall_band::WALL_ADD_BAND;
 
     let tab = |picked: Picked, label: Message, without: &[&str]| {
         let groups = all
@@ -353,6 +364,7 @@ fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
             BODY_REMOVE_CUT,
             WALL_CORNER,
             FACE_PAINT,
+            WALL_ADD_BAND,
         ],
     );
     let floors = tab(
@@ -370,6 +382,7 @@ fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
             WALL_DETACH_TOP,
             WALL_CORNER,
             FACE_PAINT,
+            WALL_ADD_BAND,
         ],
     );
     let other = tab(
@@ -377,7 +390,7 @@ fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
         Message {
             message_id: "ab-tab-selection",
         },
-        &[FLOOR_EDIT_BOUNDARY, WALL_CORNER, FACE_PAINT],
+        &[FLOOR_EDIT_BOUNDARY, WALL_CORNER, FACE_PAINT, WALL_ADD_BAND],
     );
     [walls, openings, floors, other]
 }
@@ -730,6 +743,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-vault",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-vault-hint",
+                            }),
+                            archbuilder_commands::vault::VAULT_CREATE,
+                            "vault",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-dome",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-dome-hint",
+                            }),
+                            archbuilder_commands::vault::DOME_CREATE,
+                            "dome",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-dormer",
                             },
                             Some(Message {
@@ -737,6 +772,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::roof_parts::DORMER_CREATE,
                             "dormer",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-skylight",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-skylight-hint",
+                            }),
+                            archbuilder_commands::roof_parts::SKYLIGHT_CREATE,
+                            "skylight",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -1111,6 +1157,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "column-top",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-column-lean",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-column-lean-hint",
+                            }),
+                            archbuilder_commands::member_shape::COLUMN_LEAN,
+                            "column-lean",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -1149,6 +1206,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::structural::BRACE_CREATE,
                             "brace",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beam-bend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-bend-hint",
+                            }),
+                            archbuilder_commands::member_shape::BEAM_BEND,
+                            "beam-bend",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -3181,6 +3249,12 @@ pub fn icons() -> Vec<(String, String)> {
         "conduit",
         "system",
         "dormer",
+        "skylight",
+        "wall-band",
+        "vault",
+        "dome",
+        "column-lean",
+        "beam-bend",
         "roof-edge",
         "stair-sketch",
         "separation",

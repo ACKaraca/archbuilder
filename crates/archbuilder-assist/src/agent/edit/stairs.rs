@@ -589,17 +589,17 @@ impl Toolbox<'_> {
                 .layout
                 .as_ref()
                 .map_err(|_| "the stair cannot be read")?;
-            let first = run.runs.first().ok_or("the stair cannot be read")?;
+            let (start, up) = run.foot();
             let width = placed.stair.width;
             let (at, away) = run.arrival();
             points.extend(run.footprint());
             points.extend(run.opening());
-            for (p, d) in [(first.start, [-first.dir[0], -first.dir[1]]), (at, away)] {
+            for (p, d) in [(start, [-up[0], -up[1]]), (at, away)] {
                 points.push(plus(p, d, width.max(LANDING)));
             }
             landing = landing.max(width.max(LANDING));
-            through |= dot(away, first.dir) > 0.5;
-            dir = dir.or(Some(first.dir));
+            through |= dot(away, up) > 0.5;
+            dir = dir.or(Some(up));
         }
         let d = dir.ok_or("the stair cannot be read")?;
         let own: Vec<P> = points.iter().map(|p| local(*p, d)).collect();
@@ -1099,7 +1099,7 @@ impl Toolbox<'_> {
             let layout = self.layout(above.id);
             let hole = run.opening();
             let (at, away) = run.arrival();
-            let d = run.runs.first().map_or([1.0, 0.0], |r| r.dir);
+            let d = run.foot().1;
             let own: Vec<P> = hole.iter().map(|p| local(*p, d)).collect();
             let (low, high) = bounds(&own);
             let corner = |x: f64, y: f64| super::layout::world([x, y], d);

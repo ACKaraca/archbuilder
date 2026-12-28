@@ -350,6 +350,9 @@ ab-prop-stair-storey = Kat
 ab-stair-shape-straight = Düz
 ab-stair-shape-l-turn = L dönüş
 ab-stair-shape-u-turn = U dönüş
+ab-stair-shape-l-winder = L dönüş (kama basamaklı)
+ab-stair-shape-u-winder = U dönüş (kama basamaklı)
+ab-stair-shape-spiral = Sarmal
 ab-stair-top-default = Üstteki seviye
 ab-stair-up = YUKARI
 ab-tool-stair = Merdiven
@@ -507,6 +510,8 @@ ab-tool-wall-corner = Köşe
 ab-tool-wall-corner-hint = Köşedeki duvarların nasıl birleşeceğini seç (köşe)
 ab-tool-paint-face = Yüzey boya
 ab-tool-paint-face-hint = Duvarın bir yüzüne kendi malzemesini ver ya da kaldır (yüzeyboya)
+ab-tool-wall-band = Duvar silmesi
+ab-tool-wall-band-hint = Seçili duvarlar boyunca subasman, süpürgelik, saçak silmesi, kat silmesi ya da oyuk ekle
 ab-tool-merge = Birleştir
 ab-tool-merge-hint = Değen, aynı doğrultudaki iki duvarı birleştir (MG)
 ab-tool-array = Dizi
@@ -862,6 +867,10 @@ ab-tool-floor-edge = Döşeme kenarı
 ab-tool-floor-edge-hint = Bir döşemenin seçili kenarları boyunca bir profil süpür (döşeme kenarı, kaldırım)
 ab-tool-roof-extrusion = Ekstrüzyonla çatı
 ab-tool-roof-extrusion-hint = Düşey bir düzlemde çizilen açık bir profili uzatarak çatı oluştur
+ab-tool-vault = Tonoz
+ab-tool-vault-hint = Bir açıklık ve uzunluk üzerine beşik tonoz yap
+ab-tool-dome = Kubbe
+ab-tool-dome-hint = Bir dairenin üzerine kubbe yap
 ab-group-sets = Seçim kümeleri
 ab-tool-set-create = Küme kaydet
 ab-tool-set-create-hint = Seçili öğeleri adlandırılmış bir seçim kümesi olarak kaydet
@@ -919,6 +928,8 @@ ab-prop-elevator-span = Kuyu aralığı
 ab-prop-dormer-roof = Çatı
 ab-prop-dormer-opening = Açıklık alanı
 ab-prop-dormer-volume = Hacim
+ab-prop-skylight = Işıklık
+ab-prop-dormer-length = Eğim boyunca uzunluk
 ab-prop-roof-edge-roof = Çatı
 ab-prop-gable = Beşik
 ab-prop-shed = Tek eğimli
@@ -930,6 +941,8 @@ ab-kind-dormer = Çatı penceresi
 ab-kind-roof-edge = Çatı kenarı
 ab-tool-dormer = Çatı penceresi
 ab-tool-dormer-hint = Bir çatıya beşik ya da tek eğimli çatı penceresi yerleştir
+ab-tool-skylight = Çatı ışıklığı
+ab-tool-skylight-hint = Seçili çatının eğimine ışıklık yerleştir
 ab-tool-dormer-opening = Çıkma boşluğu
 ab-tool-dormer-opening-hint = Seçili çatı penceresi duvarlarının çatıyla buluştuğu yerde çatıyı aç
 ab-tool-roof-edge = Çatı kenarı
@@ -1147,6 +1160,11 @@ ab-kind-beam = Kiriş
 ab-prop-struct-web = Gövde / et kalınlığı
 ab-prop-struct-flange = Başlık kalınlığı
 ab-prop-struct-radius = Kök yarıçapı
+ab-prop-struct-lean-x = Üstün kayması, X
+ab-prop-struct-lean-y = Üstün kayması, Y
+ab-prop-struct-bend = Yay yüksekliği
+ab-prop-stair-inner-radius = İç yarıçap
+ab-prop-roof-revolved = Kubbe (döndürülmüş profil)
 ab-prop-struct-material = Malzeme
 ab-prop-struct-class = Malzeme sınıfı
 ab-prop-struct-rotation = Dönüş
@@ -1199,6 +1217,10 @@ ab-tool-columns-grids = Akslara
 ab-tool-columns-grids-hint = Her aks kesişimine kolon yerleştir
 ab-tool-column-top = Üstü bağla
 ab-tool-column-top-hint = Seçili kolon üstlerini seçili döşemeye ya da seviyeye bağla
+ab-tool-column-lean = Kolonu eğ
+ab-tool-column-lean-hint = Seçili kolonları eğ: üstün duracağı yeri tıklayın
+ab-tool-beam-bend = Kirişi bük
+ab-tool-beam-bend-hint = Seçili kirişleri bir noktadan geçen yaya çevir
 ab-tool-beam = Kiriş
 ab-tool-beam-hint = İki nokta arasına kiriş yerleştir
 ab-tool-beams-grids = Akslara kiriş
@@ -1884,6 +1906,7 @@ cmd-prompt-param =
         [lists] Listeleri girin.
         [points] Noktaları girin.
         [prefix] Pafta numarasının başını girin.
+        [radius] Yarıçapı girin.
         [sheet_name] Paftanın adını girin.
         [profile] Profili girin.
         [railing] Korkuluğu girin.
@@ -1901,6 +1924,7 @@ cmd-prompt-param =
         [shape] Şekli girin.
         [sheet] Paftayı girin.
         [sheets] Paftaları girin.
+        [span] Kemerin iki ucunu girin.
         [with] Birlikte işlenecek öğeyi girin.
         [find] Aranacak metni girin.
         [replace] Yeni metni girin.

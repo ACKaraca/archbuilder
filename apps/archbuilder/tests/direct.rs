@@ -1240,15 +1240,15 @@ fn in_a_plan_view_a_drag_takes_the_wall_the_drawing_shows_not_the_one_above_it()
     let selection = [ground];
     let pointer = Pointer::plan(&selection);
     let input = pointer.at(&rig, &snapshot, [5.0, 3.0], 0.0);
-    // Straight down, the view ray meets the upper wall first: the 3D pick takes it.
-    assert_eq!(archbuilder::direct::body_at(&input), Some(upper));
+    // Straight down, the view ray meets the upper wall first: the selected one below is not held.
+    assert_eq!(archbuilder::direct::grabbed(&input), None);
     // A plan view of the ground storey picks from its drawing, which has only the ground wall.
     let drawn = [ground];
     let in_plan = Input {
         plan: Some(&drawn),
         ..pointer.at(&rig, &snapshot, [5.0, 3.0], 0.0)
     };
-    assert_eq!(archbuilder::direct::body_at(&in_plan), Some(ground));
+    assert_eq!(archbuilder::direct::grabbed(&in_plan), Some(ground));
     let mut direct = Direct::new();
     assert!(direct.press(&in_plan));
     let to = Input {

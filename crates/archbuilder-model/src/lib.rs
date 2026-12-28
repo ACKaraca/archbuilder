@@ -131,6 +131,7 @@ pub mod sizing;
 pub mod sketch;
 pub mod spatial;
 pub mod stair;
+mod stair_winding;
 pub mod structural;
 pub mod sun;
 pub mod terrain;
@@ -699,6 +700,16 @@ pub mod defaults {
             format!("Çatı penceresi {n}")
         } else {
             format!("Dormer {n}")
+        }
+    }
+
+    /// The name of the skylight numbered `n` in `language`: `Skylight 2`, `Çatı ışıklığı 2`.
+    #[must_use]
+    pub fn skylight(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Çatı ışıklığı {n}")
+        } else {
+            format!("Skylight {n}")
         }
     }
 

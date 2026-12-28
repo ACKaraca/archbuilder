@@ -135,7 +135,7 @@ pub(crate) fn next_name(snapshot: &Snapshot, storey: ObjectId, tongue: &str) -> 
         .unwrap_or_default()
 }
 
-fn made(ctx: &mut Context<'_>, id: ObjectId) -> Result<RoofExtrusionMade> {
+pub(crate) fn made(ctx: &mut Context<'_>, id: ObjectId) -> Result<RoofExtrusionMade> {
     let txn = ctx.txn()?;
     let object =
         spatial::get(txn.snapshot(), id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
@@ -149,7 +149,10 @@ fn made(ctx: &mut Context<'_>, id: ObjectId) -> Result<RoofExtrusionMade> {
     })
 }
 
-fn create_roof(ctx: &mut Context<'_>, p: CreateRoofExtrusion) -> Result<RoofExtrusionMade> {
+pub(crate) fn create_roof(
+    ctx: &mut Context<'_>,
+    p: CreateRoofExtrusion,
+) -> Result<RoofExtrusionMade> {
     let storey = crate::wall::storey_for(ctx, p.storey)?.id;
     crate::element_type::ensure_roof_types(ctx)?;
     let roof_type = crate::wall::choose_type(ctx, TypeKind::Roof, p.roof_type.as_deref())?;

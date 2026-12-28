@@ -379,12 +379,26 @@ overhang. Move a vertex or an edge by handle (`archbuilder.roof.move_vertex`, `m
 profile points as `u,z`, `Enter`, then the depth (negative goes the other way). **Expect:** a
 roof thickened normal to the profile.
 
+**Vault and dome.** **Vault**: the two ends of the arch, a point on the far end, then the height of the
+springing and the rise (`Enter` takes 3 m and a half circle). **Dome**: the middle, a point of its edge, the
+same two sizes. **Expect:** a closed curved shell in 3D; a smaller rise gives a flatter one; the room under it
+gets the volume below the shell.
+
 **T-5.9.3 Eave cuts.** In the Types panel, roof types: Eave cut (Plumb, Square to the slope,
 Two-cut plumb, Two-cut square) and Fascia depth (mm). **Expect:** the eave end changes.
 
 **T-5.9.4 Dormer, fascia, gutter.** **Dormer** on a roof (gable or shed); **Roof edge** on the
 sloped edges (Fascia, Gutter). **Expect:** a roof opening with its cheek and front walls and a small
 roof; a swept fascia or gutter. A dormer opening exists also as Openings > **Dormer**.
+**Skylight:** select the roof, **Skylight**, click its middle. **Expect:** a framed glass pane in the
+slope and a hole in the roof; across the ridge it is refused with a reason.
+
+**Wall band:** select two walls that meet, **Wall band** (Modify tab), choose **Cornice**, **Exterior**
+and press Enter for the sizes. **Expect:** a stepped molding under the top of both walls that closes at
+their corner and stops at doors and windows. **Remove** with the same face takes it off.
+
+**Picking in 3D:** click a roof with walls below it. **Expect:** the roof is selected, as the highlight
+under the pointer says.
 
 **T-5.9.5 Rafter cuts.** They are the eave cuts of T-5.9.3; individual rafter elements are not built (section 8).
 
@@ -404,10 +418,13 @@ department are in Properties.
 ### 5.11 Stairs, ramps, railings, elevators
 
 **T-5.11.1 Stair.** Architecture > Circulation > **Stair**: start point, direction, then choose
-the shape Straight, L turn or U turn (`Turn to which side, seen walking up?`), Width, Tread.
+the shape Straight, L turn, U turn, L or U turn with winders or Spiral (`Turn to which side, seen
+walking up?`), Width, Tread and for a spiral the Inner radius.
 **Expect:** a stair from this storey to the level above with its risers count, riser height,
 stride (2R + T), runs, volume; a floor opening in the floor above; railings on both sides when
 set. **Check:** Warnings (headroom). **Stair by sketch**: run lines with landings.
+**Spiral:** steps around a column, railing outside, the arrival reachable in the floor above; the
+shape and the inner radius change in Properties.
 
 **T-5.11.2 Ramp.** **Ramp**: foot, end of the run; further runs or a sketch boundary. **Expect:**
 slope (check against the type's largest slope %), rise, volume.
@@ -872,6 +889,20 @@ lie on the lines of the drawing in the plan. One undo removes them all.
 
 **T-5.34.2 Nothing to read.** Choose **To model** in a project without an underlay, then with a
 picture. **Expect:** the window says what is missing.
+
+### 5.35 Release 0.2.6: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.6. The stairs are in 5.10, the skylight,
+the vault, the dome and the wall band in 5.9.
+
+**T-5.35.1 Lean column.** Select one or more columns, **Structure > Lean column**, click beside the base of
+the first. **Expect:** in 3D the tops move by the same distance and both ends stay level; the plan shows the
+cut and a dashed line to the head. **Lean of the top** in Properties sets the same. Clicking the base sets
+them upright.
+
+**T-5.35.2 Bend beam.** Select a beam, **Structure > Bend beam**, click a point beside its middle.
+**Expect:** the beam follows an arc through the point in plan and in 3D and still ends at the faces of its
+columns. A point on the line of its ends straightens it.
 
 ## 6. The CLI
 

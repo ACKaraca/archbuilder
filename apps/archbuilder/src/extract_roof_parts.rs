@@ -83,7 +83,7 @@ pub fn extract_roof_edge(
     Ok(extraction)
 }
 
-/// The walls and the small roof of a dormer.
+/// The walls and the small roof of a dormer, or the frame and the glass of a skylight.
 ///
 /// # Errors
 /// The solid kernel's errors for a body it cannot make a mesh of.
@@ -97,10 +97,11 @@ pub fn extract_dormer(
         return Ok(extraction);
     };
     for (kind, solid) in &derived.parts {
-        let color = if *kind == PartKind::Roof {
-            DORMER_ROOF
-        } else {
-            DORMER_WALL
+        let color = match kind {
+            PartKind::Roof => DORMER_ROOF,
+            PartKind::Front | PartKind::Cheek => DORMER_WALL,
+            PartKind::Frame => GUTTER,
+            PartKind::Glass => crate::extract_insert::GLASS,
         };
         add(&mut extraction, solid, color)?;
     }

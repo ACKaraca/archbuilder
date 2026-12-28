@@ -517,14 +517,16 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
             out.push(("terrain".into(), solid));
         }
         DORMER => {
+            use archbuilder_model::dormer::PartKind;
             let Ok(derived) = archbuilder_model::dormer::Derived::of(snapshot, object) else {
                 return Ok(None);
             };
             for (kind, solid) in derived.parts {
-                let material = if kind == archbuilder_model::dormer::PartKind::Roof {
-                    "dormer.roof"
-                } else {
-                    "dormer.wall"
+                let material = match kind {
+                    PartKind::Roof => "dormer.roof",
+                    PartKind::Front | PartKind::Cheek => "dormer.wall",
+                    PartKind::Frame => "insert.frame",
+                    PartKind::Glass => "window.glass",
                 };
                 out.push((material.into(), solid));
             }

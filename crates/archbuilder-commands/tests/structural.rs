@@ -775,3 +775,133 @@ fn structure_is_grouped_placed_captured_and_separated() {
     run(&env, "archbuilder.element.demolish", demolish);
     assert!(members(&env) < standing, "{standing}");
 }
+
+fn post(env: &Env, at: [f64; 2]) -> ObjectId {
+    id(&run(
+        env,
+        "archbuilder.column.create",
+        json!({"at": at, "section": "30x40", "height": 4.0, "rotation": "20"}),
+    )["member"])
+}
+
+#[test]
+fn a_leaning_column_keeps_its_height() {
+    let env = Env::new();
+    let column = post(&env, [2.0, 0.0]);
+    let dump = env.dump();
+    run(
+        &env,
+        "archbuilder.column.lean",
+        json!({"columns": [column.to_string()], "top": [5.0, 0.0]}),
+    );
+    let b = body(&env, column);
+    // 3 m over 4 m: an axis of 5 m between two level ends.
+    close(b.length, 5.0);
+    close(b.z.0, 0.0);
+    close(b.z.1, 4.0);
+    close(b.volume, 0.3 * 0.4 * 5.0);
+    close(b.solids[0].volume(), b.volume);
+    let level_corners = |z: f64| {
+        let v = b.solids[0].vertices();
+        v.iter().filter(|p| (p.z - z).abs() < 1e-9).count()
+    };
+    assert_eq!((level_corners(0.0), level_corners(4.0)), (4, 4));
+    // It turns, mirrors and goes to the clipboard with its lean and its height.
+    run(
+        &env,
+        "archbuilder.modify.rotate",
+        json!({"objects": [column.to_string()], "base": [2.0, 0.0], "angle": "90"}),
+    );
+    let column_of = |id: ObjectId| {
+        Column::from_values(&spatial::get(&env.snapshot(), id).unwrap().values).unwrap()
+    };
+    let lean = column_of(column).lean;
+    close(lean[0], 0.0);
+    close(lean[1], 3.0);
+    assert!(env.document.undo().wait().unwrap().value);
+    // Leaning too far is refused; upright again is the record it was.
+    assert!(
+        env.run(
+            "archbuilder.column.lean",
+            json!({"columns": [column.to_string()], "by": [9.0, 0.0]})
+        )
+        .is_err()
+    );
+    run(
+        &env,
+        "archbuilder.column.lean",
+        json!({"columns": [column.to_string()], "by": [0.0, 0.0]}),
+    );
+    assert_eq!(env.dump(), dump);
+}
+
+#[test]
+fn a_bent_beam_follows_its_arc() {
+    let env = Env::new();
+    // A half circle of 8 m: the chain of chords is a little shorter than the arc.
+    let beam = id(&run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [20.0, 0.0], "end": [28.0, 0.0], "z": 3.0, "section": "30x50"}),
+    )["member"]);
+    let bend = |params: Json| {
+        let mut p = params;
+        p["beams"] = json!([beam.to_string()]);
+        env.run("archbuilder.beam.bend", p)
+    };
+    bend(json!({"through": [24.0, 4.0]})).unwrap();
+    let b = body(&env, beam);
+    let arc = std::f64::consts::PI * 4.0;
+    assert!(b.length < arc && b.length > arc * 0.99, "{}", b.length);
+    close(b.solids[0].volume(), b.volume);
+    close(b.z.1, 3.0);
+    // It rises to the left of its direction, as it was clicked.
+    let top = b.outlines[0].iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+    assert!((top - 4.15).abs() < 0.02, "{top}");
+    // A column at its end takes the length to its face; the frame has the chords of the arc.
+    let before = b.length;
+    let end = post(&env, [20.0, 0.0]);
+    assert!(body(&env, beam).length < before - 0.1);
+    let model = analytical::model(&env.snapshot());
+    assert!(model.members.iter().filter(|m| m.source == beam).count() > 8);
+    assert!(model.floating.iter().filter(|f| f.1 == beam).count() <= 1);
+    assert!(spatial::get(&env.snapshot(), end).is_some());
+    assert!(env.document.undo().wait().unwrap().value);
+    // Mirrored, it bends to the other side of its line.
+    run(
+        &env,
+        "archbuilder.modify.mirror",
+        json!({"objects": [beam.to_string()], "axis": [[0.0, 0.0], [1.0, 0.0]], "keep": false}),
+    );
+    let low = body(&env, beam).outlines[0]
+        .iter()
+        .map(|p| p[1])
+        .fold(f64::MAX, f64::min);
+    assert!((low + 4.15).abs() < 0.02, "{low}");
+    // A bend is a property; more than a half circle or a fold in the section is refused.
+    run(
+        &env,
+        "archbuilder.property.set",
+        json!({"objects": [beam.to_string()], "field": "bend", "value": 1.0}),
+    );
+    assert!(bend(json!({"rise": 5.0})).is_err());
+    assert!(bend(json!({"through": [24.0, 1.0], "rise": 1.0})).is_err());
+    // An I section bent and sloped is still a closed solid.
+    run(
+        &env,
+        "archbuilder.property.set",
+        json!({"objects": [beam.to_string()], "field": "section", "value": "IPE300"}),
+    );
+    run(
+        &env,
+        "archbuilder.property.set",
+        json!({"objects": [beam.to_string()], "field": "end_z", "value": 5.0}),
+    );
+    let share = |b: &structural::Body| b.solids[0].volume() / b.volume;
+    let bent = share(&body(&env, beam));
+    bend(json!({"rise": 0.0})).unwrap();
+    let straight = body(&env, beam);
+    assert!(straight.path.is_empty());
+    let straight = share(&straight);
+    assert!((bent - straight).abs() < 0.01, "{bent} {straight}");
+}

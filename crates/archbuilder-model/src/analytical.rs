@@ -207,16 +207,15 @@ fn axes(snapshot: &Snapshot) -> Vec<Axis> {
             ))
         });
         if let Some((section, level, b)) = parts {
-            let from = Point3::new(b.start[0], b.start[1], level + b.start_z);
-            let to = Point3::new(b.end[0], b.end[1], level + b.end_z);
-            out.push(Axis {
+            // A bent beam is a chain of straight ones.
+            out.extend(b.axis(level).windows(2).map(|p| Axis {
                 source: object.id,
-                from,
-                to,
-                section,
-                across: across_of(from, to),
+                from: p[0],
+                to: p[1],
+                section: section.clone(),
+                across: across_of(p[0], p[1]),
                 column: false,
-            });
+            }));
         }
     }
     for key in [BEAM_SYSTEM, TRUSS] {

@@ -1,11 +1,12 @@
-//! `archbuilder.dormer.create` and `archbuilder.roof_edge.create`: dormers and roof edge elements
-//! (fascia, gutter), which the roof that hosts them owns and which go with it.
+//! `archbuilder.dormer.create`, `archbuilder.skylight.create` and `archbuilder.roof_edge.create`:
+//! dormers, skylights and roof edge elements (fascia, gutter), which the roof that hosts them owns and which go with it.
 //!
 //! A dormer is placed by the middle of its opening in plan (`center`) and faces `to` (a point), or
 //! `direction` (an angle), or, without either, down the slope of the roof at the middle. Its
 //! width, depth, pitch, style (`gable` or `shed`), wall height and thickness have defaults. A
 //! dormer whose eave would lie below the host roof at the back, or whose opening leaves the roof,
-//! is refused. A roof edge element sweeps a profile (a board for a fascia, a channel for a gutter
+//! is refused. A skylight is placed the same way, by its length along the slope; it must lie on one
+//! plane of the roof. A roof edge element sweeps a profile (a board for a fascia, a channel for a gutter
 //! by default) along `edges` (their numbers in the roof's edge list) or `all` (every edge that
 //! defines a slope).
 
@@ -14,7 +15,7 @@ use arc_command::prompt::{Accept, PointDims, PromptSequence, PromptStep};
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use archbuilder_model::dormer::{
     DEFAULT_DEPTH, DEFAULT_PITCH, DEFAULT_THICKNESS, DEFAULT_WALL_HEIGHT, DEFAULT_WIDTH, Dormer,
-    Style,
+    Refusal, SKYLIGHT_FRAME, SKYLIGHT_HEIGHT, SKYLIGHT_LENGTH, SKYLIGHT_WIDTH, Style,
 };
 use archbuilder_model::floor_edge::FloorEdge;
 use archbuilder_model::roof::Roof;
@@ -29,6 +30,8 @@ use crate::structure::{create, ensure_valid, expect, language};
 
 /// The identifier of the create-dormer command.
 pub const DORMER_CREATE: &str = "archbuilder.dormer.create";
+/// The identifier of the create-skylight command.
+pub const SKYLIGHT_CREATE: &str = "archbuilder.skylight.create";
 /// The identifier of the create-roof-edge command.
 pub const ROOF_EDGE_CREATE: &str = "archbuilder.roof_edge.create";
 
@@ -86,6 +89,35 @@ pub struct CreateDormer {
     #[serde(default)]
     pub thickness: Option<QuantityParam>,
     /// The name; else the first free `Dormer <n>` of the roof.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Parameters of `archbuilder.skylight.create`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateSkylight {
+    /// The host roof; else the selected roof.
+    #[serde(default)]
+    pub roof: Option<IdParam>,
+    /// The middle of the skylight in plan, `[x, y]` in meters.
+    pub center: [f64; 2],
+    /// The direction its lower edge faces as an angle; else down the slope.
+    #[serde(default)]
+    pub direction: Option<QuantityParam>,
+    /// The width across the slope; 0.8 m when absent.
+    #[serde(default)]
+    pub width: Option<QuantityParam>,
+    /// The length along the slope; 1.2 m when absent.
+    #[serde(default)]
+    pub length: Option<QuantityParam>,
+    /// How far the frame stands above the roof; 0.1 m when absent.
+    #[serde(default)]
+    pub height: Option<QuantityParam>,
+    /// The width of the frame; 0.06 m when absent.
+    #[serde(default)]
+    pub frame: Option<QuantityParam>,
+    /// The name; else the first free `Skylight <n>` of the roof.
     #[serde(default)]
     pub name: Option<String>,
 }
@@ -201,6 +233,38 @@ pub(crate) fn next_roof_edge_name(
     })
 }
 
+/// An angle parameter in radians; a text that is only a number is in degrees.
+fn radians(ctx: &Context<'_>, param: &QuantityParam) -> Result<f64> {
+    if let QuantityParam::Text(t) = param
+        && let Ok(degrees) = t.trim().parse::<f64>()
+    {
+        return Ok(degrees.to_radians());
+    }
+    Ok(ctx.quantity(param, Dimension::ANGLE)?.value())
+}
+
+fn create_skylight(ctx: &mut Context<'_>, p: CreateSkylight) -> Result<DormerMade> {
+    let roof = selected_roof(ctx, p.roof)?;
+    let direction = match &p.direction {
+        Some(param) => radians(ctx, param)?,
+        None => downslope(ctx, roof, p.center),
+    };
+    let length = meters(ctx, &p.length, SKYLIGHT_LENGTH)?;
+    // The record holds the depth in plan.
+    let slope = drop_toward(ctx, roof, p.center, direction);
+    let skylight = Dormer {
+        center: p.center,
+        direction,
+        width: meters(ctx, &p.width, SKYLIGHT_WIDTH)?,
+        depth: length / slope.hypot(1.0),
+        pitch: DEFAULT_PITCH,
+        style: Style::Skylight,
+        wall_height: meters(ctx, &p.height, SKYLIGHT_HEIGHT)?,
+        thickness: meters(ctx, &p.frame, SKYLIGHT_FRAME)?,
+    };
+    place(ctx, roof, &skylight, p.name.as_deref())
+}
+
 fn create_dormer(ctx: &mut Context<'_>, p: CreateDormer) -> Result<DormerMade> {
     let roof = selected_roof(ctx, p.roof)?;
     let direction = match (&p.to, &p.direction) {
@@ -211,17 +275,11 @@ fn create_dormer(ctx: &mut Context<'_>, p: CreateDormer) -> Result<DormerMade> {
             }
             d[1].atan2(d[0])
         }
-        (None, Some(QuantityParam::Text(t))) if t.trim().parse::<f64>().is_ok() => {
-            t.trim().parse::<f64>().unwrap_or(0.0).to_radians()
-        }
-        (None, Some(param)) => ctx.quantity(param, Dimension::ANGLE)?.value(),
+        (None, Some(param)) => radians(ctx, param)?,
         (None, None) => downslope(ctx, roof, p.center),
     };
     let pitch = match &p.pitch {
-        Some(QuantityParam::Text(t)) if t.trim().parse::<f64>().is_ok() => {
-            t.trim().parse::<f64>().unwrap_or(0.0).to_radians()
-        }
-        Some(param) => ctx.quantity(param, Dimension::ANGLE)?.value(),
+        Some(param) => radians(ctx, param)?,
         None => DEFAULT_PITCH,
     };
     let dormer = Dormer {
@@ -237,14 +295,29 @@ fn create_dormer(ctx: &mut Context<'_>, p: CreateDormer) -> Result<DormerMade> {
         wall_height: meters(ctx, &p.wall_height, DEFAULT_WALL_HEIGHT)?,
         thickness: meters(ctx, &p.thickness, DEFAULT_THICKNESS)?,
     };
+    place(ctx, roof, &dormer, p.name.as_deref())
+}
+
+/// Makes the record of `dormer` on `roof` and checks that it can be built there.
+fn place(
+    ctx: &mut Context<'_>,
+    roof: ObjectId,
+    dormer: &Dormer,
+    name: Option<&str>,
+) -> Result<DormerMade> {
     if !dormer.sizes_ok() {
         return Err(invalid());
     }
     let tongue = language(ctx);
-    let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+    let skylight = dormer.style == Style::Skylight;
+    let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
         Some(name) => name.to_owned(),
         None => next(ctx.snapshot(), DORMER, roof, |n| {
-            defaults::dormer(&tongue, n)
+            if skylight {
+                defaults::skylight(&tongue, n)
+            } else {
+                defaults::dormer(&tongue, n)
+            }
         }),
     };
     let id = create(ctx, DORMER, Some(roof), dormer.values(&name))?;
@@ -255,8 +328,14 @@ fn create_dormer(ctx: &mut Context<'_>, p: CreateDormer) -> Result<DormerMade> {
         archbuilder_model::dormer::Derived::of(txn.snapshot(), &object)
     };
     // An opening off the roof, or a wall too low for the depth, leaves nothing to build.
-    let built = built.map_err(|_| {
-        Error::new(archbuilder_model::error::codes::DORMER_INVALID).with_arg("name", name.clone())
+    let built = built.map_err(|refusal| {
+        let code = match refusal {
+            Refusal::NotFlat | Refusal::OffRoof if skylight => {
+                archbuilder_model::error::codes::SKYLIGHT_INVALID
+            }
+            _ => archbuilder_model::error::codes::DORMER_INVALID,
+        };
+        Error::new(code).with_arg("name", name.clone())
     })?;
     ctx.set_selection_after(vec![id]);
     Ok(DormerMade {
@@ -265,6 +344,24 @@ fn create_dormer(ctx: &mut Context<'_>, p: CreateDormer) -> Result<DormerMade> {
         opening_area: archbuilder_model::floor::signed_area(&dormer.opening()).abs(),
         volume: built.volume(),
     })
+}
+
+/// How far the roof falls at `at` over a meter in plan along `direction`.
+fn drop_toward(ctx: &Context<'_>, roof: ObjectId, at: [f64; 2], direction: f64) -> f64 {
+    const STEP: f64 = 0.05;
+    let surface = spatial::get(ctx.snapshot(), roof)
+        .and_then(|o| archbuilder_model::roof::Derived::of(ctx.snapshot(), &o).ok())
+        .map(|d| d.surface);
+    let (s, c) = direction.sin_cos();
+    let z = |k: f64| {
+        surface
+            .as_ref()
+            .and_then(|r| r.top_at([at[0] + c * k, at[1] + s * k]))
+    };
+    match (z(-STEP), z(STEP)) {
+        (Some(back), Some(front)) => (back - front) / (2.0 * STEP),
+        _ => 0.0,
+    }
 }
 
 /// The direction down the slope of the roof at `at`; along the x axis on a level roof.
@@ -505,6 +602,31 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             }
             .message_id,
             |ctx: &mut Context<'_>, p: CreateDormer| create_dormer(ctx, p),
+        )
+        .with_prompts(prompts),
+    )?;
+    let prompts = PromptSequence::new().step(PromptStep::new(
+        "center",
+        Msg {
+            message_id: "ab-prompt-skylight-center",
+        }
+        .message_id,
+        Accept::Point {
+            dims: PointDims::Two,
+        },
+    ));
+    registry.register(
+        CommandSpec::new(
+            SKYLIGHT_CREATE,
+            Msg {
+                message_id: "ab-cmd-skylight-create-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-skylight-create-description",
+            }
+            .message_id,
+            |ctx: &mut Context<'_>, p: CreateSkylight| create_skylight(ctx, p),
         )
         .with_prompts(prompts),
     )?;

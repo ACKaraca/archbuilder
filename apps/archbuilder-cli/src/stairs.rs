@@ -37,6 +37,7 @@ fn stair_of(values: &Value) -> Option<Stair> {
             values["railing_right"].as_bool() != Some(false),
         ],
         top_level: values["top_level"].as_str().and_then(|s| s.parse().ok()),
+        radius: n("radius").unwrap_or(archbuilder_model::stair::DEFAULT_RADIUS),
     })
 }
 

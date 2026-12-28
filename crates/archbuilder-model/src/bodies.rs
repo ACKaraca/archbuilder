@@ -342,7 +342,8 @@ pub fn prisms_of(snapshot: &Snapshot, object: &Object, core: bool) -> Option<Vec
             )
         }
         COLUMN | BEAM => {
-            let body = structural::plain_body(snapshot, object)?;
+            // A leaning column fills no prism.
+            let body = structural::plain_body(snapshot, object).filter(|b| b.path.len() != 2)?;
             Some(
                 body.outlines
                     .into_iter()
@@ -470,7 +471,7 @@ fn shared_exactly(a: &[Space], b: &[Space]) -> (f64, Vec<Vec<P>>, (f64, f64)) {
 /// without a profile, a column, a beam that is a level prism (a rectangular section, not turned
 /// and not sloped), a level floor and a roof. The solids of the others are not cut by a join or
 /// a cut. A floor and a roof give way to some bodies only: see [`gives_way_to`].
-// shortcut: a leaning wall, a wall with a profile, a sloped floor and a beam whose body is not
+// shortcut: a leaning wall or column, a wall with a profile, a sloped floor and a beam whose body is not
 // a level prism give nothing; the commands refuse a join or a cut that would ask them to, until
 // solids get a general difference.
 #[must_use]
@@ -481,7 +482,8 @@ pub fn gives_way(snapshot: &Snapshot, object: &Object) -> bool {
                 && !crate::wall::Profile::of(&object.values)
                     .is_some_and(|p| p.fits(w.length(), w.height))
         }),
-        Some(COLUMN | ROOF) => true,
+        Some(ROOF) => true,
+        Some(COLUMN) => structural::plain_body(snapshot, object).is_some_and(|b| b.path.is_empty()),
         Some(BEAM) => structural::plain_body(snapshot, object).is_some_and(|b| b.is_prism()),
         Some(FLOOR) => crate::floor::Derived::plain(snapshot, object).is_some_and(|d| !d.sloped()),
         _ => false,
@@ -502,6 +504,7 @@ pub fn gives_way_to(snapshot: &Snapshot, loser: &Object, winner: &Object) -> boo
     let kind = |o: &Object| spatial::type_of(snapshot, o.id);
     let member = || {
         Some(structural::plain_body(snapshot, winner)?)
+            .filter(|b| b.path.len() != 2)
             .filter(|_| matches!(kind(winner).as_deref(), Some(COLUMN | BEAM)))
     };
     match kind(loser).as_deref() {

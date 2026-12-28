@@ -1022,8 +1022,6 @@ impl Mapper<'_> {
         }
     }
 
-    /// A dormer: the opening that voids its roof, a wall for each of its front and cheek walls and
-    /// a roof for its own roof (IFC4 has no dormer element).
     /// The terrains with their pads laid in are the body of the site; a property line has no
     /// entity the writer makes and is named.
     fn site(&mut self, model: &mut WriteModel) {
@@ -1054,6 +1052,9 @@ impl Mapper<'_> {
         }
     }
 
+    /// A dormer: the opening that voids its roof, a wall for each of its front and cheek walls and
+    /// a roof for its own roof (IFC4 has no dormer element). A skylight is a window that fills
+    /// the opening.
     fn dormer(
         &mut self,
         object: &Object,
@@ -1074,6 +1075,22 @@ impl Mapper<'_> {
             origin: [0.0, 0.0],
             u: [1.0, 0.0],
         };
+        if data.style == Style::Skylight {
+            let id = object.id.as_u128();
+            let mut window =
+                Element::new(id, ElementKind::Window, &name_of(object), storey.as_u128());
+            window.predefined_type = Some("SKYLIGHT".to_owned());
+            window.overall_width = Some(data.width);
+            window.overall_height = Some(built.length);
+            window.host = Some(derived_id(id, role::INSERT_OPENING, 0));
+            window.body = brep(built.parts.iter().map(|(_, s)| s), &frame, level);
+            if window.body.is_none() {
+                self.lose(reasons::BODY_NOT_EXPORTED, "IFCWINDOW", object);
+            }
+            self.elements.push(window);
+            self.exported += 1;
+            return;
+        }
         for (k, (kind, label, ifc)) in [
             (PartKind::Front, "front", ElementKind::Wall),
             (PartKind::Cheek, "cheek", ElementKind::Wall),
@@ -1106,7 +1123,7 @@ impl Mapper<'_> {
                 element.predefined_type = Some(
                     match data.style {
                         Style::Gable => "GABLE_ROOF",
-                        Style::Shed => "SHED_ROOF",
+                        Style::Shed | Style::Skylight => "SHED_ROOF",
                     }
                     .to_owned(),
                 );
@@ -1352,8 +1369,8 @@ impl Mapper<'_> {
         }
     }
 
-    /// A roof by extrusion as an `IfcRoof` of the predefined type `FREEFORM`, with its roof type
-    /// and the body extruded from the profile, one solid in the storey's frame.
+    /// A roof by extrusion as an `IfcRoof` of the predefined type `FREEFORM` (`DOME_ROOF` for a
+    /// dome), with its roof type and the body of the profile, one solid in the storey's frame.
     fn roof_extrusion(&mut self, object: &Object, storey: ObjectId, level: f64) {
         let Ok(derived) = archbuilder_model::roof_extrusion::Derived::of(self.snapshot, object)
         else {
@@ -1365,7 +1382,12 @@ impl Mapper<'_> {
             &name_of(object),
             storey.as_u128(),
         );
-        element.predefined_type = Some("FREEFORM".to_owned());
+        let kind = if derived.roof.revolved {
+            "DOME_ROOF"
+        } else {
+            "FREEFORM"
+        };
+        element.predefined_type = Some(kind.to_owned());
         element.element_type =
             et::type_of(self.snapshot, TypeKind::Roof, &object.values).map(|t| t.id.as_u128());
         let frame = Frame {

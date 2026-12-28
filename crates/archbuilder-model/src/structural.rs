@@ -40,6 +40,16 @@ pub const LENGTH_RANGE: (f64, f64) = (0.01, 1000.0);
 pub const OFFSET_RANGE: (f64, f64) = (-1000.0, 1000.0);
 /// The range of an end extension of a beam, in meters.
 pub const EXTENSION_RANGE: (f64, f64) = (-10.0, 10.0);
+/// The range of how far the top of a column stands from its base along x or y.
+pub const LEAN_RANGE: (f64, f64) = (-1000.0, 1000.0);
+/// The farthest the top of a column stands from its base in plan, as a multiple of its height.
+pub const MAX_LEAN: f64 = 2.0;
+/// The range of how far the middle of a beam lies from the line between its ends.
+pub const BEND_RANGE: (f64, f64) = (-500.0, 500.0);
+/// A column that leans, or a beam that bends, by less than this is straight.
+const STRAIGHT: f64 = 1.0e-6;
+/// The farthest a chord may lie from the arc of a bent beam.
+const CHORD: f64 = 0.01;
 /// The height of a column without a level above and without a height, in meters.
 pub const DEFAULT_HEIGHT: f64 = 3.0;
 /// The most columns a beam end is checked against.
@@ -166,6 +176,8 @@ pub struct Column {
     pub usage: ColumnUsage,
     /// The floor whose underside the column reaches.
     pub top_host: Option<ObjectId>,
+    /// How far the top stands from the base in plan; zero for an upright column.
+    pub lean: [f64; 2],
 }
 
 fn reference(values: &[Option<Value>], at: usize) -> Option<ObjectId> {
@@ -202,6 +214,7 @@ impl Column {
             justification: Justification::of_field(values, column::JUSTIFICATION),
             usage: ColumnUsage::of_field(values, column::USAGE),
             top_host: reference(values, column::TOP_HOST),
+            lean: [column::LEAN_X, column::LEAN_Y].map(|k| m(k).unwrap_or(0.0)),
         })
     }
 
@@ -233,6 +246,13 @@ impl Column {
             && within(self.base_offset, OFFSET_RANGE)
             && within(self.top_offset, OFFSET_RANGE)
             && within(self.height, LENGTH_RANGE)
+            && self.lean.iter().all(|v| within(*v, LEAN_RANGE))
+    }
+
+    /// Whether the column stands out of plumb.
+    #[must_use]
+    pub fn leans(&self) -> bool {
+        self.lean[0].hypot(self.lean[1]) > STRAIGHT
     }
 
     /// The column under the plane motion `xf`.
@@ -266,6 +286,10 @@ impl Column {
             at,
             rotation: rotation.sin().atan2(rotation.cos()),
             justification,
+            lean: {
+                let top = xf.point([self.at[0] + self.lean[0], self.at[1] + self.lean[1]]);
+                [top[0] - at[0], top[1] - at[1]]
+            },
             ..self.clone()
         }
     }
@@ -356,6 +380,9 @@ pub struct Beam {
     pub section: ObjectId,
     /// Whether an end that lands on a column is cut back to the column's face.
     pub cut_back: bool,
+    /// How far the middle of the axis lies from the line between its ends in plan, on an arc;
+    /// positive to the left of the direction from start to end, zero for a straight beam.
+    pub bend: f64,
 }
 
 impl Beam {
@@ -376,6 +403,7 @@ impl Beam {
             usage: BeamUsage::of_field(values, beam::USAGE),
             section: reference(values, beam::SECTION)?,
             cut_back: !matches!(values.get(beam::CUT_BACK), Some(Some(Value::Bool(false)))),
+            bend: m(beam::BEND).unwrap_or(0.0),
         })
     }
 
@@ -423,27 +451,59 @@ impl Beam {
             && within(self.start_extension, EXTENSION_RANGE)
             && within(self.end_extension, EXTENSION_RANGE)
             && within(self.axis_length(), LENGTH_RANGE)
+            && self.bend.abs() <= self.plan_length() / 2.0 + STRAIGHT
+    }
+
+    /// The distance between the ends in plan.
+    #[must_use]
+    pub fn plan_length(&self) -> f64 {
+        (self.end[0] - self.start[0]).hypot(self.end[1] - self.start[1])
+    }
+
+    /// The axis from point to point on the storey at `level`, before cuts and extensions: the two
+    /// ends, or the points of the arc, no chord of it farther than [`CHORD`] from the curve.
+    #[must_use]
+    pub fn axis(&self, level: f64) -> Vec<Point3> {
+        let mut plan = if self.bend.abs() > STRAIGHT {
+            let bulge = -2.0 * self.bend / self.plan_length().max(STRAIGHT);
+            crate::floor::flatten_edge(self.start, self.end, bulge, CHORD)
+        } else {
+            vec![self.start]
+        };
+        plan.push(self.end);
+        #[allow(clippy::cast_precision_loss, reason = "a small count")]
+        let last = (plan.len() - 1) as f64;
+        plan.iter()
+            .enumerate()
+            .map(|(k, p)| {
+                #[allow(clippy::cast_precision_loss, reason = "a small count")]
+                let t = k as f64 / last;
+                let z = self.start_z + (self.end_z - self.start_z) * t;
+                Point3::new(p[0], p[1], level + z)
+            })
+            .collect()
     }
 
     /// The beam under the plane motion `xf`.
     #[must_use]
     pub fn moved(&self, xf: &Xform) -> Self {
-        let (rotation, justify_y) = if xf.reflects() {
+        let (rotation, justify_y, bend) = if xf.reflects() {
             use LateralJustification as J;
             let other = match self.justify_y {
                 J::Left => J::Right,
                 J::Right => J::Left,
                 J::Center => J::Center,
             };
-            (-self.rotation, other)
+            (-self.rotation, other, -self.bend)
         } else {
-            (self.rotation, self.justify_y)
+            (self.rotation, self.justify_y, self.bend)
         };
         Self {
             start: xf.point(self.start),
             end: xf.point(self.end),
             rotation,
             justify_y,
+            bend,
             ..self.clone()
         }
     }
@@ -470,9 +530,35 @@ pub struct Body {
     pub section: Section,
     /// The ends of the axis the section is swept along, and the direction of its width.
     pub frame: (Point3, Point3, Vector3),
+    /// The axis of a body that is not its section extruded square to it: the points of a bent
+    /// beam, the two ends of a leaning column, whose foot and head are level. Empty for others.
+    pub path: Vec<Point3>,
+}
+
+/// A direction of the section of a leaning column, slid along its axis `w` into the level plane.
+fn level(d: Vector3, w: Vector3) -> Vector3 {
+    d - w * (d.z / w.z)
 }
 
 impl Body {
+    /// The outlines of the foot and the head of a leaning column; `None` for another body.
+    #[must_use]
+    pub fn foot_and_head(&self) -> Option<[Vec<[f64; 2]>; 2]> {
+        let (&[from, to], u) = (self.path.as_slice(), self.frame.2) else {
+            return None;
+        };
+        let w = (to - from).try_normalize(1.0e-12)?;
+        let (a, b) = (level(u, w), level(w.cross(&u), w));
+        let outer = self.section.loops().into_iter().next()?;
+        Some([from, to].map(|at| {
+            outer
+                .iter()
+                .map(|p| at + a * p[0] + b * p[1])
+                .map(|p| [p.x, p.y])
+                .collect()
+        }))
+    }
+
     /// The mass, in kilograms.
     #[must_use]
     pub fn mass(&self) -> f64 {
@@ -577,7 +663,11 @@ fn support_depth(snapshot: &Snapshot, at: [f64; 2], z: f64, dir: [f64; 2]) -> f6
         if z < base - 0.01 || z > top + 0.01 {
             continue;
         }
-        let outer = c.plan_loops(&s).into_iter().next().unwrap_or_default();
+        let mut outer = c.plan_loops(&s).into_iter().next().unwrap_or_default();
+        let share = ((z - base) / (top - base)).clamp(0.0, 1.0);
+        for p in &mut outer {
+            *p = [p[0] + c.lean[0] * share, p[1] + c.lean[1] * share];
+        }
         if let Some(d) = exit_distance(&convex_hull(outer), at, dir) {
             depth = depth.max(d);
         }
@@ -594,6 +684,14 @@ fn column_body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
     let from = Point3::new(center[0], center[1], base);
     let to = Point3::new(center[0], center[1], top);
     let across = Vector3::new(u[0], u[1], 0.0);
+    if c.leans() {
+        return leaning(
+            s,
+            from,
+            to + Vector3::new(c.lean[0], c.lean[1], 0.0),
+            across,
+        );
+    }
     let solid = profile::sweep(&s.loops(), from, to, across, Vector3::new(v[0], v[1], 0.0)).ok()?;
     let area = s.properties().area;
     Some(Body {
@@ -606,6 +704,128 @@ fn column_body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
         volume: area * (top - base),
         section: s,
         frame: (from, to, across),
+        path: Vec::new(),
+    })
+}
+
+/// A column from `from` to `to`, which is not above it, cut level at both ends. Its section is
+/// square to the axis, its width as near to `across` as that allows.
+fn leaning(s: Section, from: Point3, to: Point3, across: Vector3) -> Option<Body> {
+    let axis = to - from;
+    let w = axis.try_normalize(1.0e-12).filter(|w| w.z > 0.01)?;
+    let u = (across - w * across.dot(&w)).try_normalize(1.0e-12)?;
+    let v = w.cross(&u);
+    let solid = profile::sweep(&s.loops(), from, to, level(u, w), level(v, w)).ok()?;
+    let (area, length) = (s.properties().area, axis.norm());
+    let mut body = Body {
+        solids: vec![solid],
+        outlines: Vec::new(),
+        lines: vec![[[from.x, from.y], [to.x, to.y]]],
+        z: (from.z, to.z),
+        length,
+        area,
+        volume: area * length,
+        section: s,
+        frame: (from, to, u),
+        path: vec![from, to],
+    };
+    body.outlines = vec![convex_hull(body.foot_and_head()?.concat())];
+    Some(body)
+}
+
+/// The directions of the width and the depth of a section on an axis along `w`: rolled by `roll`,
+/// then as they are without the roll.
+pub(crate) fn section_axes(w: Vector3, roll: f64) -> [Vector3; 4] {
+    let up = if w.z.abs() > 0.999 {
+        Vector3::y()
+    } else {
+        Vector3::z()
+    };
+    let v0 = (up - w * w.dot(&up)).normalize();
+    let u0 = v0.cross(&w);
+    let (sn, cs) = sin_cos(roll);
+    [u0 * cs + v0 * sn, v0 * cs - u0 * sn, u0, v0]
+}
+
+/// Where the axis of the section lies from the line its justifications name, along the width and
+/// the depth of a section that is not rolled.
+fn justified(s: &Section, justify: (VerticalJustification, LateralJustification)) -> [f64; 2] {
+    let dz = match justify.0 {
+        VerticalJustification::Top => -s.depth / 2.0,
+        VerticalJustification::Center => 0.0,
+        VerticalJustification::Bottom => s.depth / 2.0,
+    };
+    // Looking from start to end, `u` points to the right.
+    let dy = match justify.1 {
+        LateralJustification::Center => 0.0,
+        LateralJustification::Left => s.width / 2.0,
+        LateralJustification::Right => -s.width / 2.0,
+    };
+    [dy, dz]
+}
+
+/// A member along the points `path` with mitered corners; the other arguments are those of
+/// [`member`].
+fn bent(
+    s: &Section,
+    path: &[Point3],
+    roll: f64,
+    justify: (VerticalJustification, LateralJustification),
+) -> Option<Body> {
+    let ways: Vec<Vector3> = path
+        .windows(2)
+        .map(|p| (p[1] - p[0]).try_normalize(1.0e-9))
+        .collect::<Option<_>>()?;
+    let [dy, dz] = justified(s, justify);
+    // The point of the section `(x, y)`, or of the width without the roll, at each corner: moved
+    // along the segment before it into the plane that halves the corner.
+    let corner = |k: usize, x: f64, y: f64, rolled: bool| {
+        let before = *ways.get(k.saturating_sub(1))?;
+        let after = *ways.get(k).unwrap_or(&before);
+        let [u, v, u0, v0] = section_axes(before, roll);
+        let (u, v) = if rolled { (u, v) } else { (u0, v0) };
+        let d = u0 * dy + v0 * dz + u * x + v * y;
+        let n = before + if k == 0 { before } else { after };
+        Some(*path.get(k)? + d - before * (d.dot(&n) / before.dot(&n)))
+    };
+    let along = |x: f64, y: f64, rolled: bool| -> Option<Vec<Point3>> {
+        (0..path.len()).map(|k| corner(k, x, y, rolled)).collect()
+    };
+    let axis = along(0.0, 0.0, true)?;
+    let rings: Vec<Vec<Vec<Point3>>> = (0..path.len())
+        .map(|k| {
+            s.loops()
+                .iter()
+                .map(|ring| ring.iter().map(|p| corner(k, p[0], p[1], true)).collect())
+                .collect::<Option<_>>()
+        })
+        .collect::<Option<_>>()?;
+    let solid = profile::through(&rings).ok()?;
+    let plan = |p: &Point3| [p.x, p.y];
+    let half = s.width / 2.0;
+    let mut outline: Vec<[f64; 2]> = along(half, 0.0, false)?.iter().map(plan).collect();
+    outline.extend(along(-half, 0.0, false)?.iter().rev().map(plan));
+    let length = axis.windows(2).map(|p| (p[1] - p[0]).norm()).sum();
+    let area = s.properties().area;
+    let bounds = solid.bounding_box();
+    Some(Body {
+        z: (bounds.min().z, bounds.max().z),
+        solids: vec![solid],
+        outlines: vec![outline],
+        lines: axis
+            .windows(2)
+            .map(|p| [plan(&p[0]), plan(&p[1])])
+            .collect(),
+        length,
+        area,
+        volume: area * length,
+        section: s.clone(),
+        frame: (
+            *axis.first()?,
+            *axis.last()?,
+            section_axes(ways[0], roll)[0],
+        ),
+        path: axis,
     })
 }
 
@@ -625,26 +845,8 @@ pub fn member(
         return None;
     }
     let w = axis / length;
-    let up = if w.z.abs() > 0.999 {
-        Vector3::y()
-    } else {
-        Vector3::z()
-    };
-    let v0 = (up - w * w.dot(&up)).normalize();
-    let u0 = v0.cross(&w);
-    let (sn, cs) = sin_cos(roll);
-    let (u, v) = (u0 * cs + v0 * sn, v0 * cs - u0 * sn);
-    let dz = match justify.0 {
-        VerticalJustification::Top => -s.depth / 2.0,
-        VerticalJustification::Center => 0.0,
-        VerticalJustification::Bottom => s.depth / 2.0,
-    };
-    // Looking from start to end, `u` points to the right.
-    let dy = match justify.1 {
-        LateralJustification::Center => 0.0,
-        LateralJustification::Left => s.width / 2.0,
-        LateralJustification::Right => -s.width / 2.0,
-    };
+    let [u, v, u0, v0] = section_axes(w, roll);
+    let [dy, dz] = justified(s, justify);
     let shift = v0 * dz + u0 * dy;
     let (a, b) = (p0 + shift, p1 + shift);
     let solid = profile::sweep(&s.loops(), a, b, u, v).ok()?;
@@ -672,6 +874,7 @@ pub fn member(
         volume: area * length,
         section: s.clone(),
         frame: (a, b, u),
+        path: Vec::new(),
     })
 }
 
@@ -714,9 +917,52 @@ pub fn beam_ends(snapshot: &Snapshot, b: &Beam, level: f64) -> Option<(Point3, P
     (t1 - t0 >= LENGTH_RANGE.0).then(|| (p0 + w * t0, p0 + w * t1))
 }
 
+/// The path `path` without the length `cut` at its start, or longer by it where it is negative.
+fn shortened(mut path: Vec<Point3>, mut cut: f64) -> Option<Vec<Point3>> {
+    while let [a, b, ..] = *path.as_slice() {
+        let d = b - a;
+        let length = d.norm();
+        if cut < length - LENGTH_RANGE.0 {
+            path[0] = a + d * (cut / length);
+            return Some(path);
+        }
+        cut -= length;
+        path.remove(0);
+    }
+    None
+}
+
+/// The body of a beam on an arc, with the cuts against columns and the extensions of
+/// [`beam_ends`] measured along it.
+fn arched(snapshot: &Snapshot, b: &Beam, s: &Section, level: f64) -> Option<Body> {
+    // The radius of the axis; a section as wide as it would fold over at the middle.
+    let half = b.plan_length() / 2.0;
+    if (half * half + b.bend * b.bend) / (2.0 * b.bend.abs()) <= s.width.max(s.depth) {
+        return None;
+    }
+    let mut path = b.axis(level);
+    for extension in [b.start_extension, b.end_extension] {
+        let (p, q) = (*path.first()?, *path.get(1)?);
+        let run = (q.x - p.x).hypot(q.y - p.y);
+        let inside = if b.cut_back {
+            let dir = [(q.x - p.x) / run, (q.y - p.y) / run];
+            support_depth(snapshot, [p.x, p.y], p.z, dir) * (q - p).norm() / run
+        } else {
+            0.0
+        };
+        // The second turn is that of the other end, and turns the path back.
+        path = shortened(path, inside - extension)?;
+        path.reverse();
+    }
+    bent(s, &path, b.rotation, (b.justify_z, b.justify_y))
+}
+
 fn beam_body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
     let b = Beam::from_values(&object.values)?;
     let s = section(snapshot, b.section)?;
+    if b.bend.abs() > STRAIGHT {
+        return arched(snapshot, &b, &s, level_of(snapshot, object)?);
+    }
     let (p0, p1) = beam_ends(snapshot, &b, level_of(snapshot, object)?)?;
     member(&s, p0, p1, b.rotation, (b.justify_z, b.justify_y))
 }
@@ -735,7 +981,7 @@ fn resolved(snapshot: &Snapshot, object: &Object, mut body: Body) -> Body {
     // shortcut: of the structural kinds a column gives way, and a beam whose body is a level
     // prism; upgrade when solids get a general difference.
     let gives = match spatial::type_of(snapshot, object.id).as_deref() {
-        Some(COLUMN) => true,
+        Some(COLUMN) => body.path.is_empty(),
         Some(BEAM) => body.is_prism(),
         _ => false,
     };
@@ -844,6 +1090,20 @@ pub fn moved_values(key: &str, values: &[Option<Value>], xf: &Xform) -> Option<V
     };
     // The pinned flag, the parameters and what comes after them.
     out.extend(values.iter().skip(out.len()).cloned());
+    // Of those, what the motion turns.
+    let late = match key {
+        COLUMN => {
+            let [x, y] = Column::from_values(values)?.moved(xf).lean;
+            vec![(column::LEAN_X, x), (column::LEAN_Y, y)]
+        }
+        BEAM => vec![(beam::BEND, Beam::from_values(values)?.moved(xf).bend)],
+        _ => Vec::new(),
+    };
+    for (at, length) in late {
+        if let Some(slot @ Some(_)) = out.get_mut(at) {
+            *slot = Some(types::length(length));
+        }
+    }
     Some(out)
 }
 
@@ -856,7 +1116,11 @@ pub fn valid(snapshot: &Snapshot, key: &str, object: &Object) -> bool {
         COLUMN => Column::from_values(&object.values).is_some_and(|c| {
             c.sizes_ok()
                 && section(snapshot, c.section).is_some()
-                && level_of(snapshot, object).is_some_and(|l| c.span(snapshot, l).is_some())
+                && level_of(snapshot, object).is_some_and(|l| {
+                    c.span(snapshot, l).is_some_and(|(base, top)| {
+                        c.lean[0].hypot(c.lean[1]) <= MAX_LEAN * (top - base)
+                    })
+                })
         }),
         // A beam system at its cap would be missing members.
         BEAM_SYSTEM => {
@@ -873,8 +1137,11 @@ pub fn valid(snapshot: &Snapshot, key: &str, object: &Object) -> bool {
         CONNECTION => {
             crate::connection::Connection::from_values(&object.values).is_some_and(|c| c.sizes_ok())
         }
-        BEAM => Beam::from_values(&object.values)
-            .is_some_and(|b| b.sizes_ok() && section(snapshot, b.section).is_some()),
+        BEAM => Beam::from_values(&object.values).is_some_and(|b| {
+            b.sizes_ok()
+                && section(snapshot, b.section).is_some()
+                && (b.bend.abs() <= STRAIGHT || plain_body(snapshot, object).is_some())
+        }),
         _ => true,
     }
 }

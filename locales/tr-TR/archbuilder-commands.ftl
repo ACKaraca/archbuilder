@@ -52,6 +52,20 @@ ab-cmd-wall-set-profile-label = Duvar Profilini Düzenle
 ab-cmd-wall-set-profile-description = Duvar kesitinin dikdörtgenini çizilmiş bir profille (içinde boşluklarla) değiştirir veya dikdörtgeni geri getirir.
 ab-cmd-wall-set-bands-label = Duvar Bantları
 ab-cmd-wall-set-bands-description = Duvar yüzlerindeki çıkıntılı veya girintili yatay ve düşey bantları belirler.
+ab-cmd-wall-add-band-label = Duvar Silmesi
+ab-cmd-wall-add-band-description = Duvarların bir yüzü boyunca subasman, saçak silmesi, kat silmesi ya da oyuk ekler veya o yüzdekileri kaldırır.
+ab-prompt-wall-band-kind = Duvar silmesi: seçili duvarlar boyunca ne eklensin?
+ab-prompt-wall-band-face = Hangi yüze?
+ab-prompt-wall-band-position = Alt kenarının duvar tabanından yüksekliği
+ab-prompt-wall-band-height = Yüksekliği
+ab-prompt-wall-band-depth = Yüzden derinliği
+ab-keyword-wall-band-plinth = Subasman
+ab-keyword-wall-band-cornice = Saçak silmesi
+ab-keyword-wall-band-course = Kat silmesi
+ab-keyword-wall-band-groove = Oyuk
+ab-keyword-wall-band-remove = Kaldır
+ab-keyword-wall-band-exterior = Dış
+ab-keyword-wall-band-interior = İç
 ab-cmd-wall-stack-type-label = Katmanlı Duvar Tipi
 ab-cmd-wall-stack-type-description = Tabandan yukarı sabit yüksekliklerde ve tek değişken bölümle üst üste konan temel duvar tiplerinden bir duvar tipi oluşturur. Başka duvar tipleri gibi duvarlara atanır.
 ab-cmd-wall-move-end-label = Duvar Ucunu Taşı
@@ -222,12 +236,24 @@ ab-cmd-storey-not-selected = Önce hedef katı seçin (örneğin yapı ağacınd
 ab-cmd-shortcuts-invalid = Dosya bir kısayol tablosu değil ya da iki harf olmayan bir tuşa ya da var olmayan bir komuta bağlanmış.
 ab-cmd-object-not-found = { $id } tanıtıcılı bir nesne yok.
 ab-cmd-stair-create-label = Merdiven
-ab-cmd-stair-create-description = Bir katın seviyesinden üstteki seviyeye merdiven oluşturur: düz ya da sahanlıklı L veya U dönüşlü; genişlik, basamak derinliği ve en yüksek rıht verilir; rıht sayısı ve yüksekliği seviyelerden çıkar.
+ab-cmd-stair-create-description = Bir katın seviyesinden üstteki seviyeye merdiven oluşturur: düz, sahanlıklı ya da kama basamaklı L veya U dönüşlü ya da sarmal; genişlik, basamak derinliği ve en yüksek rıht verilir; rıht sayısı ve yüksekliği seviyelerden çıkar.
 ab-prompt-stair-start = { $storey } üzerinde merdiven ({ $shape ->
     [l_turn] { $turn ->
         [right] sağa
        *[left] sola
     } L dönüş
+    [l_winder] { $turn ->
+        [right] sağa
+       *[left] sola
+    } kama basamaklı L dönüş
+    [u_winder] { $turn ->
+        [right] sağa
+       *[left] sola
+    } kama basamaklı U dönüş
+    [spiral] { $turn ->
+        [right] sağa
+       *[left] sola
+    } sarmal
     [u_turn] { $turn ->
         [right] sağa
        *[left] sola
@@ -241,6 +267,11 @@ ab-prompt-stair-tread = Basamak derinliği (şimdi { $tread })
 ab-keyword-stair-straight = Düz
 ab-keyword-stair-l-turn = L dönüş
 ab-keyword-stair-u-turn = U dönüş
+ab-keyword-stair-l-winder = L dönüş (kama basamaklı)
+ab-keyword-stair-u-winder = U dönüş (kama basamaklı)
+ab-keyword-stair-spiral = Sarmal
+ab-keyword-stair-radius = İç yarıçap
+ab-prompt-stair-radius = İç kenarın yarıçapı (şimdi { $radius })
 ab-keyword-stair-left = Sol
 ab-keyword-stair-right = Sağ
 ab-keyword-stair-width = Genişlik
@@ -570,6 +601,17 @@ ab-cmd-floor-edge-edit-label = Döşeme kenarını düzenle
 ab-cmd-floor-edge-edit-description = Bir döşeme kenarının profilini ya da kenarlarını değiştirir.
 ab-cmd-roof-extrusion-create-label = Ekstrüzyonla çatı
 ab-cmd-roof-extrusion-create-description = Düşey bir düzlemde çizilen açık bir profili bir başlangıç ve bir bitiş uzaklığı arasında ekstrüde ederek çatı oluşturur; tipinin katmanları profile dik ötelenir.
+ab-cmd-vault-create-label = Tonoz
+ab-cmd-vault-create-description = Beşik tonoz yapar: iki nokta arasındaki açıklığın üzerinde bir kemer, uzunluğu boyunca uzatılır.
+ab-cmd-dome-create-label = Kubbe
+ab-cmd-dome-create-description = Bir dairenin üzerine kubbe yapar: yarım kemer orta noktasının çevresinde döndürülür.
+ab-prompt-vault-from = Tonoz: kemerin bir yanını tıklayın.
+ab-prompt-vault-across = Öbür yanını tıklayın: geçtiği açıklık.
+ab-prompt-vault-to = Tonozun nereye kadar uzandığını tıklayın.
+ab-prompt-vault-height = Üzengi hattının kottan yüksekliği
+ab-prompt-vault-rise = Kemerin üzengi hattından yükselmesi
+ab-prompt-dome-center = Kubbe: orta noktasını tıklayın.
+ab-prompt-dome-edge = Kenarında bir nokta tıklayın.
 ab-cmd-roof-extrusion-edit-label = Ekstrüzyonla çatıyı düzenle
 ab-cmd-roof-extrusion-edit-description = Ekstrüzyonla çatının düzlemini, profilini ya da ekstrüzyon uzaklıklarını değiştirir.
 ab-cmd-railing-create-label = Korkuluk
@@ -659,6 +701,8 @@ ab-cmd-elevator-create-label = Asansör
 ab-cmd-elevator-create-description = Bir asansör yerleştirir: taban ve üst kotu arasında geçtiği döşemeleri kesen, hizmet verdiği kotlarda duran bir kabin ve kuyu; her durakta bir kat kapısı bulunur.
 ab-cmd-dormer-create-label = Çatı penceresi
 ab-cmd-dormer-create-description = Bir çatıya beşik ya da tek eğimli çatı penceresi yerleştirir: çatıda bir açıklık, ön ve yan duvarları ve kendi küçük çatısı; tek bir takım olarak çatıyla birlikte gider.
+ab-cmd-skylight-create-label = Çatı ışıklığı
+ab-cmd-skylight-create-description = Çatının eğimine bir ışıklık yerleştirir: çatıda bir açıklık, onu çevreleyen kasa ve cam; tek bir eleman olarak çatıyla birlikte taşınır.
 ab-cmd-roof-edge-create-label = Çatı kenarı
 ab-cmd-roof-edge-create-description = Bir çatının eğimli kenarları boyunca saçak silmesi ya da oluk profili süpürür; köşelerde gönyelenir ve çatının kenarları değişince çatıyı izler.
 ab-cmd-insert-rehost-label = Ana Elemanı Değiştir
@@ -889,6 +933,7 @@ ab-cmd-phase-limit = Belge alabileceği en çok faz sayısına ulaştı.
 ab-prompt-elevator-center = Asansör: kabinin orta noktasını tıklayın.
 ab-prompt-elevator-front = Kapıların baktığı yönde bir nokta tıklayın.
 ab-prompt-dormer-center = Çatı penceresi: çatıdaki boşluğun orta noktasını tıklayın.
+ab-prompt-skylight-center = Çatı ışıklığı: çatıda ortasını tıklayın.
 ab-prompt-stair-run-start = Eskizle merdiven, { $run }. kol: ilk rıhtın orta noktasını tıklayın.
 ab-prompt-stair-run-end = Eskizle merdiven, { $run }. kol: kolun bitiş noktasını tıklayın.
 ab-cmd-section-type-define-label = Kesit Tanımla
@@ -899,6 +944,9 @@ ab-cmd-column-at-grids-label = Akslara Kolon
 ab-cmd-column-at-grids-description = Aks çizgilerinin her kesişimine bir kolon yerleştirir.
 ab-cmd-column-attach-top-label = Kolon Üstünü Bağla
 ab-cmd-column-attach-top-description = Kolon üstlerini bir seviyeye ya da döşemenin altına bağlar veya ayırır.
+ab-cmd-column-lean-label = Kolonu Eğ
+ab-cmd-column-lean-description = Seçili kolonları eğer: üstleri tabanlarının yanında durur.
+ab-prompt-column-lean-top = Kolonu eğ: ilk seçili kolonun üstünün duracağı yeri tıklayın; tabanını tıklarsanız dikleşir.
 ab-cmd-beam-create-label = Kiriş
 ab-cmd-beam-create-description = İki nokta arasına kiriş yerleştirir.
 ab-cmd-brace-create-label = Çapraz
@@ -908,6 +956,9 @@ ab-cmd-beam-on-grids-description = Aks çizgileri boyunca kolonlar arasındaki h
 ab-prompt-column-at = Kolon konumu
 ab-prompt-beam-start = Kiriş başlangıcı
 ab-prompt-beam-end = Kiriş bitişi
+ab-cmd-beam-bend-label = Kirişi Bük
+ab-cmd-beam-bend-description = Seçili kirişleri planda bir noktadan geçen yaya çevirir.
+ab-prompt-beam-bend-through = Kirişi bük: ilk seçili kirişin geçeceği noktayı tıklayın; uçları arasındaki çizgide bir nokta kirişi düzeltir.
 ab-prompt-brace-start = Çapraz alt ucu
 ab-prompt-brace-end = Çapraz üst ucu
 ab-cmd-section-unknown = "{ $name }" adında bir kesit yok; HEB200, IPE300 ya da 30x50 gibi bir tanım da değil.

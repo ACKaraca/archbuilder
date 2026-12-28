@@ -465,6 +465,98 @@ fn a_roof_by_extrusion_thickens_its_profile_normally_and_bounds_the_rooms_under_
     assert!(spatial::get(&env.snapshot(), roof).is_some());
 }
 
+/// A vault is an extruded arc and a dome the same arc turned about its axis: their solids are
+/// closed, hold about the volume of the smooth shell, and bound the room under them.
+#[test]
+fn a_vault_and_a_dome_are_closed_shells_of_the_right_volume() {
+    use std::f64::consts::PI;
+    let env = Env::new();
+    let ground = env.storeys()[0];
+    env.house(ground);
+    let room = env.room(ground);
+    let flat = env.volume(room).0;
+    let vault = env
+        .run(
+            "archbuilder.vault.create",
+            json!({"span": [[-10.0, 20.0], [-2.0, 20.0]], "to": [-5.0, 14.0]}),
+        )
+        .unwrap();
+    let t = vault.value["thickness"].as_f64().unwrap();
+    let v = extrusion(&env, Env::id(&vault, "roof"));
+    let smooth = PI / 2.0 * (16.0 - (4.0 - t).powi(2)) * 6.0;
+    assert!((v.volume() / smooth - 1.0).abs() < 0.02, "{}", v.volume());
+    assert!((v.solid().unwrap().volume() - v.volume()).abs() < 1e-6);
+    assert!((v.z_range().1 - 7.0).abs() < 1e-9);
+    // A half sphere of 5 m, a flat cap and a pointed one.
+    let ball = |r: f64| 2.0 / 3.0 * PI * r.powi(3);
+    for (rise, smooth) in [
+        (5.0, Some(ball(5.0) - ball(5.0 - t))),
+        (1.0, None),
+        (7.0, None),
+    ] {
+        let dome = env
+            .run(
+                "archbuilder.dome.create",
+                json!({"center": [30.0, 30.0], "radius": 5.0, "height": 2.0, "rise": rise}),
+            )
+            .unwrap();
+        let id = Env::id(&dome, "roof");
+        let d = extrusion(&env, id);
+        let solid = d.solid().unwrap();
+        assert!(d.volume() > 0.0 && (solid.volume() - d.volume()).abs() < 1e-6);
+        assert!((d.z_range().1 - 2.0 - rise).abs() < 1e-9);
+        if let Some(smooth) = smooth {
+            assert!((d.volume() / smooth - 1.0).abs() < 0.03, "{}", d.volume());
+            let area = dome.value["area"].as_f64().unwrap();
+            assert!((area / (2.0 * PI * 25.0) - 1.0).abs() < 0.02, "{area}");
+        }
+        // The pieces of the underside cover its plan once and meet at their edges.
+        let r = d.roof.profile[0][0];
+        let (mut covered, mut lowest) = (0.0, f64::MAX);
+        for piece in d.pieces() {
+            covered += archbuilder_model::terrain::double_area(&piece.points) / 2.0;
+            for q in &piece.points {
+                let z = piece.plane.z
+                    + piece.plane.grad[0] * (q[0] - piece.plane.at[0])
+                    + piece.plane.grad[1] * (q[1] - piece.plane.at[1]);
+                lowest = lowest.min(z);
+                let from = (q[0] - 30.0).hypot(q[1] - 30.0);
+                assert!(from <= r + 1e-6 && z < 2.0 + rise, "{from} {z}");
+            }
+        }
+        assert!(
+            covered > PI * (r - t).powi(2) * 0.97 && covered < PI * r * r,
+            "{covered}"
+        );
+        assert!(lowest < 2.1, "{lowest}");
+        env.delete(&[id]).unwrap();
+    }
+    // A flat dome over the house takes from its room.
+    env.run(
+        "archbuilder.dome.create",
+        json!({"center": [5.0, 3.0], "radius": 12.0, "height": 1.0, "rise": 1.5}),
+    )
+    .unwrap();
+    assert!(
+        env.volume(room).0 < flat - 1.0,
+        "{} {flat}",
+        env.volume(room).0
+    );
+    // No arch: no width, no rise.
+    for (command, params) in [
+        (
+            "archbuilder.vault.create",
+            json!({"span": [[0.0, 0.0], [0.0, 0.0]], "to": [1.0, 1.0]}),
+        ),
+        (
+            "archbuilder.dome.create",
+            json!({"center": [0.0, 0.0], "radius": 4.0, "rise": 0.0}),
+        ),
+    ] {
+        assert!(env.run(command, params).is_err(), "{command}");
+    }
+}
+
 /// Making the same floor or ceiling again in the same room is refused; another height or type is
 /// another element.
 #[test]

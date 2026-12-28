@@ -105,6 +105,7 @@ ab-model-curtain-not-curtain = "{ $name }" is not a curtain wall.
 ab-model-curtain-unknown = "{ $name }" is not a grid line, cell or type of this curtain wall.
 ab-model-elevator-invalid = The elevator "{ $name }" has a size out of range, or its door is wider than its shaft.
 ab-model-dormer-invalid = The dormer "{ $name }" has a size out of range, or its walls cannot stand on the roof: check the width, the depth and the wall height.
+ab-model-skylight-invalid = The skylight "{ $name }" must lie on one plane of the roof: move it away from the ridge, the hips and the eaves, or make it smaller.
 ab-model-roof-edge-profile = The roof edge element "{ $name }" needs at least one sloped roof edge and a profile that is a simple loop of at least three points.
 ab-model-roof-edge-orphan = The roof edge element "{ $name }" names { $count } edge(s) that its roof no longer has or that define no slope. Select the edges again or delete the element.
 ab-model-stair-headroom = The stair "{ $name }" has { $clear } m of clear height at ({ $x }, { $y }) m, below the { $least } m it needs; "{ $by }" is in the way.

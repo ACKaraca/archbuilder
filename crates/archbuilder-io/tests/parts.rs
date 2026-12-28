@@ -310,6 +310,73 @@ fn a_stair_is_a_stair_of_flights_a_landing_and_railings() {
 }
 
 #[test]
+fn turning_treads_are_a_flight_of_their_own_and_sketched_landings_are_slabs() {
+    let doc = Doc::new();
+    let make = |command: &str, params| doc.make(command, "stair", params);
+    let create = "archbuilder.stair.create";
+    let cases = [
+        (
+            make(create, json!({"start": [0.0, 0.0], "shape": "spiral"})),
+            "SPIRAL_STAIR",
+            vec!["SPIRAL"],
+            0,
+        ),
+        (
+            make(create, json!({"start": [10.0, 0.0], "shape": "l_winder"})),
+            "QUARTER_WINDING_STAIR",
+            vec!["STRAIGHT", "STRAIGHT", "WINDER"],
+            0,
+        ),
+        (
+            make(create, json!({"start": [20.0, 0.0], "shape": "u_winder"})),
+            "HALF_WINDING_STAIR",
+            vec!["STRAIGHT", "STRAIGHT", "WINDER"],
+            0,
+        ),
+        (
+            make(
+                "archbuilder.stair.create_sketch",
+                json!({"runs": [[[30.0, 0.0], [32.0, 0.0]], [[34.0, 1.0], [34.0, 3.0]]]}),
+            ),
+            "NOTDEFINED",
+            vec!["STRAIGHT", "STRAIGHT"],
+            1,
+        ),
+    ];
+    let (exported, file) = doc.export("turning");
+    assert!(exported.report.items.is_empty());
+    let snapshot = doc.snapshot();
+    for (id, predefined, kinds, slabs) in cases {
+        let object = spatial::get(&snapshot, id).unwrap();
+        let placed = stair::Placed::of(&snapshot, &object).unwrap();
+        let layout = placed.layout.unwrap();
+        let whole = find(&file, "IFCSTAIR", id.as_u128());
+        assert_eq!(enumeration(&whole.records[0].parameters[8]), predefined);
+        let all = parts(&file, whole);
+        let mut flights = Vec::new();
+        let (mut total, mut landings) = (0.0, 0);
+        for part in &all {
+            match class(part) {
+                "IFCSTAIRFLIGHT" => {
+                    flights.push(enumeration(&part.records[0].parameters[12]).to_owned());
+                    total += quantities(&file, part, "Qto_StairFlightBaseQuantities")["NetVolume"];
+                }
+                "IFCSLAB" => {
+                    landings += 1;
+                    total += quantities(&file, part, "Qto_SlabBaseQuantities")["NetVolume"];
+                }
+                _ => {}
+            }
+            assert!(has_body(part));
+        }
+        flights.sort();
+        assert_eq!(flights, kinds, "{predefined}");
+        assert_eq!(landings, slabs, "{predefined}");
+        near(total, layout.volume());
+    }
+}
+
+#[test]
 fn a_ramp_is_a_ramp_of_a_flight_landings_and_railings() {
     let doc = Doc::new();
     let slab = doc.make(

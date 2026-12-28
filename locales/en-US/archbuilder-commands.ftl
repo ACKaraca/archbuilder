@@ -53,6 +53,20 @@ ab-cmd-wall-set-profile-label = Edit Wall Profile
 ab-cmd-wall-set-profile-description = Replaces the rectangle of a wall's elevation with a sketched profile, with openings in it, or restores the rectangle.
 ab-cmd-wall-set-bands-label = Wall Bands
 ab-cmd-wall-set-bands-description = Sets the horizontal and vertical bands, projecting or recessed, on the faces of walls.
+ab-cmd-wall-add-band-label = Wall Band
+ab-cmd-wall-add-band-description = Adds a plinth, a cornice, a string course or a groove along a face of walls, or takes the bands off it.
+ab-prompt-wall-band-kind = Wall band: what runs along the selected walls?
+ab-prompt-wall-band-face = On which face?
+ab-prompt-wall-band-position = Height of its lower edge above the base of the wall
+ab-prompt-wall-band-height = Its height
+ab-prompt-wall-band-depth = Its depth from the face
+ab-keyword-wall-band-plinth = Plinth
+ab-keyword-wall-band-cornice = Cornice
+ab-keyword-wall-band-course = String course
+ab-keyword-wall-band-groove = Groove
+ab-keyword-wall-band-remove = Remove
+ab-keyword-wall-band-exterior = Exterior
+ab-keyword-wall-band-interior = Interior
 ab-cmd-wall-stack-type-label = Stacked Wall Type
 ab-cmd-wall-stack-type-description = Makes a wall type of basic wall types stacked from the base up at fixed heights with one variable segment. Assign it to walls like any wall type.
 ab-cmd-wall-move-end-label = Move Wall End
@@ -223,9 +237,21 @@ ab-cmd-storey-not-selected = Select the target storey first (for example in the 
 ab-cmd-shortcuts-invalid = The file is not a shortcut table, or it binds a key that is not two letters or a command that does not exist.
 ab-cmd-object-not-found = No object has the id { $id }.
 ab-cmd-stair-create-label = Stair
-ab-cmd-stair-create-description = Creates a stair from a storey's level to the level above: straight, or with a landing and an L or U turn, with a width, a tread depth and a highest riser; the riser count and height follow from the levels.
+ab-cmd-stair-create-description = Creates a stair from a storey's level to the level above: straight, with an L or U turn over a landing or winders, or a spiral, with a width, a tread depth and a highest riser; the riser count and height follow from the levels.
 ab-prompt-stair-start = Stair on { $storey } ({ $shape ->
     [l_turn] L turn to the { $turn ->
+        [right] right
+       *[left] left
+    }
+    [l_winder] L turn with winders to the { $turn ->
+        [right] right
+       *[left] left
+    }
+    [u_winder] U turn with winders to the { $turn ->
+        [right] right
+       *[left] left
+    }
+    [spiral] spiral to the { $turn ->
         [right] right
        *[left] left
     }
@@ -242,6 +268,11 @@ ab-prompt-stair-tread = Tread depth (now { $tread })
 ab-keyword-stair-straight = Straight
 ab-keyword-stair-l-turn = L turn
 ab-keyword-stair-u-turn = U turn
+ab-keyword-stair-l-winder = L turn with winders
+ab-keyword-stair-u-winder = U turn with winders
+ab-keyword-stair-spiral = Spiral
+ab-keyword-stair-radius = Inner radius
+ab-prompt-stair-radius = Radius of the inner edge (now { $radius })
 ab-keyword-stair-left = Left
 ab-keyword-stair-right = Right
 ab-keyword-stair-width = Width
@@ -571,6 +602,17 @@ ab-cmd-floor-edge-edit-label = Edit floor edge
 ab-cmd-floor-edge-edit-description = Changes the profile or the edges of a floor edge.
 ab-cmd-roof-extrusion-create-label = Roof by extrusion
 ab-cmd-roof-extrusion-create-description = Creates a roof by extruding an open profile sketched in a vertical plane between a start and an end distance, with the layers of its type offset normal to the profile.
+ab-cmd-vault-create-label = Vault
+ab-cmd-vault-create-description = Makes a barrel vault: an arch over the width between two points, extruded along its length.
+ab-cmd-dome-create-label = Dome
+ab-cmd-dome-create-description = Makes a dome over a circle: a half arch turned about its middle.
+ab-prompt-vault-from = Vault: click one side of the arch.
+ab-prompt-vault-across = Click the other side: the width it spans.
+ab-prompt-vault-to = Click how far the vault runs.
+ab-prompt-vault-height = Height of the springing above the level
+ab-prompt-vault-rise = Rise of the arch above the springing
+ab-prompt-dome-center = Dome: click its middle.
+ab-prompt-dome-edge = Click a point on its edge.
 ab-cmd-roof-extrusion-edit-label = Edit roof by extrusion
 ab-cmd-roof-extrusion-edit-description = Changes the plane, the profile or the extrusion distances of a roof by extrusion.
 ab-cmd-railing-create-label = Railing
@@ -660,6 +702,8 @@ ab-cmd-elevator-create-label = Elevator
 ab-cmd-elevator-create-description = Places an elevator: a car in a shaft that cuts the floors it passes between its base and its top level and stops at the levels it serves, with a landing door at each stop.
 ab-cmd-dormer-create-label = Dormer
 ab-cmd-dormer-create-description = Places a gable or shed dormer on a roof: an opening in the roof with its front and cheek walls and its own small roof, as one assembly that goes with the roof.
+ab-cmd-skylight-create-label = Skylight
+ab-cmd-skylight-create-description = Places a skylight in the slope of a roof: an opening with a frame that lines it and a glass pane, as one element that goes with the roof.
 ab-cmd-roof-edge-create-label = Roof edge
 ab-cmd-roof-edge-create-description = Sweeps a fascia or gutter profile along the sloped edges of a roof, mitered at the corners and following the roof when its edges change.
 ab-cmd-insert-rehost-label = Change Host
@@ -890,6 +934,7 @@ ab-cmd-phase-limit = The document has the most phases it can hold.
 ab-prompt-elevator-center = Elevator: click the middle of the car.
 ab-prompt-elevator-front = Click a point the doors face.
 ab-prompt-dormer-center = Dormer: click the middle of the opening on the roof.
+ab-prompt-skylight-center = Skylight: click its middle on the roof.
 ab-prompt-stair-run-start = Stair by sketch, run { $run }: click the middle of the first riser.
 ab-prompt-stair-run-end = Stair by sketch, run { $run }: click the end of the run.
 ab-cmd-section-type-define-label = Define Section
@@ -900,6 +945,9 @@ ab-cmd-column-at-grids-label = Columns at Grids
 ab-cmd-column-at-grids-description = Places a column at every crossing of the grid lines.
 ab-cmd-column-attach-top-label = Attach Column Top
 ab-cmd-column-attach-top-description = Takes column tops to a level or to the underside of a floor, or detaches them.
+ab-cmd-column-lean-label = Lean Column
+ab-cmd-column-lean-description = Leans the selected columns: their tops stand beside their bases.
+ab-prompt-column-lean-top = Lean column: click where the top of the first selected column stands; click its base to set it upright.
 ab-cmd-beam-create-label = Beam
 ab-cmd-beam-create-description = Places a beam between two points.
 ab-cmd-brace-create-label = Brace
@@ -909,6 +957,9 @@ ab-cmd-beam-on-grids-description = Places a beam on every span between columns a
 ab-prompt-column-at = Column position
 ab-prompt-beam-start = Beam start
 ab-prompt-beam-end = Beam end
+ab-cmd-beam-bend-label = Bend Beam
+ab-cmd-beam-bend-description = Puts the selected beams on an arc in plan through a point.
+ab-prompt-beam-bend-through = Bend beam: click a point the first selected beam passes through; one on the line of its ends straightens it.
 ab-prompt-brace-start = Brace foot
 ab-prompt-brace-end = Brace head
 ab-cmd-section-unknown = There is no section "{ $name }", and it is not a designation such as HEB200, IPE300 or 30x50.

@@ -380,30 +380,84 @@ pub fn sweep(
     u: Vector3,
     v: Vector3,
 ) -> Result<Polyhedron> {
+    through(&[a, b].map(|base| {
+        loops
+            .iter()
+            .map(|ring| ring.iter().map(|p| base + u * p[0] + v * p[1]).collect())
+            .collect()
+    }))
+}
+
+/// Whether the four corners `side` lie in one plane: those of a member that turns as it rises
+/// do not.
+fn flat(vertices: &[Point3], side: &[u32]) -> bool {
+    let at = |k: usize| {
+        side.get(k)
+            .and_then(|i| usize::try_from(*i).ok())
+            .and_then(|i| vertices.get(i))
+    };
+    let (Some(a), Some(b), Some(c), Some(d)) = (at(0), at(1), at(2), at(3)) else {
+        return true;
+    };
+    (b - a)
+        .cross(&(c - a))
+        .try_normalize(1.0e-12)
+        .is_none_or(|n| n.dot(&(d - a)).abs() < 1.0e-7)
+}
+
+/// Whether the edge from the vertex `a` to `b` runs along a fixed oblique direction: the two sides
+/// of a plate, whose edges run opposite ways, are split along the same diagonal and keep its
+/// thickness.
+fn ahead(vertices: &[Point3], a: u32, b: u32) -> bool {
+    let at = |i: u32| usize::try_from(i).ok().and_then(|i| vertices.get(i));
+    at(a)
+        .zip(at(b))
+        .is_some_and(|(a, b)| (b - a).dot(&Vector3::new(0.61, 0.53, 0.59)) > 0.0)
+}
+
+/// The body through the loops of a section at each of its `stations`, which have the same loops
+/// with the same number of points. A side that is not flat is two triangles.
+///
+/// # Errors
+/// The solid kernel's errors for a body too thin or too short to be a solid.
+pub(crate) fn through(stations: &[Vec<Vec<Point3>>]) -> Result<Polyhedron> {
     let mut vertices: Vec<Point3> = Vec::new();
     let mut faces: Vec<PolyFace> = Vec::new();
+    // The first vertex of each loop at the station before.
+    let mut before: Vec<Vec<u32>> = Vec::new();
     let mut start: Vec<Vec<u32>> = Vec::new();
-    let mut end: Vec<Vec<u32>> = Vec::new();
-    for ring in loops {
-        let count = u32::try_from(ring.len()).unwrap_or(u32::MAX);
-        let first = u32::try_from(vertices.len()).unwrap_or(u32::MAX);
-        let second = first.saturating_add(count);
-        for base in [a, b] {
-            vertices.extend(ring.iter().map(|p| base + u * p[0] + v * p[1]));
+    for loops in stations {
+        let mut here: Vec<Vec<u32>> = Vec::with_capacity(loops.len());
+        for ring in loops {
+            let first = u32::try_from(vertices.len()).unwrap_or(u32::MAX);
+            let count = u32::try_from(ring.len()).unwrap_or(u32::MAX);
+            vertices.extend(ring.iter().copied());
+            here.push((first..first.saturating_add(count)).collect());
         }
-        for k in 0..count {
-            let next = (k + 1) % count.max(1);
-            faces.push(PolyFace::new(vec![
-                first + k,
-                first + next,
-                second + next,
-                second + k,
-            ]));
+        for (a, b) in before.iter().zip(&here) {
+            let sides = a.iter().zip(b);
+            for ((a0, b0), (a1, b1)) in sides.clone().zip(sides.cycle().skip(1)) {
+                let side = vec![*a0, *a1, *b1, *b0];
+                if flat(&vertices, &side) {
+                    faces.push(PolyFace::new(side));
+                } else if ahead(&vertices, *a0, *a1) {
+                    faces.push(PolyFace::new(vec![*a0, *a1, *b0]));
+                    faces.push(PolyFace::new(vec![*a1, *b1, *b0]));
+                } else {
+                    faces.push(PolyFace::new(vec![*a0, *a1, *b1]));
+                    faces.push(PolyFace::new(vec![*a0, *b1, *b0]));
+                }
+            }
         }
-        start.push((first..second).rev().collect());
-        end.push((second..second.saturating_add(count)).collect());
+        if before.is_empty() {
+            start = here
+                .iter()
+                .map(|r| r.iter().rev().copied().collect())
+                .collect();
+        }
+        before = here;
     }
-    for (rings, tag) in [(start, FaceTag::Bottom), (end, FaceTag::Top)] {
+    for (rings, tag) in [(start, FaceTag::Bottom), (before, FaceTag::Top)] {
         let mut rings = rings.into_iter();
         if let Some(outer) = rings.next() {
             faces.push(PolyFace {

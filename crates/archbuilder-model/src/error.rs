@@ -615,6 +615,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-dormer-invalid",
     };
+    /// A skylight does not lie on one plane of its roof.
+    pub const SKYLIGHT_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.skylight_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-skylight-invalid",
+    };
     /// The profile of a roof edge element is not a simple loop, or it names no edge.
     pub const ROOF_EDGE_PROFILE: ErrorCode = ErrorCode {
         code: "ab.model.roof_edge_profile",

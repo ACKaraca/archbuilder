@@ -64,12 +64,12 @@ fn landing(id: u128, name: &str, storey: ObjectId, host: u128) -> Element {
 }
 
 impl Mapper<'_> {
-    /// One part of a stair or ramp: `element` with its body from `solid`, which is reported when
-    /// it has none, and the quantities of the solid added by `quantities`.
+    /// One part of a stair or ramp: `element` with its body from `solids`, which is reported when
+    /// it has none, and the quantities of their volume added by `quantities`.
     fn part(
         &mut self,
         mut element: Element,
-        solid: arc_base::Result<arc_geom::Polyhedron>,
+        solids: arc_base::Result<Vec<arc_geom::Polyhedron>>,
         owner: &Object,
         level: f64,
         quantities: impl FnOnce(f64) -> QuantitySet,
@@ -79,9 +79,9 @@ impl Mapper<'_> {
             ElementKind::RampFlight => "IFCRAMPFLIGHT",
             _ => "IFCSLAB",
         };
-        match solid.ok().and_then(|s| {
-            let volume = s.volume();
-            brep([&s], &WORLD, level).map(|b| (b, volume))
+        match solids.ok().and_then(|s| {
+            let volume = s.iter().map(arc_geom::Polyhedron::volume).sum();
+            brep(&s, &WORLD, level).map(|b| (b, volume))
         }) {
             Some((body, volume)) => {
                 element.body = Some(body);
@@ -109,13 +109,22 @@ impl Mapper<'_> {
                 Shape::Straight => "STRAIGHT_RUN_STAIR",
                 Shape::LTurn => "QUARTER_TURN_STAIR",
                 Shape::UTurn => "HALF_TURN_STAIR",
+                Shape::LWinder => "QUARTER_WINDING_STAIR",
+                Shape::UWinder => "HALF_WINDING_STAIR",
+                Shape::Spiral => "SPIRAL_STAIR",
                 Shape::Sketch => "NOTDEFINED",
             }
             .to_owned(),
         );
         if let Ok(layout) = &placed.layout {
             // The last riser of a run meets the landing or the floor above: a tread less.
-            let treads: usize = layout.runs.iter().map(|r| r.risers.saturating_sub(1)).sum();
+            let turning = if layout.winds() {
+                layout.landings.len()
+            } else {
+                0
+            };
+            let straight: usize = layout.runs.iter().map(|r| r.risers.saturating_sub(1)).sum();
+            let treads = straight + turning;
             psets::attach(
                 &mut element,
                 "Pset_StairCommon",
@@ -173,7 +182,8 @@ impl Mapper<'_> {
             // The walking line from the first tread to the last.
             let walking =
                 run.risers.saturating_sub(1) as f64 * layout.riser.hypot(layout.stair.tread);
-            self.part(flight, layout.run_solid(run, level), object, level, |v| {
+            let solid = layout.run_solid(run, level).map(|s| vec![s]);
+            self.part(flight, solid, object, level, |v| {
                 let [gross, net] = volumes(v);
                 QuantitySet::new(
                     "Qto_StairFlightBaseQuantities",
@@ -190,9 +200,28 @@ impl Mapper<'_> {
                 storey,
                 id,
             );
-            self.part(part, solid, object, level, |v| {
+            self.part(part, solid.map(|s| vec![s]), object, level, |v| {
                 landing_quantities(Some(thickness), area, v)
             });
+        }
+        if layout.winds() {
+            self.turning_flight(object, storey, level, layout);
+        } else if let Ok(solids) = layout.step_solids(level) {
+            // The landings of a stair by sketch.
+            let thickness = layout.landing_thickness();
+            for (k, (solid, (corners, _))) in solids.into_iter().zip(&layout.landings).enumerate() {
+                let slab = landing(
+                    derived_id(id, LANDING, count(k)),
+                    &format!("{name} landing {}", k + 1),
+                    storey,
+                    id,
+                );
+                self.part(slab, Ok(vec![solid]), object, level, |v| {
+                    landing_quantities(Some(thickness), signed_area(corners).abs(), v)
+                });
+            }
+        } else {
+            self.lose(reasons::BODY_NOT_EXPORTED, "IFCSLAB", object);
         }
         for (side, path) in layout.rails().into_iter().enumerate() {
             if path.len() < 2 {
@@ -231,6 +260,49 @@ impl Mapper<'_> {
             }
             self.elements.push(rail);
         }
+    }
+
+    /// The flight of the turning treads of a spiral or of the winders between two runs.
+    fn turning_flight(&mut self, object: &Object, storey: ObjectId, level: f64, layout: &Layout) {
+        let id = object.id.as_u128();
+        let runs = layout.runs.len();
+        let spiral = runs == 0;
+        // A spiral has the first riser and the one that meets the floor above; the first and the
+        // last riser around winders belong to the runs.
+        let treads = layout.landings.len();
+        let risers = if spiral {
+            treads + 1
+        } else {
+            treads.saturating_sub(1)
+        };
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let mut flight = Element::new(
+            derived_id(id, FLIGHT, count(runs)),
+            ElementKind::StairFlight,
+            &format!("{} flight {}", name_of(object), runs + 1),
+            storey.as_u128(),
+        );
+        flight.predefined_type = Some(if spiral { "SPIRAL" } else { "WINDER" }.to_owned());
+        flight.host = Some(id);
+        psets::attach(
+            &mut flight,
+            "Pset_StairFlightCommon",
+            vec![
+                psets::count("NumberOfRiser", risers),
+                psets::count("NumberOfTreads", treads),
+                psets::measure("RiserHeight", Measure::PositiveLength, layout.riser),
+            ],
+        );
+        let straight: f64 = layout.runs.iter().map(|r| r.length).sum();
+        let plan = layout.walking_length() - straight;
+        let walking = plan.hypot(treads as f64 * layout.riser);
+        self.part(flight, layout.step_solids(level), object, level, |v| {
+            let [gross, net] = volumes(v);
+            QuantitySet::new(
+                "Qto_StairFlightBaseQuantities",
+                vec![length(walking), gross, net],
+            )
+        });
     }
 
     /// A ramp: the `IfcRamp`, an `IfcRampFlight` for each run (one for a ramp by sketch) and a
@@ -304,7 +376,7 @@ impl Mapper<'_> {
                                 .flatten(),
                         ],
                     );
-                    self.part(flight, Ok(solid), object, level, |v| {
+                    self.part(flight, Ok(vec![solid]), object, level, |v| {
                         let mut quantities = vec![length(long)];
                         quantities.extend(
                             thickness.map(|t| Quantity::new("Width", QuantityValue::Length(t))),
@@ -324,7 +396,7 @@ impl Mapper<'_> {
                         storey,
                         id,
                     );
-                    self.part(slab, Ok(solid), object, level, |v| {
+                    self.part(slab, Ok(vec![solid]), object, level, |v| {
                         landing_quantities(thickness, area, v)
                     });
                 }

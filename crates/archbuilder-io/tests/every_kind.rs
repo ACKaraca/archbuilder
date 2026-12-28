@@ -162,6 +162,10 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         json!({"roof": roof["roof"], "center": [5.0, 1.2], "depth": 0.8}),
     );
     r(
+        "archbuilder.skylight.create",
+        json!({"roof": roof["roof"], "center": [7.0, 1.2]}),
+    );
+    r(
         "archbuilder.roof_edge.create",
         json!({"roof": roof["roof"], "role": "fascia"}),
     );
@@ -217,6 +221,30 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         "archbuilder.roof_extrusion.create",
         json!({"plane": [[40.0, 0.0], [41.0, 0.0]], "profile": [[0.0, 2.5], [6.0, 3.5]],
                "start": 0.0, "end": 5.0}),
+    );
+    r(
+        "archbuilder.vault.create",
+        json!({"span": [[50.0, 0.0], [56.0, 0.0]], "to": [50.0, 8.0]}),
+    );
+    r(
+        "archbuilder.dome.create",
+        json!({"center": [65.0, 5.0], "radius": 4.0}),
+    );
+    let leaning = r(
+        "archbuilder.column.create",
+        json!({"at": [75.0, 0.0], "section": "HEB200"}),
+    );
+    r(
+        "archbuilder.column.lean",
+        json!({"columns": [leaning["member"]], "by": [1.0, 0.5]}),
+    );
+    let bent = r(
+        "archbuilder.beam.create",
+        json!({"start": [75.0, 5.0], "end": [83.0, 5.0]}),
+    );
+    r(
+        "archbuilder.beam.bend",
+        json!({"beams": [bent["member"]], "rise": 1.5}),
     );
     let storey = {
         let s = document.snapshot();
@@ -610,4 +638,6 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     ] {
         assert!(text.contains(written), "{written} not written");
     }
+    // A skylight is a window that fills its opening.
+    assert!(text.contains("'Skylight 2'") && text.contains(".SKYLIGHT."));
 }

@@ -1083,6 +1083,24 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "l_winder",
+        Message {
+            message_id: "ab-stair-shape-l-winder",
+        },
+    ),
+    (
+        "u_winder",
+        Message {
+            message_id: "ab-stair-shape-u-winder",
+        },
+    ),
+    (
+        "spiral",
+        Message {
+            message_id: "ab-stair-shape-spiral",
+        },
+    ),
+    (
         "stair_direction",
         Message {
             message_id: "ab-prop-stair-direction",
@@ -2132,7 +2150,7 @@ const SPACE_LABELS: [(&str, Message); 7] = [
 ];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
-const ROOF_LABELS: [(&str, Message); 27] = [
+const ROOF_LABELS: [(&str, Message); 29] = [
     (
         "text",
         Message {
@@ -2275,6 +2293,18 @@ const ROOF_LABELS: [(&str, Message); 27] = [
         "shed",
         Message {
             message_id: "ab-prop-shed",
+        },
+    ),
+    (
+        "skylight",
+        Message {
+            message_id: "ab-prop-skylight",
+        },
+    ),
+    (
+        "dormer_length",
+        Message {
+            message_id: "ab-prop-dormer-length",
         },
     ),
     (
@@ -2625,6 +2655,36 @@ const CIRC_LABELS: [(&str, Message); 26] = [
 
 /// The names of the fields and choices of structural elements.
 const STRUCTURE_LABELS: &[(&str, Message)] = &[
+    (
+        "lean_x",
+        Message {
+            message_id: "ab-prop-struct-lean-x",
+        },
+    ),
+    (
+        "lean_y",
+        Message {
+            message_id: "ab-prop-struct-lean-y",
+        },
+    ),
+    (
+        "bend",
+        Message {
+            message_id: "ab-prop-struct-bend",
+        },
+    ),
+    (
+        "inner_radius",
+        Message {
+            message_id: "ab-prop-stair-inner-radius",
+        },
+    ),
+    (
+        "revolved",
+        Message {
+            message_id: "ab-prop-roof-revolved",
+        },
+    ),
     (
         "at_end",
         Message {
@@ -3856,7 +3916,13 @@ fn shown(
                 st::X,
                 st::Y,
                 st::HEADROOM,
+                st::RADIUS,
             ];
+            let spiral = placed
+                .as_ref()
+                .is_some_and(|p| p.stair.shape == archbuilder_model::stair::Shape::Spiral);
+            // Only a spiral has an inner radius.
+            let order = &order[..order.len() - usize::from(!spiral)];
             let (decls, vals) = (fields.clone(), values.clone());
             fields = order
                 .iter()
@@ -4459,6 +4525,10 @@ fn shown(
             fields.truncate(types::dormer::PINNED);
             values.truncate(types::dormer::PINNED);
             for (name, value) in [
+                (
+                    "dormer_length",
+                    derived.as_ref().map(|d| us.length_text(d.length, '.')),
+                ),
                 ("dormer_roof", host),
                 (
                     "dormer_opening",

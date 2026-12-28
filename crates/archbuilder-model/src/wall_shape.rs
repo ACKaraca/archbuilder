@@ -11,15 +11,20 @@
 //!   profile has no cleaning of its joins, and no cut by slabs or roofs.
 //! - **Bands.** A projecting band is united with the layer polygon it stands on over the heights
 //!   it covers; a recessed band is cut out of the layers it meets. Both stop at doors and
-//!   windows in the cut solids. A band does not continue around a corner.
+//!   windows in the cut solids. Where the wall is joined, a projecting band goes on to the face, or
+//!   to the band at the same height, of the wall that is next on its side of the corner.
 
 use arc_base::math::Point3;
-use arc_base::{Limits, Result, Tolerance};
+use arc_base::{Limits, ObjectId, Result, Tolerance};
+use arc_doc::Snapshot;
 use arc_geom::{FaceTag, PolyFace, Polyhedron};
 
+use crate::cleanup::StoreyLayers;
 use crate::insert::Insert;
+use crate::join::{self, JOIN_TOLERANCE, Ray, STOP_LIMIT};
 use crate::layered::Spec;
-use crate::wall::{Band, BandFace, Profile, Wall};
+use crate::spatial;
+use crate::wall::{Band, BandFace, JoinStyle, Profile, Wall};
 
 type P = [f64; 2];
 
@@ -169,20 +174,147 @@ fn rects_minus(
         .collect()
 }
 
-/// The plan rectangles of the projecting bands of `wall` over the heights from `a` to `b` above
-/// its base, each with the face it stands on: the rectangle of a horizontal band that covers the
-/// whole stretch, or of a vertical band, less the stretches where an opening in `gaps` (distances
-/// along the baseline) lies. A band stops at doors and windows.
-#[must_use]
-pub fn band_rects(
+/// A wall that meets the end of a wall with bands, seen from that end.
+pub(crate) struct Neighbor {
+    ray: Ray,
+    /// The heights it covers, above the base of the wall with the bands.
+    range: (f64, f64),
+    /// Its projecting horizontal bands: the face, the heights and the depth.
+    bands: Vec<(BandFace, (f64, f64), f64)>,
+}
+
+/// The walls that meet `wall` at its start and at its end; none when no band of it projects
+/// along the wall, or where the end is not joined.
+pub(crate) fn meets(
+    snapshot: &Snapshot,
+    layers: &StoreyLayers,
+    id: ObjectId,
     wall: &Wall,
     bands: &[Band],
-    a: f64,
-    b: f64,
+) -> [Vec<Neighbor>; 2] {
+    if !bands.iter().any(|b| b.depth > 0.0 && !b.vertical) {
+        return [Vec::new(), Vec::new()];
+    }
+    let near =
+        |p: P, q: P| (p[0] - q[0]).abs() <= JOIN_TOLERANCE && (p[1] - q[1]).abs() <= JOIN_TOLERANCE;
+    let neighbor = |k: usize, at_end: bool| -> Option<Neighbor> {
+        let ray = Ray::new(&layers.walls, k, at_end)?;
+        let object = spatial::get(snapshot, layers.ids[k])?;
+        let other = Wall::of(snapshot, &object)?;
+        let up = other.base_offset - wall.base_offset;
+        let bands = if other.is_arc() || other.leans() {
+            Vec::new()
+        } else {
+            Band::of(&object.values)
+                .into_iter()
+                .filter(|b| b.depth > 0.0 && !b.vertical && b.fits(other.height))
+                .map(|b| {
+                    let (from, to) = b.range(other.height);
+                    (b.face, (from + up, to + up), b.depth)
+                })
+                .collect()
+        };
+        Some(Neighbor {
+            ray,
+            range: (up, up + other.height),
+            bands,
+        })
+    };
+    [(wall.start, wall.start_join), (wall.end, wall.end_join)].map(|(p, style)| {
+        let mut found = Vec::new();
+        if style == JoinStyle::Disallowed {
+            return found;
+        }
+        for (k, other) in layers.walls.iter().enumerate() {
+            if layers.ids[k] == id {
+                continue;
+            }
+            let ends = [
+                (near(p, other.start), other.start_join),
+                (near(p, other.end), other.end_join),
+            ];
+            if ends.iter().any(|e| e.0) {
+                for (at_end, (here, style)) in [false, true].into_iter().zip(ends) {
+                    if here && style != JoinStyle::Disallowed {
+                        found.extend(neighbor(k, at_end));
+                    }
+                }
+            } else if join::segment_distance(p, other.start, other.end) <= JOIN_TOLERANCE {
+                // A wall that runs through is there on both sides of the end.
+                found.extend([false, true].into_iter().filter_map(|e| neighbor(k, e)));
+            }
+        }
+        found
+    })
+}
+
+/// Where the lines at the offsets `face` and `outer` (along the left normal of `own`, the side of
+/// `left`) of a band over the heights `z` end at a corner: at the face, or at the band at the
+/// same height, of the next wall on that side. `None` where the band ends square.
+fn band_end(
+    own: &Ray,
+    left: bool,
+    (face, outer): (f64, f64),
+    z: (f64, f64),
+    near: &[Neighbor],
+) -> Option<[P; 2]> {
+    let eps = 1.0e-6;
+    // Grows with the angle from `own` counterclockwise to the other wall.
+    let turn = |n: &Neighbor| {
+        let (c, d) = (
+            join::cross(own.dir, n.ray.dir),
+            join::dot(own.dir, n.ray.dir),
+        );
+        let t = if c >= 0.0 { 1.0 - d } else { 3.0 + d };
+        if left { t } else { -t }
+    };
+    let next = near
+        .iter()
+        .filter(|n| n.range.0 <= z.0 + eps && n.range.1 >= z.1 - eps)
+        .min_by(|a, b| turn(a).total_cmp(&turn(b)))?;
+    // The side that looks at a left face is the right one of the next wall, and the other way.
+    let r = &next.ray;
+    let side = if left == r.at_end {
+        BandFace::Exterior
+    } else {
+        BandFace::Interior
+    };
+    let depth = next
+        .bands
+        .iter()
+        .filter(|(f, range, _)| *f == side && range.0 <= z.0 + eps && range.1 >= z.1 - eps)
+        .map(|(_, _, depth)| *depth)
+        .fold(0.0, f64::max);
+    let (at, beyond) = if left {
+        (r.lo, r.lo - depth)
+    } else {
+        (r.hi, r.hi + depth)
+    };
+    let points = [
+        own.face(face).hit(r.face(at))?,
+        own.face(outer).hit(r.face(beyond))?,
+    ];
+    let past = STOP_LIMIT * (own.thickness + r.thickness + (outer - face).abs() + depth);
+    own.fits(points, past).then_some(points)
+}
+
+/// The plan polygons of the projecting bands of `wall` over the heights `z` above its base, each
+/// with the face it stands on: the strip of a horizontal band that covers the whole stretch, or
+/// of a vertical band, less the stretches where an opening in `gaps` (distances along the
+/// baseline) lies. A band stops at doors and windows, and closes the corners with the walls of
+/// `meets`.
+#[must_use]
+pub(crate) fn band_rects(
+    wall: &Wall,
+    bands: &[Band],
+    (a, b): (f64, f64),
     gaps: &[(f64, f64)],
+    meets: &[Vec<Neighbor>; 2],
 ) -> Vec<(BandFace, Vec<P>)> {
     let (low, high) = wall.extent();
     let length = wall.length();
+    let walls = std::slice::from_ref(wall);
+    let rays = [false, true].map(|at_end| Ray::new(walls, 0, at_end));
     let mut out = Vec::new();
     for band in bands.iter().filter(|band| band.depth > 0.0) {
         let along = if band.vertical {
@@ -194,13 +326,37 @@ pub fn band_rects(
             }
             (0.0, length)
         };
-        let (v0, v1) = match band.face {
-            BandFace::Exterior => (high, high + band.depth),
-            BandFace::Interior => (low - band.depth, low),
+        let exterior = band.face == BandFace::Exterior;
+        let (face, outer) = if exterior {
+            (high, high + band.depth)
+        } else {
+            (low, low - band.depth)
         };
         let holes: Vec<(f64, f64, f64, f64)> = gaps.iter().map(|g| (g.0, g.1, 0.0, 1.0)).collect();
         for (x0, x1, _, _) in rects_minus((along.0, along.1, 0.0, 1.0), &holes) {
-            out.push((band.face, rect(wall, x0, x1, v0, v1)));
+            // The corners at the start on the face, at the end on the face, and out of it.
+            let mut strip = rect(wall, x0, x1, face, outer);
+            if !band.vertical {
+                if x0 <= 0.0
+                    && let Some(own) = &rays[0]
+                    && let Some([p, q]) = band_end(own, exterior, (face, outer), (a, b), &meets[0])
+                {
+                    strip[0] = p;
+                    strip[3] = q;
+                }
+                if x1 >= length
+                    && let Some(own) = &rays[1]
+                    && let Some([p, q]) =
+                        band_end(own, !exterior, (-face, -outer), (a, b), &meets[1])
+                {
+                    strip[1] = p;
+                    strip[2] = q;
+                }
+            }
+            if !exterior {
+                strip.reverse();
+            }
+            out.push((band.face, strip));
         }
     }
     out

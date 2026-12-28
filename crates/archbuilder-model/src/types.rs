@@ -1324,6 +1324,10 @@ pub mod column {
     pub const TOP_HOST: usize = 11;
     /// Whether the column is pinned.
     pub const PINNED: usize = 12;
+    /// How far the top stands from the base along x (absent: an upright column).
+    pub const LEAN_X: usize = 17;
+    /// How far the top stands from the base along y.
+    pub const LEAN_Y: usize = 18;
 }
 
 /// Field positions of `archbuilder.beam`.
@@ -1360,6 +1364,8 @@ pub mod beam {
     pub const CUT_BACK: usize = 14;
     /// Whether the beam is pinned.
     pub const PINNED: usize = 15;
+    /// How far the middle of the axis lies from the line between the ends (absent: straight).
+    pub const BEND: usize = 20;
 }
 
 /// Field positions of `archbuilder.foundation`.
@@ -1743,6 +1749,9 @@ pub mod roof_extrusion {
     /// The work plane the roof was sketched on; while it is set and vertical the roof's plane
     /// follows it. Appended in schema 1.1.
     pub const WORK_PLANE: usize = 10;
+    /// Whether the profile is turned about the vertical line through the plane's origin instead of
+    /// extruded: a late field, behind the parameters, the phases and the option.
+    pub const REVOLVED: usize = 15;
 }
 
 /// Field positions of `archbuilder.floor_edge`.
@@ -1900,7 +1909,7 @@ pub const GRID_RANGE: (f64, f64) = (0.0, 10.0);
 pub mod stair {
     /// The name.
     pub const NAME: usize = 0;
-    /// The shape: straight, an L turn or a U turn.
+    /// The shape, a code of [`crate::stair::Shape`].
     pub const SHAPE: usize = 1;
     /// The side an L or U turn goes to, seen walking up.
     pub const TURN: usize = 2;
@@ -1932,6 +1941,9 @@ pub mod stair {
     /// The least clear height above the treads and landings, a headroom check reports below it;
     /// the default when absent.
     pub const HEADROOM: usize = 15;
+    /// The radius of the inner edge of a spiral: a late field, behind the parameters, the phases
+    /// and the option.
+    pub const RADIUS: usize = 20;
 }
 
 /// Field positions of `archbuilder.elevator`.
@@ -2304,6 +2316,8 @@ pub mod ramp_type {
 
 /// The range of a stair's width, in meters.
 pub const STAIR_WIDTH_RANGE: (f64, f64) = (0.5, 10.0);
+/// The range of the radius of a spiral's inner edge, in meters.
+pub const STAIR_RADIUS_RANGE: (f64, f64) = (0.05, 50.0);
 /// The range of a stair's tread depth, in meters.
 pub const TREAD_RANGE: (f64, f64) = (0.1, 2.0);
 /// The range of a stair's highest riser, in meters.
@@ -4037,10 +4051,11 @@ fn dormer_fields() -> Vec<FieldDecl> {
             [
                 (d::Style::Gable.name(), d::Style::Gable.code()),
                 (d::Style::Shed.name(), d::Style::Shed.code()),
+                (d::Style::Skylight.name(), d::Style::Skylight.code()),
             ],
             d::Style::Gable.code(),
         ),
-        length_field("wall_height", Some(real(d::SIZE_RANGE)))
+        length_field("wall_height", Some(real(d::HEIGHT_RANGE)))
             .with_default(length(d::DEFAULT_WALL_HEIGHT)),
         length_field("thickness", Some(real(d::THICKNESS_RANGE)))
             .with_default(length(d::DEFAULT_THICKNESS)),
@@ -4739,6 +4754,17 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             optional_length("label_x", COORDINATE_RANGE),
             optional_length("label_y", COORDINATE_RANGE),
         ]],
+        STAIR => vec![vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)]],
+        COLUMN => vec![vec![
+            optional_length("lean_x", crate::structural::LEAN_RANGE),
+            optional_length("lean_y", crate::structural::LEAN_RANGE),
+        ]],
+        BEAM => vec![vec![optional_length("bend", crate::structural::BEND_RANGE)]],
+        ROOF_EXTRUSION => vec![vec![
+            FieldDecl::new("revolved", ValueType::Bool)
+                .optional()
+                .in_aspect("geometry"),
+        ]],
         _ => Vec::new(),
     }
 }
@@ -5275,6 +5301,7 @@ mod tests {
                     ("pinned", stair::PINNED),
                     ("runs", stair::RUNS),
                     ("headroom", stair::HEADROOM),
+                    ("inner_radius", stair::RADIUS),
                 ],
             ),
             (

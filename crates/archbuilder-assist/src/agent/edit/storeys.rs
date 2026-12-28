@@ -588,13 +588,13 @@ impl Toolbox<'_> {
                 if placed.top_level != Some(new.level) {
                     return None;
                 }
-                let first = layout.runs.first()?;
+                let (start, up) = layout.foot();
                 let (end, way) = layout.arrival();
                 Some(format!(
                     "the stair goes on up to {}: it starts on {} in {} and ends in {}",
                     new.name,
                     below.name,
-                    room(below.id, plus(first.start, first.dir, -0.4))?,
+                    room(below.id, plus(start, up, -0.4))?,
                     room(new.id, plus(end, way, 0.4))?
                 ))
             })

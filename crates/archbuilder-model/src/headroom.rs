@@ -134,6 +134,7 @@ mod tests {
             waist: 0.15,
             railings: [true, true],
             top_level: None,
+            radius: crate::stair::DEFAULT_RADIUS,
         };
         let layout = Layout::new(&stair, 3.0).unwrap();
         let s = samples(&layout, 0.0);

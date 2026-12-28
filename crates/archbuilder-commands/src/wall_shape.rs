@@ -76,7 +76,10 @@ fn invalid() -> Error {
     Error::new(arc_command::error::codes::PARAMS_INVALID)
 }
 
-fn walls_of(ctx: &Context<'_>, named: Option<Vec<IdParam>>) -> Result<BTreeSet<ObjectId>> {
+pub(crate) fn walls_of(
+    ctx: &Context<'_>,
+    named: Option<Vec<IdParam>>,
+) -> Result<BTreeSet<ObjectId>> {
     let ids: BTreeSet<ObjectId> = match named {
         Some(list) if list.len() > MAX_WALLS => return Err(invalid()),
         Some(list) => list.into_iter().map(|IdParam(id)| id).collect(),
@@ -390,7 +393,7 @@ fn set_profile(ctx: &mut Context<'_>, p: SetProfile) -> Result<Shaped> {
 }
 
 /// The side of a wall a band is on.
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BandSide {
     /// The exterior face, on the left of the baseline.

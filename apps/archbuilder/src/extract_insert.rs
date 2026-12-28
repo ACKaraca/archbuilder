@@ -29,7 +29,7 @@ const PANEL: Color = Color {
     a: 1.0,
 };
 /// The color of a glass pane: a light blue, apart from the frame and the wall.
-const GLASS: Color = Color {
+pub(crate) const GLASS: Color = Color {
     r: 0.45,
     g: 0.72,
     b: 0.92,
