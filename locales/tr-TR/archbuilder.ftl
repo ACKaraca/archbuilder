@@ -2027,6 +2027,7 @@ cmd-prompt-param =
         [field] Alanı girin.
         [filter] Filtreyi girin.
         [first] İlk öğeyi girin.
+        [graph] Düğüm grafiğini girin.
         [group] Grubu girin.
         [host] Taşıyıcı öğeyi girin.
         [index] Sırayı girin.
@@ -2586,24 +2587,215 @@ ab-macro-none = Henüz makro yok. Bir tane kaydedin ya da az önce yaptığını
 ab-macro-name = Ad
 ab-macro-steps = Adımlar
 ab-macro-param = { $name ->
+    [a] A
+    [after] Şundan sonra
+    [angle] Açı
+    [arcs] Yaylar
+    [at] Yer
+    [awning] Üstten açılır
+    [axis] Eksen
+    [b] B
+    [base] Taban
+    [base_level] Alt kat çizgisi
     [base_offset] Taban kayması
+    [belly] Karın
+    [bottom_level] Alt kat çizgisi
+    [boundary] Sınır
+    [bounded] Sınırlı
+    [building] Bina
+    [bulge] Yay payı
+    [bulges] Yay payları
+    [by] Şuna göre
+    [c] C
+    [casement] Yana açılır
+    [center] Merkez
+    [change] Değişim
+    [circle] Çember
+    [clear] Temizle
+    [closed] Kapalı
+    [columns] Sütun sayısı
+    [core_center] Çekirdek ortası
+    [core_exterior] Çekirdek dış yüzü
+    [core_interior] Çekirdek iç yüzü
+    [cornice] Korniş
+    [count] Adet
+    [course] Silme
+    [created] Yapıldığı aşama
+    [cut_back] Uçları kısalt
+    [d] D
+    [degrees] Derece
+    [demolished] Yıkıldığı aşama
+    [department] Bölüm
+    [depth] Derinlik
     [diameter] Çap
+    [direction] Yön
     [displacement] Yer değiştirme
     [distance] Uzaklık
+    [double_swing] Çift kanat
+    [edge_offset] Kenar kayması
+    [elements] Elemanlar
     [elevation] Kot
     [end] Bitiş
+    [end_extension] Bitiş uzantısı
+    [end_height] Bitiş yüksekliği
+    [end_z] Bitiş kotu
+    [ends] Bitişler
+    [except] Hariç
+    [exterior] Dış yüz
+    [exterior_degrees] Dış yüz derecesi
+    [face] Yüz
+    [field] Özellik
+    [filter] Filtre
+    [fixed] Sabit
+    [flip] Ters çevir
+    [flip_facing] Yönü çevir
+    [flip_hand] Eli çevir
+    [floor] Döşeme
+    [folding] Katlanır
+    [formula] Formül
+    [frame] Çerçeve
+    [from] Başı
+    [from_wall] Duvardan
+    [from_walls] Duvarlardan
+    [grids] Akslar
+    [groove] Oluk
+    [group] Grup
+    [hanger_spacing] Askı aralığı
     [height] Yükseklik
+    [holes] Delikler
+    [hopper] Alttan açılır
+    [host] Taşıyan
+    [host_edge] Taşıyan kenarı
+    [hosts] Taşıyanlar
+    [index] Sıra
+    [insulation] Yalıtım
+    [interior] İç yüz
+    [interior_degrees] İç yüz derecesi
+    [item] Öğe
+    [join] Birleş
+    [justification] Hizalama
+    [justify_y] Yatay hizalama
+    [justify_z] Düşey hizalama
+    [keep] Aslı kalsın
+    [kept] Kalanlar
+    [kind] Tür
+    [l_turn] L dönüşlü
+    [l_winder] L kama basamaklı
+    [label] Etiket
+    [last] Son nokta
+    [least] En küçük
+    [leave_neighbors] Komşular kalsın
+    [left] Sol
     [length] Uzunluk
+    [levels] Kat çizgileri
+    [lining] İç kaplama
+    [list] Liste
+    [location_line] Yerleşim çizgisi
+    [material] Malzeme
+    [mean] Ortalama
+    [mirror] Aynala
+    [most] En büyük
     [name] Ad
+    [no] Hayırsa
+    [number] Sayı
+    [numbers] Sayılar
+    [object] Nesne
+    [objects] Nesneler
     [offset] Kayma
+    [operation] Açılış biçimi
+    [origin] Başlangıç noktası
+    [others] Diğerleri
+    [outline] Dış çizgi
+    [overhang] Saçak
+    [panels] Panel sayısı
+    [parameter] Parametre
+    [path] Çizgi boyunca
+    [pile_diameter] Kazık çapı
+    [pile_length] Kazık boyu
+    [piles_x] Kazık sayısı X
+    [piles_y] Kazık sayısı Y
+    [pivot] Eksenli
+    [plinth] Süpürgelik
     [point] Nokta
+    [points] Noktalar
+    [polygon] Çokgen
+    [position] Konum
+    [profile] Profil
+    [radius] Yarıçap
+    [railing_type] Korkuluk tipi
+    [railings] Korkuluklar
+    [ramp_type] Rampa tipi
+    [rectangle] Dikdörtgen
+    [region] Bölge
+    [remove] Kaldır
+    [right] Sağ
+    [rise] Kot farkı
+    [roof] Çatı
+    [rotation] Dönme açısı
+    [rows] Satır sayısı
+    [rule] Kural
+    [run_type] Hat tipi
+    [runs] Kollar
+    [section] Kesit
+    [shape] Biçim
+    [side] Taraf
+    [sides] Kenar sayısı
     [sill] Parapet yüksekliği
+    [single_swing] Tek kanat
+    [sliding] Sürme
+    [slope] Eğim
+    [slope_from] Eğim başı
+    [slope_to] Eğim sonu
+    [spacing] Aralık
+    [span] Açıklık
+    [spiral] Döner
     [start] Başlangıç
+    [start_extension] Başlangıç uzantısı
+    [start_z] Başlangıç kotu
+    [starts] Başlangıçlar
+    [stem_bottom] Gövde altı
+    [stem_top] Gövde üstü
+    [step] Artış
+    [storey] Kat
+    [straight] Düz
+    [strength] Bağlayıcılık
+    [switch] Anahtar
+    [system] Sistem
+    [target] Hedef
+    [test] Koşul
+    [text] Metin
     [thickness] Kalınlık
+    [through] Geçtiği nokta
+    [to] Sonu
+    [toe] Ampatman ucu
+    [top] Üst
+    [top_level] Üst kat çizgisi
+    [top_offset] Üst kayma
+    [top_shift] Üst kayması
+    [top_size] Üst ölçeği
+    [top_turn] Üst dönmesi
+    [total] Toplam
+    [tread] Basamak genişliği
+    [turn] Dönüş
     [type] Tip
+    [u_turn] U dönüşlü
+    [u_winder] U kama basamaklı
+    [unit] Birim
+    [usage] Kullanım
     [value] Değer
+    [values] Değerler
+    [void] Boşluk
+    [waist] Plak kalınlığı
+    [wall] Duvar
+    [walls] Duvarlar
+    [web_section] Dikme kesiti
     [width] Genişlik
-   *[other] { $name }
+    [work_plane] Çalışma düzlemi
+    [x] X
+    [y] Y
+    [yes] Evetse
+    [z] Kot
+   *[other] { $text }
 }
 ab-macro-ask = Bu değeri pencerenin üstünde göster
 ab-macro-remove-step = Adımı kaldır
@@ -2621,4 +2813,79 @@ ab-macro-folder = Klasör: { $folder }
 ab-macro-ran = { $name }: { $count ->
     [0] tamamlandı
    *[other] { $count } nesne oluştu
+}
+ab-tool-graphs = Düğüm grafikleri
+ab-tool-graphs-hint = Eleman yapan ve değiştiren düğüm ve bağlantılarla tasarlar
+ab-graph-title = Düğüm grafikleri
+ab-graph-new = Yeni
+ab-graph-empty = Grafik
+ab-graph-example-columns = Izgarada kolonlar
+ab-graph-example-walls = Dikdörtgenin duvarları
+ab-graph-none = Henüz grafik yok. Yeni altından boş bir grafikle ya da bir örnekle başlayın.
+ab-graph-add = Düğüm ekle
+ab-graph-run = Çalıştır
+ab-graph-values = Yalnız değerler
+ab-graph-values-hint = Yalnız grafiğin sorduğu değerleri gösterir
+ab-graph-no-values = Grafik bir değer sormuyor. Bir değer düğümünün başlığındaki kutuyu işaretleyin.
+ab-graph-keep = Elemanlar kalsın
+ab-graph-keep-hint = Sonraki çalıştırma bu elemanları bırakır, yanlarına yenilerini yapar
+ab-graph-fit = Tümünü göster
+ab-graph-delete = Grafiği sil
+ab-graph-remove = Düğümü kaldır
+ab-graph-name = Grafiğin adı
+ab-graph-label = Düğümün adı
+ab-graph-ask = Bu değeri “Yalnız değerler” altında sor
+ab-graph-more = Diğer girişler
+ab-graph-choose = Seç
+ab-graph-auto = kendiliğinden
+ab-graph-take = Seçimi al
+ab-graph-elements = { $count } eleman
+ab-graph-calls = { $count } kez
+ab-graph-formula = x * 2 gibi bir formül; içindeki adlar giriş olur. Uzunluklar metredir.
+ab-graph-ran = { $count ->
+    [0] Grafik çalıştı, yeni eleman yapmadı.
+   *[other] Grafik çalıştı, { $count } eleman yaptı.
+}
+ab-graph-node = { $kind ->
+    [number] Sayı
+    [text] Metin
+    [switch] Evet ya da hayır
+    [point] Nokta
+    [elements] Seçilen elemanlar
+    [formula] Formül
+    [series] Artan sayılar
+    [range] İki sayı arası
+    [join] Listeleri birleştir
+    [item] Listeden öğe
+    [count] Say
+    [total] Toplam ve ortalama
+    [flatten] Tek düz liste
+    [reverse] Ters sıra
+    [sort] Sırala
+    [repeat] Tekrarla
+    [keep] Koşula göre ayır
+    [choose] İkisinden birini seç
+    [point_of] X ve Y ile nokta
+    [coordinates] Noktanın X ve Y değeri
+    [shift] Noktayı kaydır
+    [turn] Noktayı döndür
+    [divide] Çizgiyi böl
+    [grid] Nokta ızgarası
+    [circle] Çember üzerinde noktalar
+    [rectangle] Dikdörtgen
+    [segments] Noktalar arası çizgiler
+    [distance] Uzaklık ve açı
+    [category] Bir türün elemanları
+    [value] Elemanların değeri
+    [place] Elemanların ortası
+   *[other] { $kind }
+}
+ab-graph-part = { $part ->
+    [input] Değerler
+    [list] Sayılar ve listeler
+    [point] Noktalar
+    [element] Elemanlar
+    [make] Yap
+    [change] Değiştir
+   *[other] { $part }
 }

@@ -74,6 +74,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "results",
     "performance",
     "macros",
+    "graphs",
     "hide",
     "isolate",
     "unhide",
@@ -3063,6 +3064,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-graphs",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-graphs-hint",
+                            }),
+                            "graphs",
+                            "graphs",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-transfer-standards",
                             },
                             Some(Message {
@@ -3924,6 +3936,7 @@ pub fn icons() -> Vec<(String, String)> {
         "results",
         "performance",
         "macros",
+        "graphs",
         "check-rules",
         "circuit",
         "compare",

@@ -1169,6 +1169,36 @@ three back. A step undone during the recording is not in the macro.
 
 **Expect:** each selected wall has the window. Without a selection the message asks for one.
 
+### 5.47 Node graphs
+
+**T-5.47.1 An example, changed and run again**
+
+1. Open **Node graphs** in the Manage tab and choose **New**, **Columns on a grid**.
+2. Choose **Run**. Then set the number to 6 and choose **Run** again.
+3. Undo once, and once more.
+
+Expect: twelve columns 5 m apart; after the second run twelve columns 6 m apart and none of the old ones. The first
+undo brings back the 5 m columns, the values in the window follow.
+
+**T-5.47.2 Wires**
+
+1. Add **Numbers and lists**, **Formula** and write `x / 2`. Pull a wire from the number to its input `x`, and one from its
+   output to the input **X** of the grid.
+2. Pull a wire away from its input and let it go on the empty canvas.
+3. Pull a wire from the output of the grid to the input of the formula.
+
+Expect: the points of the grid change at once, half as far apart along X. The wire that was let go is gone. The last wire
+is refused, since the two nodes would need each other's result.
+
+**T-5.47.3 Elements that are there**
+
+1. Add **Elements**, **Elements of a kind** (walls, filter `length > 5`), **Value of elements** (name `length`) and
+   **Change**, **Set Property** with the field `height`.
+2. Wire the elements to the value and to the property, the value to a formula `x / 2` and that to the value of the
+   property. Run.
+
+Expect: every wall longer than 5 m is half as high as it is long; one undo brings all heights back.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

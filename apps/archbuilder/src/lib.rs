@@ -80,6 +80,7 @@ mod film_window;
 pub mod floor_sketch;
 pub mod floor_tool;
 pub mod geometry_tools;
+mod graph_window;
 pub mod graphics_panel;
 pub mod insert_tool;
 pub mod interaction;

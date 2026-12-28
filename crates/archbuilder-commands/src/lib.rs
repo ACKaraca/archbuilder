@@ -61,6 +61,7 @@ pub mod floor_slope;
 pub mod foreign;
 pub mod foundation;
 pub mod framing;
+pub mod graph;
 pub mod graphics;
 pub mod group;
 pub mod in_place;
@@ -268,6 +269,7 @@ pub fn registry() -> Result<Registry> {
     detail::register(&mut registry)?;
     travel::register(&mut registry)?;
     work_item::register(&mut registry)?;
+    graph::register(&mut registry)?;
     revision::register(&mut registry)?;
     phase::register(&mut registry)?;
     options::register(&mut registry)?;

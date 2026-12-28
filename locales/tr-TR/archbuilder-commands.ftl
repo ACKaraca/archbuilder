@@ -1383,3 +1383,7 @@ ab-macro-select = Makro { $count } öğe üzerinde çalışır. O kadar ya da ka
 ab-macro-select-first = Makronun kaydedildiği öğe burada yok. Öğeleri seçip yeniden çalıştırın.
 ab-macro-missing = Projede makronun kullandığı “{ $name }” yok.
 ab-macro-unknown = “{ $name }” adında bir makro yok.
+ab-cmd-graph-save-label = Düğüm grafiğini kaydet
+ab-cmd-graph-save-description = Bir grafiğin düğümlerini ve bağlantılarını projede saklar.
+ab-cmd-graph-delete-label = Düğüm grafiğini sil
+ab-cmd-graph-delete-description = Bir düğüm grafiğini siler; yaptığı elemanlar kalır.

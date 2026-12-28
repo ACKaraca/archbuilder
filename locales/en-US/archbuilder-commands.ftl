@@ -1384,3 +1384,7 @@ ab-macro-select = The macro works on { $count } elements. Select that many, or a
 ab-macro-select-first = The element the macro was recorded on is not here. Select elements and run it again.
 ab-macro-missing = The project has no “{ $name }”, which the macro uses.
 ab-macro-unknown = There is no macro called “{ $name }”.
+ab-cmd-graph-save-label = Save node graph
+ab-cmd-graph-save-description = Saves the nodes and wires of a graph in the project.
+ab-cmd-graph-delete-label = Delete node graph
+ab-cmd-graph-delete-description = Deletes a node graph; the elements it made stay.

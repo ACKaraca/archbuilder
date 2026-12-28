@@ -881,4 +881,40 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-model-view-on-two-sheets",
     };
+    /// The text is not a node graph this version reads.
+    pub const GRAPH_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.model.graph_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-model-graph-unreadable",
+    };
+    /// The nodes of a graph need each other.
+    pub const GRAPH_LOOP: ErrorCode = ErrorCode {
+        code: "ab.model.graph_loop",
+        category: Category::Conflict,
+        message_id: "ab-model-graph-loop",
+    };
+    /// An input of a node has no value or one it does not take. The `name` argument is the input.
+    pub const GRAPH_INPUT: ErrorCode = ErrorCode {
+        code: "ab.model.graph_input",
+        category: Category::InvalidInput,
+        message_id: "ab-model-graph-input",
+    };
+    /// A node before this one gave nothing.
+    pub const GRAPH_WAITS: ErrorCode = ErrorCode {
+        code: "ab.model.graph_waits",
+        category: Category::Conflict,
+        message_id: "ab-model-graph-waits",
+    };
+    /// A graph gives more values than it may hold.
+    pub const GRAPH_TOO_MANY: ErrorCode = ErrorCode {
+        code: "ab.model.graph_too_many",
+        category: Category::InvalidInput,
+        message_id: "ab-model-graph-too-many",
+    };
+    /// This version does not have the kind of a node.
+    pub const GRAPH_KIND: ErrorCode = ErrorCode {
+        code: "ab.model.graph_kind",
+        category: Category::InvalidInput,
+        message_id: "ab-model-graph-kind",
+    };
 }

@@ -498,13 +498,11 @@ fn field<R>(
     say: Say<'_>,
     more: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    let label = say(
-        &PARAM,
-        &[
-            ("name", Value::Text(name.to_owned())),
-            ("text", Value::Text(name.replace('_', " "))),
-        ],
-    );
+    let args = [
+        ("name", Value::Text(name.to_owned())),
+        ("text", Value::Text(crate::graph_window::words(name))),
+    ];
+    let label = say(&PARAM, &args);
     kit::field(ui, &label, |ui, label| {
         match value {
             Json::Bool(on) => {

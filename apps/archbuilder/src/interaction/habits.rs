@@ -82,6 +82,9 @@ const SHORTCUTS_IMPORTED: Message = Message {
 const MACRO_RAN: Message = Message {
     message_id: "ab-macro-ran",
 };
+const GRAPH_RAN: Message = Message {
+    message_id: "ab-graph-ran",
+};
 const SNAP_NOTICE: Message = Message {
     message_id: "ab-notice-snap",
 };
@@ -237,6 +240,10 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("results" | "sonuclar" | "sonuçlar", []) => Intent::new(ui::RESULTS),
         ("performance" | "performans", []) => Intent::new(ui::PERFORMANCE),
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
+        ("graphs" | "grafikler", []) => Intent::new(ui::GRAPHS),
+        ("graph" | "grafik", name) if !name.is_empty() => {
+            Intent::new(ui::GRAPH_RUN).with("name", name.join(" "))
+        }
         ("macro" | "makro", name) if !name.is_empty() => {
             Intent::new(ui::MACRO_RUN).with("name", name.join(" "))
         }
@@ -1379,6 +1386,37 @@ impl WallInteraction {
         Ok(())
     }
 
+    fn run_graph(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
+        let document = cx.document()?;
+        let snapshot = document.snapshot();
+        let (id, graph) = crate::graph_window::asked(intent, &snapshot)?;
+        let storey = crate::wall_tool::working_storey(&snapshot, cx.selection(), cx.session());
+        let registry = &archbuilder_commands::registry()?;
+        let ran = archbuilder_commands::graph::run(
+            document,
+            registry,
+            (id, &graph),
+            storey.map(|(id, _)| id),
+            &mut |mut invocation| {
+                invocation.seed = self.next_seed();
+                cx.invoke(invocation)
+            },
+        );
+        let results = match ran {
+            Ok(results) => results,
+            Err(e) => {
+                crate::graph_window::ran(id, &graph, Err(&e));
+                return Err(e);
+            }
+        };
+        crate::graph_window::ran(id, &graph, Ok(&results));
+        let made = archbuilder_model::spatial::get(&document.snapshot(), id)
+            .map_or(0, |o| archbuilder_model::graph::made(&o).len());
+        let count = i64::try_from(made).unwrap_or(i64::MAX);
+        self.say(cx, GRAPH_RAN.message_id, &[("count", count.into())]);
+        Ok(())
+    }
+
     /// The interface commands: `None` when `intent` is not one of them.
     #[allow(clippy::too_many_lines, reason = "one arm per interface command")]
     pub(super) fn ui_intent(
@@ -1412,6 +1450,11 @@ impl WallInteraction {
                 Ok(())
             }
             ui::MACRO_RUN => self.run_macro(cx, intent),
+            ui::GRAPHS => {
+                crate::graph_window::toggle();
+                Ok(())
+            }
+            ui::GRAPH_RUN => self.run_graph(cx, intent),
             ui::RESULTS => {
                 crate::results_window::toggle();
                 Ok(())

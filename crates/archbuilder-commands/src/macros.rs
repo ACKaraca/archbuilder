@@ -164,7 +164,7 @@ fn command(record: &TxnRecord) -> Option<(String, Value)> {
 }
 
 /// The objects a record made that it did not delete again.
-fn made(record: &TxnRecord) -> Vec<Made> {
+pub(crate) fn made(record: &TxnRecord) -> Vec<Made> {
     let mut out: Vec<Made> = Vec::new();
     for op in &record.ops {
         match op {
@@ -179,15 +179,6 @@ fn made(record: &TxnRecord) -> Vec<Made> {
         }
     }
     out
-}
-
-/// The commands of the last `count` steps that can be undone, the newest last.
-#[must_use]
-pub fn recent(document: &Document, count: usize) -> Vec<String> {
-    done(document, (None, count), |r| command(r).map(|(c, _)| c))
-        .into_iter()
-        .filter_map(|step| step.into_iter().next())
-        .collect()
 }
 
 /// Which steps of the history a macro is made of.
@@ -443,7 +434,7 @@ impl Macro {
         if self.steps.iter().all(|s| in_lists(&s.params, &all)) {
             return Ok(Places::Lists(all));
         }
-        if selection.len() % old.len() != 0 {
+        if !selection.len().is_multiple_of(old.len()) {
             return Err(Error::new(codes::MACRO_SELECT)
                 .with_arg("count", i64::try_from(old.len()).unwrap_or(i64::MAX)));
         }

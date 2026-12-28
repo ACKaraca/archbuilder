@@ -86,6 +86,7 @@ pub mod foundation;
 pub mod frame;
 pub mod frame_diagram;
 pub mod framing;
+pub mod graph;
 pub mod graphics;
 pub mod group;
 pub mod headroom;

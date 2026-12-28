@@ -2548,24 +2548,37 @@ ab-macro-none = No macros yet. Record one, or make one of the steps you just did
 ab-macro-name = Name
 ab-macro-steps = Steps
 ab-macro-param = { $name ->
+    [at] Place
+    [b] B
+    [base_level] Base level
     [base_offset] Base offset
+    [by] By
     [diameter] Diameter
     [displacement] Displacement
     [distance] Distance
     [elevation] Elevation
     [end] End
+    [from] From
     [height] Height
+    [kept] Kept
+    [least] Smallest
     [length] Length
+    [mean] Average
+    [most] Largest
     [name] Name
+    [no] If no
     [offset] Offset
     [point] Point
     [sill] Sill height
     [start] Start
+    [test] Condition
     [thickness] Thickness
+    [to] To
     [type] Type
     [value] Value
     [width] Width
-   *[other] { $name }
+    [yes] If yes
+   *[other] { $text }
 }
 ab-macro-ask = Show this value on top of the window
 ab-macro-remove-step = Remove step
@@ -2588,4 +2601,86 @@ ab-macro-ran = { $name }: { $count ->
     [0] done
     [one] 1 object made
    *[other] { $count } objects made
+}
+ab-tool-graphs = Node graphs
+ab-tool-graphs-hint = Design with nodes and wires that make and change elements
+ab-graph-title = Node graphs
+ab-graph-new = New
+ab-graph-empty = Graph
+ab-graph-example-columns = Columns on a grid
+ab-graph-example-walls = Walls of a rectangle
+ab-graph-none = No graph yet. Start with an empty one or with an example under New.
+ab-graph-add = Add node
+ab-graph-run = Run
+ab-graph-values = Values only
+ab-graph-values-hint = Shows only the values the graph asks for
+ab-graph-no-values = The graph asks for no value. Check the box in the head of a value node.
+ab-graph-keep = Keep elements
+ab-graph-keep-hint = The next run leaves the elements of this one and makes new ones beside them
+ab-graph-fit = Show all
+ab-graph-delete = Delete graph
+ab-graph-remove = Remove node
+ab-graph-name = Name of the graph
+ab-graph-label = Name of the node
+ab-graph-ask = Ask for this value under “Values only”
+ab-graph-more = More inputs
+ab-graph-choose = Choose
+ab-graph-auto = auto
+ab-graph-take = Take selection
+ab-graph-elements = { $count ->
+    [one] { $count } element
+   *[other] { $count } elements
+}
+ab-graph-calls = { $count ->
+    [one] once
+   *[other] { $count } times
+}
+ab-graph-formula = A formula such as x * 2; its names become inputs. Lengths are in meters.
+ab-graph-ran = { $count ->
+    [0] The graph ran. It made no elements.
+    [one] The graph ran and made { $count } element.
+   *[other] The graph ran and made { $count } elements.
+}
+ab-graph-node = { $kind ->
+    [number] Number
+    [text] Text
+    [switch] Yes or no
+    [point] Point
+    [elements] Chosen elements
+    [formula] Formula
+    [series] Series by step
+    [range] Numbers between
+    [join] Join lists
+    [item] Item of list
+    [count] Count
+    [total] Total and average
+    [flatten] One flat list
+    [reverse] Reverse
+    [sort] Sort
+    [repeat] Repeat
+    [keep] Split by condition
+    [choose] Choose one of two
+    [point_of] Point from X and Y
+    [coordinates] X and Y of point
+    [shift] Shift point
+    [turn] Turn point
+    [divide] Divide line
+    [grid] Grid of points
+    [circle] Points on circle
+    [rectangle] Rectangle
+    [segments] Lines between points
+    [distance] Distance and angle
+    [category] Elements of a kind
+    [value] Value of elements
+    [place] Middle of elements
+   *[other] { $kind }
+}
+ab-graph-part = { $part ->
+    [input] Values
+    [list] Numbers and lists
+    [point] Points
+    [element] Elements
+    [make] Make
+    [change] Change
+   *[other] { $part }
 }
