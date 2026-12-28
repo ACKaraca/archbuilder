@@ -26,6 +26,8 @@ use archbuilder_model::types::{
 };
 use archbuilder_model::wall::Wall;
 
+use crate::material_panel::cover;
+
 /// The color of a wall (linear RGB).
 pub const COLOR: Color = Color {
     r: 0.62,
@@ -165,7 +167,7 @@ pub fn extract_wall(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
         .map(|k| archbuilder_model::cleanup::layer_materials_in(snapshot, object, k))
         .collect();
     // The bodies of one layer: a layer is raised in bands where the openings change.
-    let mut bodies: BTreeMap<(usize, usize), (Color, Vec<TriMesh>)> = BTreeMap::new();
+    let mut bodies: BTreeMap<(usize, usize), (&str, Color, Vec<TriMesh>)> = BTreeMap::new();
     for piece in &pieces {
         let color = match piece.class {
             PieceClass::Core => COLOR,
@@ -173,33 +175,28 @@ pub fn extract_wall(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
             PieceClass::Other => OTHER_COLOR,
         };
         let name = stacks.get(piece.segment).and_then(|m| m.get(piece.layer));
-        let color =
-            crate::material_panel::shade(&materials, name.map_or("", String::as_str), color);
         let mesh = TriMesh::from_polyhedron(&piece.solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
         bodies
             .entry((piece.segment, piece.layer))
-            .or_insert_with(|| (color, Vec::new()))
-            .1
+            .or_insert_with(|| (name.map_or("", String::as_str), color, Vec::new()))
+            .2
             .push(mesh);
     }
-    for (color, meshes) in bodies.into_values() {
-        let geometry = extraction.add_geometry(together(meshes)?, origin);
-        extraction.items.push(RenderItem::Mesh(MeshItem {
-            geometry,
-            origin,
-            instances: vec![MeshInstance::new(color)],
-        }));
+    for (name, color, meshes) in bodies.into_values() {
+        let body = (together(meshes)?, origin);
+        cover(&mut extraction, snapshot, &materials, name, color, body)?;
     }
     // The painted regions of the faces, in the color of their material.
     for slab in archbuilder_model::face_region::slabs(snapshot, object) {
-        let color = crate::material_panel::shade(&materials, &slab.material, FINISH_COLOR);
         let mesh = TriMesh::from_polyhedron(&slab.solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
-        let geometry = extraction.add_geometry(mesh, origin);
-        extraction.items.push(RenderItem::Mesh(MeshItem {
-            geometry,
-            origin,
-            instances: vec![MeshInstance::new(color)],
-        }));
+        cover(
+            &mut extraction,
+            snapshot,
+            &materials,
+            &slab.material,
+            FINISH_COLOR,
+            (mesh, origin),
+        )?;
     }
     Ok(extraction)
 }

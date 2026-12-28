@@ -6,17 +6,22 @@
 //! a material changes ([`dependents`]).
 
 use arc_app::shell::{Action, Panel, PanelContext};
-use arc_base::{Color, ObjectId};
+use arc_base::math::Point3;
+use arc_base::{Color, Limits, ObjectId, Result, Tolerance};
 use arc_doc::Snapshot;
 use arc_doc::events::Changes;
+use arc_gpu::{Extraction, ImageItem, MeshInstance, MeshItem, RenderItem};
+use arc_mesh::{NormalWeighting, TriMesh};
 use arc_ui::egui::{self, Ui};
 use arc_ui::{Intent, Localize};
 use archbuilder_commands::material::{
     MATERIAL_CREATE, MATERIAL_CREATE_MISSING, MATERIAL_DELETE, MATERIAL_SET, color_text,
 };
+use archbuilder_io::material::MATERIAL_SET_PICTURE;
 use archbuilder_model::element_type::{Layers, TypeKind, type_of};
 use archbuilder_model::material::{Class, Library, Material, Pattern};
 use archbuilder_model::spatial;
+use archbuilder_model::texture::{self, Texture};
 use archbuilder_model::types::{CEILING, FLOOR, MATERIAL, ROOF, WALL};
 
 use crate::properties::kit;
@@ -204,6 +209,93 @@ const PATTERNS: [(Pattern, Message); 13] = [
     ),
 ];
 
+const TEXTURES: [(Texture, Message); 14] = [
+    (
+        Texture::None,
+        Message {
+            message_id: "ab-material-texture-none",
+        },
+    ),
+    (
+        Texture::Brick,
+        Message {
+            message_id: "ab-material-texture-brick",
+        },
+    ),
+    (
+        Texture::Block,
+        Message {
+            message_id: "ab-material-texture-block",
+        },
+    ),
+    (
+        Texture::Tile,
+        Message {
+            message_id: "ab-material-texture-tile",
+        },
+    ),
+    (
+        Texture::Planks,
+        Message {
+            message_id: "ab-material-texture-planks",
+        },
+    ),
+    (
+        Texture::Parquet,
+        Message {
+            message_id: "ab-material-texture-parquet",
+        },
+    ),
+    (
+        Texture::Stone,
+        Message {
+            message_id: "ab-material-texture-stone",
+        },
+    ),
+    (
+        Texture::Concrete,
+        Message {
+            message_id: "ab-material-texture-concrete",
+        },
+    ),
+    (
+        Texture::Plaster,
+        Message {
+            message_id: "ab-material-texture-plaster",
+        },
+    ),
+    (
+        Texture::RoofTile,
+        Message {
+            message_id: "ab-material-texture-roof-tile",
+        },
+    ),
+    (
+        Texture::Seam,
+        Message {
+            message_id: "ab-material-texture-seam",
+        },
+    ),
+    (
+        Texture::Gravel,
+        Message {
+            message_id: "ab-material-texture-gravel",
+        },
+    ),
+    (
+        Texture::Grass,
+        Message {
+            message_id: "ab-material-texture-grass",
+        },
+    ),
+    (
+        Texture::Picture,
+        Message {
+            message_id: "ab-material-texture-picture",
+        },
+    ),
+];
+
 /// The numbers of the form: parameter name, label, upper bound and the value of a material.
 type Number = (
     &'static str,
@@ -212,7 +304,15 @@ type Number = (
     fn(&mut Material) -> &mut f64,
 );
 
-const NUMBERS: [Number; 7] = [
+const NUMBERS: [Number; 8] = [
+    (
+        "texture_size",
+        Message {
+            message_id: "ab-materials-texture-size",
+        },
+        archbuilder_model::texture::SIZE_RANGE,
+        |m| &mut m.texture_size,
+    ),
     (
         "transparency",
         Message {
@@ -280,6 +380,15 @@ const CLASS: Message = Message {
 const PATTERN: Message = Message {
     message_id: "ab-materials-pattern",
 };
+const TEXTURE: Message = Message {
+    message_id: "ab-materials-texture",
+};
+const TEXTURE_ANGLE: Message = Message {
+    message_id: "ab-materials-texture-angle",
+};
+const TEXTURE_FILE: Message = Message {
+    message_id: "ab-materials-texture-file",
+};
 const COLOR: Message = Message {
     message_id: "ab-materials-color",
 };
@@ -303,6 +412,46 @@ fn say(localize: &dyn Localize, message: &Message) -> String {
 #[must_use]
 pub fn shade(library: &Library, name: &str, fallback: Color) -> Color {
     library.get(name).map_or(fallback, Material::shade)
+}
+
+/// Adds `mesh` around `origin` to `extraction` with the look of the material named `name`: its
+/// texture, else its color, else `fallback`.
+///
+/// # Errors
+/// The errors of the normals of a mesh that is too large.
+pub fn cover(
+    extraction: &mut Extraction,
+    snapshot: &Snapshot,
+    library: &Library,
+    name: &str,
+    fallback: Color,
+    (mesh, origin): (TriMesh, Point3),
+) -> Result<()> {
+    let covering = library
+        .id(name)
+        .and_then(|id| texture::covering(snapshot, id));
+    // The texture lies along the normals of the faces.
+    let mesh = if covering.is_some() {
+        let (tolerance, limits) = (Tolerance::DEFAULT, Limits::DEFAULT);
+        mesh.with_normals(NormalWeighting::Flat, 0.0, &tolerance, &limits)?
+    } else {
+        mesh
+    };
+    let geometry = extraction.add_geometry(mesh, origin);
+    let mesh = MeshItem {
+        geometry,
+        origin,
+        instances: vec![MeshInstance::new(shade(library, name, fallback))],
+    };
+    extraction.items.push(match covering {
+        Some(c) => RenderItem::Surface(ImageItem {
+            mesh,
+            pixels: c.pixels,
+            place: c.place,
+        }),
+        None => RenderItem::Mesh(mesh),
+    });
+    Ok(())
 }
 
 /// The material name of the first layer of the type of `object` that has a thickness: the top of
@@ -357,10 +506,14 @@ pub fn changes(id: ObjectId, saved: &Material, draft: &Material) -> Option<Inten
         draft.cut_pattern.name(),
     );
     text("color", &color_text(saved.color), &color_text(draft.color));
+    text("texture", saved.texture.name(), draft.texture.name());
     let cut = |m: &Material| m.cut_color.map(color_text).unwrap_or_default();
     text("cut_color", &cut(saved), &cut(draft));
     text("keynote", &saved.keynote, &draft.keynote);
     text("description", &saved.description, &draft.description);
+    if (saved.texture_angle - draft.texture_angle).abs() > f64::EPSILON {
+        intent = intent.with("texture_angle", draft.texture_angle.to_degrees());
+    }
     let (mut a, mut b) = (saved.clone(), draft.clone());
     for (name, _, _, value) in &NUMBERS {
         let new = *value(&mut b);
@@ -408,9 +561,10 @@ impl MaterialPanel {
     fn form(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let localize = cx.localize;
         let separator = archbuilder_model::units::decimal_separator(cx.language);
-        let Some((_, _, draft)) = self.form.as_mut() else {
+        let Some((id, _, draft)) = self.form.as_mut() else {
             return;
         };
+        let mut pick = None;
         let number = |ui: &mut Ui, draft: &mut Material, number: &Number| {
             let (_, message, (low, high), value) = number;
             let step = ((high - low) / 1.0e4).clamp(0.01, 10.0);
@@ -490,6 +644,10 @@ impl MaterialPanel {
                         color_button(ui, color);
                     }
                 });
+                if texture_rows(ui, localize, draft) {
+                    let intent = Intent::new(MATERIAL_SET_PICTURE);
+                    pick = Some(intent.with("material", id.to_string()));
+                }
                 for n in NUMBERS.iter().filter(|n| is_look(n)) {
                     number(ui, draft, n);
                 }
@@ -500,12 +658,49 @@ impl MaterialPanel {
                 }
             }),
         });
+        cx.actions.extend(pick.map(Action::Intent));
     }
+}
+
+/// The texture of `draft` with its turn; whether a picture is asked for.
+fn texture_rows(ui: &mut Ui, localize: &dyn Localize, draft: &mut Material) -> bool {
+    kit::field(ui, &say(localize, &TEXTURE), |ui, label| {
+        let name = |texture: Texture| {
+            TEXTURES
+                .iter()
+                .find(|(t, _)| *t == texture)
+                .map(|(_, m)| say(localize, m))
+                .unwrap_or_default()
+        };
+        let _ = kit::combo("ab-materials-texture")
+            .width(ui.available_width())
+            .selected_text(name(draft.texture))
+            .show_ui(ui, |ui| {
+                for (texture, _) in &TEXTURES {
+                    let text = name(*texture);
+                    ui.selectable_value(&mut draft.texture, *texture, text);
+                }
+            })
+            .response
+            .labelled_by(label);
+    });
+    let picked = kit::action(ui, "underlay", &say(localize, &TEXTURE_FILE), true).clicked();
+    kit::field(ui, &say(localize, &TEXTURE_ANGLE), |ui, label| {
+        let mut degrees = draft.texture_angle.to_degrees();
+        let field = egui::DragValue::new(&mut degrees)
+            .range(-360.0..=360.0)
+            .max_decimals(1)
+            .suffix("°");
+        if ui.add(field).labelled_by(label).changed() {
+            draft.texture_angle = degrees.to_radians();
+        }
+    });
+    picked
 }
 
 /// Whether a number is about how the material looks, not about its physics.
 fn is_look(number: &Number) -> bool {
-    matches!(number.0, "transparency" | "roughness")
+    matches!(number.0, "texture_size" | "transparency" | "roughness")
 }
 
 impl Panel for MaterialPanel {

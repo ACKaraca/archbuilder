@@ -305,7 +305,7 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
             RenderItem::Mesh(m) => m.origin.z += built.level,
             RenderItem::Lines(l) => l.origin.z += built.level,
             RenderItem::Curves(c) => c.origin.z += built.level,
-            RenderItem::Image(i) => i.mesh.origin.z += built.level,
+            RenderItem::Image(i) | RenderItem::Surface(i) => i.mesh.origin.z += built.level,
         }
     }
     if !complete(snapshot, object.id, built.source_revision) {

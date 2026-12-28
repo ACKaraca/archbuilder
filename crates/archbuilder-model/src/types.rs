@@ -4754,6 +4754,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             optional_length("label_x", COORDINATE_RANGE),
             optional_length("label_y", COORDINATE_RANGE),
         ]],
+        MATERIAL => vec![crate::material::texture_fields()],
         STAIR => vec![vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)]],
         COLUMN => vec![vec![
             optional_length("lean_x", crate::structural::LEAN_RANGE),

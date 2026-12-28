@@ -921,6 +921,15 @@ the outline is not in the PDF.
 **T-5.36.3 Matchline.** **Matchline**, two points, Enter. **Expect:** a thick dash-dot line with its text
 beside the middle; the text is set in Properties and prints.
 
+**T-5.36.4 Texture.** In 3D, **Materials** panel: choose the outer material of the walls, then **Texture**
+Brick and **Apply**. **Expect:** the walls show level courses on every side; the scale is that of real bricks
+(four courses in 25 cm). Do the same for a roof with Roof tiles: the tiles run down each slope. Change
+**Repeat width** and **Texture turn**. Undo takes each change back.
+
+**T-5.36.5 Own picture.** **Picture from a file...** in the same panel, choose a photograph. **Expect:** it
+covers the elements of the material, one meter wide until a repeat width is set. Save, move the picture file
+away, open the project again: the picture is still there. A file that is no picture is refused.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

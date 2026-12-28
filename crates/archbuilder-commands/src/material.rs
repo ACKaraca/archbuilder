@@ -11,6 +11,7 @@ use archbuilder_model::element_type::Layers;
 use archbuilder_model::material::{self, Class, Library, Material, Pattern};
 use archbuilder_model::names;
 use archbuilder_model::spatial;
+use archbuilder_model::texture::{self, Texture};
 use archbuilder_model::types::{self, MATERIAL};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,16 @@ macro_rules! with_values {
             #[serde(default)]
             #[schemars(length(max = 64))]
             pub keynote: Option<String>,
+            /// What covers its faces in 3D: none, brick, block, tile, planks, parquet, stone, concrete,
+            /// plaster, roof_tile, seam, gravel, grass or picture.
+            #[serde(default)]
+            pub texture: Option<String>,
+            /// The width of one repeat of the texture in meters; 0 is its usual width.
+            #[serde(default)]
+            pub texture_size: Option<f64>,
+            /// The turn of the texture in degrees counterclockwise.
+            #[serde(default)]
+            pub texture_angle: Option<f64>,
         }
 
         impl $name {
@@ -105,6 +116,9 @@ macro_rules! with_values {
                     unit_cost: self.unit_cost,
                     description: self.description.as_deref(),
                     keynote: self.keynote.as_deref(),
+                    texture: self.texture.as_deref(),
+                    texture_size: self.texture_size,
+                    texture_angle: self.texture_angle,
                 }
             }
         }
@@ -126,6 +140,9 @@ struct Values<'a> {
     unit_cost: Option<f64>,
     description: Option<&'a str>,
     keynote: Option<&'a str>,
+    texture: Option<&'a str>,
+    texture_size: Option<f64>,
+    texture_angle: Option<f64>,
 }
 
 with_values!(
@@ -203,6 +220,8 @@ pub struct MaterialRow {
     pub unit_cost: f64,
     /// The keynote key.
     pub keynote: String,
+    /// What covers its faces in 3D.
+    pub texture: String,
     /// Whether a layer of a type uses it.
     pub used: bool,
 }
@@ -339,11 +358,36 @@ fn apply(out: &mut Material, v: &Values<'_>) -> Result<()> {
     if let Some(text) = v.keynote {
         out.keynote = text.trim().to_owned();
     }
+    if let Some(name) = v.texture {
+        out.texture = Texture::ALL
+            .into_iter()
+            .find(|t| t.name() == name)
+            .ok_or_else(|| Error::new(codes::MATERIAL_VALUE).with_arg("field", "texture"))?;
+    }
+    number(
+        "texture_size",
+        texture::SIZE_RANGE,
+        v.texture_size,
+        &mut out.texture_size,
+    )?;
+    let mut degrees = out.texture_angle.to_degrees();
+    number(
+        "texture_angle",
+        (-360.0, 360.0),
+        v.texture_angle,
+        &mut degrees,
+    )?;
+    if v.texture_angle.is_some() {
+        out.texture_angle = degrees.to_radians();
+    }
     Ok(())
 }
 
 /// The material named by an identifier or a name.
-fn find(snapshot: &Snapshot, text: &str) -> Result<ObjectId> {
+///
+/// # Errors
+/// The error of a wrong kind when there is none.
+pub fn find(snapshot: &Snapshot, text: &str) -> Result<ObjectId> {
     spatial::objects(snapshot, MATERIAL)
         .iter()
         .find(|o| {
@@ -487,6 +531,7 @@ pub fn rows(snapshot: &Snapshot) -> Vec<MaterialRow> {
             carbon_factor: m.carbon_factor,
             unit_cost: m.unit_cost,
             keynote: m.keynote.clone(),
+            texture: m.texture.name().to_owned(),
             used: used.iter().any(|n| names::same(n, &m.name)),
         })
         .collect()

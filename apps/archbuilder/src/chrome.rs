@@ -3,8 +3,8 @@
 //! texts. Each button submits the identifier of a command (or a typed word of the command line)
 //! as if the user typed it; the shell draws the tabs and the status bar.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use arc_app::application::TabId;
@@ -3433,30 +3433,32 @@ const STATUS_SCALE_HINT: Message = Message {
     message_id: "ab-status-scale-hint",
 };
 
-/// Set when a new project was started to design a building, until the assistant opens its window.
-static DESIGN: AtomicBool = AtomicBool::new(false);
+// Of the thread of the window: another window in the process has its own.
+thread_local! {
+    /// Set when a new project was started to design a building, until the assistant opens its window.
+    static DESIGN: Cell<bool> = const { Cell::new(false) };
+    /// Set when a person asks for elements from an underlay, until the assistant opens its window.
+    static TRACE: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Asks the assistant to open its design window in the next frame.
 pub fn request_design() {
-    DESIGN.store(true, Ordering::Relaxed);
+    DESIGN.set(true);
 }
 
 /// Whether the design window was asked for since the last call.
 pub fn take_design_request() -> bool {
-    DESIGN.swap(false, Ordering::Relaxed)
+    DESIGN.take()
 }
-
-/// Set when a person asks for elements from an underlay, until the assistant opens its window.
-static TRACE: AtomicBool = AtomicBool::new(false);
 
 /// Asks the assistant to open its window for underlays in the next frame.
 pub fn request_trace() {
-    TRACE.store(true, Ordering::Relaxed);
+    TRACE.set(true);
 }
 
 /// Whether the window for underlays was asked for since the last call.
 pub fn take_trace_request() -> bool {
-    TRACE.swap(false, Ordering::Relaxed)
+    TRACE.take()
 }
 
 /// The entries of the start screen besides New and Open: a new project with the assistant.

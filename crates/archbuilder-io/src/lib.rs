@@ -16,6 +16,7 @@ pub mod ifc;
 pub mod import;
 pub mod issue;
 pub mod link;
+pub mod material;
 pub mod mesh;
 mod pdf_page;
 pub mod publish;
