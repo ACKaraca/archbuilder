@@ -75,19 +75,34 @@ pub struct Filter {
     /// Reveal hidden elements: the temporarily hidden ones named here and those the view's own
     /// list hides are drawn, colored.
     pub reveal: Option<BTreeSet<ObjectId>>,
+    /// The colors some elements have for now (sRGB), before those of the view's graphics.
+    pub colors: BTreeMap<ObjectId, [u8; 4]>,
 }
 
 impl Filter {
     /// Whether the filter hides nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.hidden.is_empty() && self.only.is_none() && self.reveal.is_none()
+        self.hidden.is_empty()
+            && self.only.is_none()
+            && self.reveal.is_none()
+            && self.colors.is_empty()
     }
 
     /// Whether the filter shows `id`.
     #[must_use]
     pub fn shows(&self, id: ObjectId) -> bool {
         !self.hidden.contains(&id) && self.only.as_ref().is_none_or(|o| o.contains(&id))
+    }
+
+    /// Puts the colors into `overrides`, which holds nothing of the view yet.
+    fn color(&self, overrides: &mut arc_view::Overrides) {
+        for (id, rgba) in &self.colors {
+            overrides.by_object.entry(*id).or_default().color = Some(ColorValue {
+                rgba: Color::from_srgb8(*rgba),
+                source: None,
+            });
+        }
     }
 
     /// The key a drawing with this filter is cached under: 0 for no filter.
@@ -1685,6 +1700,18 @@ impl PlanSource<'_> {
                 if region.stalls.is_none() {
                     line(&mut out, &corners, true, 0.6, 0.18);
                 }
+                if let Some(road) = &region.road {
+                    if road.walk > 0.0 {
+                        for d in [road.width / 2.0, -road.width / 2.0] {
+                            line(&mut out, &road.beside(&region.points, d), false, 0.6, 0.18);
+                        }
+                    }
+                    let mm = self.scale / 1000.0;
+                    let axis = road.axis(&region.points);
+                    for piece in stretches(&axis, &[6.0 * mm, 1.5 * mm, mm, 1.5 * mm]) {
+                        line(&mut out, &piece, false, 0.5, 0.13);
+                    }
+                }
                 for mark in region.paint() {
                     line(&mut out, &mark, false, 0.6, 0.18);
                 }
@@ -2066,7 +2093,7 @@ fn definition(
 fn build_or_report(
     view: ObjectId,
     def: &ViewDef,
-    source: &PlanSource<'_>,
+    source: &impl ViewSource,
     cancel: &Cancel,
 ) -> ViewResult {
     build_view(def, source, &Tolerance::DEFAULT, cancel).unwrap_or_else(|error| {
@@ -2212,6 +2239,7 @@ fn draw_pass(
     );
     def.crop = crop;
     let shown = crate::crop::effective(snapshot, view);
+    filter.color(&mut def.overrides);
     crate::graphics::apply(snapshot, Some(&shown), || source.ids(), &mut def.overrides);
     phase_overrides(&mut def, &source.phased);
     hide_structure(&mut def, crate::types::PLAN_VIEW, view);
@@ -2226,7 +2254,11 @@ fn draw_pass(
             });
         }
     }
-    let mut result = build_or_report(view.id, &def, source, cancel);
+    let tinted = Tinted {
+        source,
+        colors: &filter.colors,
+    };
+    let mut result = build_or_report(view.id, &def, &tinted, cancel);
     dash(&mut result, &source.phased);
     if pass == Pass::Sheets {
         crate::underlay::fill(snapshot, &mut result);
@@ -2527,6 +2559,31 @@ impl ViewSource for Faced<'_> {
     }
 }
 
+/// A source whose elements colored by a [`Filter`] keep their cut regions apart from those of
+/// another color.
+struct Tinted<'a, S: ?Sized> {
+    source: &'a S,
+    colors: &'a BTreeMap<ObjectId, [u8; 4]>,
+}
+
+impl<S: ViewSource + ?Sized> ViewSource for Tinted<'_, S> {
+    fn objects(&self, def: &ViewDef) -> Result<Vec<ObjectId>> {
+        self.source.objects(def)
+    }
+
+    fn object(&self, id: ObjectId, def: &ViewDef) -> Result<Option<SourceObject>> {
+        let mut object = self.source.object(id, def)?;
+        if let (Some(object), Some(rgba)) = (&mut object, self.colors.get(&id)) {
+            // Odd, so that no color leaves a key as it is.
+            let mark = (u64::from(u32::from_be_bytes(*rgba)) << 1) | 1;
+            for part in &mut object.parts {
+                part.join = part.join.map(|k| k ^ mark);
+            }
+        }
+        Ok(object)
+    }
+}
+
 impl ViewSource for VerticalSource<'_> {
     fn objects(&self, _: &ViewDef) -> Result<Vec<ObjectId>> {
         Ok(self.ids())
@@ -2748,9 +2805,14 @@ pub fn build_vertical(
                 source: &source,
                 surfaces: (settings.detail != Detail::Coarse).then(|| source.surfaces()),
             };
+            let tinted = Tinted {
+                source: &faced,
+                colors: &filter.colors,
+            };
             for stretch in settings.stretches() {
                 let drawn =
                     vertical_definition(&settings, &filtered, stretch).and_then(|mut def| {
+                        filter.color(&mut def.overrides);
                         crate::graphics::apply(
                             snapshot,
                             Some(view),
@@ -2759,7 +2821,7 @@ pub fn build_vertical(
                         );
                         phase_overrides(&mut def, &source.phased);
                         hide_structure(&mut def, MODEL_VIEW, view);
-                        let seen = occluded::seen(&faced, &def)?;
+                        let seen = occluded::seen(&tinted, &def)?;
                         build_view(&def, &seen, &Tolerance::DEFAULT, cancel)
                     });
                 append(

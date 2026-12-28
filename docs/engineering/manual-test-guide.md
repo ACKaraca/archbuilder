@@ -1279,6 +1279,27 @@ does not show the inner layers.
 5. Select two outside walls that meet, press **Cladding**. **Expect:** panels in front of both that meet at the corner and leave the
    windows free. Change the distance in the properties, cut a section through the wall and look at the air space.
 
+### 5.51 Shaping and reading the ground
+
+1. Draw a terrain around a house with foundations or a basement, clear the selection and press **Excavate**. **Expect:** the plan shows
+   the pit with its banks; the ground around the house looks as before; the properties list what is dug out and filled in again. Take
+   **Filled up around the building** off: the pit is open in 3D.
+2. Press **Road**, click three points across a slope, press Enter. **Expect:** a road with sidewalks, a rounded corner and banks; its
+   properties list length, cut and fill. Halve the steepest slope: cut and fill grow.
+3. Press **Ground map** four times in a plan. **Expect:** slope, height, direction, off, each with a legend. Do the same in 3D.
+4. Link a scan of a site, press **From scan**. **Expect:** a terrain without the buildings and trees of the scan.
+
+### 5.52 Following a link, clash upkeep and two versions
+
+1. Save a project with two grid lines and two columns, link it into another project and choose **Follow link**. **Expect:** the
+   grid lines and columns stand here as elements of their own.
+2. Move a column in the first project, save, and reload the link. **Expect:** an issue in the Coordination panel names the column
+   and how far it moved. **Take over** moves the column here and closes the issue.
+3. Run a clash check with a pipe through two walls. **Expect:** the issues stand under the element they share. Accept one, move the
+   pipe away and check again: the open ones close; the eye button shows them.
+4. Save a copy, move a wall, delete another, add a third, and **Compare** with the copy. **Expect:** green, orange and red in the plan
+   and in 3D, a list whose rows go to their elements, and no colors after the window is closed.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

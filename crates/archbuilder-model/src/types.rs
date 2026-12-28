@@ -146,7 +146,7 @@ pub mod issue {
     pub const NAME: usize = 0;
     /// The note.
     pub const NOTE: usize = 1;
-    /// `open` or `closed`.
+    /// `open`, `closed` or `accepted`.
     pub const STATUS: usize = 2;
     /// The element ids, separated by spaces.
     pub const ELEMENTS: usize = 3;
@@ -158,6 +158,8 @@ pub mod issue {
     pub const Z: usize = 6;
     /// The topic identifier of the BCF file it came from.
     pub const GUID: usize = 7;
+    /// The check that found it and what it found, so that the next one knows it again.
+    pub const SOURCE: usize = 8;
 }
 
 /// Field positions of [`PHASE`].
@@ -2134,6 +2136,9 @@ pub mod link {
     pub const MESH: usize = 8;
     /// Whether it is pinned.
     pub const PINNED: usize = 9;
+    /// The elements that follow the linked model: a line with the identifier here and the key
+    /// there for each.
+    pub const FOLLOWED: usize = 14;
 }
 
 /// Field positions of an underlay.
@@ -2176,6 +2181,12 @@ pub mod pad {
     pub const ELEVATION: usize = 2;
     /// Whether it is pinned.
     pub const PINNED: usize = 3;
+    /// The working space around the boundary, in meters.
+    pub const SPACE: usize = 8;
+    /// The run of the banks around it per meter of height.
+    pub const BATTER: usize = 9;
+    /// Whether the ground around the boundary is filled up again.
+    pub const FILLED: usize = 10;
 }
 
 /// Field positions of a property line.
@@ -2209,6 +2220,16 @@ pub mod site_region {
     pub const ACCESSIBLE: usize = 6;
     /// Whether it is pinned.
     pub const PINNED: usize = 7;
+    /// The width of the carriageway of a road, in meters; absent for another region.
+    pub const ROAD_WIDTH: usize = 12;
+    /// The width of the sidewalks of a road, in meters.
+    pub const WALK_WIDTH: usize = 13;
+    /// The radius of the axis of a road in its corners, in meters.
+    pub const RADIUS: usize = 14;
+    /// The steepest slope along a road, as rise over run.
+    pub const GRADE: usize = 15;
+    /// The run of the banks beside a road per meter of height.
+    pub const BATTER: usize = 16;
 }
 
 /// Field positions of `archbuilder.mass`.
@@ -3827,6 +3848,13 @@ pub(crate) fn optional_length(name: &str, range: (f64, f64)) -> FieldDecl {
         .in_aspect("geometry")
 }
 
+fn optional_number(name: &str, range: (f64, f64)) -> FieldDecl {
+    FieldDecl::new(name, ValueType::F64)
+        .optional()
+        .with_bound(real(range))
+        .in_aspect("geometry")
+}
+
 /// An optional lean angle of a wall face, appended in schema 1.6.
 fn lean_field(name: &str) -> FieldDecl {
     FieldDecl::new(name, ValueType::Quantity(Dimension::ANGLE))
@@ -4953,6 +4981,26 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![text_field("targets", crate::targets::MAX_BYTES)],
             vec![text_field("key_tables", crate::key_table::MAX_BYTES)],
         ],
+        PAD => {
+            use crate::grading::{BATTER_RANGE, SPACE_RANGE};
+            vec![vec![
+                optional_length("space", SPACE_RANGE),
+                optional_number("batter", BATTER_RANGE),
+                FieldDecl::new("filled", ValueType::Bool)
+                    .optional()
+                    .in_aspect("geometry"),
+            ]]
+        }
+        SITE_REGION => {
+            use crate::road::{GRADE_RANGE, RADIUS_RANGE, WIDTH_RANGE};
+            vec![vec![
+                optional_length("road_width", WIDTH_RANGE),
+                optional_length("walk_width", (0.0, WIDTH_RANGE.1)),
+                optional_length("road_radius", RADIUS_RANGE),
+                optional_number("road_grade", GRADE_RANGE),
+                optional_number("batter", crate::grading::BATTER_RANGE),
+            ]]
+        }
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![crate::material::texture_fields()],
         SCHEDULE => vec![
@@ -4970,6 +5018,8 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                     .in_aspect("data"),
             ]]
         }
+        ISSUE => vec![vec![text_field("source", 128)]],
+        LINK => vec![vec![text_field("followed", 262_144)]],
         STAIR => vec![vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)]],
         COLUMN => vec![
             vec![
@@ -5647,6 +5697,7 @@ mod tests {
                     ("rotation", link::ROTATION),
                     ("mesh", link::MESH),
                     ("pinned", link::PINNED),
+                    ("followed", link::FOLLOWED),
                 ],
             ),
             (
@@ -5656,6 +5707,9 @@ mod tests {
                     ("boundary", pad::BOUNDARY),
                     ("elevation", pad::ELEVATION),
                     ("pinned", pad::PINNED),
+                    ("space", pad::SPACE),
+                    ("batter", pad::BATTER),
+                    ("filled", pad::FILLED),
                 ],
             ),
             (
@@ -5678,6 +5732,11 @@ mod tests {
                     ("stall_angle", site_region::STALL_ANGLE),
                     ("accessible", site_region::ACCESSIBLE),
                     ("pinned", site_region::PINNED),
+                    ("road_width", site_region::ROAD_WIDTH),
+                    ("walk_width", site_region::WALK_WIDTH),
+                    ("road_radius", site_region::RADIUS),
+                    ("road_grade", site_region::GRADE),
+                    ("batter", site_region::BATTER),
                 ],
             ),
             (

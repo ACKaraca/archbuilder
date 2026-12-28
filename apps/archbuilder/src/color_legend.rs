@@ -1,4 +1,4 @@
-//! The colour scheme of a plan's rooms: the legend floating over the viewport, which can be dragged
+//! The colour scheme of a plan's rooms and the map of the ground: the legend floating over the viewport, which can be dragged
 //! aside, and the window that chooses what colours the rooms, the ranges of a measure and own
 //! colours. Every change is a command.
 
@@ -13,6 +13,7 @@ use arc_ui::Intent;
 use arc_ui::egui::{self, Color32, Id, Sense, Ui, Vec2};
 use archbuilder_commands::color_scheme::VIEW_COLOR_ROOMS;
 use archbuilder_model::color_scheme::{self, By, Entry, Scheme};
+use archbuilder_model::ground_map::{self, GroundMap};
 use archbuilder_model::schedule::{self, Measure};
 use archbuilder_model::{parameter, spatial, types, units};
 
@@ -63,6 +64,19 @@ struct Kept {
     entries: Arc<Vec<Entry>>,
 }
 
+/// A line of the floating legend: the color, what has it, and how many rooms or how much ground.
+type Line = (arc_base::Color, String, String);
+
+/// The legend of a map of the ground as it was last worked out.
+struct Ground {
+    snapshot: Snapshot,
+    /// The plan, or none for a 3D view.
+    view: Option<ObjectId>,
+    separator: char,
+    map: GroundMap,
+    lines: Vec<Line>,
+}
+
 #[derive(Default)]
 struct Window {
     open: bool,
@@ -71,6 +85,7 @@ struct Window {
 }
 
 thread_local! {
+    static GROUND: RefCell<Option<Ground>> = const { RefCell::new(None) };
     static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) };
     static WINDOW: RefCell<Window> = RefCell::new(Window::default());
 }
@@ -114,36 +129,83 @@ fn legend(
     })
 }
 
-/// Draws the legend of the plan the tab shows, when it has a colour scheme with rooms in it, and
+/// The legend of the map of the ground that the tab shows in the plan `view`, else in 3D.
+fn ground(snapshot: &Snapshot, view: Option<ObjectId>, separator: char) -> Vec<Line> {
+    let shown = match view {
+        Some(view) => ground_map::of_view(snapshot, view),
+        None => crate::view_tint::ground(),
+    };
+    let Some(map) = shown else {
+        return Vec::new();
+    };
+    GROUND.with_borrow_mut(|kept| {
+        if let Some(k) = kept.as_ref().filter(|k| {
+            k.view == view
+                && k.map == map
+                && k.separator == separator
+                && k.snapshot.ptr_eq(snapshot)
+        }) {
+            return k.lines.clone();
+        }
+        let record = view.and_then(|id| spatial::get(snapshot, id));
+        let terrains = record.map_or_else(
+            || {
+                let all = spatial::objects(snapshot, types::TERRAIN);
+                all.iter().map(|t| t.id).collect()
+            },
+            |v| ground_map::terrains(snapshot, &v),
+        );
+        let lines: Vec<Line> = ground_map::classes(snapshot, &terrains, &map, separator)
+            .into_iter()
+            .map(|c| (c.color, c.value, format!("{:.0} m²", c.area)))
+            .collect();
+        *kept = Some(Ground {
+            snapshot: snapshot.clone(),
+            view,
+            separator,
+            map,
+            lines: lines.clone(),
+        });
+        lines
+    })
+}
+
+/// Draws the legend of the map of the ground of a tab, and the legend of the plan the tab shows, when it has a colour scheme with rooms in it, and
 /// the window while it is open.
 pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
-    let plan = cx.tab.and_then(|tab| {
+    let shown = cx.tab.and_then(|tab| {
         let snapshot = cx.app.tab(tab).ok()?.document().snapshot();
-        let id = crate::plan_state::current_in(tab, &snapshot)?;
+        let id = crate::plan_state::current_in(tab, &snapshot);
         Some((tab, snapshot, id))
     });
+    let plan = shown.clone().and_then(|(tab, s, id)| Some((tab, s, id?)));
     let separator = units::decimal_separator(cx.language);
     let (scheme, entries) = plan
         .as_ref()
         .map(|(_, snapshot, id)| legend(snapshot, *id, separator))
         .unwrap_or_default();
-    if let Some((tab, ..)) = plan.as_ref().filter(|_| !entries.is_empty()) {
-        floating(ui, *tab, &entries);
+    if let Some((tab, snapshot, id)) = shown {
+        let rooms = entries
+            .iter()
+            .map(|e| (e.color, e.value.clone(), e.rooms.len().to_string()));
+        let lines: Vec<Line> = rooms.chain(ground(&snapshot, id, separator)).collect();
+        if !lines.is_empty() {
+            floating(ui, tab, &lines);
+        }
     }
     let plan = plan.map(|(_, snapshot, id)| (snapshot, id));
     window(ui, cx, plan, scheme.as_ref(), &entries);
 }
 
-fn swatch(ui: &mut Ui, entry: &Entry) {
+fn swatch(ui: &mut Ui, c: arc_base::Color) {
     let m = arc_ui::theme::tokens(ui).metrics;
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(m.icon * 0.75), Sense::hover());
-    let c = entry.color;
     let color = egui::Rgba::from_rgb(c.r, c.g, c.b);
     ui.painter()
         .rect_filled(rect, m.radius_small, Color32::from(color));
 }
 
-fn floating(ui: &Ui, tab: TabId, entries: &[Entry]) {
+fn floating(ui: &Ui, tab: TabId, lines: &[Line]) {
     let area = ui.max_rect();
     let m = arc_ui::theme::tokens(ui).metrics;
     // In the lower right corner until it is dragged; each tab keeps the place of its own.
@@ -158,13 +220,13 @@ fn floating(ui: &Ui, tab: TabId, entries: &[Entry]) {
                 let grid = egui::Grid::new("ab-color-legend-rows").min_col_width(0.0);
                 grid.spacing(egui::vec2(m.padding_x, m.spacing))
                     .show(ui, |ui| {
-                        for entry in entries {
-                            swatch(ui, entry);
-                            ui.label(&entry.value);
+                        for (color, value, count) in lines {
+                            swatch(ui, *color);
+                            ui.label(value);
                             // The counts stand under each other at the end.
                             let end = egui::Layout::right_to_left(egui::Align::Center);
                             ui.with_layout(end, |ui| {
-                                kit::muted(ui, entry.rooms.len().to_string());
+                                kit::muted(ui, count);
                             });
                             ui.end_row();
                         }

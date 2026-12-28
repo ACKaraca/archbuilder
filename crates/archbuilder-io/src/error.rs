@@ -136,6 +136,24 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-link-none",
     };
+    /// A linked model holds no grid line, storey or column.
+    pub const FOLLOW_NOTHING: ErrorCode = ErrorCode {
+        code: "ab.io.follow_nothing",
+        category: Category::InvalidInput,
+        message_id: "ab-io-follow-nothing",
+    };
+    /// Nothing here follows the linked model yet.
+    pub const FOLLOW_NONE: ErrorCode = ErrorCode {
+        code: "ab.io.follow_none",
+        category: Category::InvalidInput,
+        message_id: "ab-io-follow-none",
+    };
+    /// More elements than one link is followed in.
+    pub const FOLLOW_TOO_MANY: ErrorCode = ErrorCode {
+        code: "ab.io.follow_too_many",
+        category: Category::InvalidInput,
+        message_id: "ab-io-follow-too-many",
+    };
     /// The file to link is the model that is open, or a copy of it.
     pub const LINK_SELF: ErrorCode = ErrorCode {
         code: "ab.io.link_self",

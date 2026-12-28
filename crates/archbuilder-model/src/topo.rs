@@ -15,6 +15,8 @@ use arc_doc::{Object, Snapshot, Value};
 use arc_geom::{FaceTag, Polyhedron, triangulate_graph};
 
 use crate::error::codes;
+use crate::grading::Shape;
+use crate::site_region::Region;
 use crate::terrain::{self, Bottom, Piece, Plane};
 use crate::transform::Xform;
 use crate::types::{self, PAD, PROPERTY_LINE, TERRAIN, pad, property_line, terrain as field};
@@ -35,9 +37,9 @@ pub const DEFAULT_DEPTH: f64 = 3.0;
 /// The contour interval of a new terrain.
 pub const DEFAULT_INTERVAL: f64 = 1.0;
 /// The most pieces a graded surface is split into.
-const MAX_PIECES: usize = 40_000;
+pub(crate) const MAX_PIECES: usize = 40_000;
 /// Areas below this, in square meters, are slivers of clipping.
-const SLIVER: f64 = 1e-8;
+pub(crate) const SLIVER: f64 = 1e-8;
 /// The closure error within which a property line bounds an area, in meters.
 pub const CLOSED: f64 = 0.01;
 
@@ -61,6 +63,13 @@ pub struct Pad {
     pub boundary: Vec<[f64; 2]>,
     /// The elevation of its level surface.
     pub elevation: f64,
+    /// The working space around the boundary at the level of the surface.
+    pub space: f64,
+    /// The run of the banks around it per meter of height; 0 is upright.
+    pub batter: f64,
+    /// Whether the ground outside the boundary is filled up again: the working space and the
+    /// banks then count in the earthwork and do not show.
+    pub filled: bool,
 }
 
 /// A list of records of lengths as rows of numbers.
@@ -190,12 +199,30 @@ impl Terrain {
 }
 
 impl Pad {
+    /// A level surface with an upright edge.
+    #[must_use]
+    pub const fn flat(boundary: Vec<[f64; 2]>, elevation: f64) -> Self {
+        Self {
+            boundary,
+            elevation,
+            space: 0.0,
+            batter: 0.0,
+            filled: false,
+        }
+    }
+
     /// The pad of a record's values.
     #[must_use]
     pub fn from_values(values: &[Option<Value>]) -> Option<Self> {
         Some(Self {
             boundary: rows::<2>(values, pad::BOUNDARY, MAX_CORNERS)?,
             elevation: types::meters(values, pad::ELEVATION)?,
+            space: types::meters(values, pad::SPACE).unwrap_or(0.0),
+            batter: match values.get(pad::BATTER) {
+                Some(Some(Value::F64(v))) => *v,
+                _ => 0.0,
+            },
+            filled: matches!(values.get(pad::FILLED), Some(Some(Value::Bool(true)))),
         })
     }
 
@@ -206,6 +233,12 @@ impl Pad {
         out[pad::NAME] = Some(Value::String(name.to_owned()));
         out[pad::BOUNDARY] = Some(list(&self.boundary));
         out[pad::ELEVATION] = Some(types::length(self.elevation));
+        if self.space > 0.0 || self.batter > 0.0 || self.filled {
+            out.resize(pad::FILLED + 1, None);
+            out[pad::SPACE] = Some(types::length(self.space));
+            out[pad::BATTER] = Some(Value::F64(self.batter));
+            out[pad::FILLED] = Some(Value::Bool(self.filled));
+        }
         out
     }
 
@@ -214,8 +247,27 @@ impl Pad {
     pub fn moved(&self, xf: &Xform) -> Self {
         Self {
             boundary: self.boundary.iter().map(|p| xf.point(*p)).collect(),
-            elevation: self.elevation,
+            ..self.clone()
         }
+    }
+
+    /// What the pad lays into the ground: `whole` with its working space and banks.
+    fn shape(&self, whole: bool) -> Result<Shape> {
+        let level = Plane::level(self.elevation);
+        let mut ring: Vec<[f64; 3]> = self
+            .boundary
+            .iter()
+            .map(|p| [p[0], p[1], self.elevation])
+            .collect();
+        if area(&self.boundary) < 0.0 {
+            ring.reverse();
+        }
+        Ok(Shape {
+            ring,
+            faces: self.triangles()?.into_iter().map(|t| (t, level)).collect(),
+            space: if whole { self.space } else { 0.0 },
+            batter: if whole { self.batter } else { 0.0 },
+        })
     }
 
     /// The boundary as convex pieces (triangles).
@@ -350,7 +402,7 @@ fn triangulate(points: &[[f64; 2]], outline: Vec<usize>) -> Result<Vec<[usize; 3
 }
 
 /// The plane through three points that are not on one line in plan.
-fn through(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Plane {
+pub(crate) fn through(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Plane {
     let (u, v) = (
         [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
         [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
@@ -367,7 +419,7 @@ fn through(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Plane {
 }
 
 /// The part of the convex polygon `points` where `side` is not negative; `side` is affine.
-fn clip(points: &[[f64; 2]], side: impl Fn([f64; 2]) -> f64) -> Vec<[f64; 2]> {
+pub(crate) fn clip(points: &[[f64; 2]], side: impl Fn([f64; 2]) -> f64) -> Vec<[f64; 2]> {
     let mut out: Vec<[f64; 2]> = Vec::with_capacity(points.len() + 1);
     for (k, &a) in points.iter().enumerate() {
         let Some(&b) = points.get((k + 1) % points.len()) else {
@@ -397,7 +449,10 @@ fn clip(points: &[[f64; 2]], side: impl Fn([f64; 2]) -> f64) -> Vec<[f64; 2]> {
 
 /// The parts of the convex counterclockwise polygon `subject` outside and inside the convex
 /// counterclockwise polygon `cutter`.
-fn split(subject: &[[f64; 2]], cutter: &[[f64; 2]]) -> (Vec<Vec<[f64; 2]>>, Vec<[f64; 2]>) {
+pub(crate) fn split(
+    subject: &[[f64; 2]],
+    cutter: &[[f64; 2]],
+) -> (Vec<Vec<[f64; 2]>>, Vec<[f64; 2]>) {
     let mut rest = subject.to_vec();
     let mut outside = Vec::new();
     for (k, &a) in cutter.iter().enumerate() {
@@ -425,6 +480,8 @@ pub struct Earthwork {
     pub fill: f64,
     /// The area of the pad over the terrain, in square meters.
     pub area: f64,
+    /// The part of the volume removed that is filled in again, in cubic meters.
+    pub back: f64,
 }
 
 /// The surface of a terrain with the pads laid in, and what each pad moves.
@@ -432,12 +489,12 @@ pub struct Earthwork {
 pub struct Graded {
     /// The pieces of the finished surface.
     pub pieces: Vec<Piece>,
-    /// Per pad, in the order given; where pads overlap the earlier one counts.
+    /// Per pad and road, in the order given; where they overlap the earlier one counts.
     pub earthwork: Vec<(ObjectId, Earthwork)>,
 }
 
 /// The integral of `max(height, 0)` over the convex polygon; `height` is affine.
-fn above(points: &[[f64; 2]], height: impl Fn([f64; 2]) -> f64) -> f64 {
+pub(crate) fn above(points: &[[f64; 2]], height: impl Fn([f64; 2]) -> f64) -> f64 {
     let part = clip(points, &height);
     // A fan of triangles; the integral of an affine function over a triangle is its area times
     // the value at its middle.
@@ -456,46 +513,43 @@ fn above(points: &[[f64; 2]], height: impl Fn([f64; 2]) -> f64) -> f64 {
         .sum()
 }
 
-/// Lays `pads` into the surface `pieces`.
+/// Lays `pads`, then `roads` (with their axes) into the surface `pieces`.
 ///
 /// # Errors
 /// `ab.model.boundary_invalid` for a pad boundary that crosses itself; `ab.model.terrain_invalid`
 /// when the grading splits the surface into too many pieces.
-pub fn grade(pieces: Vec<Piece>, pads: &[(ObjectId, Pad)]) -> Result<Graded> {
+pub fn grade(
+    pieces: Vec<Piece>,
+    pads: &[(ObjectId, Pad)],
+    roads: &[(ObjectId, Region)],
+) -> Result<Graded> {
     let mut rest = pieces;
     let mut graded = Vec::new();
-    let mut earthwork = Vec::with_capacity(pads.len());
+    let mut earthwork = Vec::with_capacity(pads.len() + roads.len());
     for (id, pad) in pads {
-        let mut work = Earthwork::default();
-        for cutter in pad.triangles()? {
-            let mut next = Vec::with_capacity(rest.len());
-            for piece in rest {
-                let (outside, inside) = split(&piece.points, &cutter);
-                if inside.is_empty() {
-                    next.push(piece);
-                    continue;
-                }
-                let over = |p: [f64; 2]| piece.plane.z(p) - pad.elevation;
-                work.cut += above(&inside, over);
-                work.fill += above(&inside, |p| -over(p));
-                work.area += area(&inside);
-                graded.push(Piece {
-                    points: inside,
-                    plane: Plane::level(pad.elevation),
-                    upper: None,
-                });
-                next.extend(outside.into_iter().map(|points| Piece {
-                    points,
-                    plane: piece.plane,
-                    upper: None,
-                }));
-            }
-            rest = next;
-            if rest.len() + graded.len() > MAX_PIECES {
-                return Err(Error::new(codes::TERRAIN_INVALID));
-            }
+        // The ground of a pit that is filled up again shows only where the building stands in it.
+        let pit = if pad.filled {
+            let (mut rest, mut graded) = (rest.clone(), Vec::new());
+            Some(pad.shape(true)?.lay(&mut rest, &mut graded)?)
+        } else {
+            None
+        };
+        let mut work = pad.shape(pit.is_none())?.lay(&mut rest, &mut graded)?;
+        if let Some(pit) = pit {
+            work = Earthwork {
+                back: (pit.cut - work.cut).max(0.0),
+                ..pit
+            };
         }
         earthwork.push((*id, work));
+    }
+    for (id, region) in roads {
+        let shape = region
+            .road
+            .and_then(|r| r.shape(&region.points, &[&rest, &graded]));
+        if let Some(shape) = shape {
+            earthwork.push((*id, shape.lay(&mut rest, &mut graded)?));
+        }
     }
     rest.extend(graded);
     Ok(Graded {
@@ -514,14 +568,18 @@ pub fn pads(snapshot: &Snapshot) -> Vec<(ObjectId, Pad)> {
         .collect()
 }
 
-/// The surface of the terrain record `object` with the document's pads.
+/// The surface of the terrain record `object` with the document's pads and roads.
 ///
 /// # Errors
 /// As [`Terrain::surface`] and [`grade`].
 pub fn graded(snapshot: &Snapshot, object: &Object) -> Result<Graded> {
     let terrain =
         Terrain::from_values(&object.values).ok_or_else(|| Error::new(codes::TERRAIN_INVALID))?;
-    grade(terrain.surface()?, &pads(snapshot))
+    grade(
+        terrain.surface()?,
+        &pads(snapshot),
+        &crate::road::all(snapshot),
+    )
 }
 
 /// The solid of the terrain record `object`: the graded surface down to the base.

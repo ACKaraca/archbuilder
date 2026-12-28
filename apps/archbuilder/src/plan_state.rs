@@ -250,6 +250,7 @@ mod tests {
             hidden: [wall].into(),
             only: None,
             reveal: None,
+            ..Filter::default()
         };
         assert!(!set_filter(view, Filter::default()));
         assert!(set_filter(view, hide.clone()));

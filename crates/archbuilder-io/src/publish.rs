@@ -36,6 +36,7 @@ use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf, write_svg};
 use archbuilder_model::annotation;
 use archbuilder_model::color_scheme;
 use archbuilder_model::drawing::{ViewDrawing, view_drawing};
+use archbuilder_model::ground_map;
 use archbuilder_model::room::State;
 use archbuilder_model::room_labels;
 use archbuilder_model::sheet::{self, Placed, Sheet};
@@ -914,7 +915,7 @@ pub(crate) fn view_items(
     Ok(items)
 }
 
-/// The legend of a plan's room colour scheme, with its upper left corner at `at` unless the view
+/// The legend of a plan's room colour scheme and of its map of the ground, with its upper left corner at `at` unless the view
 /// has a place for it: a swatch and a value per line. Its items name the view as their source.
 fn legend_items(
     snapshot: &Snapshot,
@@ -924,22 +925,39 @@ fn legend_items(
     notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     let source = view.id;
-    let Some((scheme, (storey, ..))) = color_scheme::of_view(snapshot, view.id)
-        .zip(archbuilder_model::view::levels_of(snapshot, view))
-    else {
-        return Ok(Vec::new());
-    };
+    let rooms = color_scheme::of_view(snapshot, view.id)
+        .zip(archbuilder_model::view::levels_of(snapshot, view));
+    let mut lines: Vec<(arc_base::Color, String)> = Vec::new();
+    let mut at = at;
+    if let Some((scheme, (storey, ..))) = rooms {
+        at = scheme.place.map_or(at, |[x, y]| (x, y));
+        lines.extend(
+            color_scheme::legend(snapshot, storey, &scheme, separator)
+                .into_iter()
+                .map(|e| (e.color, e.value)),
+        );
+    }
+    if let Some(map) = ground_map::of_view(snapshot, view.id) {
+        let terrains = ground_map::terrains(snapshot, view);
+        lines.extend(
+            ground_map::classes(snapshot, &terrains, &map, separator)
+                .into_iter()
+                .map(|c| {
+                    let value = format!("{} ({:.0} m²)", c.value, c.area);
+                    (ground_map::on_paper(c.color), value)
+                }),
+        );
+    }
     let mut items = Vec::new();
-    let at = scheme.place.map_or(at, |[x, y]| (x, y));
     let mut y = at.1 - SWATCH;
-    for entry in color_scheme::legend(snapshot, storey, &scheme, separator) {
+    for (color, value) in lines {
         let swatch = [(0.0, 0.0), (5.0, 0.0), (5.0, SWATCH), (0.0, SWATCH)];
         let vertices = swatch
             .iter()
             .map(|(dx, dy)| PolylineVertex::new(Point2::new(at.0 + dx, y + dy), 0.0))
             .collect();
         let mut pen = ink(0.0, 0.0);
-        pen.color = entry.color;
+        pen.color = color;
         items.push(Item {
             source,
             part: 0,
@@ -953,7 +971,7 @@ fn legend_items(
         items.extend(text_items(
             fonts,
             source,
-            &cut(&entry.value),
+            &cut(&value),
             3.0,
             (at.0 + 7.0, y + 0.5),
             ink(0.0, 0.1),

@@ -82,6 +82,8 @@ pub struct Linked {
     pub points: Option<u64>,
     /// Whether the geometry differs from what the record held before.
     pub changed: bool,
+    /// What became of the issues about the elements that follow the link, when it was read again.
+    pub differences: Option<crate::issue::Tracked>,
 }
 
 /// The snapshot of an IFC file imported into a document of its own.
@@ -196,11 +198,11 @@ fn scan_place(ctx: &Context<'_>, extent: &Extent) -> ([f64; 3], f64) {
     beside.unwrap_or(([middle(0), middle(1), -extent.low[2]], 0.0))
 }
 
-/// The content of the file at `path`.
-fn read(ctx: &Context<'_>, path: &str) -> Result<Content> {
+/// The model in the file at `path` and whether it is an IFC file; `None` for a scan.
+pub(crate) fn content(ctx: &Context<'_>, path: &str) -> Result<Option<(Snapshot, bool)>> {
     let path = Path::new(path);
-    if let Some(extension) = scan_extension(path) {
-        return read_scan(ctx, path, &extension);
+    if scan_extension(path).is_some() {
+        return Ok(None);
     }
     let handle = ctx.open_read(path)?;
     let limit = ctx.limits().input_bytes;
@@ -238,6 +240,17 @@ fn read(ctx: &Context<'_>, path: &str) -> Result<Content> {
     if !is_ifc && project(&snapshot) == project(ctx.snapshot()) {
         return Err(Error::new(codes::LINK_SELF));
     }
+    Ok(Some((snapshot, is_ifc)))
+}
+
+/// What a link keeps of the file at `path`, and the model in it.
+fn read(ctx: &Context<'_>, path: &str) -> Result<(Content, Option<(Snapshot, bool)>)> {
+    let Some((snapshot, is_ifc)) = content(ctx, path)? else {
+        let path = Path::new(path);
+        let extension = scan_extension(path).unwrap_or_default();
+        return Ok((read_scan(ctx, path, &extension)?, None));
+    };
+    let limits = *ctx.limits();
     let mesh = crate::mesh::model_mesh(&snapshot, &limits)?;
     if mesh.triangle_count() == 0 {
         return Err(Error::new(codes::LINK_EMPTY));
@@ -249,12 +262,13 @@ fn read(ctx: &Context<'_>, path: &str) -> Result<Content> {
     let hash = stored.0.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
     });
-    Ok(Content {
+    let content = Content {
         kind: if is_ifc { "ifc" } else { "archb" },
         hash: format!("{hash:016x}"),
         mesh,
         scan: None,
-    })
+    };
+    Ok((content, Some((snapshot, is_ifc))))
 }
 
 /// The record of `key` that is `given`, else the selected one, else the only one.
@@ -315,7 +329,7 @@ fn add(ctx: &mut Context<'_>, p: AddLink) -> Result<Linked> {
     if !given.into_iter().all(f64::is_finite) {
         return Err(Error::new(codes::LINK_UNREADABLE));
     }
-    let content = read(ctx, &p.path)?;
+    let (content, _) = read(ctx, &p.path)?;
     let (at, turn) = match &content.scan {
         Some(extent) => scan_place(ctx, extent),
         None => ([0.0; 3], 0.0),
@@ -341,6 +355,7 @@ fn add(ctx: &mut Context<'_>, p: AddLink) -> Result<Linked> {
         triangles: content.mesh.triangle_count(),
         points: content.scan.map(|s| s.count),
         changed: true,
+        differences: None,
     })
 }
 
@@ -354,7 +369,7 @@ fn reload(ctx: &mut Context<'_>, p: ReloadLink) -> Result<Linked> {
         .unwrap_or_default()
         .to_owned();
     let path = p.path.unwrap_or_else(|| recorded.clone());
-    let content = read(ctx, &path)?;
+    let (content, model) = read(ctx, &path)?;
     let changed = types::text(&object.values, field::HASH) != Some(content.hash.as_str())
         || (content.scan.is_some()
             && object.values.get(field::MESH) != Some(&mesh_value(&content.mesh)));
@@ -375,11 +390,20 @@ fn reload(ctx: &mut Context<'_>, p: ReloadLink) -> Result<Linked> {
         )?;
         txn.modify(id, FieldPath::new("mesh"), mesh_value(&content.mesh))?;
     }
+    // Lines and storeys have no body, so they may have moved in a file whose mesh is the same.
+    let differences = match model {
+        Some((snapshot, ifc)) if crate::follow::is_followed(&object.values) => {
+            let source = crate::follow::Source::of(&snapshot, ifc, &object.values);
+            Some(crate::follow::compare(ctx, id, &source)?)
+        }
+        _ => None,
+    };
     Ok(Linked {
         link: IdParam(id),
         triangles: content.mesh.triangle_count(),
         points: content.scan.map(|s| s.count),
         changed,
+        differences,
     })
 }
 

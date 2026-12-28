@@ -87,6 +87,8 @@ pub mod ui {
     pub const KEY_TABLES: &str = "archbuilder.schedule.key_tables_window";
     /// Opens or closes the window that numbers elements.
     pub const NUMBERING: &str = "archbuilder.element.numbering_window";
+    /// Steps through the maps of the ground of the open view.
+    pub const GROUND_MAP: &str = "archbuilder.view.ground_map_next";
     /// Opens or closes the window of the colours of the rooms of a plan.
     pub const COLOR_ROOMS: &str = "archbuilder.view.color_rooms_window";
     /// Opens or closes the window of the macros.

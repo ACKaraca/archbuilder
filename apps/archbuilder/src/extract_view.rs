@@ -27,16 +27,17 @@ use arc_gpu::draft::{DraftOptions, DrawnImages};
 use arc_gpu::{Extraction, RenderItem};
 use arc_view::{ViewResult, VisibilityClass};
 use archbuilder_model::drawing::dashed;
+use archbuilder_model::ground_map;
 use archbuilder_model::plan;
 use archbuilder_model::spatial;
-use archbuilder_model::types::{PLAN_VIEW, STOREY};
+use archbuilder_model::types::{PAD, PLAN_VIEW, PROJECT, SITE_REGION, STOREY, TERRAIN};
 use archbuilder_model::underlay::Pictures;
 
 /// Pixels per millimeter of lineweight on the screen: a cut line of 0.5 mm is about two pixels
 /// wide, so the lines behind the cut, at one pixel, stay clearly lighter. Sheets do not use it.
 pub(crate) const PX_PER_MM: f32 = 3.6;
 
-type Memo = (ObjectId, [usize; 6], Vec<Arc<ViewResult>>, Extraction);
+type Memo = (ObjectId, [usize; 8], Vec<Arc<ViewResult>>, Extraction);
 static MEMO: Mutex<Vec<Memo>> = Mutex::new(Vec::new());
 const MEMO_VIEWS: usize = 32;
 
@@ -176,6 +177,24 @@ fn over_background(c: arc_base::Color) -> arc_base::Color {
 /// card again.
 static DRAWN: LazyLock<DrawnImages> = LazyLock::new(DrawnImages::default);
 
+/// A number that changes with the map of the ground of `view` and with the ground; 0 without one.
+fn ground_key(snapshot: &Snapshot, view: ObjectId) -> usize {
+    use std::hash::{Hash as _, Hasher as _};
+    let Some(map) = ground_map::of_view(snapshot, view) else {
+        return 0;
+    };
+    let mut hash = std::hash::DefaultHasher::new();
+    map.text().hash(&mut hash);
+    for key in [TERRAIN, PAD, SITE_REGION, PROJECT] {
+        for object in spatial::objects(snapshot, key) {
+            (Arc::as_ptr(&object) as usize).hash(&mut hash);
+        }
+    }
+    #[expect(clippy::cast_possible_truncation, reason = "a key")]
+    let key = hash.finish() as usize;
+    key
+}
+
 /// The extraction of a plan view.
 ///
 /// # Errors
@@ -224,6 +243,8 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
         scans
             .iter()
             .fold(0, |h: usize, (_, k)| h.rotate_left(9) ^ k),
+        ground_key(snapshot, object.id),
+        crate::versions::key(snapshot),
     ];
     if let Ok(memo) = MEMO.lock()
         && let Some((_, _, _, hit)) = memo
@@ -250,6 +271,10 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
         collect(&mut rest, &mut primitives, result, built.scale);
     }
     primitives.append(&mut rest);
+    // The map of the ground shows where nothing else is filled.
+    primitives.extend(ground_map::fills(snapshot, object, |c| {
+        over_background(arc_base::Color { a: 0.6, ..c })
+    }));
     let options = DraftOptions {
         lineweight_px_per_mm: PX_PER_MM,
         images: Some(Images(Arc::new(Pictures {
@@ -261,15 +286,9 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
     };
     let mut extraction =
         crate::extract_model_view::extract_tolerant(snapshot, &primitives, &options)?;
-    for item in &mut extraction.items {
-        match item {
-            RenderItem::Mesh(m) => m.origin.z += built.level,
-            RenderItem::Lines(l) => l.origin.z += built.level,
-            RenderItem::Curves(c) => c.origin.z += built.level,
-            RenderItem::Image(i) | RenderItem::Surface(i) => i.mesh.origin.z += built.level,
-        }
-    }
+    lift(&mut extraction, built.level);
     crate::cloud_view::draw_slice(&scans, &built, &mut extraction);
+    crate::versions::draw_plan(snapshot, &built, &mut extraction);
     if !complete(snapshot, object.id, built.source_revision) {
         return Ok(Extraction::default());
     }
@@ -281,6 +300,18 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
         memo.push((object.id, key, held, extraction.clone()));
     }
     Ok(extraction)
+}
+
+/// Moves what is drawn at the height 0 up by `level`.
+fn lift(extraction: &mut Extraction, level: f64) {
+    for item in &mut extraction.items {
+        match item {
+            RenderItem::Mesh(m) => m.origin.z += level,
+            RenderItem::Lines(l) => l.origin.z += level,
+            RenderItem::Curves(c) => c.origin.z += level,
+            RenderItem::Image(i) | RenderItem::Surface(i) => i.mesh.origin.z += level,
+        }
+    }
 }
 
 /// Derives the rooms of `storey` and their solids, which the caches keep.

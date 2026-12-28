@@ -47,6 +47,7 @@ pub mod crop;
 pub mod curtain;
 pub mod datum;
 pub mod detail;
+pub mod earth;
 pub mod edit;
 pub mod element_type;
 pub mod elevator;
@@ -286,6 +287,7 @@ pub fn registry() -> Result<Registry> {
     phase::register(&mut registry)?;
     options::register(&mut registry)?;
     site::register(&mut registry)?;
+    earth::register(&mut registry)?;
     annotation::register(&mut registry)?;
     model_view::register(&mut registry)?;
     walk::register(&mut registry)?;

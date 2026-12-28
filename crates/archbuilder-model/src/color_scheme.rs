@@ -232,7 +232,7 @@ fn values(snapshot: &Snapshot, storey: ObjectId, by: &By) -> Vec<(ObjectId, Cell
 
 /// The numbers between ranges that split `from..=to` into about five, at round numbers of a unit
 /// that is `scale` base units.
-fn round_bands(from: f64, to: f64, scale: f64) -> Vec<f64> {
+pub(crate) fn round_bands(from: f64, to: f64, scale: f64) -> Vec<f64> {
     let (from, to) = (from / scale, to / scale);
     let raw = (to - from) / 5.0;
     if !raw.is_finite() || raw <= 1.0e-9 {

@@ -141,6 +141,7 @@ pub fn view_drawing(
         Some(PLAN_VIEW) => {
             let settings = crate::view::settings_of(snapshot, view)?;
             let built = plan::build(snapshot, view, &filter, cancel)?;
+            primitives = crate::ground_map::fills(snapshot, view, crate::ground_map::on_paper);
             if settings.underlay
                 && let Some(under) = plan::underlay(snapshot, view, cancel)
             {

@@ -19,10 +19,14 @@ struct Env {
     document: Document,
     session: Session,
     registry: arc_command::Registry,
+    seed: u64,
 }
 
 impl Env {
     fn new(dir: &std::path::Path) -> Self {
+        // Identifiers of its own for every model, as in the application.
+        static SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let seed = SEED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let config = DocumentConfig {
             workers: 0,
             ..DocumentConfig::default()
@@ -50,18 +54,17 @@ impl Env {
             document,
             session,
             registry,
+            seed,
         };
         env.run("archbuilder.project.new", json!({})).unwrap();
         env
     }
 
     fn run(&self, command: &str, params: Json) -> arc_base::Result<Json> {
+        let mut invocation = Invocation::new(command, params);
+        invocation.seed = self.seed;
         Invoker::new(&self.registry)
-            .invoke(
-                &self.document,
-                &self.session,
-                Invocation::new(command, params),
-            )
+            .invoke(&self.document, &self.session, invocation)
             .map(|o| o.value)
     }
 }
@@ -394,4 +397,124 @@ fn every_building_is_exported_and_comes_back() {
     std::fs::write(&file, text.replacen("IFCWALL", "IFCWALL ", 1)).unwrap();
     assert_eq!(counts(&read()), counts(&source));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn save(env: &Env, file: &std::path::Path) {
+    let _ = std::fs::remove_file(file);
+    let owner = arc_doc::package::LockOwner {
+        user: "t".into(),
+        host: "t".into(),
+        application: "t".into(),
+        time_unix_ms: 0,
+    };
+    arc_doc::package::Package::create(file, &arc_doc::package::Metadata::default(), &owner)
+        .unwrap()
+        .save_document(&env.document, &[], None, &mut |_| Ok(()))
+        .unwrap();
+}
+
+/// The state of each issue of `env`, with how many elements it names.
+fn issues(env: &Env) -> Vec<String> {
+    use archbuilder_model::types::{self, ISSUE, issue};
+    spatial::objects(&env.document.snapshot(), ISSUE)
+        .iter()
+        .map(|o| types::text(&o.values, issue::STATUS).unwrap().to_owned())
+        .collect()
+}
+
+/// Follows a model saved by `write` through a move, taking it over and a column that goes.
+fn follows(name: &str, write: impl Fn(&Env, &std::path::Path)) {
+    use archbuilder_model::structural::Column;
+    use archbuilder_model::types::{COLUMN, GRID, STOREY};
+    let dir = std::env::temp_dir().join(format!("archbuilder-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(name);
+    let source = Env::new(&dir);
+    let make = |env: &Env, command: &str, params| env.run(command, params).unwrap();
+    make(
+        &source,
+        "archbuilder.grid.create",
+        json!({"start": [0.0, -1.0], "end": [0.0, 9.0], "label": "K1"}),
+    );
+    let mut columns = Vec::new();
+    for x in [0.0, 5.0] {
+        let made = make(
+            &source,
+            "archbuilder.column.create",
+            json!({"at": [x, 0.0], "section": "40x40", "height": 3.0}),
+        );
+        columns.push(made["member"].as_str().unwrap().to_owned());
+    }
+    write(&source, &file);
+
+    let host = Env::new(&dir);
+    let link = make(
+        &host,
+        "archbuilder.link.add",
+        json!({"path": file.to_str().unwrap(), "position": [10.0, 0.0, 0.0]}),
+    )["link"]
+        .clone();
+    let count = |key: &str| spatial::objects(&host.document.snapshot(), key).len();
+    let storeys = count(STOREY);
+    assert!(
+        host.run("archbuilder.link.take_over", json!({"link": link}))
+            .is_err()
+    );
+    let made = make(&host, "archbuilder.link.follow", json!({"link": link}));
+    // The storeys that stand here already are followed as they are.
+    assert_eq!((count(GRID), count(COLUMN), count(STOREY)), (1, 2, storeys));
+    assert_eq!(made["created"].as_array().unwrap().len(), 3);
+    let at = || {
+        let mut at: Vec<f64> = spatial::objects(&host.document.snapshot(), COLUMN)
+            .iter()
+            .map(|o| Column::from_values(&o.values).unwrap().at[0])
+            .collect();
+        at.sort_by(f64::total_cmp);
+        at
+    };
+    let near = |a: Vec<f64>, b: [f64; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-3);
+    assert!(near(at(), [10.0, 15.0]), "{:?}", at());
+    assert!(issues(&host).is_empty());
+
+    // What moves there is an issue here until it is taken over.
+    make(
+        &source,
+        "archbuilder.modify.move",
+        json!({"objects": [columns[1]], "displacement": [0.5, 0.0]}),
+    );
+    write(&source, &file);
+    let read = make(&host, "archbuilder.link.reload", json!({"link": link}));
+    assert_eq!(issues(&host), ["open"], "{read}");
+    assert!(near(at(), [10.0, 15.0]));
+    make(&host, "archbuilder.link.take_over", json!({"link": link}));
+    assert!(near(at(), [10.0, 15.5]), "{:?}", at());
+    assert_eq!(issues(&host), ["closed"]);
+
+    // What goes there stays here, with an issue.
+    let mut delete = Invocation::new("archbuilder.object.delete", json!({}));
+    delete.selection = vec![columns[1].parse().unwrap()];
+    Invoker::new(&source.registry)
+        .invoke(&source.document, &source.session, delete)
+        .unwrap();
+    write(&source, &file);
+    make(&host, "archbuilder.link.reload", json!({"link": link}));
+    assert_eq!(count(COLUMN), 2);
+    assert_eq!(issues(&host), ["open"]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_linked_project_is_followed() {
+    follows("followed.archb", save);
+}
+
+#[test]
+fn a_linked_ifc_file_is_followed() {
+    follows("followed.ifc", |env, file| {
+        env.run(
+            "archbuilder.file.export_ifc",
+            json!({"path": file.to_str().unwrap()}),
+        )
+        .unwrap();
+    });
 }

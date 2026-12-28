@@ -77,6 +77,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "renumber",
     "keys",
     "colors",
+    "groundmap",
     "cladding",
     "glassroof",
     "layers",
@@ -1158,6 +1159,50 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::site::PARKING_CREATE,
                             "parking",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-road",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-road-hint",
+                            }),
+                            archbuilder_commands::earth::ROAD_CREATE,
+                            "road",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-excavate",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-excavate-hint",
+                            }),
+                            archbuilder_commands::earth::EXCAVATE,
+                            "excavate",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-ground-map",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-ground-map-hint",
+                            }),
+                            "groundmap",
+                            "ground-map",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-terrain-scan",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-terrain-scan-hint",
+                            }),
+                            archbuilder_io::scan_terrain::FROM_SCAN,
+                            "terrain-scan",
                             ButtonSize::Small,
                         ),
                     ],
@@ -3279,6 +3324,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-link-follow",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-link-follow-hint",
+                            }),
+                            archbuilder_io::follow::FOLLOW,
+                            "link-follow",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-link-take-over",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-link-take-over-hint",
+                            }),
+                            archbuilder_io::follow::TAKE_OVER,
+                            "link-take-over",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-import-ifc",
                             },
                             None,
@@ -3336,7 +3403,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                                 message_id: "ab-tool-compare",
                             },
                             None,
-                            archbuilder_io::issue::ISSUE_FROM_COMPARE,
+                            archbuilder_io::compare::COMPARE,
                             "compare",
                             ButtonSize::Large,
                         ),
@@ -3839,6 +3906,12 @@ pub fn icons() -> Vec<(String, String)> {
         "property-line",
         "site-region",
         "parking",
+        "road",
+        "excavate",
+        "ground-map",
+        "terrain-scan",
+        "link-follow",
+        "link-take-over",
         "wall-dimension",
         "text-note",
         "tag",

@@ -117,6 +117,60 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "earth_back",
+        Message {
+            message_id: "ab-prop-earth-back",
+        },
+    ),
+    (
+        "space",
+        Message {
+            message_id: "ab-prop-pit-space",
+        },
+    ),
+    (
+        "batter",
+        Message {
+            message_id: "ab-prop-batter",
+        },
+    ),
+    (
+        "filled",
+        Message {
+            message_id: "ab-prop-pit-filled",
+        },
+    ),
+    (
+        "road_width",
+        Message {
+            message_id: "ab-prop-road-width",
+        },
+    ),
+    (
+        "walk_width",
+        Message {
+            message_id: "ab-prop-walk-width",
+        },
+    ),
+    (
+        "road_radius",
+        Message {
+            message_id: "ab-prop-road-radius",
+        },
+    ),
+    (
+        "road_grade",
+        Message {
+            message_id: "ab-prop-road-grade",
+        },
+    ),
+    (
+        "road_length",
+        Message {
+            message_id: "ab-prop-road-length",
+        },
+    ),
+    (
         "closure",
         Message {
             message_id: "ab-prop-closure",
@@ -3778,7 +3832,8 @@ const UNDERLAY_LAYER_LABEL: Message = Message {
 };
 
 /// The readable name of a field or variant; the rows of a roof's edges are numbered from 1.
-fn label_text(localize: &dyn Localize, name: &str) -> String {
+/// The label of the field `name`.
+pub(crate) fn label_text(localize: &dyn Localize, name: &str) -> String {
     const SLOPED: Message = Message {
         message_id: "ab-prop-roof-edge-sloped",
     };
@@ -5126,19 +5181,7 @@ fn shown(
                         let size = topo::area(&p.boundary).abs();
                         derived.push(("area_size", format!("{size:.2} m²")));
                     }
-                    let (mut cut, mut fill) = (0.0, 0.0);
-                    for terrain in spatial::objects(snapshot, types::TERRAIN) {
-                        if let Ok(graded) = topo::graded(snapshot, &terrain) {
-                            for (_, work) in
-                                graded.earthwork.iter().filter(|(p, _)| *p == object.id)
-                            {
-                                cut += work.cut;
-                                fill += work.fill;
-                            }
-                        }
-                    }
-                    derived.push(("earth_cut", format!("{cut:.2} m³")));
-                    derived.push(("earth_fill", format!("{fill:.2} m³")));
+                    earthwork_rows(snapshot, object.id, &mut derived);
                 }
                 types::SITE_REGION => {
                     if let Some(r) =
@@ -5147,6 +5190,37 @@ fn shown(
                         derived.push(("area_size", format!("{:.2} m²", r.area())));
                         if r.stalls.is_some() {
                             derived.push(("stall_count", r.stall_count().to_string()));
+                        }
+                        // A region shows the fields of its kind only.
+                        let mut other: Vec<&str> = Vec::new();
+                        if let Some(it) = &r.road {
+                            let length = topo::measure(&it.axis(&r.points)).length;
+                            derived.push(("road_length", us.length_text(length, '.')));
+                            earthwork_rows(snapshot, object.id, &mut derived);
+                        } else {
+                            other.extend([
+                                "road_width",
+                                "walk_width",
+                                "road_radius",
+                                "road_grade",
+                                "batter",
+                            ]);
+                        }
+                        if r.stalls.is_none() {
+                            other.extend([
+                                "stall_width",
+                                "stall_depth",
+                                "stall_angle",
+                                "accessible",
+                            ]);
+                        }
+                        for name in other {
+                            if let Some(at) = fields.iter().position(|f| f.name == name) {
+                                fields.remove(at);
+                                if at < values.len() {
+                                    values.remove(at);
+                                }
+                            }
                         }
                     }
                 }
@@ -5454,6 +5528,26 @@ const UNDERLAY_LAYER: &str = "underlay_layer:";
 const SHAPE_NAME: &str = "component_shape:";
 /// The most layers of an underlay with a row; `archbuilder.underlay.set` takes every one.
 const MAX_LAYER_ROWS: usize = 300;
+
+/// Adds what the pad or road `id` moves in all terrains.
+fn earthwork_rows(snapshot: &Snapshot, id: arc_base::ObjectId, rows: &mut Vec<(&str, String)>) {
+    let mut sum = archbuilder_model::topo::Earthwork::default();
+    for terrain in spatial::objects(snapshot, types::TERRAIN) {
+        let Ok(graded) = archbuilder_model::topo::graded(snapshot, &terrain) else {
+            continue;
+        };
+        for (_, work) in graded.earthwork.iter().filter(|(p, _)| *p == id) {
+            sum.cut += work.cut;
+            sum.fill += work.fill;
+            sum.back += work.back;
+        }
+    }
+    rows.push(("earth_cut", format!("{:.2} m³", sum.cut)));
+    rows.push(("earth_fill", format!("{:.2} m³", sum.fill)));
+    if sum.back > 0.0 {
+        rows.push(("earth_back", format!("{:.2} m³", sum.back)));
+    }
+}
 
 /// The rows of an underlay in place of its stored lists: the storey it is shown on, whether every
 /// plan shows it, and each layer. Edits are `archbuilder.underlay.set` ([`underlay_edits`]).

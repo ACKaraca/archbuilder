@@ -261,6 +261,29 @@ pub struct CheckParams {
     pub clearance: Option<f64>,
 }
 
+impl CheckParams {
+    pub(crate) fn tolerance(&self) -> f64 {
+        self.tolerance.unwrap_or(0.005)
+    }
+
+    pub(crate) fn clearance(&self) -> f64 {
+        self.clearance.unwrap_or(0.0)
+    }
+
+    /// Whether the check looks at an element of kind `a` against one of kind `b`.
+    pub(crate) fn covers(&self, a: &str, b: &str) -> bool {
+        fn short(kind: &str) -> &str {
+            kind.trim_start_matches("archbuilder.")
+        }
+        let (a, b) = (short(a), short(b));
+        let has = |side: &Option<Vec<String>>, kind: &str| {
+            side.as_ref()
+                .is_none_or(|l| l.iter().any(|k| short(k) == kind))
+        };
+        has(&self.first, a) && has(&self.second, b) || has(&self.first, b) && has(&self.second, a)
+    }
+}
+
 /// One clash.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Clash {
@@ -295,9 +318,15 @@ pub struct Checked {
 /// `ab.io.clash_parameter` for a tolerance or clearance out of range or an unknown kind.
 #[allow(clippy::too_many_lines, reason = "one pass: gather, pair, report")]
 pub fn check(ctx: &Context<'_>, snapshot: &Snapshot, p: &CheckParams) -> Result<Checked> {
-    let tolerance = p.tolerance.unwrap_or(0.005);
-    let clearance = p.clearance.unwrap_or(0.0);
+    let (tolerance, clearance) = (p.tolerance(), p.clearance());
     if !(1e-4..=1.0).contains(&tolerance) || !(0.0..=10.0).contains(&clearance) {
+        return Err(Error::new(codes::CLASH_PARAMETER));
+    }
+    let known = |k: &String| {
+        let k = k.trim_start_matches("archbuilder.");
+        archbuilder_model::types::KEYS.contains(&format!("archbuilder.{k}").as_str())
+    };
+    if !p.first.iter().chain(&p.second).flatten().all(known) {
         return Err(Error::new(codes::CLASH_PARAMETER));
     }
     let limits = *ctx.limits();
@@ -310,26 +339,6 @@ pub fn check(ctx: &Context<'_>, snapshot: &Snapshot, p: &CheckParams) -> Result<
             solids: meshes.iter().map(Solid::of).collect(),
         })
         .collect();
-    let side = |kinds: &Option<Vec<String>>| -> Result<Option<Vec<String>>> {
-        kinds
-            .as_ref()
-            .map(|list| {
-                list.iter()
-                    .map(|k| {
-                        let k = k.trim_start_matches("archbuilder.");
-                        archbuilder_model::types::KEYS
-                            .contains(&format!("archbuilder.{k}").as_str())
-                            .then(|| k.to_owned())
-                            .ok_or_else(|| Error::new(codes::CLASH_PARAMETER))
-                    })
-                    .collect()
-            })
-            .transpose()
-    };
-    let (first, second) = (side(&p.first)?, side(&p.second)?);
-    let has = |side: &Option<Vec<String>>, kind: &str| {
-        side.as_ref().is_none_or(|l| l.iter().any(|k| k == kind))
-    };
     let low = |b: &Body| {
         b.solids
             .iter()
@@ -350,10 +359,8 @@ pub fn check(ctx: &Context<'_>, snapshot: &Snapshot, p: &CheckParams) -> Result<
         ctx.checkpoint()?;
         let end = high(a) + clearance;
         for b in order.iter().skip(i + 1).take_while(|b| low(b) <= end) {
-            let wanted = has(&first, &a.kind) && has(&second, &b.kind)
-                || has(&first, &b.kind) && has(&second, &a.kind);
             // A door or window belongs in its wall.
-            if !wanted || a.owner == Some(b.id) || b.owner == Some(a.id) {
+            if !p.covers(&a.kind, &b.kind) || a.owner == Some(b.id) || b.owner == Some(a.id) {
                 continue;
             }
             let pairs = || {

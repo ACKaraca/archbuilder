@@ -75,15 +75,20 @@ pub struct CreateIssue {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetIssue {
-    /// The issue.
-    pub issue: IdParam,
+    /// The issue; with or without `issues`.
+    #[serde(default)]
+    pub issue: Option<IdParam>,
+    /// Several issues to change in one step.
+    #[serde(default)]
+    #[schemars(length(max = 10_000))]
+    pub issues: Option<Vec<IdParam>>,
     /// The new title.
     #[serde(default)]
     pub title: Option<String>,
     /// The new note.
     #[serde(default)]
     pub note: Option<String>,
-    /// `open` or `closed`.
+    /// `open`, `closed`, or `accepted` for one that stays as it is: a check does not open it again.
     #[serde(default)]
     pub status: Option<String>,
 }
@@ -103,6 +108,17 @@ pub struct Issued {
     pub issues: Vec<IdParam>,
 }
 
+/// What a check that keeps up its issues did to them.
+#[derive(Debug, Default, Serialize, JsonSchema)]
+pub struct Tracked {
+    /// The new issues.
+    pub issues: Vec<IdParam>,
+    /// The issues whose cause came back or changed.
+    pub reopened: Vec<IdParam>,
+    /// The issues whose cause is gone.
+    pub closed: Vec<IdParam>,
+}
+
 /// Parameters of the BCF commands.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -120,6 +136,8 @@ struct Record {
     elements: Vec<ObjectId>,
     point: Option<[f64; 3]>,
     guid: Option<String>,
+    /// The check that found it and what it found.
+    source: Option<String>,
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -136,7 +154,7 @@ fn create_record(ctx: &mut Context<'_>, r: &Record) -> Result<ObjectId> {
         .take(MAX_ELEMENTS)
         .map(ToString::to_string)
         .collect();
-    let mut values = vec![None; field::GUID + 1];
+    let mut values = vec![None; field::SOURCE + 1];
     values[field::NAME] = Some(Value::String(r.title.clone()));
     values[field::NOTE] = Some(Value::String(r.note.clone()));
     values[field::STATUS] = Some(Value::String(r.status.clone()));
@@ -148,6 +166,7 @@ fn create_record(ctx: &mut Context<'_>, r: &Record) -> Result<ObjectId> {
     values[field::Y] = y;
     values[field::Z] = z;
     values[field::GUID] = r.guid.clone().map(Value::String);
+    values[field::SOURCE] = r.source.clone().map(Value::String);
     let project = spatial::project(ctx.snapshot())
         .ok_or_else(|| Error::new(codes::NO_STRUCTURE))?
         .id;
@@ -177,6 +196,7 @@ fn record_of(values: &[Option<Value>]) -> Record {
             _ => None,
         },
         guid: types::text(values, field::GUID).map(str::to_owned),
+        source: types::text(values, field::SOURCE).map(str::to_owned),
     }
 }
 
@@ -201,6 +221,7 @@ fn create(ctx: &mut Context<'_>, p: CreateIssue) -> Result<Issued> {
             elements,
             point: p.point,
             guid: None,
+            source: None,
         },
     )?;
     Ok(Issued {
@@ -215,26 +236,29 @@ fn modify_text(ctx: &mut Context<'_>, id: ObjectId, name: &str, value: String) -
 
 fn set(ctx: &mut Context<'_>, p: SetIssue) -> Result<Issued> {
     ctx.checkpoint()?;
-    let id = issue_id(ctx.snapshot(), p.issue.0)?;
-    if let Some(title) = p.title {
-        let title = clip(&title, MAX_TITLE);
-        if title.is_empty() {
-            return Err(Error::new(codes::ISSUE_INVALID));
+    let title = p.title.map(|t| clip(&t, MAX_TITLE));
+    let known = |s: &String| ["open", "closed", "accepted"].contains(&s.as_str());
+    let issues: Vec<IdParam> = p
+        .issue
+        .into_iter()
+        .chain(p.issues.into_iter().flatten())
+        .collect();
+    if issues.is_empty()
+        || title.as_ref().is_some_and(String::is_empty)
+        || !p.status.as_ref().is_none_or(known)
+    {
+        return Err(Error::new(codes::ISSUE_INVALID));
+    }
+    let note = p.note.map(|n| clip(&n, MAX_NOTE));
+    for issue in &issues {
+        let id = issue_id(ctx.snapshot(), issue.0)?;
+        for (name, value) in [("name", &title), ("note", &note), ("status", &p.status)] {
+            if let Some(value) = value {
+                modify_text(ctx, id, name, value.clone())?;
+            }
         }
-        modify_text(ctx, id, "name", title)?;
     }
-    if let Some(note) = p.note {
-        modify_text(ctx, id, "note", clip(&note, MAX_NOTE))?;
-    }
-    if let Some(status) = p.status {
-        if status != "open" && status != "closed" {
-            return Err(Error::new(codes::ISSUE_INVALID));
-        }
-        modify_text(ctx, id, "status", status)?;
-    }
-    Ok(Issued {
-        issues: vec![IdParam(id)],
-    })
+    Ok(Issued { issues })
 }
 
 fn delete(ctx: &mut Context<'_>, p: IssueRef) -> Result<Issued> {
@@ -253,22 +277,98 @@ fn name_of(snapshot: &Snapshot, id: ObjectId, kind: &str) -> String {
         .unwrap_or_else(|| kind.to_owned())
 }
 
-fn from_clashes(ctx: &mut Context<'_>, p: CheckParams) -> Result<Issued> {
+/// Brings the issues of one check up to what it `found`: the mark, title, note, element and place
+/// of each. What was found before keeps its issue; an issue of a mark in `scope` that was not found
+/// closes, and a closed one opens again when its cause is back. An accepted one opens again only
+/// when its note differs.
+pub(crate) fn track(
+    ctx: &mut Context<'_>,
+    found: Vec<(String, String, String, ObjectId, [f64; 3])>,
+    scope: impl Fn(&str) -> bool,
+) -> Result<Tracked> {
+    let mut out = Tracked::default();
+    let mut known: BTreeMap<String, (ObjectId, Record)> = BTreeMap::new();
+    for o in spatial::objects(ctx.txn()?.snapshot(), ISSUE) {
+        let record = record_of(&o.values);
+        if let Some(source) = record.source.clone().filter(|s| scope(s)) {
+            known.insert(source, (o.id, record));
+        }
+    }
+    for (mark, title, note, element, point) in found {
+        let (title, note) = (clip(&title, MAX_TITLE), clip(&note, MAX_NOTE));
+        let Some((id, old)) = known.remove(&mark) else {
+            let record = Record {
+                title,
+                note,
+                status: "open".to_owned(),
+                elements: vec![element],
+                point: Some(point),
+                guid: None,
+                source: Some(mark),
+            };
+            out.issues.push(IdParam(create_record(ctx, &record)?));
+            continue;
+        };
+        if old.title != title {
+            modify_text(ctx, id, "name", title)?;
+        }
+        let same = old.note == note;
+        if !same {
+            modify_text(ctx, id, "note", note)?;
+        }
+        if old.status == "closed" || old.status == "accepted" && !same {
+            modify_text(ctx, id, "status", "open".to_owned())?;
+            out.reopened.push(IdParam(id));
+        }
+    }
+    for (id, old) in known.into_values() {
+        if old.status != "closed" {
+            modify_text(ctx, id, "status", "closed".to_owned())?;
+            out.closed.push(IdParam(id));
+        }
+    }
+    Ok(out)
+}
+
+/// The mark of an issue the clash check made: how deep and how near it looked.
+fn clash_mark(tolerance: f64, clearance: f64) -> String {
+    format!("clash {tolerance} {clearance}")
+}
+
+/// Whether a check of `now` would have found again what the check of `mark` found.
+fn sees(now: (f64, f64), mark: &str) -> bool {
+    let mut parts = mark.split(' ').skip(1).map(str::parse::<f64>);
+    let (Some(Ok(tolerance)), Some(Ok(clearance))) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    now.0 <= tolerance && now.1 >= clearance
+}
+
+fn from_clashes(ctx: &mut Context<'_>, p: CheckParams) -> Result<Tracked> {
     ctx.checkpoint()?;
     let found = check(ctx, ctx.snapshot(), &p)?;
-    let mut known: BTreeSet<Vec<ObjectId>> = spatial::objects(ctx.snapshot(), ISSUE)
-        .iter()
-        .map(|o| {
-            let mut ids = elements_of(&o.values);
-            ids.sort_unstable();
-            ids
-        })
-        .collect();
-    let mut made = Vec::new();
-    for clash in found.clashes {
+    let now = (p.tolerance(), p.clearance());
+    let mut known: BTreeMap<Vec<ObjectId>, (ObjectId, Record)> =
+        spatial::objects(ctx.snapshot(), ISSUE)
+            .iter()
+            .map(|o| {
+                let record = record_of(&o.values);
+                let mut ids = record.elements.clone();
+                ids.sort_unstable();
+                (ids, (o.id, record))
+            })
+            .collect();
+    let by_check = |r: &Record| r.source.as_deref().is_some_and(|s| s.starts_with("clash "));
+    let mut out = Tracked::default();
+    for clash in &found.clashes {
         let mut ids = vec![clash.a.0, clash.b.0];
         ids.sort_unstable();
-        if !known.insert(ids.clone()) {
+        if let Some((id, old)) = known.remove(&ids) {
+            // An issue closed by hand before checks kept up their issues stays closed.
+            if by_check(&old) && old.status == "closed" {
+                modify_text(ctx, id, "status", "open".to_owned())?;
+                out.reopened.push(IdParam(id));
+            }
             continue;
         }
         let title = format!(
@@ -276,6 +376,12 @@ fn from_clashes(ctx: &mut Context<'_>, p: CheckParams) -> Result<Issued> {
             name_of(ctx.snapshot(), clash.a.0, &clash.kinds[0]),
             name_of(ctx.snapshot(), clash.b.0, &clash.kinds[1]),
         );
+        // A clearance issue is seen again only by a check that looks as far.
+        let reach = if clash.kind == "clearance" {
+            now.1
+        } else {
+            0.0
+        };
         let record = Record {
             title: clip(&title, MAX_TITLE),
             note: String::new(),
@@ -283,10 +389,66 @@ fn from_clashes(ctx: &mut Context<'_>, p: CheckParams) -> Result<Issued> {
             elements: ids,
             point: Some(clash.point),
             guid: None,
+            source: Some(clash_mark(now.0, reach)),
         };
-        made.push(IdParam(create_record(ctx, &record)?));
+        out.issues.push(IdParam(create_record(ctx, &record)?));
     }
-    Ok(Issued { issues: made })
+    if found.truncated {
+        return Ok(out);
+    }
+    let kind = |id: &ObjectId| spatial::type_of(ctx.snapshot(), *id);
+    let mut gone = Vec::new();
+    for (ids, (id, old)) in &known {
+        let seen = match ids.as_slice() {
+            [a, b] => match (kind(a), kind(b)) {
+                (Some(a), Some(b)) => p.covers(&a, &b),
+                // One of the two is deleted.
+                _ => true,
+            },
+            _ => false,
+        };
+        let mark = old.source.as_deref().unwrap_or_default();
+        if seen && by_check(old) && old.status != "closed" && sees(now, mark) {
+            gone.push(*id);
+        }
+    }
+    for id in gone {
+        modify_text(ctx, id, "status", "closed".to_owned())?;
+        out.closed.push(IdParam(id));
+    }
+    Ok(out)
+}
+
+/// The `issues` (each with its elements) that go together: those that name one element, the
+/// element with the most of them first. An issue that shares no element with another stands
+/// alone, under no element, at the end.
+#[must_use]
+pub fn groups(issues: &[(ObjectId, Vec<ObjectId>)]) -> Vec<(Option<ObjectId>, Vec<ObjectId>)> {
+    let mut left: Vec<&(ObjectId, Vec<ObjectId>)> = issues.iter().collect();
+    let mut out = Vec::new();
+    loop {
+        let mut count: BTreeMap<ObjectId, usize> = BTreeMap::new();
+        for id in left
+            .iter()
+            .flat_map(|(_, e)| e.iter().collect::<BTreeSet<_>>())
+        {
+            *count.entry(*id).or_default() += 1;
+        }
+        // Of equals the first, so that the order stays when an issue goes.
+        let best = count
+            .into_iter()
+            .filter(|(_, n)| *n > 1)
+            .min_by_key(|(id, n)| (usize::MAX - n, *id));
+        let Some((element, _)) = best else { break };
+        let (with, without): (Vec<_>, Vec<_>) =
+            left.into_iter().partition(|(_, e)| e.contains(&element));
+        out.push((Some(element), with.into_iter().map(|(id, _)| *id).collect()));
+        left = without;
+    }
+    if !left.is_empty() {
+        out.push((None, left.into_iter().map(|(id, _)| *id).collect()));
+    }
+    out
 }
 
 /// Parameters of `archbuilder.issue.from_access`, in meters; the usual values when absent
@@ -363,6 +525,7 @@ fn from_access(ctx: &mut Context<'_>, p: AccessParams) -> Result<Issued> {
             elements: vec![found.object],
             point: Some(found.at),
             guid: None,
+            source: None,
         };
         made.push(IdParam(create_record(ctx, &record)?));
     }
@@ -390,6 +553,7 @@ fn from_ids(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
             elements,
             point: None,
             guid: None,
+            source: None,
         };
         made.push(IdParam(create_record(ctx, &record)?));
     }
@@ -398,7 +562,7 @@ fn from_ids(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
 
 fn from_compare(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
     ctx.checkpoint()?;
-    let found = crate::compare::compare(ctx, &p.path)?;
+    let (found, _) = crate::compare::compare(ctx, &p.path)?;
     let file = std::path::Path::new(&p.path)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -431,6 +595,7 @@ fn from_compare(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
             elements,
             point: None,
             guid: None,
+            source: None,
         };
         made.push(IdParam(create_record(ctx, &record)?));
     }

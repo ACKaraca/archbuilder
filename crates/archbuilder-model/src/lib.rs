@@ -88,8 +88,10 @@ pub mod foundation;
 pub mod frame;
 pub mod frame_diagram;
 pub mod framing;
+pub mod grading;
 pub mod graph;
 pub mod graphics;
+pub mod ground_map;
 pub mod group;
 pub mod hand;
 pub mod headroom;
@@ -124,6 +126,7 @@ pub mod ramp;
 pub mod rebar;
 pub mod recognize;
 pub mod revision;
+pub mod road;
 pub mod roof;
 pub mod roof_edge;
 pub mod roof_extrusion;
@@ -275,6 +278,23 @@ pub mod defaults {
         } else {
             format!("Parking {n}")
         }
+    }
+
+    /// The name of the road numbered `n` in `language`: `Road 1`, `Yol 1`.
+    #[must_use]
+    pub fn road(language: &str, n: usize) -> String {
+        format!("{} {n}", if turkish(language) { "Yol" } else { "Road" })
+    }
+
+    /// The name of the excavation numbered `n` in `language`: `Excavation 1`, `Kazı 1`.
+    #[must_use]
+    pub fn excavation(language: &str, n: usize) -> String {
+        let word = if turkish(language) {
+            "Kazı"
+        } else {
+            "Excavation"
+        };
+        format!("{word} {n}")
     }
 
     /// The name of the 3D view numbered `n` in `language`: `3D View 2`, `3B Görünüm 2`.
@@ -693,6 +713,69 @@ pub mod defaults {
             (false, false) => "Moving walk",
         };
         format!("{word} {n}")
+    }
+
+    /// What a linked model has other than this one: a distance moved, another size, another name.
+    #[must_use]
+    pub fn link_change(
+        language: &str,
+        moved: f64,
+        size: Option<[f64; 2]>,
+        name: Option<&str>,
+    ) -> String {
+        let tr = turkish(language);
+        let mut out = Vec::new();
+        if moved.is_infinite() {
+            out.push(
+                if tr {
+                    "Çizgisi değişti"
+                } else {
+                    "Its line has changed"
+                }
+                .to_owned(),
+            );
+        } else if moved > 0.0 {
+            out.push(if tr {
+                format!("{moved:.3} m kaydı")
+            } else {
+                format!("Moved by {moved:.3} m")
+            });
+        }
+        if let Some([w, d]) = size {
+            out.push(if tr {
+                format!("Boyutu artık {w:.3} × {d:.3} m")
+            } else {
+                format!("Now {w:.3} × {d:.3} m")
+            });
+        }
+        if let Some(name) = name {
+            out.push(if tr {
+                format!("Adı artık {name}")
+            } else {
+                format!("Now named {name}")
+            });
+        }
+        out.join("; ")
+    }
+
+    /// What is said of an element that is gone from the linked model.
+    #[must_use]
+    pub fn link_gone(language: &str) -> &'static str {
+        if turkish(language) {
+            "Bağlı modelde artık yok"
+        } else {
+            "No longer in the linked model"
+        }
+    }
+
+    /// What is said of an element that only the linked model has.
+    #[must_use]
+    pub fn link_new(language: &str) -> &'static str {
+        if turkish(language) {
+            "Bağlı modelde yeni"
+        } else {
+            "New in the linked model"
+        }
     }
 
     /// The title of the issue the accessibility check makes of a finding.

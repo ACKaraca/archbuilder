@@ -140,6 +140,8 @@ pub(super) struct Habits {
     pub(super) true_north: f64,
     /// The 3D view shown in this frame and its display; `None` for a drawing.
     pub(super) shown_3d: Option<Shown>,
+    /// The map of the ground of the 3D view that has no record.
+    ground_3d: Option<archbuilder_model::ground_map::GroundMap>,
     /// The section box of the open 3D view.
     pub(super) section: Option<arc_gpu::display::Section>,
     /// The temporary lists alone (without what a plan view or a top view adds): the banner counts
@@ -191,6 +193,7 @@ impl Default for Habits {
             look_3d: Look::default(),
             true_north: 0.0,
             shown_3d: None,
+            ground_3d: None,
             section: None,
             temporary: Lists::default(),
             reveal: false,
@@ -249,6 +252,7 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         }
         ("keys" | "anahtar", []) => Intent::new(ui::KEY_TABLES),
         ("colors" | "renkler", []) => Intent::new(ui::COLOR_ROOMS),
+        ("groundmap" | "arazimap" | "araziharitasi", []) => Intent::new(ui::GROUND_MAP),
         ("renumber" | "numarala", []) => Intent::new(ui::NUMBERING),
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
         ("graphs" | "grafikler", []) => Intent::new(ui::GRAPHS),
@@ -483,19 +487,15 @@ impl WallInteraction {
         self.habits.memory.observe(cx.selection());
         self.habits.snap_on = !matches!(cx.setting(SNAP_SETTING), Some(SettingValue::Bool(false)));
         #[allow(clippy::cast_precision_loss, reason = "a step of at most 1000 mm")]
-        let grid = match cx.setting(GRID_SETTING) {
-            Some(SettingValue::Int(mm)) if mm > 0 => mm as f64 / 1000.0,
-            _ => GRID,
-        };
-        self.habits.grid = grid;
-        let Ok(document) = cx.document() else {
+        if let Some(SettingValue::Int(mm)) = cx.setting(GRID_SETTING) {
+            self.habits.grid = if mm > 0 { mm as f64 / 1000.0 } else { GRID };
+        }
+        let Ok(snapshot) = cx.document().map(|d| d.snapshot()) else {
             return;
         };
-        let snapshot = document.snapshot();
         self.habits.temporary = self.habits.vis.lists(&snapshot).clone();
         self.habits.lists = if self.habits.reveal {
-            // shortcut: the 3D view shows hidden elements in their own colors, not tinted.
-            Lists::default()
+            Lists::default() // shortcut: the 3D view does not tint what is hidden here.
         } else {
             self.habits.temporary.clone()
         };
@@ -526,6 +526,7 @@ impl WallInteraction {
         crate::room_view::shared().set_hidden(hidden_rooms);
         // The drawings of the plan views are objects of their own: the 3D view hides them, a plan
         // view shows only its own drawing, which the temporary state filters instead.
+        cx.ask_extraction(&crate::versions::changed(&snapshot));
         self.habits.plan = crate::plan_state::current_in(cx.tab(), &snapshot);
         self.habits.model = crate::plan_state::model_in(cx.tab(), &snapshot);
         self.habits.shown_3d = None;
@@ -546,7 +547,7 @@ impl WallInteraction {
             Some(view) => {
                 self.habits.shown_plan = Some(view);
                 let temporary = &self.habits.temporary;
-                let filter = super::views::filter(temporary, self.habits.reveal);
+                let filter = super::views::filter(&snapshot, temporary, self.habits.reveal);
                 if crate::plan_state::set_filter(view, filter) {
                     cx.ask_extraction(&[view]);
                 }
@@ -569,7 +570,8 @@ impl WallInteraction {
                 }
                 let kept = (self.habits.style_3d, self.habits.look_3d);
                 let now = crate::display_dialog::preview(cx.tab(), None).unwrap_or(kept);
-                let (changed, styled) = crate::view_tint::refresh(&snapshot, None, now);
+                let (changed, styled) =
+                    crate::view_tint::refresh(&snapshot, None, now, self.habits.ground_3d.clone());
                 cx.ask_extraction(&changed);
                 self.habits.lists.hidden.extend(styled);
                 // The drawings are objects of their own (a storey's for its default view).
@@ -1371,6 +1373,24 @@ impl WallInteraction {
     }
 
     /// Runs a macro on what is selected, as one undo step, and selects what it made.
+    /// Gives the open view the next map of the ground. The 3D view without a record keeps its map
+    /// for the session.
+    fn map_ground(&mut self, cx: &InteractionContext<'_>) -> Result<()> {
+        let snapshot = cx.document()?.snapshot();
+        let view = crate::plan_state::current_in(cx.tab(), &snapshot)
+            .or_else(|| self.habits.shown_3d.and_then(|s| s.view));
+        match view {
+            Some(view) => cx.ask(
+                Intent::new(archbuilder_commands::earth::MAP_GROUND).with("view", view.to_string()),
+            ),
+            None => {
+                self.habits.ground_3d =
+                    archbuilder_model::ground_map::GroundMap::next(self.habits.ground_3d.as_ref());
+            }
+        }
+        Ok(())
+    }
+
     fn run_macro(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
         let (it, on_storey, offset, times) = crate::macro_window::asked(intent)?;
         let document = cx.document()?;
@@ -1469,6 +1489,7 @@ impl WallInteraction {
                 crate::color_legend::toggle();
                 Ok(())
             }
+            ui::GROUND_MAP => self.map_ground(cx),
             ui::NUMBERING => {
                 crate::numbering_window::toggle();
                 Ok(())

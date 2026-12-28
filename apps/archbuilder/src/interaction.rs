@@ -116,7 +116,7 @@ const PROMPTED: [&str; 23] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 33] = [
+const REPEATED: [&str; 34] = [
     archbuilder_commands::in_place::FAMILY_DRAW,
     archbuilder_commands::in_place::FAMILY_TURN,
     archbuilder_commands::in_place::FAMILY_DRAW_ADD,
@@ -150,10 +150,23 @@ const REPEATED: [&str; 33] = [
     archbuilder_commands::site::PROPERTY_LINE_CREATE,
     archbuilder_commands::site::REGION_CREATE,
     archbuilder_commands::site::PARKING_CREATE,
+    archbuilder_commands::earth::ROAD_CREATE,
 ];
 
 /// The commands that read the file of a record again, each with the kind of the record.
-const RELOADS: [(&str, &str); 2] = [
+const RELOADS: [(&str, &str); 5] = [
+    (
+        archbuilder_io::follow::FOLLOW,
+        archbuilder_model::types::LINK,
+    ),
+    (
+        archbuilder_io::follow::TAKE_OVER,
+        archbuilder_model::types::LINK,
+    ),
+    (
+        archbuilder_io::scan_terrain::FROM_SCAN,
+        archbuilder_model::types::LINK,
+    ),
     (
         archbuilder_io::underlay::UNDERLAY_RELOAD,
         archbuilder_model::types::UNDERLAY,
@@ -168,7 +181,7 @@ const SCAN_REST: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The commands of [`REPEATED`] that take no storey: their elements belong to the site, or they
 /// change the selected body.
-pub(crate) const NO_STOREY: [&str; 7] = [
+pub(crate) const NO_STOREY: [&str; 8] = [
     archbuilder_commands::in_place::FAMILY_DRAW_ADD,
     archbuilder_commands::in_place::FAMILY_DRAW_CUT,
     archbuilder_commands::site::TERRAIN_CREATE,
@@ -176,6 +189,7 @@ pub(crate) const NO_STOREY: [&str; 7] = [
     archbuilder_commands::site::PROPERTY_LINE_CREATE,
     archbuilder_commands::site::REGION_CREATE,
     archbuilder_commands::site::PARKING_CREATE,
+    archbuilder_commands::earth::ROAD_CREATE,
 ];
 
 /// The detail commands and those that draw a path of clicked points in the plan.

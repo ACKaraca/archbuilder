@@ -4,7 +4,8 @@
 //!
 //! What a look does to the elements themselves is done here too: the white model, the edges drawn
 //! by hand ([`archbuilder_model::hand`]) and the building taken apart
-//! ([`archbuilder_model::explode`]).
+//! ([`archbuilder_model::explode`]). So is the map of the ground
+//! ([`archbuilder_model::ground_map`]), which lies on the terrain in the colors of its classes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -14,6 +15,7 @@ use arc_base::math::{Point3, Vector3};
 use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
 use arc_doc::{Object, Snapshot};
 use arc_gpu::{Extraction, LineItem, LinePath, LineStyle, LineWidth, MeshItem, RenderItem};
+use archbuilder_model::ground_map::{self, GroundMap};
 use archbuilder_model::model_view::VisualStyle;
 use archbuilder_model::view::Category;
 use archbuilder_model::view_look::Look;
@@ -27,6 +29,8 @@ static TINTS: Mutex<Tints> = Mutex::new(Tints {
     hidden: BTreeSet::new(),
     offsets: BTreeMap::new(),
     paint: Paint { all: None, hand: 0 },
+    ground: None,
+    versions: 0,
 });
 
 /// The cardboard of a white model; the paper of a drawing by hand is [`Color::WHITE`].
@@ -85,15 +89,26 @@ struct Tints {
     /// How far elements are drawn from their place.
     offsets: BTreeMap<ObjectId, [f64; 3]>,
     paint: Paint,
+    /// The map the ground shows.
+    ground: Option<GroundMap>,
+    /// The comparison of two versions the colors count in ([`crate::versions::key`]).
+    versions: usize,
 }
 
-/// Recomputes the tints for the 3D view `view` (`None` for the default one) displayed as `shown`,
-/// and returns the elements that are drawn differently and those the view's graphics hide.
+/// The map of the ground the open 3D view shows.
+pub fn ground() -> Option<GroundMap> {
+    TINTS.lock().ok()?.ground.clone()
+}
+
+/// Recomputes the tints for the 3D view `view` (`None` for the default one) displayed as `shown`
+/// with the map `ground`, and returns the elements that are drawn differently and those the view's graphics hide.
 pub fn refresh(
     snapshot: &Snapshot,
     view: Option<ObjectId>,
     shown: (VisualStyle, Look),
+    ground: Option<GroundMap>,
 ) -> (Vec<ObjectId>, Vec<ObjectId>) {
+    let versions = crate::versions::key(snapshot);
     let Ok(mut tints) = TINTS.lock() else {
         return (Vec::new(), Vec::new());
     };
@@ -101,10 +116,15 @@ pub fn refresh(
         .of
         .as_ref()
         .is_some_and(|(s, v, l)| *v == view && *l == shown && s.ptr_eq(snapshot))
+        && tints.ground == ground
+        && tints.versions == versions
     {
         return (Vec::new(), tints.hidden.iter().copied().collect());
     }
-    let (colors, hidden) = compute(snapshot, view);
+    let (mut colors, hidden) = compute(snapshot, view);
+    for (id, rgba) in crate::versions::colors(snapshot) {
+        colors.insert(id, Color::from_srgb8(rgba));
+    }
     let record = view.and_then(|id| spatial::get(snapshot, id));
     let offsets = explode::offsets(snapshot, record.as_deref(), shown.1.explode);
     let paint = Paint::of(shown);
@@ -119,6 +139,10 @@ pub fn refresh(
                 .map(|o| o.id),
         );
     }
+    if ground != tints.ground {
+        let terrains = spatial::objects(snapshot, types::TERRAIN);
+        changed.extend(terrains.iter().map(|t| t.id));
+    }
     let out = hidden.iter().copied().collect();
     *tints = Tints {
         of: Some((snapshot.clone(), view, shown)),
@@ -126,6 +150,8 @@ pub fn refresh(
         hidden,
         offsets,
         paint,
+        ground,
+        versions,
     };
     (changed.into_iter().collect(), out)
 }
@@ -316,6 +342,47 @@ fn pencil(extraction: &Extraction, strength: u8) -> Vec<RenderItem> {
     out
 }
 
+/// Lays the classes of `map` on the terrain `id`, just over its surface.
+fn lay(
+    snapshot: &Snapshot,
+    id: ObjectId,
+    map: &GroundMap,
+    extraction: &mut Extraction,
+) -> Result<()> {
+    const LIFT: f64 = 0.01;
+    for class in ground_map::classes(snapshot, &[id], map, '.') {
+        let first = class.pieces.first().and_then(|p| p.points.first());
+        let Some(&[x, y]) = first else { continue };
+        let origin = Point3::new(x, y, 0.0);
+        let mut points = Vec::new();
+        let mut triangles = Vec::new();
+        for piece in &class.pieces {
+            let Ok(from) = u32::try_from(points.len()) else {
+                break;
+            };
+            points.extend(
+                piece
+                    .points
+                    .iter()
+                    .map(|p| Point3::new(p[0], p[1], piece.plane.z(*p) + LIFT)),
+            );
+            let count = u32::try_from(piece.points.len()).unwrap_or(0);
+            triangles.extend((2..count).map(|k| [from, from + k - 1, from + k]));
+        }
+        let mesh = arc_mesh::TriMesh::new(points, triangles, &Limits::DEFAULT)?;
+        let geometry = extraction.add_geometry(mesh, origin);
+        let mut colored = arc_gpu::MeshInstance::new(class.color);
+        // Pavements and floors on the ground show whole.
+        colored.flags |= arc_gpu::draft::GROUND;
+        extraction.items.push(RenderItem::Mesh(MeshItem {
+            geometry,
+            origin,
+            instances: vec![colored],
+        }));
+    }
+    Ok(())
+}
+
 /// [`shell::extractor`] with what the open 3D view does to the elements applied to what `f`
 /// extracts.
 pub fn extractor(
@@ -323,7 +390,15 @@ pub fn extractor(
 ) -> arc_gpu::extract::Extractor {
     shell::extractor(move |snapshot, object, cancel| {
         let key = spatial::type_of(snapshot, object.id).unwrap_or_default();
-        f(snapshot, object, cancel).map(|e| dress(object.id, &key, e))
+        let mut out = f(snapshot, object, cancel)?;
+        // The ground keeps its color, but for its map.
+        if key != types::TERRAIN {
+            return Ok(dress(object.id, &key, out));
+        }
+        if let Some(map) = ground() {
+            lay(snapshot, object.id, &map, &mut out)?;
+        }
+        Ok(out)
     })
 }
 
