@@ -11,7 +11,7 @@ use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehav
 use arc_doc::Snapshot;
 use archbuilder_model::element_type as et;
 use archbuilder_model::expr::DataType;
-use archbuilder_model::schedule::{self as sched, Category, Edit, Field, Schedule};
+use archbuilder_model::schedule::{self as sched, Category, Edit, Field, Look, Rule, Schedule};
 use archbuilder_model::sheet::{self, Item, ItemKind, Sheet};
 use archbuilder_model::sheet_layout as layout;
 use archbuilder_model::types::{self, SCHEDULE};
@@ -90,6 +90,14 @@ pub enum CategoryParam {
     Materials,
     /// Concept masses.
     Masses,
+    /// The sheets.
+    Sheets,
+    /// The plans, sections, elevations and 3D views.
+    Views,
+    /// The revisions.
+    Revisions,
+    /// The members of selection sets.
+    Members,
 }
 
 impl From<CategoryParam> for Category {
@@ -115,6 +123,10 @@ impl From<CategoryParam> for Category {
             CategoryParam::Runs => Self::Runs,
             CategoryParam::Materials => Self::Materials,
             CategoryParam::Masses => Self::Masses,
+            CategoryParam::Sheets => Self::Sheets,
+            CategoryParam::Views => Self::Views,
+            CategoryParam::Revisions => Self::Revisions,
+            CategoryParam::Members => Self::Members,
         }
     }
 }
@@ -171,6 +183,49 @@ impl From<FieldParam> for Field {
     }
 }
 
+/// A color rule: rows for which `when` is true stand out.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RuleParam {
+    /// A formula over the fields' keys, in meters and square meters: `area < 9`.
+    #[schemars(length(min = 1, max = 2048))]
+    pub when: String,
+    /// The key of the column that is colored; the whole row by default.
+    #[serde(default)]
+    pub column: Option<String>,
+    /// The color of the text, `#rrggbb`.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// The color behind the text, `#rrggbb`.
+    #[serde(default)]
+    pub background: Option<String>,
+    /// Bold text.
+    #[serde(default)]
+    pub bold: bool,
+}
+
+fn rules_of(rules: Vec<RuleParam>) -> Result<Vec<Rule>> {
+    let color = |text: Option<String>| {
+        text.filter(|t| !t.is_empty())
+            .map(|t| crate::material::parse_color(&t))
+            .transpose()
+    };
+    rules
+        .into_iter()
+        .map(|r| {
+            Ok(Rule {
+                when: r.when.trim().to_owned(),
+                column: r.column.filter(|c| !c.is_empty()),
+                look: Look {
+                    text: color(r.text)?,
+                    background: color(r.background)?,
+                    bold: r.bold,
+                },
+            })
+        })
+        .collect()
+}
+
 /// Parameters of `archbuilder.schedule.create`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -198,6 +253,10 @@ pub struct CreateSchedule {
     /// One row per element (the default), else equal rows are aggregated with a count.
     #[serde(default)]
     pub itemized: Option<bool>,
+    /// The color rules, in order; a later one wins. An empty list takes them away.
+    #[serde(default)]
+    #[schemars(length(max = 32))]
+    pub rules: Option<Vec<RuleParam>>,
 }
 
 /// What `archbuilder.schedule.create` returns.
@@ -395,6 +454,10 @@ pub struct UpdateSchedule {
     /// Itemized or aggregated.
     #[serde(default)]
     pub itemized: Option<bool>,
+    /// The color rules, in order; a later one wins. An empty list takes them away.
+    #[serde(default)]
+    #[schemars(length(max = 32))]
+    pub rules: Option<Vec<RuleParam>>,
 }
 
 /// Parameters of `archbuilder.schedule.delete`, `table` and `export_csv`'s reading half.
@@ -502,6 +565,7 @@ fn make(ctx: &mut Context<'_>, p: CreateSchedule) -> Result<ScheduleMade> {
     s.sort = p.sort.unwrap_or_default();
     s.group = p.group.filter(|g| !g.is_empty());
     s.itemized = p.itemized.unwrap_or(true);
+    s.rules = rules_of(p.rules.unwrap_or_default())?;
     let id = create(ctx, SCHEDULE, Some(owner), s.values())?;
     ensure_valid(ctx)?;
     Ok(ScheduleMade {
@@ -511,6 +575,7 @@ fn make(ctx: &mut Context<'_>, p: CreateSchedule) -> Result<ScheduleMade> {
 
 fn update(ctx: &mut Context<'_>, p: UpdateSchedule) -> Result<ScheduleMade> {
     let mut s = resolve(ctx, &p.schedule)?;
+    let recomputed = p.rules.is_some() || p.fields.is_some() || p.filter.is_some();
     if let Some(name) = p.name {
         s.name = name.trim().to_owned();
     }
@@ -529,6 +594,13 @@ fn update(ctx: &mut Context<'_>, p: UpdateSchedule) -> Result<ScheduleMade> {
     if let Some(itemized) = p.itemized {
         s.itemized = itemized;
     }
+    if let Some(rules) = p.rules {
+        s.rules = rules_of(rules)?;
+    }
+    if recomputed {
+        // A filter or a rule that no row can answer would leave the table empty.
+        sched::table(ctx.snapshot(), &s)?;
+    }
     let values = s.values();
     let txn = ctx.txn()?;
     for (i, value) in values.into_iter().enumerate() {
@@ -539,6 +611,7 @@ fn update(ctx: &mut Context<'_>, p: UpdateSchedule) -> Result<ScheduleMade> {
             sched::field::SORT => "sort",
             sched::field::GROUP => "group",
             sched::field::ITEMIZED => "itemized",
+            sched::field::RULES => "rules",
             _ => continue,
         };
         txn.modify(s.id, arc_doc::FieldPath::new(name), value)?;
@@ -687,7 +760,7 @@ fn set_cell(ctx: &mut Context<'_>, p: SetCell) -> Result<CellSet> {
     for IdParam(id) in p.elements {
         let object = spatial::get(ctx.snapshot(), id)
             .filter(|_| {
-                spatial::type_of(ctx.snapshot(), id).as_deref() == Some(s.category.element_key())
+                spatial::type_of(ctx.snapshot(), id).is_some_and(|key| s.category.lists(&key))
             })
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         // A value the type decides is edited on the type, once for all the elements that share it.

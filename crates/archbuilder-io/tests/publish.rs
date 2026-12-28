@@ -860,3 +860,40 @@ fn a_sheet_draws_the_rows_and_the_logo_of_its_title_block() {
     );
     assert_eq!(texts(sheet_id).0, built_in);
 }
+
+#[test]
+fn a_colored_schedule_row_is_colored_on_the_sheet() {
+    let (env, _) = plan_set();
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Sheets", "category": "sheets", "fields": ["number", "name"],
+        "rules": [
+            {"when": "number != \"\"", "background": "#102030"},
+            {"when": "number != \"\"", "column": "name", "text": "#ff0000"},
+        ]}),
+    );
+    let snapshot = env.document.snapshot();
+    let schedule = archbuilder_model::schedule::all(&snapshot).remove(0);
+    env.run(
+        "archbuilder.sheet.place_item",
+        json!({"sheet": sheet_id(&env), "kind": "schedule", "schedule": schedule.id.to_string(),
+               "x": 20.0, "y": 560.0, "size": 80.0}),
+    );
+    let snapshot = env.document.snapshot();
+    let sheet = &sheet::sheets(&snapshot)[0];
+    let shown = archbuilder_io::publish::preview(&snapshot, sheet.id, "en").unwrap();
+    let dark = shown
+        .fills
+        .iter()
+        .filter(|(_, c)| c.to_srgb8() == [0x10, 0x20, 0x30, 255]);
+    assert_eq!(dark.count(), 2);
+    // Without a color of its own the text over a dark cell is white.
+    let color = |field| {
+        let text = archbuilder_model::types::text(&sheet.values, field).unwrap();
+        let of = shown.texts.iter().filter(|t| t.text == text);
+        of.map(|t| t.color.to_srgb8()).collect::<Vec<_>>()
+    };
+    use archbuilder_model::types::sheet as f;
+    assert!(color(f::NUMBER).contains(&[255; 4]));
+    assert!(color(f::NAME).contains(&[255, 0, 0, 255]));
+}

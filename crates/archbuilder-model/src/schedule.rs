@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use arc_base::id::Identifier;
-use arc_base::{Dimension, Error, ObjectId, Quantity, Result};
+use arc_base::{Color, Dimension, Error, ObjectId, Quantity, Result};
 use arc_doc::{Bound, EnumVariant, FieldDecl, Object, Snapshot, Value, ValueType};
 use arc_solve::Value as SolveValue;
 
@@ -27,6 +27,7 @@ use crate::element_type::{self as et, TypeKind};
 use crate::error::codes;
 use crate::expr::{self, DataType, Evaluated, Formula};
 use crate::quantity::{self, Quantities};
+use crate::schedule_docs as docs;
 use crate::spatial;
 use crate::types::{self, AREA, CIRCUIT, DOOR, ROOM, SCHEDULE, STOREY, WALL, WINDOW};
 
@@ -36,6 +37,8 @@ pub const MAX_FIELDS: usize = 64;
 pub const MAX_SORT: usize = 8;
 /// The most elements one table lists; the rest are left out.
 pub const MAX_ROWS: usize = 100_000;
+/// The most color rules of one schedule.
+pub const MAX_RULES: usize = 32;
 /// The longest filter or calculated formula, in bytes.
 pub const MAX_FORMULA: u64 = 2048;
 
@@ -55,6 +58,10 @@ pub mod field {
     pub const GROUP: usize = 5;
     /// Whether every element has its own row (the default) or equal rows are aggregated.
     pub const ITEMIZED: usize = 6;
+    /// The color rules (records, see [`super::Rule`]).
+    pub const RULES: usize = 7;
+    /// The selection set whose members are listed; absent lists the members of every set.
+    pub const SET: usize = 8;
 }
 
 coded! {
@@ -101,6 +108,14 @@ coded! {
         Materials = 18, "materials";
         /// Concept masses with their floors.
         Masses = 19, "masses";
+        /// The sheets of the project.
+        Sheets = 20, "sheets";
+        /// The plans, sections, elevations and 3D views.
+        Views = 21, "views";
+        /// The revisions.
+        Revisions = 22, "revisions";
+        /// The members of selection sets, the parts list of a set.
+        Members = 23, "members";
     }
 }
 
@@ -129,7 +144,17 @@ impl Category {
             Self::Foundations => crate::types::FOUNDATION,
             Self::Runs => crate::types::RUN,
             Self::Materials => crate::types::MATERIAL,
+            Self::Sheets => types::SHEET,
+            Self::Views => types::PLAN_VIEW,
+            Self::Revisions => types::REVISION,
+            Self::Members => types::SELECTION_SET,
         }
+    }
+
+    /// Whether the category lists objects of the type `key`.
+    #[must_use]
+    pub fn lists(self, key: &str) -> bool {
+        key == self.element_key() || (self == Self::Views && key == types::MODEL_VIEW)
     }
 
     /// The category whose name is `name`.
@@ -156,6 +181,10 @@ impl Category {
             Self::Foundations => &MEMBER_COLUMNS,
             Self::Runs => &RUN_COLUMNS,
             Self::Materials => &MATERIAL_COLUMNS,
+            Self::Sheets => &SHEET_COLUMNS,
+            Self::Views => &VIEW_COLUMNS,
+            Self::Revisions => &REVISION_COLUMNS,
+            Self::Members => &SET_COLUMNS,
         }
     }
 
@@ -179,6 +208,10 @@ impl Category {
             Self::Foundations => &["mark", "storey", "length", "volume"],
             Self::Runs => &["mark", "length", "width", "height"],
             Self::Materials => &["material", "area", "volume", "mass", "cost", "carbon"],
+            Self::Sheets => &["number", "name", "scale", "revision", "date"],
+            Self::Views => &["name", "kind", "scale", "sheet"],
+            Self::Revisions => &["number", "date", "description", "sheet"],
+            Self::Members => &["mark", "kind", "type", "length", "volume", "mass"],
             Self::Circuits => &[
                 "panel", "slot", "name", "load", "current", "breaker", "wire",
             ],
@@ -380,6 +413,13 @@ impl Source<'_> {
             .and_then(|a| spatial::get(self.snapshot, a.scheme))
             .and_then(|o| types::text(&o.values, 0).map(|n| Cell::Text(n.to_owned())))
             .unwrap_or(Cell::Empty)
+    }
+
+    /// What `read` says of the field `key` of a sheet, a view or a revision.
+    fn document(&self, read: fn(&Snapshot, &Object, &str) -> Option<String>, key: &str) -> Cell {
+        read(self.snapshot, self.object, key)
+            .filter(|t| !t.is_empty())
+            .map_or(Cell::Empty, Cell::Text)
     }
 
     fn sill(&self) -> Cell {
@@ -730,6 +770,99 @@ const RUN_COLUMNS: [Column; 8] = [
     COUNT_COLUMN,
 ];
 
+const SHEET_COLUMNS: [Column; 8] = [
+    col("number", Measure::Text, Edit::Field("number"), false, |s| {
+        s.text(types::sheet::NUMBER)
+    }),
+    col("name", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(types::sheet::NAME)
+    }),
+    col("date", Measure::Text, Edit::Field("date"), false, |s| {
+        s.text(types::sheet::DATE)
+    }),
+    col("paper", Measure::Text, Edit::Read, false, |s| {
+        s.document(docs::of_sheet, "paper")
+    }),
+    col("scale", Measure::Text, Edit::Read, false, |s| {
+        s.document(docs::of_sheet, "scale")
+    }),
+    col("revision", Measure::Text, Edit::Read, false, |s| {
+        s.document(docs::of_sheet, "revision")
+    }),
+    col("title_block", Measure::Text, Edit::Read, false, |s| {
+        s.document(docs::of_sheet, "title_block")
+    }),
+    COUNT_COLUMN,
+];
+
+const VIEW_COLUMNS: [Column; 6] = [
+    col("name", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(types::plan_view::NAME)
+    }),
+    col("kind", Measure::Text, Edit::Read, false, |s| {
+        s.document(docs::of_view, "kind")
+    }),
+    col("scale", Measure::Text, Edit::Read, false, |s| {
+        s.document(docs::of_view, "scale")
+    }),
+    col("sheet", Measure::Text, Edit::Read, false, |s| {
+        s.document(docs::of_view, "sheet")
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    COUNT_COLUMN,
+];
+
+const REVISION_COLUMNS: [Column; 6] = [
+    col("number", Measure::Text, Edit::Read, false, |s| {
+        s.text(types::revision::NUMBER)
+    }),
+    col("date", Measure::Text, Edit::Read, false, |s| {
+        s.text(types::revision::DATE)
+    }),
+    col("description", Measure::Text, Edit::Read, false, |s| {
+        s.text(types::revision::DESCRIPTION)
+    }),
+    col("issued", Measure::Text, Edit::Read, false, |s| {
+        s.document(docs::of_revision, "issued")
+    }),
+    col("sheet", Measure::Text, Edit::Read, false, |s| {
+        s.document(docs::of_revision, "sheet")
+    }),
+    COUNT_COLUMN,
+];
+
+const SET_COLUMNS: [Column; 11] = [
+    col("mark", Measure::Text, Edit::Read, false, |s| s.text(0)),
+    col("set", Measure::Text, Edit::Read, false, |s| {
+        Cell::Text(docs::sets_with(s.snapshot, s.object.id))
+    }),
+    col("kind", Measure::Text, Edit::Read, false, |s| {
+        s.document(docs::of_element, "kind")
+    }),
+    col("type", Measure::Text, Edit::Read, false, |s| {
+        if s.is(types::COLUMN) || s.is(types::BEAM) {
+            s.named("section")
+        } else {
+            s.type_name()
+        }
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    col("length", Measure::Length, Edit::Read, true, |s| {
+        s.q(|q| q.length)
+    }),
+    col("height", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.height)
+    }),
+    col("area", Measure::Area, Edit::Read, true, |s| {
+        s.q(|q| q.net_area)
+    }),
+    col("volume", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.net_volume)
+    }),
+    col("mass", Measure::Number, Edit::Read, true, |s| s.mass()),
+    COUNT_COLUMN,
+];
+
 /// The columns of the material takeoff; their values come from [`takeoff`], not one element.
 const MATERIAL_COLUMNS: [Column; 10] = [
     col("material", Measure::Text, Edit::Read, false, |_| {
@@ -1028,6 +1161,92 @@ impl Field {
     }
 }
 
+/// How a cell stands out.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Look {
+    /// The color of the text.
+    pub text: Option<Color>,
+    /// The color behind it.
+    pub background: Option<Color>,
+    /// Bold text.
+    pub bold: bool,
+}
+
+/// A color rule: the rows for which `when` is true look like `look`, in one column or whole
+/// (AB-SCHED-004). A later rule wins over an earlier one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rule {
+    /// The formula over the fields' keys.
+    pub when: String,
+    /// The key of the column; the whole row without one.
+    pub column: Option<String>,
+    /// The look.
+    pub look: Look,
+}
+
+impl Rule {
+    fn of(value: &Value) -> Option<Self> {
+        let Value::Record(r) = value else { return None };
+        let color = |at: usize| match r.get(at) {
+            Some(Some(Value::Color(c))) => Some(c.rgba),
+            _ => None,
+        };
+        Some(Self {
+            when: types::text(r, 0)?.to_owned(),
+            column: types::text(r, 1).map(str::to_owned),
+            look: Look {
+                text: color(2),
+                background: color(3),
+                bold: matches!(r.get(4), Some(Some(Value::Bool(true)))),
+            },
+        })
+    }
+
+    fn value(&self) -> Value {
+        let color = |rgba| Value::Color(Box::new(arc_doc::ColorValue { rgba, source: None }));
+        Value::Record(vec![
+            Some(Value::String(self.when.clone())),
+            self.column.clone().map(Value::String),
+            self.look.text.map(color),
+            self.look.background.map(color),
+            Some(Value::Bool(self.look.bold)),
+        ])
+    }
+}
+
+/// The fields a schedule got after its first layout.
+#[must_use]
+pub fn rule_fields() -> Vec<FieldDecl> {
+    let text = |name: &str, max: u64| {
+        FieldDecl::new(name, ValueType::String).with_bound(Bound::Length { max })
+    };
+    let rule = ValueType::Record(vec![
+        text("when", MAX_FORMULA),
+        text("column", expr::MAX_IDENTIFIER as u64).optional(),
+        FieldDecl::new("text", ValueType::Color).optional(),
+        FieldDecl::new("background", ValueType::Color).optional(),
+        FieldDecl::new("bold", ValueType::Bool).with_default(Value::Bool(false)),
+    ]);
+    vec![
+        FieldDecl::new("rules", ValueType::List(Box::new(rule)))
+            .with_bound(Bound::Length {
+                max: MAX_RULES as u64,
+            })
+            .optional()
+            .in_aspect("data"),
+    ]
+}
+
+/// The field a schedule got after its rules.
+#[must_use]
+pub fn set_fields() -> Vec<FieldDecl> {
+    vec![
+        FieldDecl::new("set", types::clearing_reference(types::SELECTION_SET))
+            .optional()
+            .in_aspect("data"),
+    ]
+}
+
 /// The schedule stored in a record.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Schedule {
@@ -1047,6 +1266,10 @@ pub struct Schedule {
     pub group: Option<String>,
     /// Whether every element has a row; else equal rows are aggregated with a count.
     pub itemized: bool,
+    /// The color rules, in order.
+    pub rules: Vec<Rule>,
+    /// The selection set a schedule of members lists; every set without one.
+    pub set: Option<ObjectId>,
 }
 
 impl Schedule {
@@ -1066,6 +1289,8 @@ impl Schedule {
             sort: Vec::new(),
             group: None,
             itemized: true,
+            rules: Vec::new(),
+            set: None,
         }
     }
 
@@ -1122,6 +1347,16 @@ impl Schedule {
                 .filter(|t| !t.is_empty())
                 .map(str::to_owned),
             itemized: !matches!(v.get(field::ITEMIZED), Some(Some(Value::Bool(false)))),
+            rules: match v.get(field::RULES) {
+                Some(Some(Value::List(items))) => {
+                    items.iter().take(MAX_RULES).filter_map(Rule::of).collect()
+                }
+                _ => Vec::new(),
+            },
+            set: match v.get(field::SET) {
+                Some(Some(Value::Reference(id))) => Some(*id),
+                _ => None,
+            },
         }
     }
 
@@ -1139,6 +1374,9 @@ impl Schedule {
                 .then(|| Value::List(self.sort.iter().cloned().map(Value::String).collect())),
             text(&self.group),
             Some(Value::Bool(self.itemized)),
+            (!self.rules.is_empty())
+                .then(|| Value::List(self.rules.iter().map(Rule::value).collect())),
+            self.set.map(Value::Reference),
         ]
     }
 
@@ -1148,7 +1386,10 @@ impl Schedule {
     pub fn problems(&self) -> Vec<Error> {
         let mut out = Vec::new();
         let mut keys: BTreeSet<&str> = BTreeSet::new();
-        if self.fields.len() > MAX_FIELDS || self.sort.len() > MAX_SORT {
+        if self.fields.len() > MAX_FIELDS
+            || self.sort.len() > MAX_SORT
+            || self.rules.len() > MAX_RULES
+        {
             out.push(Error::new(codes::SCHEDULE_TOO_LARGE));
         }
         let bad_key = |key: &str| Error::new(codes::SCHEDULE_FIELD_UNKNOWN).with_arg("field", key);
@@ -1184,6 +1425,17 @@ impl Schedule {
         }
         if let Some(Err(e)) = self.filter.as_deref().map(|f| Formula::new(f, None)) {
             out.push(e.with_arg("field", "filter"));
+        }
+        for rule in &self.rules {
+            if let Err(e) = Formula::new(&rule.when, None) {
+                out.push(e.with_arg("field", "rules"));
+            }
+            // A rule may outlive its column; only a key that never was one is refused.
+            if let Some(key) = &rule.column
+                && expr::check_identifier(key).is_err()
+            {
+                out.push(bad_key(key));
+            }
         }
         // Sort and group read any built-in field and any calculated field shown.
         let known = |key: &str| {
@@ -1305,6 +1557,8 @@ pub struct Row {
     pub group: Option<String>,
     /// One cell per column.
     pub cells: Vec<Cell>,
+    /// How each cell stands out, one per column; empty without color rules.
+    pub looks: Vec<Look>,
 }
 
 /// The count and sums of the rows of one group or of the whole table.
@@ -1375,6 +1629,12 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
         .map(|c| Formula::new(&c.formula, None))
         .collect::<Result<_>>()?;
 
+    let rules: Vec<(&Rule, Formula)> = schedule
+        .rules
+        .iter()
+        .map(|r| Ok((r, Formula::new(&r.when, None)?)))
+        .collect::<Result<_>>()?;
+
     // Every element's values by key; the filter and the sort read keys that are not shown.
     let mut items: Vec<(ObjectId, BTreeMap<&str, Cell>)> = Vec::new();
     // A takeoff row stands for a material, under a stand-in identifier.
@@ -1391,7 +1651,15 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
             })
             .collect()
     } else {
-        spatial::objects(snapshot, category.element_key())
+        let mut objects = if category == Category::Members {
+            crate::selection::listed(snapshot, schedule.set)
+        } else {
+            spatial::objects(snapshot, category.element_key())
+        };
+        if category == Category::Views {
+            objects.extend(spatial::objects(snapshot, types::MODEL_VIEW));
+        }
+        objects
             .into_iter()
             .take(MAX_ROWS)
             .map(|object| {
@@ -1496,10 +1764,13 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
             }
             seen.insert(key, rows.len());
         }
+        // Equal rows look like the first of them.
+        let looks = looks(&rules, &columns, &lookup(values, &measures))?;
         rows.push(Row {
             elements: vec![*id],
             group,
             cells,
+            looks,
         });
     }
     // An aggregated row counts its elements.
@@ -1644,6 +1915,34 @@ fn natural(a: &str, b: &str) -> std::cmp::Ordering {
             }
         }
     }
+}
+
+/// The look of each cell of a row with the values `values`.
+fn looks(
+    rules: &[(&Rule, Formula)],
+    columns: &[TableColumn],
+    values: &dyn arc_solve::Names,
+) -> Result<Vec<Look>> {
+    if rules.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = vec![Look::default(); columns.len()];
+    for (rule, when) in rules {
+        if !matches!(
+            when.evaluate(values, DataType::Boolean)?,
+            Evaluated::Bool(true)
+        ) {
+            continue;
+        }
+        for (column, look) in columns.iter().zip(&mut out) {
+            if rule.column.as_ref().is_none_or(|key| *key == column.key) {
+                look.text = rule.look.text.or(look.text);
+                look.background = rule.look.background.or(look.background);
+                look.bold |= rule.look.bold;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The unit a column of `measure` is written in; `None` for a column without one.
@@ -1792,11 +2091,13 @@ mod tests {
                     elements: vec![],
                     group: None,
                     cells: vec![Cell::Text("=1+1".into())],
+                    looks: Vec::new(),
                 },
                 Row {
                     elements: vec![],
                     group: None,
                     cells: vec![Cell::Text("a,\"b\"".into())],
+                    looks: Vec::new(),
                 },
             ],
             groups: Vec::new(),

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use arc_app::application::TabId;
 use arc_app::shell::{Action, PanelContext};
+use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use arc_ui::Intent;
 use arc_ui::egui::{self, Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
@@ -33,6 +34,9 @@ const TITLE: Message = Message {
 const SEARCH: Message = Message {
     message_id: "ab-components-search",
 };
+const SERVICES: Message = Message {
+    message_id: "ab-components-services",
+};
 const NONE: Message = Message {
     message_id: "ab-components-none",
 };
@@ -45,6 +49,8 @@ struct Picker {
     /// The document the list was opened for.
     tab: Option<TabId>,
     search: String,
+    /// Only the families of building services.
+    services: bool,
     preview: Option<(String, Footprint)>,
 }
 
@@ -52,9 +58,14 @@ thread_local! {
     static OPEN: RefCell<Option<Picker>> = const { RefCell::new(None) };
 }
 
-/// Opens the list.
-pub fn open() {
-    OPEN.with_borrow_mut(|p| *p = Some(Picker::default()));
+/// Opens the list; with `services`, on what belongs to the building services.
+pub fn open(services: bool) {
+    OPEN.with_borrow_mut(|p| {
+        *p = Some(Picker {
+            services,
+            ..Picker::default()
+        });
+    });
 }
 
 /// Closes the list.
@@ -72,18 +83,26 @@ pub struct Entry {
 }
 
 /// The entries whose label contains `query`: the document's family types, then the library
-/// families the document does not have.
+/// families the document does not have. With `services` only what connects to a run or a circuit
+/// or comes from the services part of the library.
 #[must_use]
-pub fn entries(snapshot: &Snapshot, turkish: bool, query: &str) -> Vec<Entry> {
+pub fn entries(snapshot: &Snapshot, turkish: bool, query: &str, services: bool) -> Vec<Entry> {
+    let of_services = |family: ObjectId, connected: bool| {
+        connected
+            || library::FAMILIES
+                .iter()
+                .any(|(key, kind, ..)| *kind == "services" && library::family_id(key) == family)
+    };
     let families = loaded::families(snapshot);
     let mut out: Vec<Entry> = family_types(snapshot)
         .iter()
         .filter_map(|t| {
             let f = families.iter().find(|f| f.record == t.family)?;
-            let profile = f
-                .definition()
-                .is_ok_and(|d| d.header.category == Category::Profile);
-            (!profile).then(|| Entry {
+            let hidden = f.definition().is_ok_and(|d| {
+                d.header.category == Category::Profile
+                    || (services && !of_services(f.family, !d.connectors.is_empty()))
+            });
+            (!hidden).then(|| Entry {
                 label: format!("{}: {}", f.name, t.name),
                 param: t.id.to_string(),
             })
@@ -93,6 +112,7 @@ pub fn entries(snapshot: &Snapshot, turkish: bool, query: &str) -> Vec<Entry> {
     out.extend(
         library::FAMILIES
             .iter()
+            .filter(|(_, kind, ..)| !services || *kind == "services")
             .filter(|(key, ..)| {
                 let id = library::family_id(key);
                 !families.iter().any(|f| f.family == id)
@@ -211,7 +231,8 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
                 kit::search_field(ui, &mut picker.search, &say(&SEARCH));
-                let list = entries(&snapshot, turkish, &picker.search);
+                ui.checkbox(&mut picker.services, say(&SERVICES));
+                let list = entries(&snapshot, turkish, &picker.search, picker.services);
                 let mut hovered = None;
                 if list.is_empty() {
                     kit::note(ui, &say(&NONE));

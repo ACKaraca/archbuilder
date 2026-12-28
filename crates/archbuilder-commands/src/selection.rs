@@ -136,7 +136,7 @@ fn write_members(ctx: &mut Context<'_>, set: ObjectId, members: &[ObjectId]) -> 
     ensure_valid(ctx)
 }
 
-fn make(ctx: &mut Context<'_>, p: CreateSet) -> Result<SetMade> {
+pub(crate) fn make(ctx: &mut Context<'_>, p: CreateSet) -> Result<SetMade> {
     let project =
         spatial::project(ctx.snapshot()).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
     let chosen = match p.objects {

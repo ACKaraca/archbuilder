@@ -974,6 +974,34 @@ the same. A new sheet has the same title block; **Built-in** in the menu takes t
 another CAD program with the lines and texts of the sheet, without the logo. In the menu of **Sheets**, **Publish
 all sheets, one PDF each…** writes one file per sheet.
 
+### 5.38 Release 0.2.9: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.9.
+
+**T-5.38.1 Sheet list.** In the Schedules panel make a new schedule of the kind Sheets. **Expect:** one row per
+sheet with its number and name. Place it on a sheet; a new sheet adds a row.
+
+**T-5.38.2 Schedule settings.** Open a door schedule, press **Schedule Settings**. Add a column, remove one, sort by width,
+group by type, **Apply**. **Expect:** the table changes at once; one Ctrl+Z takes all of it back.
+
+**T-5.38.3 Color rule.** In the same window add a rule: width less than 0.9 m, whole row, red background.
+**Expect:** narrow doors are red in the table and on the sheet.
+
+**T-5.38.4 Valve in a pipe.** Draw a pipe in a mechanical plan. **Services > Accessory**, search "check valve", click the
+row, click the pipe. **Expect:** the pipe opens there and the symbol lies along it; in 3D the valve has the size
+of the pipe. Select the valve, Delete: one whole pipe.
+
+**T-5.38.5 Damper in a duct.** The same with a fire damper on a rectangular duct: it is as wide and high as the
+duct. On a piece of duct shorter than the damper a message says so and nothing changes.
+
+**T-5.38.6 Devices.** Place a smoke detector, a camera and a TV outlet. The electrical plan shows their symbols, and
+a legend on its sheet names them.
+
+**T-5.38.7 Assembly.** Select a wall with a door and the column beside it, **Manage > Assembly**. **Expect:** a new
+sheet with an elevation, a plan, a section and a parts list that show these elements only; the project browser has
+the set under **Selection sets** and a 3D view of it alone. Select another wall, right-click the set, **Add the
+selection**: it appears in all drawings and in the list.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

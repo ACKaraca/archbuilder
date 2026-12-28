@@ -911,14 +911,9 @@ const WINDOW_WIDTH: f32 = 760.0;
 /// The least width of the sheet window, in points.
 const WINDOW_MIN: f32 = 320.0;
 
-fn tint_color(c: arc_base::Color) -> Color32 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "0..=255"
-    )]
-    let level = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color32::from_rgba_unmultiplied(level(c.r), level(c.g), level(c.b), level(c.a))
+pub(crate) fn tint_color(c: arc_base::Color) -> Color32 {
+    let [r, g, b, a] = c.to_srgb8();
+    Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
 fn gray_color(gray: f32) -> Color32 {
@@ -1008,7 +1003,11 @@ pub(crate) fn ear_clip(polygon: &[[f64; 2]]) -> Vec<[usize; 3]> {
 /// Paints `t` with its anchor at `at`, scaled to `em` points, turned by its rotation.
 fn text(painter: &egui::Painter, t: &archbuilder_io::publish::PreviewText, at: Pos2, em: f32) {
     use egui::epaint::TextShape;
-    let galley = painter.layout_no_wrap(t.text.clone(), FontId::proportional(em), Color32::BLACK);
+    let galley = painter.layout_no_wrap(
+        t.text.clone(),
+        FontId::proportional(em),
+        tint_color(t.color),
+    );
     let size = galley.size();
     let first_line = size.y / t.text.lines().count().max(1) as f32;
     // Where the anchor lies in the unrotated block, from its top left corner.
@@ -1029,7 +1028,7 @@ fn text(painter: &egui::Painter, t: &archbuilder_io::publish::PreviewText, at: P
     let angle = -(t.rotation_rad as f32);
     let (sin, cos) = angle.sin_cos();
     let origin = at - Vec2::new(x * cos - y * sin, x * sin + y * cos);
-    painter.add(TextShape::new(origin, galley, Color32::BLACK).with_angle(angle));
+    painter.add(TextShape::new(origin, galley, tint_color(t.color)).with_angle(angle));
 }
 
 #[cfg(test)]

@@ -508,3 +508,108 @@ fn the_material_takeoff_adds_up_to_the_wall_volumes() {
 fn snapshot_of(env: &Env) -> arc_doc::Snapshot {
     env.document.snapshot()
 }
+
+#[test]
+fn sheets_views_and_revisions_are_listed_and_a_sheet_is_renamed_in_its_cell() {
+    let env = Env::new();
+    let sheet = env.id(
+        "archbuilder.sheet.create",
+        json!({"number": "A-101", "name": "Plans"}),
+        "sheet",
+    );
+    env.run("archbuilder.sheet.create", json!({"number": "A-102"}))
+        .unwrap();
+    let view = env.id(
+        "archbuilder.view.create_section",
+        json!({"start": [0.0, 0.0], "end": [10.0, 0.0]}),
+        "view",
+    );
+    env.run(
+        "archbuilder.sheet.place_view",
+        json!({"sheet": sheet.to_string(), "view": view.to_string()}),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.revision.create",
+        json!({"number": "A", "date": "2026-12-28", "description": "First issue"}),
+    )
+    .unwrap();
+    let list = |category: &str, fields: Json| {
+        let made = json!({"name": category, "category": category, "fields": fields});
+        env.id("archbuilder.schedule.create", made, "schedule")
+    };
+    let cells = |schedule: ObjectId| -> Vec<Json> {
+        let table = env.run(
+            "archbuilder.schedule.table",
+            json!({"schedule": schedule.to_string()}),
+        );
+        let value = table.unwrap().value;
+        let rows = value["rows"].as_array().unwrap();
+        rows.iter().map(|r| r["cells"].clone()).collect()
+    };
+    let sheets = list("sheets", json!(["number", "name", "scale"]));
+    assert_eq!(cells(sheets)[0], json!(["A-101", "Plans", "1:100"]));
+    assert_eq!(cells(sheets).len(), 2);
+    let views = list("views", json!(["kind", "sheet"]));
+    assert!(
+        cells(views).contains(&json!(["Section", "A-101"])),
+        "{:?}",
+        cells(views)
+    );
+    let revisions = list("revisions", json!(["number", "description", "issued"]));
+    assert_eq!(cells(revisions), [json!(["A", "First issue", "No"])]);
+
+    env.run(
+        "archbuilder.schedule.set_cell",
+        json!({"schedule": sheets.to_string(), "elements": [sheet.to_string()],
+               "column": "name", "value": "Floor plans"}),
+    )
+    .unwrap();
+    assert_eq!(cells(sheets)[0][1], "Floor plans");
+}
+
+#[test]
+fn color_rules_mark_the_rows_they_are_true_for_and_a_bad_one_is_refused() {
+    let env = Env::new();
+    for number in ["A-101", "A-102"] {
+        env.run("archbuilder.sheet.create", json!({"number": number}))
+            .unwrap();
+    }
+    let schedule = env.id(
+        "archbuilder.schedule.create",
+        json!({"name": "Sheets", "category": "sheets", "fields": ["number", "name"]}),
+        "schedule",
+    );
+    let update = |rules: Json| {
+        env.run(
+            "archbuilder.schedule.update",
+            json!({"schedule": schedule.to_string(), "rules": rules}),
+        )
+    };
+    update(json!([
+        {"when": "number == \"A-102\"", "background": "#ff0000"},
+        {"when": "number == \"A-102\"", "column": "number", "background": "#00ff00", "bold": true},
+    ]))
+    .unwrap();
+    let snapshot = env.document.snapshot();
+    let saved = archbuilder_model::schedule::all(&snapshot).remove(0);
+    assert_eq!(saved.rules.len(), 2);
+    let table = archbuilder_model::schedule::table(&snapshot, &saved).unwrap();
+    assert!(table.rows[0].looks.iter().all(|l| l.background.is_none()));
+    let [number, name] = table.rows[1].looks[..] else {
+        panic!("two columns")
+    };
+    let color = |l: archbuilder_model::schedule::Look| l.background.map(|c| c.to_srgb8());
+    assert_eq!(color(number), Some([0, 255, 0, 255]));
+    assert!(number.bold && !name.bold);
+    assert_eq!(color(name), Some([255, 0, 0, 255]));
+
+    assert!(update(json!([{"when": "nothing > 1", "bold": true}])).is_err());
+    assert!(update(json!([{"when": "number ==", "bold": true}])).is_err());
+    update(json!([])).unwrap();
+    assert!(
+        archbuilder_model::schedule::all(&env.document.snapshot())[0]
+            .rules
+            .is_empty()
+    );
+}

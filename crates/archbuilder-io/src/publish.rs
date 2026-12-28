@@ -159,6 +159,8 @@ pub(crate) struct Note {
     pub halign: HAlign,
     /// The vertical anchor.
     pub valign: VAlign,
+    /// The color.
+    pub color: Color,
 }
 
 pub(crate) fn ink(gray: f32, width: f64) -> Pen {
@@ -275,6 +277,7 @@ pub(crate) fn text_block(
         placement,
         halign,
         valign,
+        color: pen.color,
     });
     let style = TextStyle {
         font: Some(BUNDLED_OUTLINE_FAMILY.to_owned()),
@@ -1250,6 +1253,8 @@ pub struct PreviewText {
     pub halign: HAlign,
     /// The vertical anchor.
     pub valign: VAlign,
+    /// The color.
+    pub color: Color,
 }
 
 /// A viewport or a sheet item of the preview, with where it is: what the window picks and moves.
@@ -1369,6 +1374,7 @@ fn preview_texts(notes: &[Note], cover: &mut impl FnMut(ObjectId, [f64; 2])) -> 
                 rotation_rad: m[(1, 0)].atan2(m[(0, 0)]),
                 halign: n.halign,
                 valign: n.valign,
+                color: n.color,
             }
         })
         .collect()

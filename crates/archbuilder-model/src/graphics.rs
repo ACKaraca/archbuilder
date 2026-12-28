@@ -390,11 +390,16 @@ pub fn object_styles(snapshot: &Snapshot) -> BTreeMap<Category, Override> {
 }
 
 /// Every record the graphics of a view may read besides the view: templates, filters, object
-/// styles and what a filter rule reads.
+/// styles, selection sets and what a filter rule reads.
 #[must_use]
 pub fn dependencies(snapshot: &Snapshot) -> Vec<Arc<Object>> {
     let mut out = Vec::new();
-    for key in [VIEW_TEMPLATE, VIEW_FILTER, OBJECT_STYLE] {
+    for key in [
+        VIEW_TEMPLATE,
+        VIEW_FILTER,
+        OBJECT_STYLE,
+        types::SELECTION_SET,
+    ] {
         out.extend(spatial::objects(snapshot, key));
     }
     // Parameters and variables only matter to the rules of filters.
@@ -605,11 +610,23 @@ pub fn apply(
         *entry = entry.or(&o.graphic());
     }
     let rules = rules(snapshot, &graphics);
+    let set = view.and_then(|v| crate::selection::of_view(snapshot, v.id));
+    if rules.is_empty() && set.is_none() {
+        return;
+    }
+    let ids = ids();
+    if let Some((_, members)) = &set {
+        for id in &ids {
+            if !crate::selection::holds(snapshot, members, *id) {
+                overrides.by_object.entry(*id).or_default().visible = Some(false);
+            }
+        }
+    }
     if rules.is_empty() {
         return;
     }
     let elements = Elements::new(snapshot);
-    for id in ids() {
+    for id in ids {
         let Some(object) = spatial::get(snapshot, id) else {
             continue;
         };

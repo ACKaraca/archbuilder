@@ -77,6 +77,14 @@ fn compute(
         return (colors, hidden);
     }
     for id in elements() {
+        // An element without a category, such as the terrain, is hidden by itself only.
+        if overrides
+            .by_object
+            .get(&id)
+            .is_some_and(|o| o.visible == Some(false))
+        {
+            hidden.insert(id);
+        }
         let Some(category) = spatial::type_of(snapshot, id)
             .as_deref()
             .and_then(Category::of_key)

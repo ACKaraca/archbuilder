@@ -37,6 +37,7 @@ This map lists every document in the repository with one line on its purpose.
 - [releases/0.2.6.md](releases/0.2.6.md) — what is new for users in 0.2.6.
 - [releases/0.2.7.md](releases/0.2.7.md) — what is new for users in 0.2.7.
 - [releases/0.2.8.md](releases/0.2.8.md) — what is new for users in 0.2.8.
+- [releases/0.2.9.md](releases/0.2.9.md) — what is new for users in 0.2.9.
 - [releases/0.2.0.md](releases/0.2.0.md) — what is new for users in 0.2.0 and its known limits.
 - [adr/README.md](adr/README.md) — product decision index and template.
 - [glossary.md](glossary.md) — product vocabulary.

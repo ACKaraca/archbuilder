@@ -182,6 +182,26 @@ fn cuts(settings: &ModelView) -> Vec<(f64, [f64; 2], [f64; 2])> {
         .collect()
 }
 
+/// The levels of `building` a section or elevation draws: a cropped one has those inside its crop.
+fn levels_shown(
+    snapshot: &Snapshot,
+    building: Option<ObjectId>,
+    settings: &ModelView,
+) -> Vec<std::sync::Arc<arc_doc::Object>> {
+    building
+        .map(|b| spatial::levels(snapshot, b))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|l| {
+            let z = types::meters(&l.values, level::ELEVATION).unwrap_or(0.0);
+            !settings.crop
+                || (settings.bottom.is_none_or(|b| z >= b - 1.0e-6)
+                    && settings.top.is_none_or(|t| z <= t + 1.0e-6))
+        })
+        .take(MAX_DATUMS)
+        .collect()
+}
+
 /// The datums of the section or elevation record `view` with settings `settings`. `drawn` is the
 /// box of what the view already draws (min, max), so the level lines cover all of it; `None` for
 /// an empty drawing, which draws the span of the view's line.
@@ -209,12 +229,7 @@ pub fn datums(
     });
     let (tri, height) = (TRIANGLE * m, TEXT * m);
     let (start, end) = (x0 - OVERHANG * m, x1 + OVERHANG * m);
-    let levels: Vec<_> = building
-        .map(|b| spatial::levels(snapshot, b))
-        .unwrap_or_default()
-        .into_iter()
-        .take(MAX_DATUMS)
-        .collect();
+    let levels = levels_shown(snapshot, building, settings);
     // The bubbles stand above the roof.
     let mut top = drawn.map_or(f64::NEG_INFINITY, |(_, hi)| hi[1]);
     for l in &levels {

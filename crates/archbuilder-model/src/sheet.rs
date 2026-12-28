@@ -492,7 +492,9 @@ pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<MarkerLabel> {
     else {
         return Vec::new();
     };
-    crate::model_view::markers(snapshot, building)
+    let crop = spatial::get(snapshot, plan)
+        .and_then(|p| crate::crop::of(&crate::crop::effective(snapshot, &p).values));
+    crate::model_view::markers(snapshot, building, Some(plan))
         .iter()
         .filter_map(|o| {
             let view = crate::model_view::ModelView::from_values(&o.values)?;
@@ -515,6 +517,7 @@ pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<MarkerLabel> {
             })
         })
         .flatten()
+        .filter(|l| crop.is_none_or(|c| c.contains(l.at)))
         .collect()
 }
 

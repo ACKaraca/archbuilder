@@ -99,6 +99,7 @@ pub mod roof_view;
 pub mod room_tool;
 pub mod room_view;
 pub mod schedule_panel;
+mod schedule_settings;
 pub mod section_view;
 pub mod selection;
 pub mod settings_panel;

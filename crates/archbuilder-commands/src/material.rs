@@ -227,7 +227,7 @@ pub struct MaterialRow {
 }
 
 /// The linear color of `#rrggbb`.
-fn parse_color(text: &str) -> Result<Color> {
+pub(crate) fn parse_color(text: &str) -> Result<Color> {
     let bad = || Error::new(codes::MATERIAL_COLOR).with_arg("color", text);
     let hex = text.trim().strip_prefix('#').unwrap_or(text.trim());
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {

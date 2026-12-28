@@ -1295,7 +1295,11 @@ fn place(ctx: &mut Context<'_>, p: PlaceComponent) -> Result<ComponentPlaced> {
         mirror: p.mirror,
         values,
     };
-    let id = create(ctx, COMPONENT, Some(storey.id), c.record())?;
+    // An accessory placed on a run goes into it.
+    let id = match crate::run_accessory::place(ctx, &def, c.clone())? {
+        Some(id) => id,
+        None => create(ctx, COMPONENT, Some(storey.id), c.record())?,
+    };
     ensure_valid(ctx)?;
     loaded::check_components(ctx.txn()?.snapshot(), Some(&[id]))?;
     Ok(ComponentPlaced {

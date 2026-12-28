@@ -122,6 +122,7 @@ pub mod room;
 pub mod room_labels;
 pub mod run;
 pub mod schedule;
+mod schedule_docs;
 pub mod section_datums;
 pub mod selection;
 pub mod separation;
@@ -309,6 +310,46 @@ pub mod defaults {
             "Eşleşme çizgisi"
         } else {
             "Matchline"
+        }
+    }
+
+    /// The name of the selection set numbered `n` that is drawn for the shop: `Assembly 2`,
+    /// `Montaj 2`.
+    #[must_use]
+    pub fn assembly(language: &str, n: usize) -> String {
+        let word = if turkish(language) {
+            "Montaj"
+        } else {
+            "Assembly"
+        };
+        format!("{word} {n}")
+    }
+
+    /// The number of the `n`th sheet of such drawings: `AS-01`, `MA-01`.
+    #[must_use]
+    pub fn assembly_sheet(language: &str, n: usize) -> String {
+        let prefix = if turkish(language) { "MA" } else { "AS" };
+        format!("{prefix}-{n:02}")
+    }
+
+    /// The name of the view or list `kind` (`plan`, `elevation`, `section`, `3d`, `parts`) of the
+    /// set `name`: `Assembly 1 Section`; from `n` = 2 on with the number.
+    #[must_use]
+    pub fn assembly_view(language: &str, name: &str, kind: &str, n: usize) -> String {
+        let word = match (kind, turkish(language)) {
+            ("plan", _) => "Plan",
+            ("elevation", true) => "Görünüş",
+            ("elevation", false) => "Elevation",
+            ("section", true) => "Kesit",
+            ("section", false) => "Section",
+            ("parts", true) => "Parça Listesi",
+            ("parts", false) => "Parts List",
+            _ => "3D",
+        };
+        if n < 2 {
+            format!("{name} {word}")
+        } else {
+            format!("{name} {word} {n}")
         }
     }
 

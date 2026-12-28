@@ -476,10 +476,19 @@ pub fn settings(snapshot: &Snapshot, id: ObjectId) -> Option<ModelView> {
     ModelView::from_values(&spatial::get(snapshot, id)?.values)
 }
 
-/// The sections and elevations shown in the plan views of `building`'s storeys.
+/// The sections and elevations of `building` shown in the plan view `plan`: a plan of a selection
+/// set marks the views of its set, every other plan those of the whole model.
 #[must_use]
-pub fn markers(snapshot: &Snapshot, building: ObjectId) -> Vec<Arc<Object>> {
-    spatial::children(snapshot, MODEL_VIEW, building)
+pub fn markers(
+    snapshot: &Snapshot,
+    building: ObjectId,
+    plan: Option<ObjectId>,
+) -> Vec<Arc<Object>> {
+    let set_of = |view| crate::selection::of_view(snapshot, view).map(|(set, _)| set);
+    let set = plan.and_then(set_of);
+    let mut views = spatial::children(snapshot, MODEL_VIEW, building);
+    views.retain(|v| set_of(v.id) == set);
+    views
 }
 
 /// The owner a new model view of `kind` gets: the project for a 3D view, else `building`.

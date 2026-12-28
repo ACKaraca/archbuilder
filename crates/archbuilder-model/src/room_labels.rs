@@ -258,7 +258,9 @@ fn plan_of(snapshot: &Snapshot, view: ObjectId) -> Option<(ObjectId, f64)> {
     if crate::plan::unmarked(snapshot, view) {
         return None;
     }
-    if crate::crop::is_drafting(snapshot, view) {
+    if crate::crop::is_drafting(snapshot, view)
+        || crate::selection::of_view(snapshot, view).is_some()
+    {
         return None;
     }
     let object = spatial::get(snapshot, view)?;
