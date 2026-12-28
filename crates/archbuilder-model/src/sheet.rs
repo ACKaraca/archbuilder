@@ -621,7 +621,7 @@ pub(crate) fn problem(snapshot: &Snapshot, key: &str, object: &Object) -> Option
 /// other viewport shows the same view.
 pub(crate) fn viewport_problem(snapshot: &Snapshot, object: &Object) -> Option<Error> {
     let viewport = Viewport::from_values(&object.values)?;
-    if !crate::drawing::is_drawable(snapshot, viewport.view) {
+    if !crate::drawing::is_placeable(snapshot, viewport.view) {
         return Some(Error::new(codes::VIEWPORT_VIEW_KIND));
     }
     let twice = spatial::objects(snapshot, SHEET_VIEWPORT).iter().any(|o| {

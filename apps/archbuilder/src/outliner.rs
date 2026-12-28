@@ -533,9 +533,9 @@ impl OutlinerPanel {
                         self.renaming = Some((v.id, name.clone()));
                         ui.close();
                     }
-                    // A plan, section or elevation that is on no sheet goes onto one.
+                    // A view that is on no sheet goes onto one.
                     if *real
-                        && archbuilder_model::drawing::is_drawable(snapshot, v.id)
+                        && archbuilder_model::drawing::is_placeable(snapshot, v.id)
                         && archbuilder_model::sheet::viewport_of_view(snapshot, v.id).is_none()
                     {
                         ui.menu_button(say(cx.localize, &VIEW_PLACE), |ui| {

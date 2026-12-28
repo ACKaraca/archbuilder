@@ -538,3 +538,88 @@ fn a_walk_follows_the_path_at_eye_height_and_takes_more_cameras() {
         assert!(set(bad).is_err());
     }
 }
+
+/// A 3D view is a line drawing on a sheet: the section box cuts it, and the solids of a wall leave
+/// no lines across its face.
+#[test]
+fn a_3d_view_goes_on_a_sheet_as_lines() {
+    let env = Env::new();
+    let walls = env.room();
+    env.run(
+        "archbuilder.window.place",
+        json!({"wall": walls[0].to_string(), "distance": 2.0, "width": 1.2, "height": 1.0, "sill": 0.9}),
+    )
+    .unwrap();
+    // From the south and above: x on paper is x of the project less that of the target.
+    let view = env.id(
+        "archbuilder.view.create_3d",
+        json!({"eye": [3.0, -28.0, 21.0], "target": [3.0, 2.0, 1.0], "perspective": false}),
+        "view",
+    );
+    let sheet = env.id(
+        "archbuilder.sheet.create",
+        json!({"number": "A-1", "name": "3D"}),
+        "sheet",
+    );
+    env.run(
+        "archbuilder.sheet.place_view",
+        json!({"sheet": sheet.to_string(), "view": view.to_string()}),
+    )
+    .unwrap();
+    let draw = || {
+        let s = env.document.snapshot();
+        let object = spatial::get(&s, view).unwrap();
+        archbuilder_model::drawing::view_drawing(&s, &object, &Cancel::new()).unwrap()
+    };
+    let whole = draw();
+    let (lo, hi) = whole.bounds().unwrap();
+    assert!(
+        (lo[0] + hi[0]).abs() < 1.0e-6 && hi[0] > 3.0 && hi[0] < 4.0,
+        "{lo:?} {hi:?}"
+    );
+    // The outer face of the south wall at the sill and the head: the lines there end at the window.
+    let thickness = hi[0] - 3.0;
+    let (up_y, up_z) = (20.0 / 1300.0_f64.sqrt(), 30.0 / 1300.0_f64.sqrt());
+    let mut found = 0;
+    for p in whole.primitives.iter().filter(|p| p.source == walls[0]) {
+        let arc_draft::display::Shape::Stroke { curve, .. } = &p.shape else {
+            continue;
+        };
+        let points = plan::flatten(curve);
+        let (Some(a), Some(b)) = (points.first(), points.last()) else {
+            continue;
+        };
+        let at = |z: f64| (a[1] - (up_z * (z - 1.0) - up_y * (thickness + 2.0))).abs() < 1.0e-3;
+        if (a[1] - b[1]).abs() < 1.0e-6 && (at(0.9) || at(1.9)) {
+            found += 1;
+            assert!((a[0] - b[0]).abs() < 1.21, "{a:?} {b:?}");
+        }
+    }
+    assert!(found >= 2);
+
+    env.run(
+        "archbuilder.view.set_section_box",
+        json!({"view": view.to_string(), "on": true, "min": [-1.0, -1.0, -1.0], "max": [3.0, 5.0, 1.4]}),
+    )
+    .unwrap();
+    let (_, cut) = draw().bounds().unwrap();
+    assert!(cut[0].abs() < 1.0e-3 && cut[1] < hi[1], "{cut:?}");
+
+    // In perspective what is nearer than the target is drawn larger.
+    env.run(
+        "archbuilder.view.set_section_box",
+        json!({"view": view.to_string(), "on": false}),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.view.set_camera",
+        json!({"view": view.to_string(), "eye": [3.0, -18.0, 1.5], "target": [3.0, 2.0, 1.5], "perspective": true}),
+    )
+    .unwrap();
+    let (lo, hi) = draw().bounds().unwrap();
+    let near = (3.0 + thickness) * 20.0 / (18.0 - thickness);
+    assert!(
+        (hi[0] - near).abs() < 1.0e-3 && (lo[0] + near).abs() < 1.0e-3,
+        "{lo:?} {hi:?} {near}"
+    );
+}

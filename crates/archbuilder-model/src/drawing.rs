@@ -124,9 +124,9 @@ fn collect(into: &mut Vec<Primitive>, result: &ViewResult, scale: f64) {
     }
 }
 
-/// The drawing of the plan view, section or elevation record `view` with nothing hidden beyond
-/// the view's own settings. `None` for a record that is not one of those (a 3D view has no 2D
-/// drawing) or a cancelled build; a build that fails gives an empty drawing.
+/// The drawing of the plan view, section, elevation or 3D view record `view` with nothing hidden
+/// beyond the view's own settings; a 3D view gives its lines in parallel projection. `None` for a
+/// record that is not one of those or a cancelled build; a build that fails gives an empty drawing.
 #[must_use]
 pub fn view_drawing(
     snapshot: &Snapshot,
@@ -162,8 +162,17 @@ pub fn view_drawing(
             })
         }
         Some(MODEL_VIEW) => {
-            let settings =
-                crate::model_view::effective(snapshot, view).filter(ModelView::is_drawing)?;
+            let settings = crate::model_view::effective(snapshot, view)?;
+            if !settings.is_drawing() {
+                let result = plan::pictorial::build_pictorial(snapshot, view, cancel)?;
+                collect(&mut primitives, &result, settings.scale);
+                return Some(ViewDrawing {
+                    source_revision: snapshot.revision(),
+                    scale: settings.scale,
+                    primitives,
+                    texts: Vec::new(),
+                });
+            }
             let result = plan::build_vertical(snapshot, view, &filter, cancel)?;
             collect(&mut primitives, &result, settings.scale);
             crate::tidy::lines(snapshot, &mut primitives, settings.scale);
@@ -194,18 +203,24 @@ pub fn is_drawable(snapshot: &Snapshot, view: ObjectId) -> bool {
     }
 }
 
+/// Whether `view` can be placed on a sheet: a view with a 2D drawing, or a 3D view, which a sheet
+/// shows as a line drawing.
+#[must_use]
+pub fn is_placeable(snapshot: &Snapshot, view: ObjectId) -> bool {
+    matches!(
+        crate::spatial::type_of(snapshot, view).as_deref(),
+        Some(PLAN_VIEW | MODEL_VIEW)
+    )
+}
+
 /// The scale denominator of `view` (100 for 1:100) without building its drawing; `None` for a
-/// view that has no 2D drawing.
+/// record that is no view.
 #[must_use]
 pub fn view_scale(snapshot: &arc_doc::Snapshot, view: ObjectId) -> Option<f64> {
     let object = crate::spatial::get(snapshot, view)?;
     let scale = match crate::spatial::type_of(snapshot, view).as_deref() {
         Some(PLAN_VIEW) => crate::view::settings_of(snapshot, &object)?.scale,
-        Some(MODEL_VIEW) => {
-            crate::model_view::effective(snapshot, &object)
-                .filter(ModelView::is_drawing)?
-                .scale
-        }
+        Some(MODEL_VIEW) => crate::model_view::effective(snapshot, &object)?.scale,
         _ => return None,
     };
     (scale.is_finite() && scale > 0.0).then_some(scale)
