@@ -623,3 +623,91 @@ fn a_3d_view_goes_on_a_sheet_as_lines() {
         "{lo:?} {hi:?} {near}"
     );
 }
+
+/// A 3D view takes the building apart, on the sheet too: the upper storey, the roof and what is
+/// moved by hand are drawn away from their place, a window moves with its wall. The model stays as
+/// it is.
+#[test]
+fn a_3d_view_takes_the_building_apart() {
+    use archbuilder_model::explode::{self, Explode};
+    let env = Env::new();
+    let walls = env.room();
+    let window = env.id(
+        "archbuilder.window.place",
+        json!({"wall": walls[0].to_string(), "distance": 2.0, "width": 1.2, "height": 1.0, "sill": 0.9}),
+        "insert",
+    );
+    let first = spatial::lowest_storey(&env.document.snapshot()).unwrap().id;
+    let snapshot = env.document.snapshot();
+    let up = spatial::storeys(&snapshot, spatial::buildings(&snapshot)[0].id)
+        .into_iter()
+        .find(|s| s.storey.id != first)
+        .unwrap()
+        .storey
+        .id;
+    let above = env.id(
+        "archbuilder.wall.create",
+        json!({"storey": up.to_string(), "start": [0.0, 0.0], "end": [6.0, 0.0], "height": 3.0}),
+        "wall",
+    );
+    // From the south, level: y on paper is z of the project less that of the target.
+    let view = env.id(
+        "archbuilder.view.create_3d",
+        json!({"eye": [3.0, -28.0, 0.0], "target": [3.0, 2.0, 0.0], "perspective": false}),
+        "view",
+    );
+    let top = || {
+        let s = env.document.snapshot();
+        let object = spatial::get(&s, view).unwrap();
+        let drawn = archbuilder_model::drawing::view_drawing(&s, &object, &Cancel::new()).unwrap();
+        drawn.bounds().unwrap().1
+    };
+    let before = top();
+    env.run(
+        "archbuilder.view.set_display",
+        json!({"view": view.to_string(), "explode_storeys": 4.0}),
+    )
+    .unwrap();
+    assert!((top()[1] - before[1] - 4.0).abs() < 1.0e-6, "{:?}", top());
+    env.run(
+        "archbuilder.view.displace",
+        json!({"view": view.to_string(), "elements": [walls[0].to_string()], "offset": [10.0, 0.0, 1.0]}),
+    )
+    .unwrap();
+    let offsets = || {
+        let s = env.document.snapshot();
+        let object = spatial::get(&s, view).unwrap();
+        let apart = Explode {
+            storeys: 4.0,
+            tops: 0.0,
+        };
+        explode::offsets(&s, Some(&object), apart)
+    };
+    let by = offsets();
+    assert_eq!(by.get(&above), Some(&[0.0, 0.0, 4.0]));
+    assert_eq!(by.get(&window), Some(&[10.0, 0.0, 1.0]), "with its wall");
+    assert_eq!(by.get(&walls[1]), None);
+    assert!((top()[0] - before[0] - 10.0).abs() < 1.0e-6);
+    // Drawn by hand the lines waver, and stay where they are.
+    env.run(
+        "archbuilder.view.set_display",
+        json!({"view": view.to_string(), "hand": 100}),
+    )
+    .unwrap();
+    let hand = top()[0] - before[0] - 10.0;
+    assert!(hand != 0.0 && hand.abs() < 0.3, "{hand}");
+    env.run(
+        "archbuilder.view.displace",
+        json!({"view": view.to_string()}),
+    )
+    .unwrap();
+    assert_eq!(offsets().get(&window), None);
+    for bad in [
+        json!({"view": view.to_string(), "offset": [1.0, 0.0, 0.0]}),
+        json!({"view": view.to_string(), "elements": [walls[0].to_string()], "offset": [2000.0, 0.0, 0.0]}),
+        json!({"view": view.to_string(), "elements": [view.to_string()], "offset": [1.0, 0.0, 0.0]}),
+        json!({"view": walls[0].to_string()}),
+    ] {
+        assert!(env.run("archbuilder.view.displace", bad).is_err());
+    }
+}

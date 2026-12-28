@@ -2110,6 +2110,30 @@ pub(crate) fn source_rows(
         .collect()
 }
 
+/// The cell of the column `key` of the room schedule for every room of `storey`.
+pub(crate) fn room_cells(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    key: &str,
+) -> Vec<(ObjectId, Cell)> {
+    let Some(column) = column(Category::Rooms, key) else {
+        return Vec::new();
+    };
+    let finishes = crate::finish::of_storey(snapshot, storey);
+    spatial::children(snapshot, ROOM, storey)
+        .into_iter()
+        .map(|object| {
+            let source = Source {
+                snapshot,
+                object: &object,
+                quantities: quantity::of(snapshot, &object),
+                finish: finishes.get(&object.id).copied(),
+            };
+            (object.id, (column.get)(&source))
+        })
+        .collect()
+}
+
 /// The most values spread over columns.
 const MAX_ACROSS: usize = 200;
 

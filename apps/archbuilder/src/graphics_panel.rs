@@ -302,7 +302,7 @@ fn set(command: &str, view: ObjectId, o: &Override) -> Intent {
 }
 
 /// A color button for `#rrggbb`; the new color when the user chose one.
-fn color_button(ui: &mut Ui, color: Option<&str>) -> Option<String> {
+pub(crate) fn color_button(ui: &mut Ui, color: Option<&str>) -> Option<String> {
     let mut rgb = color
         .and_then(graphics::parse_color)
         .unwrap_or([128, 128, 128]);

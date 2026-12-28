@@ -1152,6 +1152,34 @@ impl Layout {
         ring
     }
 
+    /// The corners of `cell` with `half` a joint left free at each line it shares with another cell.
+    pub(crate) fn joint_ring(&self, cell: &Cell, half: f64) -> Vec<[f64; 2]> {
+        let free = |border: bool| if border { 0.0 } else { half };
+        let inset = [
+            free(cell.columns.0 == 0),
+            free(cell.columns.1 + 1 == self.vertical.len()),
+            free(cell.rows.0 == 0),
+            free(cell.rows.1 + 1 == self.horizontal.len()),
+        ];
+        self.polygon(cell.columns, cell.rows, inset, [0.0; 4])
+    }
+
+    /// The lines between the cells from edge to edge.
+    pub(crate) fn inner_lines(&self) -> Vec<([f64; 2], [f64; 2])> {
+        let mut out = Vec::new();
+        for i in 1..self.vertical.len().saturating_sub(1) {
+            let (line, (a, b)) = (&self.vertical[i], self.v_window(i));
+            let at = |w: f64| [line.at + (w - self.height / 2.0) * line.slope, w];
+            out.push((at(a), at(b)));
+        }
+        for k in 1..self.horizontal.len().saturating_sub(1) {
+            let (line, (a, b)) = (&self.horizontal[k], self.h_window(k));
+            let at = |u: f64| [u, line.at + (u - self.length / 2.0) * line.slope];
+            out.push((at(a), at(b)));
+        }
+        out
+    }
+
     /// The middle line of grid column `c` as (position, slope).
     fn column_mid(&self, c: usize) -> (f64, f64) {
         let (a, b) = (&self.vertical[c], &self.vertical[c + 1]);

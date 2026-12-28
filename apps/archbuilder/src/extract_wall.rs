@@ -65,6 +65,53 @@ fn curtain_color(class: archbuilder_model::curtain::Class) -> Color {
     Color { r, g, b, a: 1.0 }
 }
 
+/// Adds the panels and bars of the glass roof or the cladding of `object`; whether it has any.
+/// The pieces of one kind are one body.
+pub(crate) fn skin(
+    extraction: &mut Extraction,
+    snapshot: &Snapshot,
+    object: &Object,
+    origin: Point3,
+) -> Result<bool> {
+    use archbuilder_model::curtain::Class;
+    use archbuilder_model::skin;
+    let Some(made) = skin::Skin::of(snapshot, object).filter(|s| !s.pieces.is_empty()) else {
+        return Ok(false);
+    };
+    let material = skin::type_of(snapshot, object).map_or_else(String::new, |t| t.material);
+    let library = archbuilder_model::material::Library::of(snapshot);
+    for class in [Class::Glass, Class::Solid, Class::Mullion] {
+        let meshes = made
+            .pieces
+            .iter()
+            .filter(|p| p.class == class)
+            .map(|p| TriMesh::from_polyhedron(&p.solid, &Tolerance::DEFAULT, &Limits::DEFAULT))
+            .collect::<Result<Vec<_>>>()?;
+        if meshes.is_empty() {
+            continue;
+        }
+        let mesh = together(meshes)?;
+        if class == Class::Solid {
+            cover(
+                extraction,
+                snapshot,
+                &library,
+                &material,
+                curtain_color(class),
+                (mesh, origin),
+            )?;
+            continue;
+        }
+        let geometry = extraction.add_geometry(mesh, origin);
+        extraction.items.push(RenderItem::Mesh(MeshItem {
+            geometry,
+            origin,
+            instances: vec![MeshInstance::new(curtain_color(class))],
+        }));
+    }
+    Ok(true)
+}
+
 /// The storey of each wall extracted, so that the deletion of a wall, which the snapshot no longer
 /// holds, still names the storey whose other walls join differently now.
 static OWNERS: std::sync::Mutex<BTreeMap<ObjectId, ObjectId>> =
@@ -198,6 +245,7 @@ pub fn extract_wall(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
             (mesh, origin),
         )?;
     }
+    skin(&mut extraction, snapshot, object, origin)?;
     Ok(extraction)
 }
 
@@ -232,7 +280,9 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
                 .into_iter()
                 .filter(|w| {
                     archbuilder_model::element_type::type_id(TypeKind::Wall, &w.values)
-                        .is_some_and(|t| retyped.contains(&t))
+                        .into_iter()
+                        .chain(archbuilder_model::skin::type_id(snapshot, w))
+                        .any(|t| retyped.contains(&t))
                 })
                 .map(|w| w.id),
         );

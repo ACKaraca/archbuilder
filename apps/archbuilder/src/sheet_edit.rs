@@ -80,6 +80,13 @@ impl Drag {
         if to == self.handle.at {
             return None;
         }
+        if self.handle.legend {
+            return Some(
+                Intent::new(archbuilder_commands::color_scheme::VIEW_COLOR_ROOMS)
+                    .with("view", self.handle.id.to_string())
+                    .with("legend", to.to_vec()),
+            );
+        }
         let (command, key) = if self.handle.viewport {
             (commands::SHEET_SET_VIEW, "viewport")
         } else {
@@ -105,6 +112,7 @@ mod tests {
         Handle {
             id: ObjectId::from_u128(id),
             viewport,
+            legend: false,
             rect,
             at,
         }
@@ -140,6 +148,18 @@ mod tests {
             json!({"viewport": h[0].id.to_string(), "x": 230.0, "y": 215.0})
         );
         assert_eq!(drag.outline([180.0, 160.0]), [130.0, 140.0, 330.0, 290.0]);
+
+        let legend = Handle {
+            legend: true,
+            ..h[2].clone()
+        };
+        let drag = Drag::begin(&legend, [510.0, 60.0], [841.0, 594.0]);
+        let intent = drag.intent([410.0, 70.0]).unwrap();
+        assert_eq!(intent.command, "archbuilder.view.color_rooms");
+        assert_eq!(
+            serde_json::Value::Object(intent.params),
+            json!({"view": h[2].id.to_string(), "legend": [420.0, 75.0]})
+        );
 
         let drag = Drag::begin(&h[2], [510.0, 60.0], [841.0, 594.0]);
         let intent = drag.intent([410.0, 70.0]).unwrap();

@@ -1371,6 +1371,36 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "skin",
+        Message {
+            message_id: "ab-prop-skin",
+        },
+    ),
+    (
+        "skin_none",
+        Message {
+            message_id: "ab-prop-skin-none",
+        },
+    ),
+    (
+        "skin_gap",
+        Message {
+            message_id: "ab-prop-skin-gap",
+        },
+    ),
+    (
+        "skin_panels",
+        Message {
+            message_id: "ab-prop-skin-panels",
+        },
+    ),
+    (
+        "skin_bars",
+        Message {
+            message_id: "ab-prop-skin-bars",
+        },
+    ),
+    (
         "floor_area",
         Message {
             message_id: "ab-prop-floor-area",
@@ -4243,6 +4273,7 @@ fn shown(
                 values.push(Some(Value::String(bands.to_string())));
                 read_only.push("wall_bands".to_owned());
             }
+            skin_rows(snapshot, object, &mut fields, &mut values, &mut read_only);
             // Last: the fields above are found by their positions in the record.
             with_type(
                 (snapshot, label),
@@ -4872,6 +4903,7 @@ fn shown(
                 values.push(value.map(Value::String));
                 read_only.push(name.to_owned());
             }
+            skin_rows(snapshot, object, &mut fields, &mut values, &mut read_only);
         }
         // An imported element shows the source's data read only, and the plan extent of its shape;
         // the mesh is shown as the shape, not as a value.
@@ -5799,6 +5831,61 @@ fn structure_rows(
     }
 }
 
+/// The glass of a roof or the cladding of a wall: the choice among the curtain wall types, the
+/// distance of a cladding, and the panels and bars that derive from them. A curtain wall has none.
+fn skin_rows(
+    snapshot: &Snapshot,
+    object: &Object,
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+    read_only: &mut Vec<String>,
+) {
+    use archbuilder_model::{curtain, skin};
+    let wall = spatial::type_of(snapshot, object.id).as_deref() == Some(WALL);
+    if wall && curtain::is_curtain(snapshot, object) {
+        return;
+    }
+    let own = skin::type_id(snapshot, object);
+    let all = archbuilder_commands::curtain::all_types(snapshot);
+    let mut variants = vec![arc_doc::EnumVariant::new("skin_none", 0)];
+    let mut current = 0;
+    for (code, id) in (1_u32..).zip(&all) {
+        let Some(t) = spatial::get(snapshot, *id) else {
+            continue;
+        };
+        variants.push(arc_doc::EnumVariant::new(et::name(&t), code));
+        if own == Some(*id) {
+            current = code;
+        }
+    }
+    fields.push(FieldDecl::new("skin", ValueType::Enum(variants)).in_aspect("geometry"));
+    values.push(Some(Value::Enum(current)));
+    if own.is_none() {
+        return;
+    }
+    if wall {
+        fields.push(
+            FieldDecl::new("skin_gap", ValueType::Quantity(Dimension::LENGTH))
+                .optional()
+                .in_aspect("geometry"),
+        );
+        values.push(Some(types::length(skin::gap(&object.values))));
+    }
+    let us = spatial::unit_settings(snapshot);
+    let made = skin::Skin::of(snapshot, object).unwrap_or_default();
+    for (name, value) in [
+        (
+            "skin_panels",
+            format!("{} / {}", made.panels, us.area_text(made.area, '.')),
+        ),
+        ("skin_bars", us.length_text(made.bars, '.')),
+    ] {
+        fields.push(text_field(name));
+        values.push(Some(Value::String(value)));
+        read_only.push(name.to_owned());
+    }
+}
+
 /// The rows of a roof: its type, base offset and overhang, one slope for its sloped edges, then
 /// each edge (whether it slopes, its slope, its own overhang), and what derives from it.
 fn roof_rows(
@@ -5829,6 +5916,7 @@ fn roof_rows(
         values,
         read_only,
     );
+    skin_rows(snapshot, object, fields, values, read_only);
     // One slope when the sloped edges share it, else a note that they differ.
     let slopes: Vec<f64> = roof
         .iter()

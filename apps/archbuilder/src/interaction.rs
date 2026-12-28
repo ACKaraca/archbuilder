@@ -3150,7 +3150,7 @@ impl Interaction for WallInteraction {
             banner: self.habits.banner.clone(),
             hidden: self.habits.lists.hidden.clone(),
             isolated: self.habits.lists.isolated.clone(),
-            shading: display.map(|(style, _)| views::shading(style)),
+            shading: display.map(|(style, look)| views::shading(style, &look)),
             look: display.map_or(arc_gpu::Look::DEFAULT, |(style, look)| {
                 views::look(style, &look, self.habits.true_north, PIXELS.get())
             }),
@@ -3259,6 +3259,7 @@ impl WallInteraction {
             // document for nothing.
             if !self.tool.active()
                 && self.band.is_none()
+                && !self.apart()
                 && let Some(taken) = self.direct_pointer(cx, event)
             {
                 return taken;
@@ -3698,7 +3699,7 @@ impl WallInteraction {
         if height > 0.0 && visible > 0.0 {
             self.ppu = height / visible;
         }
-        if self.tool_running() || cx.read_only() {
+        if self.tool_running() || cx.read_only() || self.apart() {
             self.direct.cancel();
             return;
         }
@@ -6048,6 +6049,9 @@ impl WallInteraction {
                 .collect();
             return;
         }
+        if self.apart() {
+            return;
+        }
         let levels =
             crate::section_view::selected_levels(&snapshot, self.habits.model, cx.selection());
         self.highlight.extend(levels);
@@ -7133,10 +7137,20 @@ impl WallInteraction {
         crate::room_view::shared().set_view(view);
     }
 
+    /// Whether the viewport shows elements away from their place.
+    fn apart(&self) -> bool {
+        self.habits.shown_3d.is_some() && crate::view_tint::displaced()
+    }
+
     /// With no tool running: in a view from above one ordered list ([`Picker`]) decides what the
     /// hover outlines and what a click selects; in other views a click picks the door or window
     /// first and the rest is left to the viewport.
     fn pick_idle(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
+        // The viewport knows where it draws the elements of a building taken apart.
+        if self.apart() {
+            self.pick_hover.clear();
+            return false;
+        }
         if cx.camera().forward().z >= -0.98 {
             self.pick_hover.clear();
             return self.pick_insert(cx, event);

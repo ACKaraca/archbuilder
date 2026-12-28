@@ -9,9 +9,10 @@ use arc_app::shell::{Action, PanelContext};
 use arc_base::ObjectId;
 use arc_ui::Intent;
 use arc_ui::egui::{self, Ui, Vec2};
+use archbuilder_model::explode::{MAX_GAP, MAX_MOVE};
 use archbuilder_model::model_view::VisualStyle;
 use archbuilder_model::sun;
-use archbuilder_model::view_look::{Fade, Look, MAX_LIGHT};
+use archbuilder_model::view_look::{Fade, Look, MAX_LIGHT, Strengths};
 
 use crate::properties::kit;
 
@@ -138,6 +139,66 @@ const NO_SUN: Message = Message {
 const NIGHT: Message = Message {
     message_id: "ab-display-night",
 };
+const PRESET: Message = Message {
+    message_id: "ab-display-preset",
+};
+const PRESET_CHOOSE: Message = Message {
+    message_id: "ab-display-preset-choose",
+};
+const PRESET_WHITE: Message = Message {
+    message_id: "ab-display-preset-white",
+};
+const PRESET_LINES: Message = Message {
+    message_id: "ab-display-preset-lines",
+};
+const PRESET_HAND: Message = Message {
+    message_id: "ab-display-preset-hand",
+};
+const PRESET_SUN: Message = Message {
+    message_id: "ab-display-preset-sun",
+};
+const PRESET_DIAGRAM: Message = Message {
+    message_id: "ab-display-preset-diagram",
+};
+const WHITE: Message = Message {
+    message_id: "ab-display-white",
+};
+const HAND: Message = Message {
+    message_id: "ab-display-hand",
+};
+const NO_HAND: Message = Message {
+    message_id: "ab-display-no-hand",
+};
+const APART: Message = Message {
+    message_id: "ab-display-apart",
+};
+const STOREYS: Message = Message {
+    message_id: "ab-display-apart-storeys",
+};
+const TOPS: Message = Message {
+    message_id: "ab-display-apart-tops",
+};
+const MOVED: Message = Message {
+    message_id: "ab-display-moved",
+};
+const BY: Message = Message {
+    message_id: "ab-display-apart-by",
+};
+const MOVE: Message = Message {
+    message_id: "ab-display-apart-move",
+};
+const BACK: Message = Message {
+    message_id: "ab-display-apart-back",
+};
+const BACK_ALL: Message = Message {
+    message_id: "ab-display-apart-back-all",
+};
+const PICK: Message = Message {
+    message_id: "ab-display-apart-pick",
+};
+const SAVE_FIRST: Message = Message {
+    message_id: "ab-display-apart-save-first",
+};
 const OK: Message = Message {
     message_id: "ab-display-ok",
 };
@@ -172,6 +233,63 @@ struct Draft {
     fade: Fade,
     /// The minute of the day while the sun runs through it.
     running: Option<f64>,
+    /// How far the button moves the selected elements, in meters.
+    by: [f64; 3],
+}
+
+/// The displays of a presentation: the name, the style and what the look sets. The place and the
+/// time of the sun and how far the building is taken apart stay.
+fn presets() -> [(&'static Message, VisualStyle, Look); 5] {
+    let plain = Look::default();
+    [
+        (
+            &PRESET_WHITE,
+            VisualStyle::Shaded,
+            Look {
+                white: true,
+                sunlight: true,
+                shadows: true,
+                corners: true,
+                strengths: Strengths {
+                    shadow: 45,
+                    ..Strengths::default()
+                },
+                ..plain
+            },
+        ),
+        (
+            &PRESET_LINES,
+            VisualStyle::HiddenLine,
+            Look {
+                silhouettes: Some(0.7),
+                ..plain
+            },
+        ),
+        (
+            &PRESET_HAND,
+            VisualStyle::HiddenLine,
+            Look { hand: 60, ..plain },
+        ),
+        (
+            &PRESET_SUN,
+            VisualStyle::Shaded,
+            Look {
+                sunlight: true,
+                shadows: true,
+                corners: true,
+                ..plain
+            },
+        ),
+        (
+            &PRESET_DIAGRAM,
+            VisualStyle::ConsistentColors,
+            Look {
+                edges: true,
+                silhouettes: Some(1.0),
+                ..plain
+            },
+        ),
+    ]
 }
 
 thread_local! {
@@ -187,6 +305,7 @@ pub fn open(shown: Shown) {
         weight: shown.look.silhouettes.unwrap_or(WEIGHT),
         fade: shown.look.fade.unwrap_or_default(),
         running: None,
+        by: [0.0; 3],
     }));
 }
 
@@ -224,6 +343,10 @@ fn intent(style: VisualStyle, look: &Look) -> Intent {
         .with("date", format!("{year:04}-{month:02}-{day:02}"))
         .with("time", format!("{hour:02}:{minute:02}"))
         .with("utc_offset", look.sun.utc_offset)
+        .with("white", look.white)
+        .with("hand", look.hand)
+        .with("explode_storeys", look.explode.storeys)
+        .with("explode_tops", look.explode.tops)
 }
 
 /// Draws the window while it is open. `shown` is the 3D view of the viewport: another view, or a
@@ -257,6 +380,9 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>, shown: Option<&Shown>) {
         let width = arc_ui::theme::tokens(ui).metrics.row_height * 14.0;
         let mut stays = true;
         let mut decided = None;
+        let selected = cx.view.as_ref().map(|v| v.selection().to_vec());
+        let selected = selected.unwrap_or_default();
+        let mut moves = None;
         let was = (draft.style, draft.look);
         egui::Window::new(say(&TITLE))
             .id(egui::Id::unique("ab-display"))
@@ -275,11 +401,14 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>, shown: Option<&Shown>) {
                     .max_height((ui.ctx().content_rect().height() - 290.0).max(160.0))
                     .show(ui, |ui| {
                         ui.add_enabled_ui(!draft.before.locked, |ui| {
+                            preset_options(ui, draft, &say);
                             kit::section(ui, "display-model", &say(&MODEL), |ui| {
                                 options(ui, draft, &say, separator);
                             });
                             light_options(ui, draft, &say, separator);
+                            apart_options(ui, draft, &say, separator);
                         });
+                        moves = move_options(ui, draft, &selected, &say, separator);
                     });
                 if draft.before.view.is_none() {
                     kit::note(ui, &say(&UNSAVED));
@@ -300,6 +429,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>, shown: Option<&Shown>) {
         if was != (draft.style, draft.look) {
             ui.ctx().request_repaint();
         }
+        cx.actions.extend(moves.map(Action::Start));
         if decided == Some(true)
             && (draft.style, draft.look) != (draft.before.style, draft.before.look)
         {
@@ -527,6 +657,117 @@ fn sun_options(ui: &mut Ui, sun: &mut sun::Setting, say: Say<'_>, separator: cha
     number(&UTC_OFFSET, &mut sun.utc_offset, (-12.0, 14.0), 0.02);
 }
 
+/// The choice of a presentation, which sets the options under it.
+fn preset_options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>) {
+    let presets = presets().map(|(name, style, look)| {
+        let look = Look {
+            sun: draft.look.sun,
+            explode: draft.look.explode,
+            ..look
+        };
+        (name, style, look)
+    });
+    let now = (draft.style, draft.look);
+    let current = presets
+        .iter()
+        .find(|(_, style, look)| (*style, *look) == now)
+        .map_or(&PRESET_CHOOSE, |(name, ..)| name);
+    kit::field(ui, &say(&PRESET), |ui, label| {
+        kit::combo("ab-display-preset")
+            .selected_text(say(current))
+            .show_ui(ui, |ui| {
+                for (name, style, look) in presets {
+                    if ui
+                        .selectable_label((style, look) == now, say(name))
+                        .clicked()
+                    {
+                        (draft.style, draft.look) = (style, look);
+                        draft.weight = look.silhouettes.unwrap_or(draft.weight);
+                    }
+                }
+            })
+            .response
+            .labelled_by(label);
+    });
+}
+
+/// A length in meters from `range`.
+fn meters(
+    ui: &mut Ui,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    separator: char,
+) -> egui::Response {
+    ui.add(
+        egui::DragValue::new(value)
+            .range(range)
+            .speed(0.05)
+            .max_decimals(2)
+            .custom_formatter(move |v, _| {
+                let v = (v * 100.0).round() / 100.0;
+                v.to_string().replace('.', &separator.to_string())
+            })
+            .custom_parser(|text| text.trim().replace(',', ".").parse().ok()),
+    )
+}
+
+/// How far the building is taken apart.
+fn apart_options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) {
+    let explode = &mut draft.look.explode;
+    kit::fold(ui, "display-apart", &say(&APART), false, |ui| {
+        for (text, value) in [(&STOREYS, &mut explode.storeys), (&TOPS, &mut explode.tops)] {
+            kit::field(ui, &say(text), |ui, label| {
+                meters(ui, value, 0.0..=MAX_GAP, separator).labelled_by(label);
+            });
+        }
+    });
+}
+
+/// Moving the `selected` elements by hand, written at once. It is the view's own, also when a
+/// template sets the rest.
+fn move_options(
+    ui: &mut Ui,
+    draft: &mut Draft,
+    selected: &[ObjectId],
+    say: Say<'_>,
+    separator: char,
+) -> Option<Intent> {
+    let mut out = None;
+    kit::fold(ui, "display-moved", &say(&MOVED), false, |ui| {
+        let Some(view) = draft.before.view else {
+            kit::note(ui, &say(&SAVE_FIRST));
+            return;
+        };
+        kit::field(ui, &say(&BY), |ui, label| {
+            for value in &mut draft.by {
+                meters(ui, value, -MAX_MOVE..=MAX_MOVE, separator).labelled_by(label);
+            }
+        });
+        let mut button = |ui: &mut Ui, text, elements: Option<&[ObjectId]>, by: [f64; 3]| {
+            let ready = elements.is_none_or(|e| !e.is_empty());
+            let made = ui
+                .add_enabled(ready, egui::Button::new(say(text)))
+                .on_disabled_hover_text(say(&PICK));
+            if made.clicked() {
+                let ids = elements.unwrap_or_default().iter();
+                let ids: Vec<String> = ids.map(ToString::to_string).collect();
+                out = Some(
+                    Intent::new(archbuilder_commands::graphics::DISPLACE)
+                        .with("view", view.to_string())
+                        .with("elements", ids)
+                        .with("offset", by.to_vec()),
+                );
+            }
+        };
+        ui.horizontal_wrapped(|ui| {
+            button(ui, &MOVE, Some(selected), draft.by);
+            button(ui, &BACK, Some(selected), [0.0; 3]);
+            button(ui, &BACK_ALL, None, [0.0; 3]);
+        });
+    });
+    out
+}
+
 fn options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) {
     kit::field(ui, &say(&STYLE), |ui, label| {
         let name = |style| {
@@ -568,6 +809,12 @@ fn options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) {
         }
     }
     check(ui, say, &mut draft.look.smooth, &SMOOTH, Ok(()));
+    check(ui, say, &mut draft.look.white, &WHITE, faces);
+    let hand = match draft.style {
+        VisualStyle::Wireframe => Err(&NO_HAND),
+        _ => Ok(()),
+    };
+    percent(ui, say, &mut draft.look.hand, 0..=100, &HAND, hand);
     kit::field(ui, &say(&TRANSPARENCY), |ui, label| {
         let slider = egui::Slider::new(&mut draft.look.transparency, 0..=100);
         let made = ui.add_enabled(faces.is_ok(), slider).labelled_by(label);

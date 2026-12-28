@@ -914,26 +914,26 @@ pub(crate) fn view_items(
     Ok(items)
 }
 
-/// The legend of a plan's room colour scheme, from `at` downwards: a swatch and a value per line.
-///
-/// shortcut: it stands right of the drawing, so a drawing that reaches the paper's edge pushes it
-/// off; a legend item that can be moved is the next step.
+/// The legend of a plan's room colour scheme, with its upper left corner at `at` unless the view
+/// has a place for it: a swatch and a value per line. Its items name the view as their source.
 fn legend_items(
     snapshot: &Snapshot,
     fonts: &Fonts,
-    (source, view): (ObjectId, &Object),
+    (view, separator): (&Object, char),
     at: (f64, f64),
     notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
-    let Some((by, (storey, ..))) = color_scheme::of_view(snapshot, view.id)
+    let source = view.id;
+    let Some((scheme, (storey, ..))) = color_scheme::of_view(snapshot, view.id)
         .zip(archbuilder_model::view::levels_of(snapshot, view))
     else {
         return Ok(Vec::new());
     };
     let mut items = Vec::new();
-    let mut y = at.1;
-    for entry in color_scheme::legend(snapshot, storey, by) {
-        let swatch = [(0.0, 0.0), (5.0, 0.0), (5.0, 3.5), (0.0, 3.5)];
+    let at = scheme.place.map_or(at, |[x, y]| (x, y));
+    let mut y = at.1 - SWATCH;
+    for entry in color_scheme::legend(snapshot, storey, &scheme, separator) {
+        let swatch = [(0.0, 0.0), (5.0, 0.0), (5.0, SWATCH), (0.0, SWATCH)];
         let vertices = swatch
             .iter()
             .map(|(dx, dy)| PolylineVertex::new(Point2::new(at.0 + dx, y + dy), 0.0))
@@ -1014,10 +1014,10 @@ fn viewport_items(
     items.extend(legend_items(
         snapshot,
         fonts,
-        (placed.object.id, &view),
+        (&view, l.separator),
         (
             placed.viewport.x + k * (hi[0] - lo[0]) / 2.0 + 8.0,
-            placed.viewport.y + k * (hi[1] - lo[1]) / 2.0 - 4.0,
+            placed.viewport.y + k * (hi[1] - lo[1]) / 2.0 - 0.5,
         ),
         notes,
     )?);
@@ -1257,6 +1257,9 @@ pub struct PreviewText {
     pub color: Color,
 }
 
+/// The height of a swatch of the colour legend, in millimeters.
+const SWATCH: f64 = 3.5;
+
 /// A viewport or a sheet item of the preview, with where it is: what the window picks and moves.
 #[derive(Debug, Clone)]
 pub struct Handle {
@@ -1264,6 +1267,8 @@ pub struct Handle {
     pub id: ObjectId,
     /// Whether it is a viewport (else a sheet item).
     pub viewport: bool,
+    /// Whether it is the colour legend of a plan, whose identifier is then the view.
+    pub legend: bool,
     /// The extent it covers: min x, min y, max x, max y in millimeters from the lower left.
     pub rect: [f64; 4],
     /// Its authored position, in millimeters (the one `set_view` and `set_item` take).
@@ -1341,6 +1346,7 @@ fn handles(
             Some(Handle {
                 id: *id,
                 viewport: true,
+                legend: false,
                 rect: *rect,
                 at: [p.viewport.x, p.viewport.y],
             })
@@ -1351,8 +1357,23 @@ fn handles(
             out.push(Handle {
                 id: record.id,
                 viewport: false,
+                legend: false,
                 rect: *rect,
                 at: [item.x, item.y],
+            });
+        }
+    }
+    for p in &placed {
+        let view = p.viewport.view;
+        if let Some(rect) = covers.get(&view)
+            && color_scheme::of_view(snapshot, view).is_some()
+        {
+            out.push(Handle {
+                id: view,
+                viewport: false,
+                legend: true,
+                rect: *rect,
+                at: [rect[0], rect[3]],
             });
         }
     }

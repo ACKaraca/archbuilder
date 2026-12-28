@@ -241,7 +241,14 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("performance" | "performans", []) => Intent::new(ui::PERFORMANCE),
         ("ratios" | "emsal", []) => Intent::new(ui::TARGETS),
         ("layers" | "katman", []) => Intent::new(archbuilder_commands::split_layers::SPLIT_LAYERS),
+        ("cladding" | "kaplama", []) => {
+            Intent::new(archbuilder_commands::skin::SKIN_SET).with("only", "walls")
+        }
+        ("glassroof" | "camcati", []) => {
+            Intent::new(archbuilder_commands::skin::SKIN_SET).with("only", "roofs")
+        }
         ("keys" | "anahtar", []) => Intent::new(ui::KEY_TABLES),
+        ("colors" | "renkler", []) => Intent::new(ui::COLOR_ROOMS),
         ("renumber" | "numarala", []) => Intent::new(ui::NUMBERING),
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
         ("graphs" | "grafikler", []) => Intent::new(ui::GRAPHS),
@@ -560,20 +567,21 @@ impl WallInteraction {
                             .map_or(ViewRequest::Extents, ViewRequest::Camera),
                     );
                 }
-                let (changed, styled) = crate::view_tint::refresh(&snapshot, None);
+                let kept = (self.habits.style_3d, self.habits.look_3d);
+                let now = crate::display_dialog::preview(cx.tab(), None).unwrap_or(kept);
+                let (changed, styled) = crate::view_tint::refresh(&snapshot, None, now);
                 cx.ask_extraction(&changed);
                 self.habits.lists.hidden.extend(styled);
                 // The drawings are objects of their own (a storey's for its default view).
-                self.habits
-                    .lists
-                    .hidden
-                    .extend(super::views::drawings(&snapshot));
+                let drawings = super::views::drawings(&snapshot);
+                self.habits.lists.hidden.extend(drawings);
                 self.hide_datums(cx, &snapshot);
+                let (style, look) = kept;
                 self.habits.shown_3d = Some(Shown {
                     tab: cx.tab(),
                     view: None,
-                    style: self.habits.style_3d,
-                    look: self.habits.look_3d,
+                    style,
+                    look,
                     locked: false,
                 });
             }
@@ -1455,6 +1463,10 @@ impl WallInteraction {
             }
             ui::KEY_TABLES => {
                 crate::key_table_window::toggle();
+                Ok(())
+            }
+            ui::COLOR_ROOMS => {
+                crate::color_legend::toggle();
                 Ok(())
             }
             ui::NUMBERING => {

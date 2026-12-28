@@ -177,9 +177,13 @@ fn steps(radius: f64, sweep: f64) -> usize {
     (sweep / one).ceil() as usize
 }
 
-/// The thickness of the roof `object`: the total of its type's layers, else the stored one.
+/// The thickness of the roof `object`: the total of its type's layers, else the stored one; that
+/// of the panels and bars of a glass roof.
 #[must_use]
 pub fn thickness_of(snapshot: &Snapshot, object: &Object, stored: f64) -> f64 {
+    if let Some(ty) = crate::skin::type_of(snapshot, object) {
+        return crate::skin::thickness(&ty);
+    }
     crate::element_type::type_of(
         snapshot,
         crate::element_type::TypeKind::Roof,

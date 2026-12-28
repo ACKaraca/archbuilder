@@ -647,6 +647,31 @@ impl Mapper<'_> {
         self.exported += 1;
         self.inserts(object, &wall, &frame, storey, level);
         self.face_regions(object, storey, level);
+        self.cladding(object, storey, level);
+    }
+
+    /// The cladding of a wall as an `IfcCovering` of its own in front of it.
+    fn cladding(&mut self, wall: &Object, storey: ObjectId, level: f64) {
+        let Some(skin) = archbuilder_model::skin::Skin::of(self.snapshot, wall) else {
+            return;
+        };
+        let mut element = Element::new(
+            archbuilder_model::curtain::child_id(wall.id, 0x1_0041, "cladding"),
+            ElementKind::Covering,
+            &format!("{} cladding", name_of(wall)),
+            storey.as_u128(),
+        );
+        element.predefined_type = Some("CLADDING".to_owned());
+        element.body = brep(skin.pieces.iter().map(|p| &p.solid), &WORLD, level);
+        if element.body.is_none() {
+            return self.lose(reasons::BODY_NOT_EXPORTED, "IFCCOVERING", wall);
+        }
+        element.quantity_sets.push(QuantitySet::new(
+            "Qto_CoveringBaseQuantities",
+            vec![Quantity::new("NetArea", QuantityValue::Area(skin.area))],
+        ));
+        self.elements.push(element);
+        self.exported += 1;
     }
 
     /// The doors and windows of a wall, by distance along it and then identifier.
@@ -1352,7 +1377,10 @@ impl Mapper<'_> {
         if cut.as_ref().is_some_and(|(_, applied)| !applied) {
             self.lose(reasons::CUT_NOT_APPLIED, "IFCROOF", object);
         }
-        match cut.and_then(|(s, _)| brep([&s], &origin, level)) {
+        // A glass roof is its panels and bars.
+        let glass = archbuilder_model::skin::Skin::of(self.snapshot, object)
+            .and_then(|s| brep(s.pieces.iter().map(|p| &p.solid), &origin, level));
+        match glass.or_else(|| cut.and_then(|(s, _)| brep([&s], &origin, level))) {
             Some(body) => {
                 element.body = Some(body);
                 let rule = quantity::roof(self.snapshot, object).unwrap_or_default();
@@ -1408,7 +1436,9 @@ impl Mapper<'_> {
             origin: [0.0, 0.0],
             u: [1.0, 0.0],
         };
-        match derived.solid().ok().and_then(|s| brep([&s], &frame, level)) {
+        let glass = archbuilder_model::skin::Skin::of(self.snapshot, object)
+            .and_then(|s| brep(s.pieces.iter().map(|p| &p.solid), &frame, level));
+        match glass.or_else(|| derived.solid().ok().and_then(|s| brep([&s], &frame, level))) {
             Some(body) => {
                 element.body = Some(body);
                 let rule = quantity::roof_extrusion(self.snapshot, object).unwrap_or_default();
