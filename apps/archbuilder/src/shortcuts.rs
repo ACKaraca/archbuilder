@@ -79,6 +79,8 @@ pub mod ui {
     pub const PICTURE: &str = "archbuilder.view.picture";
     /// Opens the window with the diagrams of the frame analysis.
     pub const RESULTS: &str = "archbuilder.view.results";
+    /// Opens the window with the energy, the carbon and the daylight of the building.
+    pub const PERFORMANCE: &str = "archbuilder.view.performance";
     /// Switches the section box of the open saved 3D view on or off.
     pub const SECTION_BOX: &str = "archbuilder.view.toggle_section_box";
     /// Shows the hidden elements of the open view, colored, or hides them again.

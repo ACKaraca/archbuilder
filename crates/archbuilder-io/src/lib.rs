@@ -10,6 +10,7 @@ pub mod cloud;
 pub mod cobie;
 pub mod command;
 pub mod compare;
+pub mod daylight;
 pub mod error;
 pub mod gbxml;
 pub mod ids;

@@ -13,7 +13,7 @@ use crate::material::Library;
 use crate::room::{self, State};
 use crate::types::{self, SPACE, STOREY, space as slot};
 use crate::wall::Wall;
-use crate::{names, spatial};
+use crate::{curtain, names, spatial};
 
 /// The resistance of the inside and outside surfaces of a wall, in square meters kelvin per watt.
 const SURFACES: f64 = 0.13 + 0.04;
@@ -22,7 +22,7 @@ const PLAIN_WALL: f64 = 1.5;
 /// What warming or cooling a cubic meter of air per hour takes per kelvin, in watts.
 const AIR: f64 = 0.33;
 /// The heat a person gives off at rest, sensible and latent together, in watts.
-const PERSON: f64 = 120.0;
+pub const PERSON: f64 = 120.0;
 /// The share of the sun on a window that passes it.
 const GLASS: f64 = 0.6;
 /// The peak summer sun on a window facing north, east, south and west, in watts per square meter.
@@ -182,6 +182,90 @@ pub struct Load {
     pub cooling: f64,
     /// Whether a wall without known materials took the assumed U-value.
     pub assumed: bool,
+    /// What the envelope, the roof and the ground let through, in watts per kelvin.
+    pub conductance: f64,
+    /// What the air takes along, in watts per kelvin.
+    pub air: f64,
+    /// The people in the room.
+    pub people: f64,
+    /// The windows and glass panels in its outside walls.
+    pub windows: Vec<Opening>,
+}
+
+/// Glass in an outside wall of a room.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opening {
+    /// The middle of its width, on the outside face of the wall.
+    pub middle: [f64; 2],
+    /// The direction to the outside.
+    pub normal: [f64; 2],
+    /// The width.
+    pub width: f64,
+    /// The height.
+    pub height: f64,
+    /// The elevation of its lower edge.
+    pub sill: f64,
+    /// The thickness of the wall it is in.
+    pub depth: f64,
+}
+
+/// A door, a window or a panel of a curtain wall: the place of its middle along the wall, its
+/// width and height, its lower edge over the foot of the wall, and what it is.
+struct Hole {
+    along: f64,
+    width: f64,
+    height: f64,
+    sill: f64,
+    kind: Filling,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filling {
+    Glass,
+    Door,
+    Panel,
+}
+
+/// The openings of the wall `id`: its doors and windows, or the panels of a curtain wall.
+fn holes(
+    snapshot: &Snapshot,
+    object: &Object,
+    inserts: &[(Option<ObjectId>, Insert)],
+) -> Vec<Hole> {
+    if let Some(derived) = curtain::Derived::of(snapshot, object) {
+        let solid = |kind: &curtain::PanelKind| match kind {
+            curtain::PanelKind::Solid => Filling::Panel,
+            curtain::PanelKind::Door => Filling::Door,
+            _ => Filling::Glass,
+        };
+        return derived
+            .panels
+            .iter()
+            .filter(|p| p.kind != curtain::PanelKind::Empty)
+            .map(|p| Hole {
+                along: f64::midpoint(p.u.0, p.u.1),
+                width: p.width(),
+                height: p.height(),
+                sill: p.w.0,
+                kind: solid(&p.kind),
+            })
+            .collect();
+    }
+    inserts
+        .iter()
+        .filter(|(host, _)| *host == Some(object.id))
+        .map(|(_, i)| Hole {
+            along: i.distance,
+            width: i.width,
+            height: i.height,
+            sill: i.sill,
+            kind: if i.kind == Kind::Window {
+                Filling::Glass
+            } else {
+                Filling::Door
+            },
+        })
+        .collect()
 }
 
 /// The U-value of the wall record `object`: the surfaces and each layer's thickness over its
@@ -275,6 +359,8 @@ struct Shell<'a> {
     library: &'a Library,
     design: &'a Design,
     walls: &'a [(ObjectId, Wall)],
+    /// The elevation of the storey.
+    level: f64,
     /// Each door and window with the wall that owns it.
     inserts: &'a [(Option<ObjectId>, Insert)],
 }
@@ -283,6 +369,7 @@ impl Shell<'_> {
     /// The watts per kelvin through the outside walls of `entry`, `height` high; adds their
     /// areas and the sun through their windows to `load`.
     fn walls(&self, entry: &room::Entry, height: f64, load: &mut Load) -> f64 {
+        let level = self.level;
         let (snapshot, library, design) = (self.snapshot, self.library, self.design);
         let (walls, inserts) = (self.walls, self.inserts);
         let loops: Vec<&Vec<[f64; 2]>> = std::iter::once(&entry.footprint.polygon)
@@ -301,16 +388,21 @@ impl Shell<'_> {
             let length = (side.to[0] - side.from[0]).hypot(side.to[1] - side.from[1]);
             let gross = length * height;
             let mut openings = 0.0;
+            let record = spatial::get(snapshot, side.wall);
             let wall = walls.iter().find(|(id, _)| *id == side.wall);
-            for (_, insert) in inserts.iter().filter(|(host, _)| *host == Some(side.wall)) {
+            let holes = record
+                .as_ref()
+                .map(|o| holes(snapshot, o, inserts))
+                .unwrap_or_default();
+            for hole in holes {
                 let Some((_, w)) = wall else {
                     continue;
                 };
                 let d = [w.end[0] - w.start[0], w.end[1] - w.start[1]];
                 let n = d[0].hypot(d[1]).max(1.0e-9);
                 let at = [
-                    w.start[0] + d[0] / n * insert.distance,
-                    w.start[1] + d[1] / n * insert.distance,
+                    w.start[0] + d[0] / n * hole.along,
+                    w.start[1] + d[1] / n * hole.along,
                 ];
                 let t = ((at[0] - side.from[0]) * (side.to[0] - side.from[0])
                     + (at[1] - side.from[1]) * (side.to[1] - side.from[1]))
@@ -318,17 +410,37 @@ impl Shell<'_> {
                 if !(0.0..=1.0).contains(&t) {
                     continue;
                 }
-                let opening = insert.width * insert.height;
+                let opening = hole.width * hole.height;
                 openings += opening;
-                if insert.kind == Kind::Window {
-                    load.window_area += opening;
-                    load.solar += opening * GLASS * SUN[facing(side.normal)];
-                    through += opening * design.window;
-                } else {
-                    through += opening * design.door;
+                match hole.kind {
+                    Filling::Glass => {
+                        load.window_area += opening;
+                        load.solar += opening * GLASS * SUN[facing(side.normal)];
+                        through += opening * design.window;
+                        load.windows.push(Opening {
+                            middle: [0, 1].map(|k| {
+                                side.from[k]
+                                    + (side.to[k] - side.from[k]) * t
+                                    + side.normal[k] * w.thickness
+                            }),
+                            normal: side.normal,
+                            width: hole.width,
+                            height: hole.height,
+                            sill: level + w.base_offset + hole.sill,
+                            depth: w.thickness,
+                        });
+                    }
+                    Filling::Door | Filling::Panel => through += opening * design.door,
                 }
             }
-            let u = spatial::get(snapshot, side.wall).and_then(|o| u_value(snapshot, library, &o));
+            let u = record.as_ref().and_then(|o| {
+                // What is left of a curtain wall is its frame.
+                if curtain::is_curtain(snapshot, o) {
+                    Some(design.window)
+                } else {
+                    u_value(snapshot, library, o)
+                }
+            });
             load.assumed |= u.is_none();
             through += (gross - openings).max(0.0) * u.unwrap_or(PLAIN_WALL);
             load.wall_area += gross;
@@ -353,7 +465,7 @@ pub fn of(snapshot: &Snapshot, design: &Design) -> Vec<Load> {
     storeys.sort_by(|a, b| a.0.total_cmp(&b.0));
     let top = storeys.len().saturating_sub(1);
     let mut out = Vec::new();
-    for (order, (_, storey, entries)) in storeys.iter().enumerate() {
+    for (order, (level, storey, entries)) in storeys.iter().enumerate() {
         let walls = floor::room_walls(snapshot, *storey);
         // Each door and window with the wall that owns it.
         let inserts: Vec<(Option<ObjectId>, Insert)> = [types::DOOR, types::WINDOW]
@@ -366,6 +478,7 @@ pub fn of(snapshot: &Snapshot, design: &Design) -> Vec<Load> {
             library: &library,
             design,
             walls: &walls,
+            level: *level,
             inserts: &inserts,
         };
         for entry in entries.iter().filter(|e| e.state() == State::Enclosed) {
@@ -399,6 +512,9 @@ pub fn of(snapshot: &Snapshot, design: &Design) -> Vec<Load> {
             let people = space
                 .people
                 .map_or((area / 10.0).ceil(), |p| p.max(0) as f64);
+            load.conductance = through + ground;
+            load.air = air;
+            load.people = people;
             load.transmission = (through + ground) * cold;
             load.ventilation = air * cold;
             load.heating = (load.transmission + load.ventilation).max(0.0);

@@ -767,6 +767,8 @@ pub mod project {
     pub const CONSTRUCTION_METHOD: usize = 41;
     /// The file name of the template the project was made from (AB-DATUM-001).
     pub const TEMPLATE_SOURCE: usize = 42;
+    /// The settings of the yearly figures ([`crate::performance::Settings`]), as JSON.
+    pub const PERFORMANCE: usize = 43;
 }
 
 /// The longest project information text, in bytes.
@@ -4916,6 +4918,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 .in_aspect("geometry"),
             optional_length("length", crate::elevator::LENGTH_RANGE),
         ]],
+        PROJECT => vec![vec![text_field("performance", 1024)]],
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![crate::material::texture_fields()],
         SCHEDULE => vec![
@@ -5778,6 +5781,7 @@ mod tests {
                     ("year_of_construction", project::YEAR_OF_CONSTRUCTION),
                     ("construction_method", project::CONSTRUCTION_METHOD),
                     ("template_source", project::TEMPLATE_SOURCE),
+                    ("performance", project::PERFORMANCE),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

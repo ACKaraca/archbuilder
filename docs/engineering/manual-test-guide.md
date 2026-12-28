@@ -1099,6 +1099,25 @@ gives a round body.
 
 **T-5.42.7 Tags.** Tag two doors, give one the outline **Hexagon** in Properties, press **Match tags**. **Expect:** both hexagons.
 
+### 5.43 Release 0.2.14: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.14.
+
+**T-5.43.1 Scan.** Link a LAS, LAZ, E57 or PLY file of a building with **Link**. **Expect:** the points in 3D in their colors
+after a moment, the slice at the cut height in a plan. Move the link; save, close and open the project: the scan is where it was.
+
+**T-5.43.2 Moved scan.** Move the scan file to another folder and open the project. **Expect:** the frame of the scan and a message.
+Set the new path in Properties. **Expect:** the points are back.
+
+**T-5.43.3 Energy.** Open a house with rooms, press **Performance** in the Services tab. **Expect:** the year in kWh, twelve pairs
+of bars and a list of the rooms. Under **Climate and values** lower the January temperature and press **Keep**. **Expect:** more
+heating; one Ctrl+Z takes it back.
+
+**T-5.43.4 Carbon.** The **Carbon** tab. **Expect:** the materials, largest first. **Copy the table** pastes into a spreadsheet.
+
+**T-5.43.5 Daylight.** The **Daylight** tab, in a plan and in 3D. **Expect:** a color map on the floors, bright at the windows, dark
+inside. Make a window wider: the map follows.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

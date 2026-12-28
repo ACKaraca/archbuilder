@@ -180,3 +180,5 @@ ab-io-command-publish-dwg-label = DWG…
 ab-io-command-publish-dwg-description = Writes one sheet or one plan view as a DWG file, as the DXF publication draws it, and records the publication with the document revision it froze.
 ab-cmd-title-block-set-logo-label = Set Title Block Logo
 ab-cmd-title-block-set-logo-description = Gives a title block type a PNG or JPEG logo; the document keeps the picture.
+ab-cmd-analysis-daylight-label = Daylight of the rooms
+ab-cmd-analysis-daylight-description = Works out the daylight factor of every enclosed room.

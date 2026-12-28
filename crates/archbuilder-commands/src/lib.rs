@@ -77,6 +77,7 @@ pub mod opening;
 pub mod options;
 pub mod outline;
 pub mod parameter;
+pub mod performance;
 pub mod phase;
 pub mod points;
 pub mod project;
@@ -245,6 +246,7 @@ pub fn registry() -> Result<Registry> {
     circuit::register(&mut registry)?;
     sizing::register(&mut registry)?;
     loads::register(&mut registry)?;
+    performance::register(&mut registry)?;
     circulation::register(&mut registry)?;
     roof::register(&mut registry)?;
     roof_extrusion::register(&mut registry)?;

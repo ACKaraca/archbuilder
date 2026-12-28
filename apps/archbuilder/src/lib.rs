@@ -92,6 +92,7 @@ pub mod modify_tool;
 pub mod opening_view;
 pub mod outliner;
 pub mod overlap_view;
+mod performance_window;
 pub mod phase_panel;
 pub mod picker;
 pub mod plan_state;
@@ -1417,6 +1418,10 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     (false, false) => room_view::Marks::Selected,
                 };
                 out.extend(room_view::shared().overlays_with(&snapshot, language, marks));
+                out.extend(performance_window::overlays(
+                    &snapshot,
+                    room_view::shared().active(),
+                ));
                 if planned {
                     // The roofs are in the drawing (overhead when above the cut): no tint here.
                     out.extend(stair_view::labels(&snapshot, language));
