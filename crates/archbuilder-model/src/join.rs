@@ -1032,8 +1032,8 @@ pub fn segment_distance(p: P, a: P, b: P) -> f64 {
 
 /// The pairs of walls (by index, `i < j`) that have an open corner: an end of each lies within
 /// [`OPEN_CORNER`] of the other but not within [`JOIN_TOLERANCE`], neither end lies on the other's
-/// baseline, no third wall joins the two ends, and the walls are not parallel. Such walls look
-/// joined and are not.
+/// baseline, no third wall joins the two ends, not both ends already meet another wall (the corners
+/// of two layers side by side), and the walls are not parallel. Such walls look joined and are not.
 #[must_use]
 pub fn open_corners(walls: &[Wall]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -1085,6 +1085,12 @@ fn open_corner(walls: &[Wall], i: usize, j: usize) -> bool {
     if la <= 0.0 || lb <= 0.0 || (cross(da, db) / (la * lb)).abs() < 1e-3 {
         return false;
     }
+    let met = |p: P, own: usize| {
+        walls
+            .iter()
+            .enumerate()
+            .any(|(k, c)| k != own && segment_distance(p, c.start, c.end) <= JOIN_TOLERANCE)
+    };
     [a.start, a.end].iter().any(|&pa| {
         [b.start, b.end].iter().any(|&pb| {
             let d = (pa[0] - pb[0]).hypot(pa[1] - pb[1]);
@@ -1097,6 +1103,7 @@ fn open_corner(walls: &[Wall], i: usize, j: usize) -> bool {
                         .iter()
                         .all(|p| segment_distance(*p, c.start, c.end) <= JOIN_TOLERANCE)
                 })
+                && !(met(pa, i) && met(pb, j))
         })
     })
 }

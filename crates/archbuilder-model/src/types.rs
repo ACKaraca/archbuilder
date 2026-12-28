@@ -774,6 +774,8 @@ pub mod project {
     pub const PERFORMANCE: usize = 43;
     /// The limits of the plot and the room program ([`crate::targets::Targets`]), as JSON.
     pub const TARGETS: usize = 44;
+    /// The key tables ([`crate::key_table`]), as JSON.
+    pub const KEY_TABLES: usize = 45;
 }
 
 /// The longest project information text, in bytes.
@@ -1184,6 +1186,10 @@ pub mod annotation {
     pub const LEADER: usize = 9;
     /// The outline of a tag ([`crate::annotation::TagShape`] code); a box when absent.
     pub const SHAPE: usize = 10;
+    /// What a dimension keeps ([`crate::annotation::Hold`] code); nothing when absent.
+    pub const HOLD: usize = 11;
+    /// The lengths a locked dimension keeps, in meters.
+    pub const HELD: usize = 12;
 
     /// Field positions inside one anchor record.
     pub mod anchor {
@@ -4937,6 +4943,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         PROJECT => vec![
             vec![text_field("performance", 1024)],
             vec![text_field("targets", crate::targets::MAX_BYTES)],
+            vec![text_field("key_tables", crate::key_table::MAX_BYTES)],
         ],
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![crate::material::texture_fields()],
@@ -5810,6 +5817,7 @@ mod tests {
                     ("template_source", project::TEMPLATE_SOURCE),
                     ("performance", project::PERFORMANCE),
                     ("targets", project::TARGETS),
+                    ("key_tables", project::KEY_TABLES),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

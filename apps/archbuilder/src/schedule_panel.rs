@@ -38,6 +38,9 @@ const COUNT: Message = Message {
 const SAVE_XLSX: Message = Message {
     message_id: "ab-schedules-save-xlsx",
 };
+const LOAD_XLSX: Message = Message {
+    message_id: "ab-schedules-load-xlsx",
+};
 const ITEM_ADD: Message = Message {
     message_id: "ab-bill-add-item",
 };
@@ -229,6 +232,9 @@ const NEW: [(Category, Message); 30] = [
         },
     ),
 ];
+const KEYS: Message = Message {
+    message_id: "ab-schedules-keys",
+};
 const TABLE: Message = Message {
     message_id: "ab-schedules-table",
 };
@@ -1045,6 +1051,10 @@ impl Panel for SchedulePanel {
         kit::header(
             ui,
             |ui| {
+                let label = say(cx.localize, KEYS.message_id);
+                if kit::action(ui, "keys", &label, true).clicked() {
+                    crate::key_table_window::toggle();
+                }
                 let label = say(cx.localize, TABLE.message_id);
                 let there = chosen.is_some();
                 if kit::toggle(ui, "window-frame", &label, there, there && *window_open).clicked() {
@@ -1136,6 +1146,33 @@ impl Panel for SchedulePanel {
     }
 }
 
+/// The buttons that write the schedule `id` as a workbook and read it back.
+fn workbook_buttons(ui: &mut Ui, cx: &mut PanelContext<'_>, id: ObjectId, table: &sched::Table) {
+    let edits = table.columns.iter().any(|c| c.edit != sched::Edit::Read);
+    let buttons = [
+        (
+            "export-data",
+            SAVE_XLSX,
+            archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX,
+            true,
+        ),
+        (
+            "import-data",
+            LOAD_XLSX,
+            archbuilder_io::xlsx::SCHEDULE_IMPORT_XLSX,
+            edits,
+        ),
+    ];
+    for (icon, message, command, shown) in buttons {
+        let label = say(cx.localize, message.message_id);
+        if shown && kit::action(ui, icon, &label, true).clicked() {
+            cx.actions.push(Action::Intent(
+                Intent::new(command).with("schedule", id.to_string()),
+            ));
+        }
+    }
+}
+
 impl SchedulePanel {
     /// The table of the schedule `id`, editable in place.
     fn table(
@@ -1174,19 +1211,7 @@ impl SchedulePanel {
                 // The rows move: a kept cursor would stand on another item.
                 self.view = TableView::default();
             }
-            if kit::action(
-                ui,
-                "export-data",
-                &say(localize, SAVE_XLSX.message_id),
-                true,
-            )
-            .clicked()
-            {
-                cx.actions.push(Action::Intent(
-                    Intent::new(archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX)
-                        .with("schedule", id.to_string()),
-                ));
-            }
+            workbook_buttons(ui, cx, id, &table);
         });
         if settings {
             self.settings = Some(Settings::new(schedule));

@@ -540,7 +540,11 @@ fn meets_wall(
                 dx * axes.n[0] + dy * axes.n[1],
             ]
         });
-        if convex_overlap(&quad, &rect) {
+        // A wall that runs along the face, such as a lining, is beside the opening and not in it.
+        let along = (quad[1][1] - quad[0][1]).abs() <= TOUCH;
+        let beside = quad.iter().all(|p| p[1] >= axes.high - TOUCH)
+            || quad.iter().all(|p| p[1] <= axes.low + TOUCH);
+        if !(along && beside) && convex_overlap(&quad, &rect) {
             let named = spatial::get(snapshot, other)
                 .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
                 .unwrap_or_default();

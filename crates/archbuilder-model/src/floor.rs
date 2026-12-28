@@ -2168,7 +2168,7 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
     }
     let given = walls;
     let arcs = arcs_of(given);
-    let snapped = snap_ends_to_walls(walls);
+    let snapped = snap_ends_to_walls(walls, &arcs);
     let walls = snapped.as_slice();
     let tol = 1.0e-3;
     let mut nodes: Vec<[f64; 2]> = Vec::new();
@@ -2330,17 +2330,27 @@ fn chain_of(sides: &[usize], pieces: &[Piece], walls: &[(ObjectId, Wall)]) -> Op
 
 /// `walls` with each end that lands in the body of another wall (not at its ends, not on its
 /// line) moved onto that wall's baseline, so a partition drawn to the face of a wall, which is
-/// where the pointer snaps, still makes a T with it. Only the topology uses the copy.
-fn snap_ends_to_walls(walls: &[(ObjectId, Wall)]) -> Vec<(ObjectId, Wall)> {
+/// where the pointer snaps, still makes a T with it. An end beside the body that already makes a
+/// corner with a third wall stays: it is a lining along the other wall (`arcs` make none). Only the
+/// topology uses the copy.
+fn snap_ends_to_walls(walls: &[(ObjectId, Wall)], arcs: &[ObjectId]) -> Vec<(ObjectId, Wall)> {
     let tol = 1.0e-3;
     let mut out = walls.to_vec();
-    for (k, (_, w)) in out.iter_mut().enumerate() {
+    for (k, (id, w)) in out.iter_mut().enumerate() {
         for end in [&mut w.start, &mut w.end] {
+            let corner = walls.iter().enumerate().any(|(j, (other, o))| {
+                j != k
+                    && ![&*id, other].iter().any(|i| arcs.contains(i))
+                    && [o.start, o.end]
+                        .iter()
+                        .any(|q| (q[0] - end[0]).hypot(q[1] - end[1]) < tol)
+            });
             let hit = walls.iter().enumerate().find_map(|(j, (_, o))| {
                 let base = Line::through(o.start, o.end).filter(|_| j != k)?;
                 let rel = sub(*end, o.start);
                 let (t, d) = (dot(rel, base.dir), cross(base.dir, rel));
-                (t > tol && t < o.length() - tol && d.abs() > tol && d.abs() <= o.thickness + tol)
+                let reach = if corner { 0.5 } else { 1.0 } * o.thickness + tol;
+                (t > tol && t < o.length() - tol && d.abs() > tol && d.abs() <= reach)
                     .then(|| [o.start[0] + base.dir[0] * t, o.start[1] + base.dir[1] * t])
             });
             if let Some(q) = hit {

@@ -9,7 +9,9 @@ use arc_command::{
     Accept, CommandSpec, Context, IdParam, KeywordOption, PointDims, Prompt, PromptInput,
     PromptMachine, PromptState, Registry, Step,
 };
-use archbuilder_model::annotation::{self as model, Anchor, Annotation, Kind, Style, TagShape};
+use archbuilder_model::annotation::{
+    self as model, Anchor, Annotation, Hold, Kind, Style, TagShape,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
@@ -176,6 +178,8 @@ fn detail(ctx: &mut Context<'_>, kind: Kind, mut p: MakeDetail) -> Result<Detail
         position: None,
         leader: false,
         shape: TagShape::Box,
+        hold: Hold::Free,
+        held: Vec::new(),
     };
     Ok(DetailMade {
         annotation: IdParam(make(ctx, view, &a)?),
@@ -218,6 +222,8 @@ fn legend(ctx: &mut Context<'_>, category: &str, p: MakeLegend) -> Result<Detail
         position: None,
         leader: false,
         shape: TagShape::Box,
+        hold: Hold::Free,
+        held: Vec::new(),
     };
     Ok(DetailMade {
         annotation: IdParam(make(ctx, view, &a)?),
@@ -303,6 +309,8 @@ fn component(ctx: &mut Context<'_>, p: MakeComponent) -> Result<DetailMade> {
         position: None,
         leader: false,
         shape: TagShape::Box,
+        hold: Hold::Free,
+        held: Vec::new(),
     };
     Ok(DetailMade {
         annotation: IdParam(make(ctx, view, &a)?),

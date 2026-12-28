@@ -152,6 +152,19 @@ coded! {
 }
 
 coded! {
+    /// What a straight dimension keeps when the elements it measures move.
+    Hold {
+        /// Nothing: it shows what it measures.
+        #[default]
+        Free = 0, "hold_free";
+        /// Its lengths, as they were when it was locked.
+        Locked = 1, "hold_locked";
+        /// The same distance between each two of its points, the first and the last where they are.
+        Equal = 2, "hold_equal";
+    }
+}
+
+coded! {
     /// How a dimension is measured.
     Style {
         /// Along the line from the first to the last anchor.
@@ -378,6 +391,10 @@ pub struct Annotation {
     pub leader: bool,
     /// The outline of a tag.
     pub shape: TagShape,
+    /// What a dimension keeps.
+    pub hold: Hold,
+    /// The lengths a locked dimension keeps, one for each segment.
+    pub held: Vec<f64>,
 }
 
 impl Annotation {
@@ -395,6 +412,8 @@ impl Annotation {
             position: None,
             leader: false,
             shape: TagShape::Box,
+            hold: Hold::Free,
+            held: Vec::new(),
         }
     }
 
@@ -427,6 +446,18 @@ impl Annotation {
             position,
             leader: matches!(values.get(f::LEADER), Some(Some(Value::Bool(true)))),
             shape: TagShape::of_field(values, f::SHAPE),
+            hold: Hold::of_field(values, f::HOLD),
+            held: match values.get(f::HELD) {
+                Some(Some(Value::List(items))) => items
+                    .iter()
+                    .take(MAX_ANCHORS)
+                    .filter_map(|v| match v {
+                        Value::Quantity(q) => Some(q.value()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            },
         })
     }
 
@@ -451,11 +482,15 @@ impl Annotation {
             length(self.position.map(|p| p[1])),
             Some(Value::Bool(self.leader)),
             (self.shape != TagShape::Box).then(|| Value::Enum(self.shape.code())),
+            (self.hold != Hold::Free).then(|| Value::Enum(self.hold.code())),
+            (!self.held.is_empty())
+                .then(|| Value::List(self.held.iter().map(|v| types::length(*v)).collect())),
         ]
     }
 }
 
-/// The fields added after the first files: the outline of a tag, a box when absent.
+/// The fields added after the first files: the outline of a tag, a box when absent, and what a
+/// dimension keeps.
 pub(crate) fn late_fields() -> Vec<FieldDecl> {
     let shapes = TagShape::ALL.iter();
     vec![
@@ -469,6 +504,23 @@ pub(crate) fn late_fields() -> Vec<FieldDecl> {
         )
         .optional()
         .in_aspect("graphics"),
+        FieldDecl::new(
+            "hold",
+            ValueType::Enum(
+                Hold::ALL
+                    .iter()
+                    .map(|s| EnumVariant::new(s.name(), s.code()))
+                    .collect(),
+            ),
+        )
+        .optional()
+        .in_aspect("data"),
+        FieldDecl::new(
+            "held",
+            ValueType::List(Box::new(ValueType::Quantity(Dimension::LENGTH))),
+        )
+        .optional()
+        .in_aspect("data"),
     ]
 }
 

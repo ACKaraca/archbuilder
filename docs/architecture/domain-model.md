@@ -2291,6 +2291,10 @@ property lines), `coverage`, `ratio`, `storeys` (zero: no limit), `scheme` with 
 `room`, `department`, `count`, `area` and `beside`. It is at most 32768 bytes; a text that does not parse or is out of range counts
 as no targets. The figures worked out of it are never stored.
 
+The optional text field `key_tables` holds the key tables, as JSON: a list of `name`, `category` (of a schedule), `by` (the text
+column the keys are looked up in), `columns` (the ones that are set) and `rows` of `key` and `values`, one for each column: a text, a
+number in meters or null. It is at most 262144 bytes. Which elements differ from a table is worked out and never stored.
+
 ## Templates, standards transfer and purge
 
 A template is an ordinary `.archb` document; the project's `template` flag marks it as one (`archbuilder.property.set` edits it).

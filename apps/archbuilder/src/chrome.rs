@@ -75,6 +75,8 @@ pub const TYPED_WORDS: &[&str] = &[
     "performance",
     "ratios",
     "renumber",
+    "keys",
+    "layers",
     "macros",
     "graphs",
     "hide",
@@ -1888,6 +1890,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-split-layers",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-split-layers-hint",
+                            }),
+                            archbuilder_commands::split_layers::SPLIT_LAYERS,
+                            "split-layers",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-merge",
                             },
                             Some(Message {
@@ -3519,6 +3532,17 @@ fn selection_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-split-layers",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-split-layers-hint",
+                        }),
+                        archbuilder_commands::split_layers::SPLIT_LAYERS,
+                        "split-layers",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-merge",
                         },
                         Some(Message {
@@ -3891,6 +3915,7 @@ pub fn icons() -> Vec<(String, String)> {
         "trim",
         "trim-boundary",
         "split",
+        "split-layers",
         "merge",
         "array",
         "array-radial",
@@ -3975,6 +4000,8 @@ pub fn icons() -> Vec<(String, String)> {
         "dimension-radius",
         "edit",
         "export-data",
+        "keys",
+        "import-data",
         "issues",
         "phases",
         "run-opening",

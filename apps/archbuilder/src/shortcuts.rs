@@ -83,6 +83,8 @@ pub mod ui {
     pub const PERFORMANCE: &str = "archbuilder.view.performance";
     /// Opens or closes the window of the development ratios and the room program.
     pub const TARGETS: &str = "archbuilder.project.targets_window";
+    /// Opens or closes the window of the key tables.
+    pub const KEY_TABLES: &str = "archbuilder.schedule.key_tables_window";
     /// Opens or closes the window that numbers elements.
     pub const NUMBERING: &str = "archbuilder.element.numbering_window";
     /// Opens or closes the window of the macros.

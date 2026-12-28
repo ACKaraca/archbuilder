@@ -2153,6 +2153,12 @@ const MIXED: Message = Message {
 const NOT_EDITABLE: Message = Message {
     message_id: "ab-prop-not-editable",
 };
+const NOT_KEPT: Message = Message {
+    message_id: "ab-hold-broken",
+};
+const RESTORE: Message = Message {
+    message_id: "ab-hold-restore",
+};
 const DEFAULT_VIEW: Message = Message {
     message_id: "ab-prop-view-default-note",
 };
@@ -2252,7 +2258,31 @@ const SPACE_LABELS: [(&str, Message); 15] = [
 ];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
-const ROOF_LABELS: [(&str, Message); 39] = [
+const ROOF_LABELS: [(&str, Message); 43] = [
+    (
+        "dimension_hold",
+        Message {
+            message_id: "ab-prop-dimension-hold",
+        },
+    ),
+    (
+        "hold_free",
+        Message {
+            message_id: "ab-hold-free",
+        },
+    ),
+    (
+        "hold_locked",
+        Message {
+            message_id: "ab-hold-locked",
+        },
+    ),
+    (
+        "hold_equal",
+        Message {
+            message_id: "ab-hold-equal",
+        },
+    ),
     (
         "tag_shape",
         Message {
@@ -5252,10 +5282,18 @@ fn shown(
                     let alone = annotation.is_some_and(|a| a.anchors.len() < 2);
                     &rows[..rows.len() - usize::from(alone)]
                 }
-                Some(Kind::Dimension) => &[
-                    (types::annotation::STYLE, "style"),
-                    (types::annotation::TEXT, "override_text"),
-                ],
+                Some(Kind::Dimension) => {
+                    let rows: &[(usize, &str)] = &[
+                        (types::annotation::STYLE, "style"),
+                        (types::annotation::TEXT, "override_text"),
+                        (types::annotation::HOLD, "dimension_hold"),
+                    ];
+                    // An angle or a radius keeps nothing.
+                    let straight = annotation
+                        .as_ref()
+                        .is_some_and(archbuilder_model::hold::can_hold);
+                    &rows[..rows.len() - usize::from(!straight)]
+                }
                 Some(Kind::Text) => &[
                     (types::annotation::TEXT, "text"),
                     (types::annotation::WRAP, "wrap"),
@@ -5286,6 +5324,11 @@ fn shown(
             // Absent, the outline is the box.
             if fields.first().is_some_and(|f| f.name == "tag_shape")
                 && let Some(slot @ None) = values.first_mut()
+            {
+                *slot = Some(Value::Enum(0));
+            }
+            if fields.last().is_some_and(|f| f.name == "dimension_hold")
+                && let Some(slot @ None) = values.last_mut()
             {
                 *slot = Some(Value::Enum(0));
             }
@@ -5925,7 +5968,7 @@ fn text_field(name: &str) -> FieldDecl {
 /// command has no parameter for.
 #[must_use]
 pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
-    use archbuilder_model::annotation::{Annotation, Style, TagShape};
+    use archbuilder_model::annotation::{Annotation, Hold, Style, TagShape};
     let params = &intent.params;
     let value = params.get("value");
     let (name, value) = match (params.get("field").and_then(|f| f.as_str()), value) {
@@ -5944,6 +5987,14 @@ pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
                 .and_then(|c| TagShape::ALL.iter().find(|s| s.code() == c))
                 .and_then(|s| s.name().strip_prefix("tag_"));
             ("shape", shape.map(serde_json::Value::from))
+        }
+        (Some("dimension_hold"), Some(v)) => {
+            let hold = v
+                .as_u64()
+                .and_then(|c| u32::try_from(c).ok())
+                .and_then(|c| Hold::ALL.iter().find(|s| s.code() == c))
+                .and_then(|s| s.name().strip_prefix("hold_"));
+            ("hold", hold.map(serde_json::Value::from))
         }
         // Emptied, the tag says what it says by itself.
         (Some("tag_says"), v) => (
@@ -6314,6 +6365,17 @@ impl Panel for PropertiesPanel {
         } else {
             matches!(first_key.as_str(), BUILDING | LEVEL).then(|| say(cx.localize, &NOT_EDITABLE))
         };
+        // A dimension that no longer measures what it keeps can be put right.
+        let not_kept = shown_ids
+            .first()
+            .copied()
+            .filter(|_| count == 1 && first_key == types::ANNOTATION)
+            .filter(|id| {
+                spatial::get(&snapshot, *id)
+                    .and_then(|o| archbuilder_model::annotation::Annotation::from_values(&o.values))
+                    .is_some_and(|a| archbuilder_model::hold::is_broken(&snapshot, &a))
+            });
+        let mut restore = None;
         let intent = ScrollArea::vertical()
             .id_salt("archbuilder-properties")
             .auto_shrink([false, false])
@@ -6323,9 +6385,21 @@ impl Panel for PropertiesPanel {
                 if let Some(note) = note {
                     kit::padded(ui, |ui| kit::muted(ui, note));
                 }
+                if let Some(id) = not_kept {
+                    kit::padded(ui, |ui| {
+                        kit::muted(ui, say(localize, &NOT_KEPT));
+                        if ui.button(say(localize, &RESTORE)).clicked() {
+                            restore = Some(
+                                Intent::new(archbuilder_commands::hold::RESTORE)
+                                    .with("annotations", vec![id.to_string()]),
+                            );
+                        }
+                    });
+                }
                 intent
             })
             .inner;
+        cx.actions.extend(restore.map(Action::Intent));
         if let Some(intent) = retyped.or(intent) {
             // An edit of a storey's default view sets the view, made by the same step.
             let intent = match default_view {

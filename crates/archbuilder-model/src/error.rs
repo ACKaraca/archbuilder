@@ -696,6 +696,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-model-annotation-orphaned",
     };
+    /// A locked dimension or one with equal spacing no longer measures what it keeps (a warning).
+    pub const DIMENSION_NOT_KEPT: ErrorCode = ErrorCode {
+        code: "ab.model.dimension_not_kept",
+        category: Category::Conflict,
+        message_id: "ab-model-dimension-not-kept",
+    };
     /// Several grids of a building have the same label (a warning).
     pub const DATUM_LABEL_DUPLICATE: ErrorCode = ErrorCode {
         code: "ab.model.datum_label_duplicate",

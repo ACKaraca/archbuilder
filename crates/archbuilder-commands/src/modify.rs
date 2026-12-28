@@ -233,6 +233,15 @@ pub(crate) struct Set {
 }
 
 impl Set {
+    /// The elements a dimension can measure from.
+    fn measured(&self) -> Vec<ObjectId> {
+        [&self.walls, &self.inserts, &self.datums]
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect()
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.walls.len()
             + self.floors.len()
@@ -1280,7 +1289,9 @@ fn run(
     if copy {
         copy_set(ctx, &set, &xf, None)
     } else {
-        transform_in_place(ctx, &set, &xf, leave)
+        let done = transform_in_place(ctx, &set, &xf, leave)?;
+        crate::hold::follow(ctx, &set.measured())?;
+        Ok(done)
     }
 }
 

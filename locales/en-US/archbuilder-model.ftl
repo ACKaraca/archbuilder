@@ -163,3 +163,4 @@ ab-model-graph-input = The input “{ $name }” needs another value.
 ab-model-graph-waits = Waits for the node before it.
 ab-model-graph-too-many = The graph makes too many values; at most { $max }.
 ab-model-graph-kind = This version does not have this kind of node.
+ab-model-dimension-not-kept = A locked or equal dimension in the view "{ $view }" no longer has its lengths. Select it and choose Restore in the properties.

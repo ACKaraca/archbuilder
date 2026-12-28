@@ -796,7 +796,12 @@ fn type_field(field: &str) -> bool {
     matches!(field, "width" | "height" | "frame_width" | "frame_depth")
 }
 
-fn set_cell(ctx: &mut Context<'_>, p: SetCell) -> Result<CellSet> {
+/// Sets one cell of a schedule.
+///
+/// # Errors
+/// `ab.cmd.schedule_cell_derived` and `ab.cmd.schedule_cell_computed` for a column that is worked
+/// out; the errors of the edit of the element or its type.
+pub fn set_cell(ctx: &mut Context<'_>, p: SetCell) -> Result<CellSet> {
     let s = resolve(ctx, &p.schedule)?;
     let field = s.fields.iter().find(|f| f.key == p.column).ok_or_else(|| {
         Error::new(archbuilder_model::error::codes::SCHEDULE_FIELD_UNKNOWN)
@@ -805,26 +810,43 @@ fn set_cell(ctx: &mut Context<'_>, p: SetCell) -> Result<CellSet> {
     if field.calculated.is_some() {
         return Err(Error::new(codes::SCHEDULE_CELL_COMPUTED).with_arg("column", p.column.as_str()));
     }
-    let edit = sched::column(s.category, &p.column).map_or(Edit::Read, |c| c.edit);
+    let ids: Vec<ObjectId> = p.elements.iter().map(|e| e.0).collect();
+    let out = set_values(ctx, s.category, &ids, &p.column, &p.value)?;
+    ensure_valid(ctx)?;
+    Ok(out)
+}
+
+/// Sets the column `column` of a schedule of `category` for `elements`; the caller checks the model.
+///
+/// # Errors
+/// `ab.cmd.schedule_cell_derived` for a column that is worked out; the errors of the edit.
+pub(crate) fn set_values(
+    ctx: &mut Context<'_>,
+    category: sched::Category,
+    elements: &[ObjectId],
+    column: &str,
+    value: &serde_json::Value,
+) -> Result<CellSet> {
+    let edit = sched::column(category, column).map_or(Edit::Read, |c| c.edit);
     let Edit::Field(name) = edit else {
-        return Err(Error::new(codes::SCHEDULE_CELL_DERIVED).with_arg("column", p.column.as_str()));
+        return Err(Error::new(codes::SCHEDULE_CELL_DERIVED).with_arg("column", column));
     };
-    if s.category == sched::Category::Bill {
-        for IdParam(id) in &p.elements {
-            crate::work_item::set_cell(ctx, *id, name, &p.value)?;
+    if category == sched::Category::Bill {
+        for id in elements {
+            crate::work_item::set_cell(ctx, *id, name, value)?;
         }
         return Ok(CellSet {
-            changed: p.elements.len(),
+            changed: elements.len(),
             types: Vec::new(),
         });
     }
-    let kind = sched::type_kind(s.category);
+    let kind = sched::type_kind(category);
     let mut out = CellSet::default();
     let mut handled: Vec<ObjectId> = Vec::new();
-    for IdParam(id) in p.elements {
+    for &id in elements {
         let object = spatial::get(ctx.snapshot(), id)
             .filter(|_| {
-                spatial::type_of(ctx.snapshot(), id).is_some_and(|key| s.category.lists(&key))
+                spatial::type_of(ctx.snapshot(), id).is_some_and(|key| category.lists(&key))
             })
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         // A value the type decides is edited on the type, once for all the elements that share it.
@@ -834,15 +856,13 @@ fn set_cell(ctx: &mut Context<'_>, p: SetCell) -> Result<CellSet> {
             .filter(|t| spatial::get(ctx.snapshot(), *t).is_some());
         if let Some(t) = type_id {
             if !type_field(name) {
-                return Err(
-                    Error::new(codes::SCHEDULE_CELL_DERIVED).with_arg("column", p.column.as_str())
-                );
+                return Err(Error::new(codes::SCHEDULE_CELL_DERIVED).with_arg("column", column));
             }
             if handled.contains(&t) {
                 continue;
             }
             handled.push(t);
-            let params = serde_json::from_value(json!({ "type": t.to_string(), name: p.value }))
+            let params = serde_json::from_value(json!({ "type": t.to_string(), name: value }))
                 .map_err(|_| Error::new(codes::VALUE_INVALID))?;
             let done = crate::element_type::set_type(ctx, params)?;
             out.changed += done.instances;
@@ -853,14 +873,13 @@ fn set_cell(ctx: &mut Context<'_>, p: SetCell) -> Result<CellSet> {
                 SetProperty {
                     objects: vec![IdParam(id)],
                     field: name.to_owned(),
-                    value: p.value.clone(),
+                    value: value.clone(),
                     change: None,
                 },
             )?;
             out.changed += 1;
         }
     }
-    ensure_valid(ctx)?;
     Ok(out)
 }
 

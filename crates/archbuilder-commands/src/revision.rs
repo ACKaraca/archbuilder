@@ -5,7 +5,9 @@ use std::sync::Arc;
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Value};
-use archbuilder_model::annotation::{self as model, Anchor, Annotation, Kind, Style, TagShape};
+use archbuilder_model::annotation::{
+    self as model, Anchor, Annotation, Hold, Kind, Style, TagShape,
+};
 use archbuilder_model::revision::{self, Revision};
 use archbuilder_model::types::{ANNOTATION, REVISION};
 use archbuilder_model::{names, spatial};
@@ -227,6 +229,8 @@ fn cloud(ctx: &mut Context<'_>, p: MakeCloud) -> Result<RevisionMade> {
         position: None,
         leader: false,
         shape: TagShape::Box,
+        hold: Hold::Free,
+        held: Vec::new(),
     };
     Ok(RevisionMade {
         id: IdParam(make(ctx, view, &a)?),

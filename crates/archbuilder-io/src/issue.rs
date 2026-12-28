@@ -546,13 +546,13 @@ fn plain_guid(g: &str) -> bool {
 }
 
 /// One element of an XML file: the names from the root to it, its attributes and its own text.
-struct Node {
-    path: Vec<String>,
+pub(crate) struct Node {
+    pub(crate) path: Vec<String>,
     attributes: Vec<(String, String)>,
     text: String,
 }
 
-fn nodes(data: &[u8], options: &ReadOptions) -> Result<Vec<Node>> {
+pub(crate) fn nodes(data: &[u8], options: &ReadOptions) -> Result<Vec<Node>> {
     let mut reader = XmlReader::new(data, options)?;
     let mut open: Vec<usize> = Vec::new();
     let mut out: Vec<Node> = Vec::new();
@@ -596,7 +596,7 @@ fn ends(node: &Node, tail: &[&str]) -> bool {
             .all(|(a, b)| a == b)
 }
 
-fn attribute<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
+pub(crate) fn attribute<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
     node.attributes
         .iter()
         .find(|(n, _)| n == name)
