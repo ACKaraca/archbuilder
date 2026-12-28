@@ -38,6 +38,47 @@ pub fn label(level_object: &Object, unit: impl Into<UnitSettings>, language: &st
     )
 }
 
+/// The level whose label, in a view that is not from above, lies under the point `model` of the
+/// pointer: a label is text, which the viewport does not pick, and people click the name.
+/// `scale` is the pixels per meter at the camera's target.
+#[must_use]
+pub fn level_at(
+    snapshot: &Snapshot,
+    language: &str,
+    frame: &arc_geom::view::ViewFrame,
+    model: Point3,
+    scale: f64,
+) -> Option<arc_base::ObjectId> {
+    let distance = (frame.target() - frame.eye()).norm();
+    // Pixels from the center of the view, y up.
+    let pixel = |p: &Point3| {
+        let v = frame.world_to_view_point(p);
+        match frame.projection() {
+            arc_geom::view::Projection::Orthographic { .. } => Some([v.x * scale, v.y * scale]),
+            arc_geom::view::Projection::Perspective { .. } => {
+                (v.z < 0.0).then(|| [-v.x / v.z * distance * scale, -v.y / v.z * distance * scale])
+            }
+        }
+    };
+    let at = pixel(&model)?;
+    let mut levels = spatial::objects(snapshot, types::LEVEL);
+    let elevation = |o: &Object| types::meters(&o.values, level::ELEVATION).unwrap_or(0.0);
+    levels.sort_by(|a, b| elevation(b).total_cmp(&elevation(a)));
+    // shortcut: labels that the viewport moved apart are looked for where they belong, upgrade
+    // when the viewport says where it put them.
+    levels
+        .iter()
+        .zip(placed(snapshot, language, None))
+        .find(|(_, label)| {
+            pixel(&label.at).is_some_and(|p| {
+                let size = label_size(&label.text);
+                let (x, y) = (at[0] - p[0], at[1] - p[1]);
+                (0.0..=size[0] + 12.0).contains(&x) && (4.0..=size[1] + 12.0).contains(&y)
+            })
+        })
+        .map(|(l, _)| l.id)
+}
+
 /// One level label: where it is anchored (project coordinates), its text, and the pixels it
 /// takes in a view from above.
 struct Placed {

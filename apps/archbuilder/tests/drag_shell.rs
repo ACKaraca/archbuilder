@@ -194,6 +194,22 @@ fn in_a_section_a_press_drag_moves_the_selected_wall_and_keeps_the_selection() {
     ui.button(south, PointerButton::Primary, true);
     ui.drop_at(south);
     assert_eq!(ui.selection(), [walls[0]]);
+    // Between the lines a click takes the wall whose face shows there, and beside the building
+    // the level by its line.
+    let mut click = |at: [f64; 3]| {
+        let at = ui.screen(at);
+        ui.button(at, PointerButton::Primary, true);
+        ui.drop_at(at);
+        ui.selection().to_vec()
+    };
+    let behind = click([3.0, 2.0, 1.5]);
+    assert!(behind == [walls[1]] || behind == [walls[3]], "{behind:?}");
+    let level = click([3.0, 5.0, 0.0]);
+    let snapshot = ui.snapshot();
+    let is_level = |id: &ObjectId| {
+        spatial::type_of(&snapshot, *id).as_deref() == Some(archbuilder_model::types::LEVEL)
+    };
+    assert!(level.iter().any(is_level), "{level:?}");
 }
 
 #[test]

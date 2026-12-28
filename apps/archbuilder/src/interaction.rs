@@ -5527,9 +5527,16 @@ impl WallInteraction {
         let Some(snapshot) = cx.document().ok().map(arc_doc::Document::snapshot) else {
             return false;
         };
-        let Some(id) = archbuilder_model::insert::pick(&snapshot, ray)
-            .filter(|id| self.habits.vis.shows(&snapshot, *id))
-        else {
+        let scale = event.pixels_per_unit.filter(|p| *p > 0.0);
+        let found = scale
+            .and_then(|scale| {
+                crate::labels::level_at(&snapshot, cx.language(), cx.camera(), model, scale)
+            })
+            .or_else(|| {
+                archbuilder_model::insert::pick(&snapshot, ray)
+                    .filter(|id| self.habits.vis.shows(&snapshot, *id))
+            });
+        let Some(id) = found else {
             return false;
         };
         let mode = self.pick_mode(event);
@@ -5894,6 +5901,9 @@ impl WallInteraction {
                 .collect();
             return;
         }
+        let levels =
+            crate::section_view::selected_levels(&snapshot, self.habits.model, cx.selection());
+        self.highlight.extend(levels);
         for id in cx.selection().iter().take(1000) {
             let Some(object) = spatial::get(&snapshot, *id) else {
                 continue;
