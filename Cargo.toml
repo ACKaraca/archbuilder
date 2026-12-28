@@ -44,6 +44,9 @@ unic-langid = { version = "0.9.6", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 # Draws pages of PDF underlays (archbuilder-io only, behind `pdf_page`).
 hayro = "0.10.0"
+# Reads E57 and packed LAS scans (archbuilder-io only, behind `cloud`).
+e57 = "0.11.15"
+laz = "0.14.0"
 # The checksum of a published family definition (BLAKE3 of its canonical text), as in arc-core.
 blake3 = { version = "1.8.7", default-features = false }
 # The network transport of the assistance crate (feature `http`). The default features are left out:

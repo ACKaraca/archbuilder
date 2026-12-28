@@ -2086,9 +2086,10 @@ pub mod link {
     pub const NAME: usize = 0;
     /// The path of the linked file.
     pub const PATH: usize = 1;
-    /// `archb` or `ifc`.
+    /// `archb`, `ifc` or `scan`.
     pub const KIND: usize = 2;
-    /// The hash of the geometry read.
+    /// The hash of the geometry read; of a scan, what its coordinates are read against and its
+    /// number of points.
     pub const HASH: usize = 3;
     /// Where the file's origin is.
     pub const X: usize = 4;
@@ -3995,7 +3996,7 @@ fn link_fields() -> Vec<FieldDecl> {
         name_field("identity"),
         text_field("path", 4096),
         text_field("kind", 8),
-        text_field("hash", 32),
+        text_field("hash", 48),
         at("x"),
         at("y"),
         at("z"),

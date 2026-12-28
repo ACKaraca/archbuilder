@@ -770,14 +770,7 @@ pub fn named(
     selection: &[ObjectId],
     given: Option<ObjectId>,
 ) -> Option<Arc<Object>> {
-    let is = |id: &ObjectId| spatial::type_of(snapshot, *id).as_deref() == Some(UNDERLAY);
-    match given.or_else(|| selection.iter().copied().find(is)) {
-        Some(id) => spatial::get(snapshot, id).filter(|_| is(&id)),
-        None => {
-            let mut all = spatial::objects(snapshot, UNDERLAY);
-            all.pop().filter(|_| all.is_empty())
-        }
-    }
+    crate::link::named(snapshot, UNDERLAY, selection, given)
 }
 
 fn reload(ctx: &mut Context<'_>, p: ReloadUnderlay) -> Result<Laid> {

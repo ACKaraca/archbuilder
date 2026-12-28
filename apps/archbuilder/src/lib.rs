@@ -46,6 +46,7 @@ pub mod ceiling_view;
 pub mod chrome;
 pub mod circ_types;
 pub mod clipboard;
+mod cloud_view;
 pub mod color_legend;
 pub mod component_picker;
 pub mod corner_tool;
@@ -311,7 +312,11 @@ fn link_dialog() -> PathDialog {
         .into(),
         filters: vec![PathFilter {
             message_id: "ab-link-filter".into(),
-            extensions: vec!["archb".into(), "ifc".into()],
+            extensions: ["archb", "ifc"]
+                .into_iter()
+                .chain(archbuilder_io::cloud::EXTENSIONS)
+                .map(Into::into)
+                .collect(),
         }],
         default_name: None,
     }

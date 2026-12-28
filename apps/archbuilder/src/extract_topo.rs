@@ -88,7 +88,7 @@ pub fn extract_terrain(
     Ok(extraction)
 }
 
-/// The mesh of a linked file, greyed as reference geometry.
+/// The mesh of a linked file, greyed as reference geometry; of a scan, its frame and its points.
 ///
 /// # Errors
 /// None; the extractor interface returns a result.
@@ -108,6 +108,9 @@ pub fn extract_link(_: &Snapshot, object: &Object, _cancel: &Cancel) -> Result<E
         origin,
         instances: vec![MeshInstance::new(LINKED)],
     }));
+    if archbuilder_model::link::is_scan(&object.values) {
+        crate::cloud_view::draw(object, &mut extraction);
+    }
     Ok(extraction)
 }
 

@@ -151,6 +151,20 @@ const REPEATED: [&str; 33] = [
     archbuilder_commands::site::PARKING_CREATE,
 ];
 
+/// The commands that read the file of a record again, each with the kind of the record.
+const RELOADS: [(&str, &str); 2] = [
+    (
+        archbuilder_io::underlay::UNDERLAY_RELOAD,
+        archbuilder_model::types::UNDERLAY,
+    ),
+    (
+        archbuilder_io::link::LINK_RELOAD,
+        archbuilder_model::types::LINK,
+    ),
+];
+/// How often the window looks for the points of a scan that is being read.
+const SCAN_REST: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// The commands of [`REPEATED`] that take no storey: their elements belong to the site, or they
 /// change the selected body.
 pub(crate) const NO_STOREY: [&str; 7] = [
@@ -1162,6 +1176,8 @@ pub struct WallInteraction {
     upgrade_tried: bool,
     /// Frames still to ask for after a click was refused, so its message shows at once.
     wake: u8,
+    /// The generation of scan points the drawings were last asked for.
+    scans_seen: u64,
 }
 
 /// The frames a refused click asks for: a click is no action of the shell, so nothing else would
@@ -1255,6 +1271,7 @@ impl WallInteraction {
             match_type_name: String::new(),
             upgrade_tried: false,
             wake: 0,
+            scans_seen: 0,
         }
     }
 
@@ -2259,7 +2276,13 @@ thread_local! {
 /// else would draw once the pointer rests.
 pub(crate) fn repaint_after() -> Option<std::time::Duration> {
     let judged = { UNJUDGED.get().then_some(JUDGE_REST) };
-    judged.into_iter().chain(NEXT_OUTCOME.get()).min()
+    // The points of a scan arrive on a thread of their own.
+    let scan = crate::cloud_view::is_reading().then_some(SCAN_REST);
+    judged
+        .into_iter()
+        .chain(NEXT_OUTCOME.get())
+        .chain(scan)
+        .min()
 }
 
 /// Notes the display scale, the modifier keys, the size of the view and the focus of the window's
@@ -2419,6 +2442,7 @@ impl Interaction for WallInteraction {
         // The plan symbols follow the camera of this frame, not the last pointer event.
         self.update_view(cx, None);
         self.geometry_frame(cx);
+        self.scan_frame(cx);
         let right = cx.camera().right();
         self.right_xy = [right.x, right.y];
         if let Ok(document) = cx.document() {
@@ -2774,7 +2798,7 @@ impl Interaction for WallInteraction {
             }
             // The button types the command, which reads a file: it runs in the folder of that file.
             LineAction::Submit(text)
-                if text.trim() == archbuilder_io::underlay::UNDERLAY_RELOAD =>
+                if RELOADS.iter().any(|(reload, _)| *reload == text.trim()) =>
             {
                 self.intent(cx, &Intent::new(text.trim()))
             }
@@ -4550,9 +4574,9 @@ impl WallInteraction {
                 .and_then(serde_json::Value::as_str);
             return self.export_ifc(cx, path.map(str::to_owned));
         }
-        if command == archbuilder_io::underlay::UNDERLAY_RELOAD {
+        if RELOADS.iter().any(|(reload, _)| *reload == command) {
             self.stop_all();
-            return self.reload_underlay(cx, intent);
+            return self.reload_file(cx, intent);
         }
         if command == archbuilder_io::command::EXPORT_MESH {
             self.stop_all();
@@ -5490,12 +5514,35 @@ impl WallInteraction {
         Ok(())
     }
 
-    /// Reads the file of an underlay again, in the folder it is in.
-    fn reload_underlay(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
+    /// Asks for the drawing of the scans again when points have arrived.
+    fn scan_frame(&mut self, cx: &InteractionContext<'_>) {
+        let now = crate::cloud_view::generation();
+        if std::mem::replace(&mut self.scans_seen, now) == now {
+            return;
+        }
+        if let Ok(document) = cx.document() {
+            let snapshot = document.snapshot();
+            let scans = spatial::objects(&snapshot, archbuilder_model::types::LINK);
+            let mut again: Vec<ObjectId> = scans.iter().map(|o| o.id).collect();
+            again.extend(crate::plan_state::current_in(cx.tab(), &snapshot));
+            cx.ask_extraction(&again);
+        }
+    }
+
+    /// Reads the file of an underlay or a link again, in the folder it is in.
+    fn reload_file(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
         let text = |key: &str| intent.params.get(key).and_then(serde_json::Value::as_str);
         let snapshot = cx.document()?.snapshot();
-        let given = text("underlay").and_then(|id| id.parse().ok());
-        let found = archbuilder_io::underlay::named(&snapshot, cx.selection(), given);
+        let Some((_, key)) = RELOADS.iter().find(|(c, _)| *c == intent.command) else {
+            return Ok(());
+        };
+        // Both records keep the path at the same place, and the parameter is the kind's word.
+        const _: () = assert!(
+            archbuilder_model::types::underlay::PATH == archbuilder_model::types::link::PATH
+        );
+        let param = key.rsplit('.').next().unwrap_or_default();
+        let given = text(param).and_then(|id| id.parse().ok());
+        let found = archbuilder_io::link::named(&snapshot, key, cx.selection(), given);
         let mut params = intent.params.clone();
         if let Some(object) = found
             && let Some(path) = archbuilder_model::types::text(
@@ -5503,7 +5550,7 @@ impl WallInteraction {
                 archbuilder_model::types::underlay::PATH,
             )
         {
-            params.insert("underlay".to_owned(), object.id.to_string().into());
+            params.insert(param.to_owned(), object.id.to_string().into());
             params.entry("path").or_insert_with(|| path.into());
         }
         let mut invocation =

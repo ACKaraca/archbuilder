@@ -153,6 +153,9 @@ commands a person runs, in a proposal that names every guess, refused element an
 | Unsure | Windows without a layer and passages are counted in the answer |
 | Heights | Not in a plan: the usual ones of the storey |
 
+Scans are read as a stream by `cloud` in `archbuilder-io`; packed LAS by `laz` (Apache-2.0) and E57 by `e57` (MIT), both only there.
+A file that makes one of them panic is refused as unreadable.
+
 PDF pages are drawn by `hayro` (Rust, no `unsafe`, Apache-2.0 or MIT), called only in
 `archbuilder-io/src/pdf_page.rs`. The technology baseline of `arc-core` names PDFium, which runs in
 `arc-worker` and is not built yet; when it is, that file is the one to change.

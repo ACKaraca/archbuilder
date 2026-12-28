@@ -124,6 +124,18 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-link-empty",
     };
+    /// A scan file cannot be read.
+    pub const SCAN_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.scan_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-scan-unreadable",
+    };
+    /// A scan file has no point near enough to its first one.
+    pub const SCAN_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.io.scan_empty",
+        category: Category::InvalidInput,
+        message_id: "ab-io-scan-empty",
+    };
     /// The file given to the import is not an IFC file the reader can read.
     pub const IMPORT_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.import_unreadable",

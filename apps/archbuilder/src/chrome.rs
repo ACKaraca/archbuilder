@@ -3159,6 +3159,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-link-reload",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-link-reload-hint",
+                            }),
+                            archbuilder_io::link::LINK_RELOAD,
+                            "underlay-reload",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-import-ifc",
                             },
                             None,

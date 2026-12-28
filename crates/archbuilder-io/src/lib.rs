@@ -6,6 +6,7 @@
 //! No function in this crate panics.
 
 pub mod clash;
+pub mod cloud;
 pub mod cobie;
 pub mod command;
 pub mod compare;

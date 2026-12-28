@@ -36,7 +36,7 @@ use archbuilder_model::underlay::Pictures;
 /// wide, so the lines behind the cut, at one pixel, stay clearly lighter. Sheets do not use it.
 pub(crate) const PX_PER_MM: f32 = 3.6;
 
-type Memo = (ObjectId, [usize; 5], Vec<Arc<ViewResult>>, Extraction);
+type Memo = (ObjectId, [usize; 6], Vec<Arc<ViewResult>>, Extraction);
 static MEMO: Mutex<Vec<Memo>> = Mutex::new(Vec::new());
 const MEMO_VIEWS: usize = 32;
 
@@ -214,12 +214,16 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
             Arc::clone(&built.notes),
         ])
         .collect();
+    let scans = crate::cloud_view::of_plan(snapshot, &built);
     let key = [
         Arc::as_ptr(&built.floors) as usize,
         Arc::as_ptr(&built.sheets) as usize,
         Arc::as_ptr(&built.geometry) as usize,
         Arc::as_ptr(&built.notes) as usize,
         under.as_ref().map_or(0, |u| Arc::as_ptr(u) as usize),
+        scans
+            .iter()
+            .fold(0, |h: usize, (_, k)| h.rotate_left(9) ^ k),
     ];
     if let Ok(memo) = MEMO.lock()
         && let Some((_, _, _, hit)) = memo
@@ -265,6 +269,7 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
             RenderItem::Image(i) | RenderItem::Surface(i) => i.mesh.origin.z += built.level,
         }
     }
+    crate::cloud_view::draw_slice(&scans, &built, &mut extraction);
     if !complete(snapshot, object.id, built.source_revision) {
         return Ok(Extraction::default());
     }
