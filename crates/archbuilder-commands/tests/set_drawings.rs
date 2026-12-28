@@ -66,12 +66,15 @@ fn a_set_is_drawn_by_itself_on_a_sheet_with_its_parts() {
         assert!(hi[0] - lo[0] < wide + 6.0, "{lo:?} {hi:?}");
         assert!(hi[1] - lo[1] < 4.5, "{lo:?} {hi:?}");
     }
+    // The length, the depth and the height, and in the plan the chain along the door.
+    let measured = |view| archbuilder_model::annotation::of_view(&snapshot, view).len();
+    assert_eq!([0, 1, 2].map(|k| measured(views[k])), [3, 2, 2]);
     // The section and the elevation are marked on the plan of the set, not on the storey's.
     let building = spatial::get(&snapshot, views[1]).unwrap().header.owner;
     let marked = |plan| markers(&snapshot, building.unwrap(), plan).len();
     assert_eq!((marked(Some(views[0])), marked(None)), (2, 0));
     let on: ObjectId = made["sheet"].as_str().unwrap().parse().unwrap();
-    assert_eq!(sheet::viewports(&snapshot, on).len(), 3);
+    assert_eq!(sheet::viewports(&snapshot, on).len(), 4);
     let list: ObjectId = made["schedule"].as_str().unwrap().parse().unwrap();
     let list = schedule::all(&snapshot)
         .into_iter()

@@ -476,7 +476,7 @@ impl From<StyleParam> for Style {
     }
 }
 
-fn dimension(ctx: &mut Context<'_>, p: MakeDimension) -> Result<Made> {
+pub(crate) fn dimension(ctx: &mut Context<'_>, p: MakeDimension) -> Result<Made> {
     let view = any_view_of(ctx, p.view)?;
     if !(2..=model::MAX_ANCHORS).contains(&p.anchors.len()) {
         return Err(Error::new(codes::ANNOTATION_ANCHORS));
@@ -685,7 +685,7 @@ pub struct ChainMade {
     pub anchors: usize,
 }
 
-fn wall_dimension(ctx: &mut Context<'_>, p: WallDimension) -> Result<ChainMade> {
+pub(crate) fn wall_dimension(ctx: &mut Context<'_>, p: WallDimension) -> Result<ChainMade> {
     let view = view_of(ctx, p.view)?;
     let wall = p.wall.0;
     expect(ctx.snapshot(), wall, WALL)?;
