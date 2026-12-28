@@ -344,7 +344,7 @@ fn duct(key: &str) -> Vec<Part> {
         "duct_fan" => vec![
             case(FW, 0.01),
             case((w(0.2, 0.0), w(0.8, 0.0)), 0.05),
-            beside(0.05, 0.12),
+            beside(0.05, 0.1),
         ],
         "duct_heater" => vec![case(FW, 0.02), beside(0.1, 0.1)],
         _ => vec![case(FW, 0.03)],
