@@ -104,7 +104,7 @@ fn light(look: &Look, true_north: f64) -> arc_gpu::Light {
 }
 
 /// The camera a saved 3D view keeps, as the viewport takes it.
-fn frame_of(camera: &mv::Camera) -> Option<ViewFrame> {
+pub(super) fn frame_of(camera: &mv::Camera) -> Option<ViewFrame> {
     let (eye, target) = (Point3::from(camera.eye), Point3::from(camera.target));
     let forward = target - eye;
     // Looking straight down or up, the screen's up is the plan's +y.
@@ -128,7 +128,7 @@ fn frame_of(camera: &mv::Camera) -> Option<ViewFrame> {
 
 /// The camera of the viewport, as a 3D view stores it: an orthographic camera keeps the height it
 /// shows through the field of view at the target.
-fn camera_of(frame: &ViewFrame) -> mv::Camera {
+pub(super) fn camera_of(frame: &ViewFrame) -> mv::Camera {
     let (eye, target) = (frame.eye(), frame.target());
     let d = (target - eye).norm().max(1e-6);
     let (perspective, fov) = match frame.projection() {

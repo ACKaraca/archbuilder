@@ -16,6 +16,7 @@
 mod attach;
 mod band;
 mod corners;
+mod film;
 mod geometry;
 mod habits;
 mod outcome;
@@ -87,7 +88,8 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 22] = [
+const PROMPTED: [&str; 23] = [
+    archbuilder_commands::walk::VIEW_CREATE_WALK,
     COLUMN_LEAN,
     BEAM_BEND,
     archbuilder_commands::vault::VAULT_CREATE,
@@ -913,6 +915,16 @@ fn publish_line(text: &str) -> Option<(&'static str, String)> {
     [
         archbuilder_io::publish::PUBLISH_PDF,
         archbuilder_io::publish_dxf::PUBLISH_DXF,
+    ]
+    .into_iter()
+    .find_map(|command| Some((command, command_path(text, command)??)))
+}
+
+/// The picture or video a typed `archbuilder.view.save_image path=<file>` line names, with its file.
+fn picture_line(text: &str) -> Option<(&'static str, String)> {
+    [
+        archbuilder_io::picture::SAVE_IMAGE,
+        archbuilder_io::picture::SAVE_VIDEO,
     ]
     .into_iter()
     .find_map(|command| Some((command, command_path(text, command)??)))
@@ -2330,7 +2342,7 @@ impl Interaction for WallInteraction {
             || command == crate::shortcuts::ui::NEXT_SNAP
             // Escape during a drag or a box ends it, and closes the offer, keeping the selection.
             || command == arc_app::commands::SELECT_CLEAR
-                && (self.gesture_live() || self.outcomes.showing())
+                && (self.gesture_live() || self.outcomes.showing() || self.filming())
             || FILE_COMMANDS.contains(&command)
     }
 
@@ -2353,6 +2365,14 @@ impl Interaction for WallInteraction {
 
     fn take_view(&mut self) -> Option<ViewRequest> {
         self.habits.take_view()
+    }
+
+    fn take_picture(&mut self) -> Option<arc_app::shell::PictureRequest> {
+        self.next_picture()
+    }
+
+    fn advance(&mut self, _: &InteractionContext<'_>) -> Result<bool> {
+        Ok(self.filming())
     }
 
     fn frame(&mut self, cx: &InteractionContext<'_>) {
@@ -2378,6 +2398,7 @@ impl Interaction for WallInteraction {
             cx.ask_panel(crate::COMMAND_LINE);
         }
         self.habit_frame(cx);
+        self.film_frame(cx);
         SHOWN_3D.set(self.habits.shown_3d);
         self.type_frame(cx);
         self.say_stair_warnings(cx);
@@ -2463,6 +2484,15 @@ impl Interaction for WallInteraction {
                 crate::component_picker::close();
             }
             cx.ask(intent);
+            return Ok(());
+        }
+        // Escape ends a walk that plays or a video that is being saved before anything else.
+        let escape = match &action {
+            LineAction::Cancel | LineAction::ClearInput => true,
+            LineAction::Invoke(i) => i.command == arc_app::commands::SELECT_CLEAR,
+            _ => false,
+        };
+        if escape && self.stop_filming(cx) {
             return Ok(());
         }
         // Enter decided on an idle line can arrive after a command started in the same frame (a
@@ -2711,6 +2741,11 @@ impl Interaction for WallInteraction {
             LineAction::Submit(text) if mesh_line(&text).is_some() => {
                 self.stop_all();
                 self.export_mesh(cx, mesh_line(&text).flatten())
+            }
+            // The command alone knows no window: the picture is of this one.
+            LineAction::Submit(text) if picture_line(&text).is_some() => {
+                let (command, path) = picture_line(&text).unwrap_or_default();
+                self.intent(cx, &Intent::new(command).with("path", path))
             }
             LineAction::Submit(text) if publish_line(&text).is_some() => {
                 self.stop_all();
@@ -2965,7 +3000,8 @@ impl Interaction for WallInteraction {
         // The selection is the tab's: the shell fills `has_selection` and the highlight from it.
         InteractionOutput {
             status: LineStatus {
-                active: self.line_active(),
+                // Escape reaches the controller only while something is active.
+                active: self.line_active() || self.filming(),
                 // The walls of a chain and the elements made count: Back (Ctrl+Z, Undo last
                 // point) takes the last one back.
                 answers: self.steps_back(),
@@ -4427,7 +4463,11 @@ impl WallInteraction {
         self.stop_all();
         // A command with preset values would lose them at the prompt: the dialog's hint says how
         // to type those.
-        if intent.params.is_empty() {
+        let of_window = [
+            archbuilder_io::picture::SAVE_IMAGE,
+            archbuilder_io::picture::SAVE_VIDEO,
+        ];
+        if intent.params.is_empty() && !of_window.contains(&intent.command.as_str()) {
             let command = intent.command.clone();
             self.with_tool(cx, |tool, env, run| tool.text(env, run, &command))?;
         }
@@ -4761,7 +4801,8 @@ impl WallInteraction {
             || command == archbuilder_commands::run::DUCT_CREATE
             || command == archbuilder_commands::run::PIPE_CREATE
             || command == archbuilder_commands::run::TRAY_CREATE
-            || command == archbuilder_commands::run::CONDUIT_CREATE)
+            || command == archbuilder_commands::run::CONDUIT_CREATE
+            || command == archbuilder_commands::walk::VIEW_CREATE_WALK)
             && let Some((storey, _)) = self.working_storey(&snapshot, cx.selection())
         {
             preset.insert("storey".into(), serde_json::Value::from(storey.to_string()));
@@ -7379,6 +7420,16 @@ mod tests {
 
 #[cfg(test)]
 mod frame_report {
+    #[test]
+    fn a_typed_picture_or_video_with_its_file_is_one_of_the_window() {
+        let typed = super::picture_line("archbuilder.view.save_image path=/tmp/a b.png");
+        let (command, path) = typed.unwrap_or_default();
+        assert_eq!(command, archbuilder_io::picture::SAVE_IMAGE);
+        assert_eq!(path, "/tmp/a b.png");
+        assert!(super::picture_line("archbuilder.view.save_video path=/tmp/a.avi").is_some());
+        assert!(super::picture_line("archbuilder.view.save_image").is_none());
+    }
+
     #[test]
     fn pieces_of_one_element_share_a_row_and_the_most_bent_comes_first() {
         let piece = |name: &str, moment: f64| {

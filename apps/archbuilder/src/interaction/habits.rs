@@ -113,6 +113,8 @@ pub(super) struct Habits {
     pub(super) pointer: Option<PointerEvent>,
     pub(super) rename: Option<Rename>,
     pub(super) banner: Option<String>,
+    /// The walk that plays and the picture or video that is being saved.
+    pub(super) filming: super::film::Filming,
     pub(super) view: Option<ViewRequest>,
     /// The plan view this tab shows, refreshed each frame.
     pub(super) plan: Option<ObjectId>,
@@ -172,6 +174,7 @@ impl Default for Habits {
             pointer: None,
             rename: None,
             banner: None,
+            filming: super::film::Filming::default(),
             view: None,
             plan: None,
             model: None,
@@ -226,6 +229,9 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("style" | "stil", [style]) => Intent::new(ui::VIEW_STYLE).with("style", style.clone()),
         ("view3d" | "gorunum3b", []) => Intent::new(ui::NEW_VIEW_3D),
         ("savecamera" | "kamerakaydet", []) => Intent::new(ui::SAVE_CAMERA),
+        ("addcamera" | "kameraekle", []) => Intent::new(ui::ADD_CAMERA),
+        ("play" | "oynat", []) => Intent::new(ui::PLAY),
+        ("picture" | "goruntu" | "görüntü", []) => Intent::new(ui::PICTURE),
         ("sectionbox" | "kesitkutusu", []) => Intent::new(ui::SECTION_BOX),
         _ => return None,
     })
@@ -581,6 +587,9 @@ impl WallInteraction {
 
     /// The text of the banner while something is hidden or isolated.
     fn banner(&mut self, cx: &InteractionContext<'_>) -> Option<String> {
+        if let Some(text) = self.film_banner(cx) {
+            return Some(text);
+        }
         if self.habits.reveal {
             let localizer = self.localizer(cx.language())?;
             return Some(localizer.format(BANNER_REVEAL.message_id, &[]).text);
@@ -1351,6 +1360,14 @@ impl WallInteraction {
             ui::VIEW_DISPLAY => self.set_display(cx, intent),
             ui::NEW_VIEW_3D => self.new_view_3d(cx),
             ui::SAVE_CAMERA => self.save_camera(cx),
+            ui::ADD_CAMERA => self.add_camera(cx),
+            ui::PLAY => self.play(cx),
+            ui::PICTURE => {
+                crate::film_window::toggle();
+                Ok(())
+            }
+            archbuilder_io::picture::SAVE_IMAGE => self.save_image(cx, intent),
+            archbuilder_io::picture::SAVE_VIDEO => self.save_video(cx, intent),
             ui::SECTION_BOX => self.toggle_section_box(cx),
             ui::HIDE_IN_VIEW => self.hide_in_view(cx),
             ui::SHOW_IN_VIEW => self.show_in_view(cx),

@@ -930,6 +930,19 @@ Brick and **Apply**. **Expect:** the walls show level courses on every side; the
 covers the elements of the material, one meter wide until a repeat width is set. Save, move the picture file
 away, open the project again: the picture is still there. A file that is no picture is refused.
 
+**T-5.36.6 Walkthrough.** In a plan, **Walkthrough**, click a way from outside through the entrance door into
+a room, Enter. **Expect:** a dashed line follows the points; **Walkthrough 1** appears under 3D views. **Play**:
+the camera walks the way at eye height, turns smoothly and returns to where it was at the end. Esc stops it at
+any time. In a 3D view, turn the camera and press **Add camera** three times: the walk passes the three places.
+
+**T-5.36.7 Picture.** In a 3D view, **Picture and video**, choose a size and **Sky**, **Save picture...**.
+**Expect:** the file has that size, shows the building as the view does (style, shadows) and no level names,
+axes or selection. With **Transparent**, a PNG has no background.
+
+**T-5.36.8 Video.** With a walkthrough open, set **Time** and press **Save video...**. **Expect:** the banner
+counts the pictures; you can go on working in the view; the AVI file plays in the media player of the system
+and takes that time. Esc while it is saved leaves no file.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

@@ -124,3 +124,37 @@ fn shadows_depth_and_light_reach_the_view_before_ok_and_the_file_after() {
     assert!(look.shadows && look.corners && look.sunlight, "{look:?}");
     assert_eq!(look.fade, Some(view_look::Fade::default()));
 }
+
+#[test]
+fn the_walk_drawn_in_the_plan_plays_and_gives_the_camera_back() {
+    let mut ui = Ui::new("walk-play");
+    ui.draw_walls();
+    ui.invoke("archbuilder.view.open", json!({"view": "plan"}));
+    ui.line("archbuilder.view.create_walkthrough");
+    for point in ["0,0", "4,0", "4,3"] {
+        ui.line(point);
+    }
+    ui.key(arc_ui::egui::Key::Enter);
+    assert_eq!(ui.count(types::MODEL_VIEW), 1, "{}", ui.labels());
+    // It moves on by itself, and Escape gives the camera before it back.
+    ui.line("play");
+    ui.frame(Vec::new(), Vec::new());
+    let early = ui.camera().eye();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    ui.frame(Vec::new(), Vec::new());
+    let later = ui.camera().eye();
+    assert!(later.x > early.x + 0.1, "{early:?} {later:?}");
+    assert!((later.z - 1.65).abs() < 1e-6, "{later:?}");
+    ui.key(arc_ui::egui::Key::Escape);
+    ui.frame(Vec::new(), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    assert!(ui.camera().eye().coords.norm() < 1.66, "{:?}", ui.camera());
+    ui.line("picture");
+    ui.frame(Vec::new(), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    assert!(
+        ui.labels().contains("Cameras on the way"),
+        "{}",
+        ui.labels()
+    );
+}

@@ -320,6 +320,12 @@ impl Ui {
         value
     }
 
+    /// The camera of the viewport.
+    pub fn camera(&self) -> arc_geom::view::ViewFrame {
+        let tab = self.app.active().unwrap();
+        *self.shell.view(tab).unwrap().camera()
+    }
+
     /// Where the model point `p` shows in the window.
     pub fn screen(&mut self, p: [f64; 3]) -> egui::Pos2 {
         let nodes = self.frame(Vec::new(), Vec::new());
@@ -328,8 +334,7 @@ impl Ui {
             .find(|n| n.role() == accesskit::Role::Canvas)
             .and_then(accesskit::Node::bounds)
             .unwrap();
-        let tab = self.app.active().unwrap();
-        let camera = *self.shell.view(tab).unwrap().camera();
+        let camera = self.camera();
         let (w, h) = (canvas.x1 - canvas.x0, canvas.y1 - canvas.y0);
         let ndc = camera
             .project(&arc_base::math::Point3::new(p[0], p[1], p[2]), w / h)

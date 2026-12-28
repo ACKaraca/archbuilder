@@ -499,3 +499,42 @@ fn an_opening_draws_no_lines_across_the_facade() {
     }
     assert!(at_head >= 2);
 }
+
+#[test]
+fn a_walk_follows_the_path_at_eye_height_and_takes_more_cameras() {
+    use archbuilder_commands::walk::{VIEW_CREATE_WALK, VIEW_SET_WALK};
+    let env = Env::new();
+    let made = env
+        .run(
+            VIEW_CREATE_WALK,
+            json!({"points": [[0.0, 0.0], [6.0, 0.0], [6.0, 6.0]]}),
+        )
+        .unwrap()
+        .value;
+    let id: arc_base::ObjectId = made["view"].as_str().unwrap().parse().unwrap();
+    let view = || archbuilder_model::model_view::settings(&env.document.snapshot(), id);
+    let first = view().unwrap();
+    let walk = first.walk.unwrap();
+    assert_eq!(walk.cameras.len(), 3);
+    assert_eq!(first.camera.unwrap().eye, [0.0, 0.0, 1.65]);
+    assert!((walk.seconds - 10.0).abs() < 1e-9);
+
+    let set = |params: serde_json::Value| env.run(VIEW_SET_WALK, params);
+    let name = id.to_string();
+    set(json!({"view": name, "eye": [1.0, 1.0, 9.0], "target": [5.0, 5.0, 0.0]})).unwrap();
+    set(json!({"view": name, "seconds": 20.0})).unwrap();
+    let walk = view().unwrap().walk.unwrap();
+    assert_eq!((walk.cameras.len(), walk.seconds), (4, 20.0));
+    for _ in 0..3 {
+        set(json!({"view": name, "remove_last": true})).unwrap();
+    }
+    assert!(view().unwrap().walk.is_none(), "one camera is no walk");
+    assert!(env.document.undo().wait().unwrap().value);
+    assert_eq!(view().unwrap().walk.unwrap().cameras.len(), 2);
+    for bad in [
+        json!({"view": name, "seconds": 0.0}),
+        json!({"view": name, "eye": [0.0, 0.0, 0.0]}),
+    ] {
+        assert!(set(bad).is_err());
+    }
+}

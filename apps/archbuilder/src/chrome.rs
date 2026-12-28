@@ -85,6 +85,9 @@ pub const TYPED_WORDS: &[&str] = &[
     "style consistent_colors",
     "view3d",
     "savecamera",
+    "addcamera",
+    "play",
+    "picture",
     "sectionbox",
 ];
 
@@ -1763,6 +1766,57 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-presentation",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-picture",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-picture-hint",
+                            }),
+                            "picture",
+                            "picture",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-walkthrough",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-walkthrough-hint",
+                            }),
+                            archbuilder_commands::walk::VIEW_CREATE_WALK,
+                            "walkthrough",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-add-camera",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-add-camera-hint",
+                            }),
+                            "addcamera",
+                            "add-camera",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-play",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-play-hint",
+                            }),
+                            "play",
+                            "play",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-model-views",
                     },
                     vec![
@@ -3356,6 +3410,10 @@ pub fn icons() -> Vec<(String, String)> {
         "detail-break",
         "view-drafting",
         "save-camera",
+        "picture",
+        "walkthrough",
+        "add-camera",
+        "play",
         "section-box",
         "section",
         "section-stepped",

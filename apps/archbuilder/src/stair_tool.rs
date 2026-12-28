@@ -171,7 +171,15 @@ impl StairTool {
             .iter()
             .any(|a| matches!(&a.input, PromptInput::Keyword(k) if k == "sketch"));
         match self.command {
-            archbuilder_commands::circulation::RAILING_CREATE | MEASURE if !points.is_empty() => {
+            c if !points.is_empty()
+                && ([
+                    archbuilder_commands::circulation::RAILING_CREATE,
+                    MEASURE,
+                    archbuilder_commands::walk::VIEW_CREATE_WALK,
+                ]
+                .contains(&c)
+                    || crate::interaction::DETAILS.contains(&c)) =>
+            {
                 let mut path = points;
                 path.push(at);
                 Some(Sketch { lines: vec![path] })

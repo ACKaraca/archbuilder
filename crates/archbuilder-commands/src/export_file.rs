@@ -68,6 +68,16 @@ pub fn write_path(path: &Path, bytes: &[u8]) -> Result<()> {
     std::fs::write(path, bytes).map_err(io)
 }
 
+/// Puts the finished file `from` in place of `path` under the rules of [`write_path`].
+///
+/// # Errors
+/// `ab.cmd.export_over_project` when the target is a project; `cmd.path.io`.
+pub fn move_to(from: &Path, path: &Path) -> Result<()> {
+    named_as_project(path)?;
+    holds_project(path)?;
+    std::fs::rename(from, path).map_err(io)
+}
+
 /// Writes `bytes` to `path` for a command, inside the write roots of the session.
 ///
 /// # Errors

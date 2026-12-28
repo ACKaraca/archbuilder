@@ -50,7 +50,7 @@ fn point<const N: usize>(p: [f64; N]) -> Result<[f64; N]> {
 }
 
 /// The first free name `make(n)` for `n` from `from`, among `used`.
-fn free_name(
+pub(crate) fn free_name(
     used: &[std::sync::Arc<arc_doc::Object>],
     from: usize,
     make: impl Fn(usize) -> String,
@@ -77,7 +77,7 @@ fn building_of(ctx: &Context<'_>, id: Option<IdParam>) -> Result<ObjectId> {
     }
 }
 
-fn name_or(given: Option<String>, default: impl FnOnce() -> String) -> String {
+pub(crate) fn name_or(given: Option<String>, default: impl FnOnce() -> String) -> String {
     given
         .map(|n| n.trim().to_owned())
         .filter(|n| !n.is_empty())
@@ -146,7 +146,7 @@ fn create_3d(ctx: &mut Context<'_>, p: Create3d) -> Result<ViewMade> {
     made(ctx, project.id, &view)
 }
 
-fn made(ctx: &mut Context<'_>, owner: ObjectId, view: &ModelView) -> Result<ViewMade> {
+pub(crate) fn made(ctx: &mut Context<'_>, owner: ObjectId, view: &ModelView) -> Result<ViewMade> {
     let id = create(ctx, MODEL_VIEW, Some(owner), view.values())?;
     ensure_valid(ctx)?;
     ctx.set_selection_after(vec![id]);

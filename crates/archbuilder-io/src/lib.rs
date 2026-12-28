@@ -19,6 +19,7 @@ pub mod link;
 pub mod material;
 pub mod mesh;
 mod pdf_page;
+pub mod picture;
 pub mod publish;
 pub mod publish_dxf;
 pub mod sheet_items;

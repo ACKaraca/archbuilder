@@ -71,6 +71,12 @@ pub mod ui {
     pub const NEW_VIEW_3D: &str = "archbuilder.view.new_3d";
     /// Stores the viewport's camera in the open saved 3D view.
     pub const SAVE_CAMERA: &str = "archbuilder.view.save_camera";
+    /// Adds the viewport's camera to the walk of the open 3D view.
+    pub const ADD_CAMERA: &str = "archbuilder.view.add_camera";
+    /// Plays the walk of the open 3D view, or stops it.
+    pub const PLAY: &str = "archbuilder.view.play";
+    /// Opens the window that saves the 3D view as a picture and its walk as a video.
+    pub const PICTURE: &str = "archbuilder.view.picture";
     /// Switches the section box of the open saved 3D view on or off.
     pub const SECTION_BOX: &str = "archbuilder.view.toggle_section_box";
     /// Shows the hidden elements of the open view, colored, or hides them again.
