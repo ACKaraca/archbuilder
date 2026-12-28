@@ -246,8 +246,8 @@ pub fn arrange(
                 continue;
             };
             let own = tag.at(tag.offset);
-            let free = !others.iter().any(|o| overlap(own, *o))
-                && !(clear_lines && lines.meeting(own) > 0);
+            let free =
+                !(others.iter().any(|o| overlap(own, *o)) || clear_lines && lines.meeting(own) > 0);
             if free {
                 continue;
             }

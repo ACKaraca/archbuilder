@@ -412,6 +412,21 @@ fn offset_of(given: Option<f64>) -> Result<f64> {
     }
 }
 
+/// The new offset of an annotation of `kind`: the size of a component, the weight of a line.
+fn offset_for(kind: Kind, given: f64) -> Result<f64> {
+    let offset = offset_of(Some(given))?;
+    let (least, most) = match kind {
+        Kind::Component => archbuilder_model::detail_shape::SIZE_RANGE,
+        Kind::Line => (0.0, archbuilder_model::detail_set::WEIGHT_RANGE.1),
+        _ => return Ok(offset),
+    };
+    if (least..=most).contains(&offset) {
+        Ok(offset)
+    } else {
+        Err(Error::new(arc_command::error::codes::PARAMS_INVALID))
+    }
+}
+
 fn clean_text(text: Option<&str>) -> Option<String> {
     text.map(str::trim)
         .filter(|t| !t.is_empty())
@@ -1280,14 +1295,7 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
         restyle(ctx.snapshot(), &mut a, style.into())?;
     }
     if let Some(offset) = p.offset {
-        a.offset = offset_of(Some(offset))?;
-        let size = archbuilder_model::detail_shape::SIZE_RANGE;
-        let heaviest = archbuilder_model::detail_set::WEIGHT_RANGE.1;
-        if a.kind == Kind::Component && !(size.0..=size.1).contains(&a.offset)
-            || a.kind == Kind::Line && !(0.0..=heaviest).contains(&a.offset)
-        {
-            return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
-        }
+        a.offset = offset_for(a.kind, offset)?;
     }
     if let Some(rotation) = p.rotation.filter(|r| r.is_finite()) {
         a.rotation = rotation;

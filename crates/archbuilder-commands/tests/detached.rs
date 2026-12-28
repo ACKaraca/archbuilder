@@ -110,7 +110,7 @@ fn arrowheads_are_dark_on_paper() {
     let (_, view) = plan(&env, 0);
     env.run(
         "archbuilder.annotation.text",
-        json!({"view": view, "at": [5.0, 3.0], "text": "wall", "leader_to": {"at": [5.0, 0.0]}}),
+        json!({"view": view, "at": [5.0, 3.0], "text": "wall", "leader_to": {"role": "free", "at": [5.0, 0.0]}}),
     )
     .unwrap();
     let drawn = annotation::drawing(&env.snapshot(), view, '.');
@@ -167,7 +167,7 @@ fn a_detached_view_keeps_its_lines_and_knows_when_its_source_changes() {
     let s = env.snapshot();
     assert!(crop::is_drafting(&s, drawing));
     let items = annotation::of_view(&s, drawing);
-    assert_eq!(items.len(), made["items"].as_u64().unwrap() as usize);
+    assert_eq!(json!(items.len()), made["items"]);
     let kinds = |kind: Kind| items.iter().filter(|e| e.annotation.kind == kind).count();
     assert!(kinds(Kind::Line) > 0);
     assert_eq!(kinds(Kind::Tag), 0, "nothing refers to the model");
