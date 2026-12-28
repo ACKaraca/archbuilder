@@ -3,8 +3,9 @@
 //! (strokes as curves with screen lineweights, cut regions as filled meshes). The list is in
 //! project coordinates; the extraction puts it at the elevation of the view's level.
 //!
-//! The overhead lines are dashed here (a drawing from `arc-view` carries only the class): each
-//! stroke of the class is cut into dashes whose length is a sheet distance times the view's scale.
+//! The overhead lines and those of a line type are dashed here (a drawing from `arc-view` carries
+//! only the class and the type): each stroke is cut into dashes whose length is a sheet distance
+//! times the view's scale ([`dashed`]).
 //! The faint storey below is a second list that is built with its own graphic override and drawn
 //! first.
 //!
@@ -22,11 +23,10 @@ use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
 use arc_draft::display::{Primitive, Shape};
 use arc_draft::image::Images;
-use arc_draft::linetype::{DashOptions, Dashes, Element, Pattern, dashes};
-use arc_draft::types::ElementKind;
 use arc_gpu::draft::{DraftOptions, DrawnImages};
 use arc_gpu::{Extraction, RenderItem};
 use arc_view::{ViewResult, VisibilityClass};
+use archbuilder_model::drawing::dashed;
 use archbuilder_model::plan;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{PLAN_VIEW, STOREY};
@@ -35,10 +35,6 @@ use archbuilder_model::underlay::Pictures;
 /// Pixels per millimeter of lineweight on the screen: a cut line of 0.5 mm is about two pixels
 /// wide, so the lines behind the cut, at one pixel, stay clearly lighter. Sheets do not use it.
 pub(crate) const PX_PER_MM: f32 = 3.6;
-/// The length of a dash and of its gap on the sheet, in meters.
-const DASH: [f64; 2] = [0.003, 0.0015];
-/// The most dashes one stroke is cut into.
-const MAX_DASHES: usize = 2_000;
 
 type Memo = (ObjectId, [usize; 5], Vec<Arc<ViewResult>>, Extraction);
 static MEMO: Mutex<Vec<Memo>> = Mutex::new(Vec::new());
@@ -133,49 +129,10 @@ pub fn is_regenerating(snapshot: &Snapshot, view: ObjectId) -> bool {
         .unwrap_or(true)
 }
 
-fn dashed(p: &Primitive, scale: f64) -> Primitive {
-    let Shape::Stroke { curve, .. } = &p.shape else {
-        return p.clone();
-    };
-    let element = |kind, length: f64| Element {
-        kind,
-        length: length * scale,
-    };
-    let Ok(pattern) = Pattern::new(vec![
-        element(ElementKind::Dash, DASH[0]),
-        element(ElementKind::Gap, DASH[1]),
-    ]) else {
-        return p.clone();
-    };
-    let options = DashOptions {
-        max_dashes: MAX_DASHES,
-        ..DashOptions::default()
-    };
-    match dashes(curve, &pattern, &options, &arc_base::Tolerance::DEFAULT) {
-        Ok(Dashes::Pieces(pieces)) => {
-            let drawn = pieces
-                .iter()
-                .filter_map(|d| arc_draft::clip::piece(curve, d.t0, d.t1).ok())
-                .collect();
-            let mut out = p.clone();
-            out.shape = Shape::Stroke {
-                curve: curve.clone(),
-                drawn: Some(drawn),
-            };
-            out
-        }
-        _ => p.clone(),
-    }
-}
-
 /// Adds the primitives of `result` to `into`, and the color tints of rooms to `tints`.
 fn collect(into: &mut Vec<Primitive>, tints: &mut Vec<Primitive>, result: &ViewResult, scale: f64) {
     for (p, link) in result.list.primitives.iter().zip(&result.links) {
-        let mut p = if link.class == VisibilityClass::Overhead {
-            dashed(p, scale)
-        } else {
-            p.clone()
-        };
+        let mut p = dashed(p, link.class == VisibilityClass::Overhead, scale);
         let mut tint = false;
         if !matches!(p.shape, Shape::Stroke { .. })
             && let Some(color) = &mut p.color

@@ -18,7 +18,6 @@ use archbuilder_commands::material::{
     MATERIAL_CREATE, MATERIAL_CREATE_MISSING, MATERIAL_DELETE, MATERIAL_SET, color_text,
 };
 use archbuilder_io::material::MATERIAL_SET_PICTURE;
-use archbuilder_model::element_type::{Layers, TypeKind, type_of};
 use archbuilder_model::material::{Class, Library, Material, Pattern};
 use archbuilder_model::spatial;
 use archbuilder_model::texture::{self, Texture};

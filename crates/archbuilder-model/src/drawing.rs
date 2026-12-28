@@ -17,13 +17,12 @@ use arc_draft::types::ElementKind;
 use arc_geom::Aabb2;
 use arc_view::{ViewResult, VisibilityClass};
 
+use crate::graphics::LineType;
 use crate::model_view::ModelView;
 use crate::plan::{self, Filter};
 use crate::section_datums::{self, DatumText};
 use crate::types::{MODEL_VIEW, PLAN_VIEW};
 
-/// The length of a dash and of its gap on the sheet, in meters of sheet at 1:1 (3 mm and 1.5 mm).
-const DASH: [f64; 2] = [0.003, 0.0015];
 /// The most dashes one stroke is cut into.
 const MAX_DASHES: usize = 2_000;
 
@@ -78,18 +77,25 @@ impl ViewDrawing {
     }
 }
 
-fn dashed(p: &Primitive, scale: f64) -> Primitive {
+/// `p` of a drawing at 1:`scale` with the dashes of its line type, or of an `overhead` line.
+#[must_use]
+pub fn dashed(p: &Primitive, overhead: bool, scale: f64) -> Primitive {
+    let lengths = LineType::of_primitive(p, overhead);
     let Shape::Stroke { curve, .. } = &p.shape else {
         return p.clone();
     };
-    let element = |kind, length: f64| Element {
-        kind,
+    if lengths.is_empty() {
+        return p.clone();
+    }
+    let elements = lengths.iter().enumerate().map(|(k, length)| Element {
+        kind: if k % 2 == 0 {
+            ElementKind::Dash
+        } else {
+            ElementKind::Gap
+        },
         length: length * scale,
-    };
-    let Ok(pattern) = Pattern::new(vec![
-        element(ElementKind::Dash, DASH[0]),
-        element(ElementKind::Gap, DASH[1]),
-    ]) else {
+    });
+    let Ok(pattern) = Pattern::new(elements.collect()) else {
         return p.clone();
     };
     let options = DashOptions {
@@ -116,11 +122,7 @@ fn dashed(p: &Primitive, scale: f64) -> Primitive {
 fn collect(into: &mut Vec<Primitive>, result: &ViewResult, scale: f64) {
     into.extend(crate::underlay::laid_pictures(result).iter().cloned());
     for (p, link) in result.list.primitives.iter().zip(&result.links) {
-        into.push(if link.class == VisibilityClass::Overhead {
-            dashed(p, scale)
-        } else {
-            p.clone()
-        });
+        into.push(dashed(p, link.class == VisibilityClass::Overhead, scale));
     }
 }
 

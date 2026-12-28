@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use arc_base::id::Identifier as _;
 use arc_base::{Color, ObjectId};
 use arc_doc::{ColorValue, Object, Snapshot, Value};
 use arc_solve::Value as SolveValue;
@@ -78,6 +79,73 @@ pub struct Override {
     pub weight: Option<f64>,
     /// Whether it is drawn faint.
     pub halftone: Option<bool>,
+}
+
+coded! {
+    /// How the lines of a category are broken in a view.
+    LineType {
+        /// As the drawing breaks them: overhead lines are dashed, all others run through.
+        #[default]
+        Usual = 0, "usual";
+        /// Dashes.
+        Dashed = 1, "dashed";
+        /// Short strokes close together.
+        Dotted = 2, "dotted";
+        /// A long dash and a short one in turn.
+        DashDot = 3, "dash_dot";
+    }
+}
+
+/// The lengths of the overhead dashes and their gaps on the sheet, in meters.
+const OVERHEAD: &[f64] = &[0.003, 0.0015];
+
+impl LineType {
+    /// The lengths of the strokes and the gaps in turn, in meters on the sheet; empty for lines
+    /// that run through.
+    #[must_use]
+    pub const fn lengths(self) -> &'static [f64] {
+        match self {
+            Self::Usual => &[],
+            Self::Dashed => OVERHEAD,
+            Self::Dotted => &[0.0005, 0.001],
+            Self::DashDot => &[0.006, 0.0015, 0.001, 0.0015],
+        }
+    }
+
+    /// The setting of a view that holds the line type of `category`.
+    #[must_use]
+    pub fn setting(category: Category) -> String {
+        format!("line.{}", category.key())
+    }
+
+    /// The line type the view record `view` gives to `category`.
+    #[must_use]
+    pub fn of(snapshot: &Snapshot, view: &Object, category: Category) -> Self {
+        spatial::type_of(snapshot, view.id)
+            .and_then(|key| view_settings::slot(&key))
+            .and_then(|at| view_settings::get(&view.values, at, &Self::setting(category)))
+            .and_then(|name| Self::ALL.into_iter().find(|t| t.name() == name))
+            .unwrap_or_default()
+    }
+
+    /// What names the line type in a drawing.
+    fn id(self) -> ObjectId {
+        ObjectId::from_u128(u128::from(self.code()))
+    }
+
+    /// The lengths of the strokes and gaps of `primitive`, whose class is overhead or not.
+    #[must_use]
+    pub fn of_primitive(
+        primitive: &arc_draft::display::Primitive,
+        overhead: bool,
+    ) -> &'static [f64] {
+        let own = primitive.linetype.as_ref().and_then(|t| t.value);
+        match Self::ALL.into_iter().find(|t| Some(t.id()) == own) {
+            Some(own) => own.lengths(),
+            None if overhead => OVERHEAD,
+            None => &[],
+        }
+    }
 }
 
 /// The components of a `#rrggbb` color; `None` for anything else.
@@ -590,7 +658,11 @@ pub fn apply(
             .get(&category)
             .map(Override::graphic)
             .unwrap_or_default();
-        let both = own.or(&style);
+        let mut both = own.or(&style);
+        let line = view.map_or(LineType::Usual, |v| LineType::of(snapshot, v, category));
+        if line != LineType::Usual {
+            both.linetype = Some(Some(line.id()));
+        }
         if both == GraphicOverride::default() {
             continue;
         }
