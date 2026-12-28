@@ -779,9 +779,6 @@ fn dress(
     }
 }
 
-/// The height of the car of an elevator, as the viewport draws it, in meters.
-const ELEVATOR_CAR_HEIGHT: f64 = 2.4;
-
 /// The triangles of `solid` with every coordinate multiplied by `scale`.
 fn mesh_of(solid: &Polyhedron, scale: f64, limits: &Limits) -> Result<TriMesh> {
     let mesh = TriMesh::from_polyhedron(solid, &Tolerance::DEFAULT, limits)?;

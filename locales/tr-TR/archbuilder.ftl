@@ -2007,6 +2007,7 @@ cmd-prompt-param =
         [index] Sırayı girin.
         [issue] Yayın kaydını girin.
         [item] Öğeyi girin.
+        [items] Öğeleri girin.
         [key] Anahtarı girin.
         [kind] Türü girin.
         [length] Uzunluğu girin.
@@ -2209,6 +2210,23 @@ ab-schedule-settings-rows = Satırlar
 ab-schedule-settings-filter = Filtre
 ab-schedule-settings-sort = Sıralama
 ab-schedule-settings-descending = Azalan sırada
+ab-schedule-col-code = Poz No
+ab-schedule-col-unit = Birim
+ab-schedule-col-quantity = Miktar
+ab-schedule-col-unit-price = Birim Fiyat
+ab-schedule-col-amount = Tutar
+ab-schedule-col-chapter = Bölüm
+ab-schedule-col-source = Metraj Kaynağı
+ab-schedule-col-measure = Ölçülen
+ab-schedule-col-filter = Süzgeç
+ab-schedule-col-factor = Katsayı
+ab-schedule-col-total = Toplam
+ab-schedules-new-bill = Keşif Özeti
+ab-bill-add-item = Poz Ekle
+ab-bill-delete-item = Pozu Sil
+ab-schedule-settings-across = Sütunlara Yay
+ab-schedule-settings-across-sum = Sütunların Altında Toplanan
+ab-schedule-settings-counted = Öğe Sayısı
 ab-schedule-settings-group = Gruplama
 ab-schedule-settings-nothing = Yok
 ab-schedule-settings-itemized = Her öğe için ayrı satır

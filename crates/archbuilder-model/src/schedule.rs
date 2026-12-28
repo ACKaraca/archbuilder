@@ -62,6 +62,10 @@ pub mod field {
     pub const RULES: usize = 7;
     /// The selection set whose members are listed; absent lists the members of every set.
     pub const SET: usize = 8;
+    /// The key of the field whose values become columns.
+    pub const ACROSS: usize = 9;
+    /// The key of the column summed in those columns; they count elements without one.
+    pub const ACROSS_SUM: usize = 10;
 }
 
 coded! {
@@ -120,6 +124,8 @@ coded! {
         BarList = 24, "bar_list";
         /// Steel connections with their plates, bolts and welds.
         Connections = 25, "connections";
+        /// The work items of the bill of quantities ([`crate::work_item`]).
+        Bill = 26, "bill";
     }
 }
 
@@ -154,6 +160,7 @@ impl Category {
             Self::Members => types::SELECTION_SET,
             Self::BarList => crate::types::REBAR,
             Self::Connections => crate::types::CONNECTION,
+            Self::Bill => types::WORK_ITEM,
         }
     }
 
@@ -198,6 +205,7 @@ impl Category {
             Self::Members => &SET_COLUMNS,
             Self::BarList => &BAR_LIST_COLUMNS,
             Self::Connections => &CONNECTION_COLUMNS,
+            Self::Bill => &BILL_COLUMNS,
         }
     }
 
@@ -247,6 +255,17 @@ impl Category {
                 "length",
                 "total_length",
                 "mass",
+            ],
+            Self::Bill => &[
+                "code",
+                "description",
+                "unit",
+                "quantity",
+                "unit_price",
+                "amount",
+                "source",
+                "measure",
+                "filter",
             ],
             Self::Circuits => &[
                 "panel", "slot", "name", "load", "current", "breaker", "wire",
@@ -1007,6 +1026,33 @@ const SET_COLUMNS: [Column; 11] = [
     COUNT_COLUMN,
 ];
 
+/// The columns of the bill of quantities; their values come from [`crate::work_item::lines`].
+const BILL_COLUMNS: [Column; 11] = {
+    const fn text(key: &'static str, field: &'static str) -> Column {
+        col(key, Measure::Text, Edit::Field(field), false, |_| {
+            Cell::Empty
+        })
+    }
+    const fn number(key: &'static str, field: &'static str) -> Column {
+        col(key, Measure::Number, Edit::Field(field), false, |_| {
+            Cell::Empty
+        })
+    }
+    [
+        text("code", "name"),
+        text("description", "description"),
+        text("unit", "unit"),
+        number("quantity", "quantity"),
+        number("unit_price", "price"),
+        col("amount", Measure::Number, Edit::Read, true, |_| Cell::Empty),
+        text("chapter", "chapter"),
+        text("source", "source"),
+        text("measure", "measure"),
+        text("filter", "filter"),
+        number("factor", "factor"),
+    ]
+};
+
 /// The columns of the material takeoff; their values come from [`takeoff`], not one element.
 const MATERIAL_COLUMNS: [Column; 10] = [
     col("material", Measure::Text, Edit::Read, false, |_| {
@@ -1393,6 +1439,21 @@ pub fn set_fields() -> Vec<FieldDecl> {
     ]
 }
 
+/// The fields of a schedule that spreads a field over columns.
+#[must_use]
+pub fn across_fields() -> Vec<FieldDecl> {
+    ["across", "across_sum"]
+        .map(|name| {
+            FieldDecl::new(name, ValueType::String)
+                .optional()
+                .with_bound(Bound::Length {
+                    max: expr::MAX_IDENTIFIER as u64,
+                })
+                .in_aspect("data")
+        })
+        .to_vec()
+}
+
 /// The schedule stored in a record.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Schedule {
@@ -1416,6 +1477,11 @@ pub struct Schedule {
     pub rules: Vec<Rule>,
     /// The selection set a schedule of members lists; every set without one.
     pub set: Option<ObjectId>,
+    /// The key of the field whose values become columns, one for each: the storeys over the types
+    /// of the walls, for example.
+    pub across: Option<String>,
+    /// The key of the column summed under each value; the elements are counted without one.
+    pub across_sum: Option<String>,
 }
 
 impl Schedule {
@@ -1437,6 +1503,8 @@ impl Schedule {
             itemized: true,
             rules: Vec::new(),
             set: None,
+            across: None,
+            across_sum: None,
         }
     }
 
@@ -1503,6 +1571,8 @@ impl Schedule {
                 Some(Some(Value::Reference(id))) => Some(*id),
                 _ => None,
             },
+            across: key_at(v, field::ACROSS),
+            across_sum: key_at(v, field::ACROSS_SUM),
         }
     }
 
@@ -1523,6 +1593,8 @@ impl Schedule {
             (!self.rules.is_empty())
                 .then(|| Value::List(self.rules.iter().map(Rule::value).collect())),
             self.set.map(Value::Reference),
+            text(&self.across),
+            text(&self.across_sum),
         ]
     }
 
@@ -1596,6 +1668,8 @@ impl Schedule {
             .iter()
             .map(|k| k.strip_prefix('-').unwrap_or(k))
             .chain(self.group.as_deref())
+            .chain(self.across.as_deref())
+            .chain(self.across_sum.as_deref())
         {
             if !known(key) {
                 out.push(bad_key(key));
@@ -1623,6 +1697,12 @@ pub fn all(snapshot: &Snapshot) -> Vec<Schedule> {
             .then(a.id.cmp(&b.id))
     });
     found.iter().map(|o| Schedule::of(o)).collect()
+}
+
+fn key_at(values: &[Option<Value>], at: usize) -> Option<String> {
+    types::text(values, at)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
 }
 
 /// The declaration of the record's fields.
@@ -1684,6 +1764,8 @@ pub fn fields() -> Vec<FieldDecl> {
 pub struct TableColumn {
     /// The key.
     pub key: String,
+    /// The value of the field spread over columns that it stands for; its name then.
+    pub title: Option<String>,
     /// What it measures.
     pub measure: Measure,
     /// How its cells are edited; [`Edit::Read`] for every calculated field.
@@ -1733,6 +1815,163 @@ pub struct Table {
     pub groups: Vec<Totals>,
     /// The totals of the whole table.
     pub total: Totals,
+}
+
+/// The rows of `category` before a schedule filters them: the identifier of each, its cells by
+/// key and the elements it stands for. The rows that gather elements have stand-in identifiers.
+pub(crate) fn source_rows(
+    snapshot: &Snapshot,
+    category: Category,
+    set: Option<ObjectId>,
+) -> Vec<(ObjectId, BTreeMap<&'static str, Cell>, Vec<ObjectId>)> {
+    if category == Category::Bill {
+        let language = spatial::language(snapshot).unwrap_or("en");
+        return crate::work_item::lines(snapshot)
+            .into_iter()
+            .map(|l| (l.id, crate::work_item::cells(&l, language), vec![l.id]))
+            .collect();
+    }
+    if category.gathers() {
+        let lines: Vec<(BTreeMap<&'static str, Cell>, Vec<ObjectId>)> =
+            if category == Category::Materials {
+                takeoff(snapshot)
+                    .into_iter()
+                    .map(|t| (t.values(), t.elements))
+                    .collect()
+            } else {
+                crate::rebar::positions(snapshot)
+                    .into_iter()
+                    .take(MAX_ROWS)
+                    .map(|p| (bar_values(snapshot, &p), p.sets))
+                    .collect()
+            };
+        return lines
+            .into_iter()
+            .zip(1_u128..)
+            .map(|((values, elements), n)| {
+                let id = <ObjectId as arc_base::id::Identifier>::from_u128(n);
+                (id, values, elements)
+            })
+            .collect();
+    }
+    let mut objects = if category == Category::Members {
+        crate::selection::listed(snapshot, set)
+    } else {
+        spatial::objects(snapshot, category.element_key())
+    };
+    if category == Category::Views {
+        objects.extend(spatial::objects(snapshot, types::MODEL_VIEW));
+    }
+    objects
+        .into_iter()
+        .take(MAX_ROWS)
+        .map(|object| {
+            let source = Source {
+                snapshot,
+                object: &object,
+                quantities: quantity::of(snapshot, &object),
+            };
+            let values = category
+                .columns()
+                .iter()
+                .map(|c| (c.key, (c.get)(&source)))
+                .collect();
+            (object.id, values, vec![object.id])
+        })
+        .collect()
+}
+
+/// The most values spread over columns.
+const MAX_ACROSS: usize = 200;
+
+/// The rows of `items` with the values of the field `across` spread over columns: one row for
+/// each distinct set of cells of the text columns, under every value the sum of `sum` (or the
+/// number of elements), and the sum of the row last.
+fn spread(
+    schedule: &Schedule,
+    across: &str,
+    columns: Vec<TableColumn>,
+    items: &[(ObjectId, BTreeMap<&str, Cell>)],
+    group_of: &dyn Fn(&BTreeMap<&str, Cell>) -> Option<String>,
+) -> (Vec<TableColumn>, Vec<Row>) {
+    // What is measured is under the values; the texts name the rows.
+    let mut columns: Vec<TableColumn> = columns
+        .into_iter()
+        .filter(|c| matches!(c.measure, Measure::Text | Measure::Bool) && c.key != across)
+        .collect();
+    let named = columns.len();
+    let value = |values: &BTreeMap<&str, Cell>| values.get(across).map_or(Cell::Empty, Cell::clone);
+    let mut heads: Vec<Cell> = Vec::new();
+    for (_, values) in items {
+        let v = value(values);
+        if heads.len() < MAX_ACROSS && !heads.contains(&v) {
+            heads.push(v);
+        }
+    }
+    heads.sort_by(|a, b| compare(Some(a), Some(b)));
+    let measure = schedule
+        .across_sum
+        .as_deref()
+        .map_or(Measure::Count, |key| {
+            column(schedule.category, key).map_or(Measure::Number, |c| c.measure)
+        });
+    let title = |c: &Cell| match c {
+        Cell::Empty => "\u{2013}".to_owned(),
+        c => c.display(),
+    };
+    for (n, head) in heads.iter().map(title).chain([String::new()]).enumerate() {
+        columns.push(TableColumn {
+            key: if n == heads.len() {
+                "total".to_owned()
+            } else {
+                format!("across_{n}")
+            },
+            title: (n < heads.len()).then_some(head),
+            measure,
+            edit: Edit::Read,
+            calculated: true,
+            sum: true,
+        });
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for (id, values) in items {
+        let group = group_of(values);
+        let cells: Vec<Cell> = columns
+            .iter()
+            .take(named)
+            .map(|c| values.get(c.key.as_str()).cloned().unwrap_or(Cell::Empty))
+            .collect();
+        let at = *seen
+            .entry(format!("{group:?}{cells:?}"))
+            .or_insert(rows.len());
+        if at == rows.len() {
+            let empty = std::iter::repeat_n(Cell::Empty, heads.len() + 1);
+            rows.push(Row {
+                elements: Vec::new(),
+                group,
+                cells: cells.into_iter().chain(empty).collect(),
+                looks: Vec::new(),
+            });
+        }
+        let amount = match schedule.across_sum.as_deref().map(|key| values.get(key)) {
+            None => 1.0,
+            Some(Some(Cell::Number(v))) => *v,
+            Some(_) => 0.0,
+        };
+        let head = heads.iter().position(|h| *h == value(values));
+        if let Some(row) = rows.get_mut(at) {
+            row.elements.push(*id);
+            let under = head.map(|h| named + h);
+            for k in under.into_iter().chain([named + heads.len()]) {
+                if let Some(cell) = row.cells.get_mut(k) {
+                    let so_far = if let Cell::Number(v) = cell { *v } else { 0.0 };
+                    *cell = Cell::Number(so_far + amount);
+                }
+            }
+        }
+    }
+    (columns, rows)
 }
 
 /// The table of `schedule` in `snapshot`: the elements of its category, filtered, sorted,
@@ -1786,55 +2025,16 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
     // A row of a takeoff or a bending schedule stands for several elements, under a stand-in
     // identifier.
     let mut used: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
-    let rows_of: Vec<(ObjectId, BTreeMap<&str, Cell>)> = if category.gathers() {
-        let lines: Vec<(BTreeMap<&str, Cell>, Vec<ObjectId>)> = if category == Category::Materials {
-            takeoff(snapshot)
-                .into_iter()
-                .map(|t| (t.values(), t.elements))
-                .collect()
-        } else {
-            crate::rebar::positions(snapshot)
-                .into_iter()
-                .take(MAX_ROWS)
-                .map(|p| (bar_values(snapshot, &p), p.sets))
-                .collect()
-        };
-        lines
+    let rows_of: Vec<(ObjectId, BTreeMap<&str, Cell>)> =
+        source_rows(snapshot, category, schedule.set)
             .into_iter()
-            .zip(1_u128..)
-            .map(|((values, elements), n)| {
-                let id = <ObjectId as arc_base::id::Identifier>::from_u128(n);
-                used.insert(id, elements);
+            .map(|(id, values, elements)| {
+                if category.gathers() {
+                    used.insert(id, elements);
+                }
                 (id, values)
             })
-            .collect()
-    } else {
-        let mut objects = if category == Category::Members {
-            crate::selection::listed(snapshot, schedule.set)
-        } else {
-            spatial::objects(snapshot, category.element_key())
-        };
-        if category == Category::Views {
-            objects.extend(spatial::objects(snapshot, types::MODEL_VIEW));
-        }
-        objects
-            .into_iter()
-            .take(MAX_ROWS)
-            .map(|object| {
-                let source = Source {
-                    snapshot,
-                    object: &object,
-                    quantities: quantity::of(snapshot, &object),
-                };
-                let values = category
-                    .columns()
-                    .iter()
-                    .map(|c| (c.key, (c.get)(&source)))
-                    .collect();
-                (object.id, values)
-            })
-            .collect()
-    };
+            .collect();
     for (id, mut values) in rows_of {
         for (c, formula) in calculated.iter().zip(&formulas) {
             let cell = evaluate(formula, c.data, &values, &measures);
@@ -1891,6 +2091,7 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
         .filter_map(|f| match &f.calculated {
             Some(c) => Some(TableColumn {
                 key: c.key.clone(),
+                title: None,
                 measure: measure_of(c.data),
                 edit: Edit::Read,
                 calculated: true,
@@ -1898,6 +2099,7 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
             }),
             None => column(category, &f.key).map(|c| TableColumn {
                 key: c.key.to_owned(),
+                title: None,
                 measure: c.measure,
                 edit: c.edit,
                 calculated: false,
@@ -1906,8 +2108,14 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
         })
         .collect();
 
+    let mut columns = columns;
     let mut rows: Vec<Row> = Vec::new();
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let across = schedule.across.as_deref();
+    if let Some(across) = across {
+        (columns, rows) = spread(schedule, across, columns, &items, &group_of);
+        items.clear();
+    }
     for (id, values) in &items {
         let cells: Vec<Cell> = columns
             .iter()
@@ -1954,7 +2162,7 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
             for ((c, cell), sum) in columns.iter().zip(&row.cells).zip(&mut total.sums) {
                 if let (Some(sum), Cell::Number(v)) = (sum, cell) {
                     // The cells of an aggregated row are those of each of its elements.
-                    let times = if c.key == COUNT && !c.calculated {
+                    let times = if across.is_some() || c.key == COUNT && !c.calculated {
                         1.0
                     } else {
                         count_f64(row.elements.len())
@@ -1975,8 +2183,13 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
     }
     let total = totals(None);
     for row in &mut rows {
-        if let Some(elements) = row.elements.first().and_then(|id| used.remove(id)) {
-            row.elements = elements;
+        if category.gathers() {
+            let ids = std::mem::take(&mut row.elements);
+            row.elements = ids
+                .iter()
+                .filter_map(|id| used.remove(id))
+                .flatten()
+                .collect();
         }
     }
     Ok(Table {
@@ -2002,7 +2215,7 @@ const fn measure_of(data: DataType) -> Measure {
     }
 }
 
-fn lookup<'a>(
+pub(crate) fn lookup<'a>(
     values: &'a BTreeMap<&str, Cell>,
     measures: &'a [(&str, Measure)],
 ) -> impl Fn(&str) -> Result<Option<SolveValue>> + 'a {
@@ -2043,7 +2256,7 @@ fn compare(a: Option<&Cell>, b: Option<&Cell>) -> std::cmp::Ordering {
 }
 
 /// Orders two texts so that runs of digits compare by value: `door 2` before `door 10`.
-fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
     loop {
         match (a.peek().copied(), b.peek().copied()) {
@@ -2155,9 +2368,12 @@ pub fn export_lines(
         table
             .columns
             .iter()
-            .map(|c| match unit_of(units, c.measure) {
-                Some(u) => (format!("{} ({})", name(&c.key), u.symbol), false),
-                None => (name(&c.key), false),
+            .map(|c| {
+                let name = c.title.clone().unwrap_or_else(|| name(&c.key));
+                match unit_of(units, c.measure) {
+                    Some(u) => (format!("{name} ({})", u.symbol), false),
+                    None => (name, false),
+                }
             })
             .collect::<Vec<_>>(),
     ];
@@ -2238,6 +2454,7 @@ mod tests {
             name: "t".into(),
             category: Category::Doors,
             columns: vec![TableColumn {
+                title: None,
                 key: "mark".into(),
                 measure: Measure::Text,
                 edit: Edit::Read,

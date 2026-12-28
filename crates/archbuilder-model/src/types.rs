@@ -79,6 +79,8 @@ pub const REVISION: &str = "archbuilder.revision";
 pub const SHEET_SET: &str = "archbuilder.sheet_set";
 /// A title block type: where it stands, rows and a logo (see [`crate::title_block`]).
 pub const TITLE_BLOCK: &str = "archbuilder.title_block";
+/// The type key of a work item of the bill of quantities, owned by the project.
+pub const WORK_ITEM: &str = "archbuilder.work_item";
 
 /// Field positions of `archbuilder.revision`.
 pub mod revision {
@@ -473,7 +475,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 92] = [
+pub const KEYS: [&str; 93] = [
+    WORK_ITEM,
     TITLE_BLOCK,
     UNDERLAY,
     MASS,
@@ -2017,6 +2020,30 @@ pub mod elevator {
     pub const LENGTH: usize = 18;
 }
 
+/// Field positions of a work item.
+pub mod work_item {
+    /// Its code in the price list: the record's name.
+    pub const NAME: usize = 0;
+    /// What is done.
+    pub const DESCRIPTION: usize = 1;
+    /// The unit it is paid by.
+    pub const UNIT: usize = 2;
+    /// The price of one unit.
+    pub const PRICE: usize = 3;
+    /// The part of the bill it is in.
+    pub const CHAPTER: usize = 4;
+    /// The name of the schedule category that is measured.
+    pub const SOURCE: usize = 5;
+    /// The key of the column that is summed.
+    pub const MEASURE: usize = 6;
+    /// The formula that chooses the elements.
+    pub const FILTER: usize = 7;
+    /// What the sum is multiplied by.
+    pub const FACTOR: usize = 8;
+    /// The quantity typed by hand.
+    pub const QUANTITY: usize = 9;
+}
+
 /// Field positions of a terrain.
 pub mod terrain {
     /// The name.
@@ -2767,6 +2794,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (REVISION, revision_fields()),
         (SHEET_SET, sheet_set_fields()),
         (TITLE_BLOCK, crate::title_block::fields()),
+        (WORK_ITEM, crate::work_item::fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
@@ -4858,6 +4886,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         SCHEDULE => vec![
             crate::schedule::rule_fields(),
             crate::schedule::set_fields(),
+            crate::schedule::across_fields(),
         ],
         SHEET => {
             let mut block = reference_to(TITLE_BLOCK);
@@ -5377,7 +5406,22 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 29] = [
+        let expect: [(&str, &[(&str, usize)]); 31] = [
+            (
+                WORK_ITEM,
+                &[
+                    ("name", work_item::NAME),
+                    ("description", work_item::DESCRIPTION),
+                    ("unit", work_item::UNIT),
+                    ("price", work_item::PRICE),
+                    ("chapter", work_item::CHAPTER),
+                    ("source", work_item::SOURCE),
+                    ("measure", work_item::MEASURE),
+                    ("filter", work_item::FILTER),
+                    ("factor", work_item::FACTOR),
+                    ("quantity", work_item::QUANTITY),
+                ],
+            ),
             (
                 MASS,
                 &[
@@ -5497,7 +5541,6 @@ mod tests {
             ),
             (
                 PROPERTY_LINE,
-                SITE_REGION,
                 &[
                     ("name", property_line::NAME),
                     ("points", property_line::POINTS),

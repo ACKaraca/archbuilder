@@ -58,6 +58,7 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         | types::REVISION
         | types::SHEET_SET
         | types::TITLE_BLOCK
+        | types::WORK_ITEM
         | types::SCHEDULE
         | types::VARIABLE
         | types::MATERIAL
@@ -185,6 +186,9 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
     out.extend(crate::sheet::problem(candidate, key, object));
     if key == types::SCHEDULE {
         out.extend(crate::schedule::problems(object));
+    }
+    if key == types::WORK_ITEM {
+        out.extend(crate::work_item::problem(object));
     }
     if types::is_datum(key) && crate::datum::is_degenerate(candidate, key, object) {
         out.push(Error::new(codes::DATUM_DEGENERATE).with_arg("name", display_name(object)));

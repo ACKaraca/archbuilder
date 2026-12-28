@@ -110,6 +110,7 @@ pub mod wall;
 pub mod wall_band;
 pub mod wall_draw;
 pub mod wall_shape;
+pub mod work_item;
 
 use std::sync::Arc;
 
@@ -258,6 +259,7 @@ pub fn registry() -> Result<Registry> {
     crop::register(&mut registry)?;
     detail::register(&mut registry)?;
     travel::register(&mut registry)?;
+    work_item::register(&mut registry)?;
     revision::register(&mut registry)?;
     phase::register(&mut registry)?;
     options::register(&mut registry)?;

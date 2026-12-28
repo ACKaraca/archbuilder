@@ -50,14 +50,20 @@ fn a_path_goes_through_the_doors() {
     let path = travel::path(&s, storey, [1.0, 1.0], [9.0, 1.0], 0.6).unwrap();
     // Up to the door at (5, 5) and down again: two legs of 4 by 4 m at least.
     let least = 2.0 * 4.0_f64.hypot(4.0);
-    assert!(path.length > least - 0.5 && path.length < least + 0.6, "{path:?}");
+    assert!(
+        path.length > least - 0.5 && path.length < least + 0.6,
+        "{path:?}"
+    );
     assert!(path.points.len() < 8, "{path:?}");
     // A door of 0.9 m lets nobody through who needs 1.2 m.
     assert!(travel::path(&s, storey, [1.0, 1.0], [9.0, 1.0], 1.2).is_none());
 
     let ways = travel::escapes(&s, storey, 0.6);
     assert_eq!(ways.len(), 2);
-    let lengths: Vec<f64> = ways.iter().map(|w| w.path.as_ref().unwrap().length).collect();
+    let lengths: Vec<f64> = ways
+        .iter()
+        .map(|w| w.path.as_ref().unwrap().length)
+        .collect();
     // The left room is left through the right one: from its corner by the inner door to (10, 1).
     assert!(lengths[0] > 11.0 && lengths[0] < 13.5, "{lengths:?}");
     assert!(lengths[1] > 5.0 && lengths[1] < 8.0, "{lengths:?}");
@@ -96,7 +102,11 @@ fn a_narrow_door_is_a_barrier() {
     two_rooms(&env, 0.7);
     let found = travel::barriers(&env.snapshot(), &Rules::default());
     let count = |b: Barrier| found.iter().filter(|o| o.barrier == b).count();
-    assert_eq!((count(Barrier::Door), count(Barrier::Way)), (1, 1), "{found:?}");
+    assert_eq!(
+        (count(Barrier::Door), count(Barrier::Way)),
+        (1, 1),
+        "{found:?}"
+    );
     let env = Env::new();
     two_rooms(&env, 0.95);
     assert!(travel::barriers(&env.snapshot(), &Rules::default()).is_empty());
@@ -107,11 +117,8 @@ fn an_escalator_climbs_to_the_next_level_and_cuts_its_floor() {
     use archbuilder_model::elevator::{derived, span, spans};
     use archbuilder_model::types::ELEVATOR;
     let env = Env::new();
-    env.run(
-        "archbuilder.storey.add",
-        json!({"elevation": 9.0}),
-    )
-    .unwrap();
+    env.run("archbuilder.storey.add", json!({"elevation": 9.0}))
+        .unwrap();
     let made = env
         .run(
             "archbuilder.escalator.create",

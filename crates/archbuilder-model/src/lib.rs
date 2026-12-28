@@ -142,9 +142,9 @@ pub mod texture;
 mod tidy;
 pub mod time;
 pub mod title_block;
-pub mod travel;
 pub mod topo;
 pub mod transform;
+pub mod travel;
 pub mod types;
 pub mod underlay;
 pub mod units;
@@ -156,6 +156,7 @@ pub mod view_settings;
 pub mod walk;
 pub mod wall;
 pub mod wall_shape;
+pub mod work_item;
 
 use arc_base::Result;
 use arc_doc::TypeRegistry;

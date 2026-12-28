@@ -75,12 +75,8 @@ fn apart(a: P, b: P) -> f64 {
 impl Block {
     fn bounds(&self) -> Option<(P, P)> {
         match self {
-            Self::Wall(a, b, half) => around([*a, *b]).map(|(l, h)| {
-                (
-                    [l[0] - half, l[1] - half],
-                    [h[0] + half, h[1] + half],
-                )
-            }),
+            Self::Wall(a, b, half) => around([*a, *b])
+                .map(|(l, h)| ([l[0] - half, l[1] - half], [h[0] + half, h[1] + half])),
             Self::Outline(points) => around(points.iter().copied()),
         }
     }
@@ -213,7 +209,8 @@ fn blocks(snapshot: &Snapshot, storey: ObjectId) -> Vec<Block> {
             }));
         }
     }
-    let level = spatial::get(snapshot, storey).map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
+    let level =
+        spatial::get(snapshot, storey).map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
     for lift in spatial::objects(snapshot, types::ELEVATOR)
         .iter()
         .filter_map(|o| elevator::derived(snapshot, o))
@@ -274,7 +271,12 @@ impl Ground {
             .filter_map(|f| crate::floor::Derived::of(snapshot, f))
             .map(|d| d.boundary)
             .collect();
-        let bounds = around(blocks.iter().filter_map(Block::bounds).flat_map(|(a, b)| [a, b]));
+        let bounds = around(
+            blocks
+                .iter()
+                .filter_map(Block::bounds)
+                .flat_map(|(a, b)| [a, b]),
+        );
         let Some((low, high)) = bounds else {
             return Self {
                 low: [0.0; 2],
@@ -324,10 +326,7 @@ impl Ground {
             let Some((a, b)) = block.bounds() else {
                 continue;
             };
-            let (a, b) = (
-                [a[0] - reach, a[1] - reach],
-                [b[0] + reach, b[1] + reach],
-            );
+            let (a, b) = ([a[0] - reach, a[1] - reach], [b[0] + reach, b[1] + reach]);
             for i in out.cells(a, b) {
                 if block.distance(out.point(i)) < reach
                     && let Some(free) = out.free.get_mut(i)
@@ -402,10 +401,7 @@ impl Ground {
         while k <= steps {
             let t = k / steps;
             let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-            if !self
-                .index(self.place(p))
-                .is_some_and(|i| self.is_free(i))
-            {
+            if !self.index(self.place(p)).is_some_and(|i| self.is_free(i)) {
                 return false;
             }
             k += 1.0;
@@ -434,7 +430,10 @@ impl Ground {
         )]
         let key = |d: f32| (f64::from(d) * 10_000.0) as u64;
         #[expect(clippy::cast_possible_truncation, reason = "a grid step in meters")]
-        let (straight, skew) = (self.cell as f32, (self.cell * std::f64::consts::SQRT_2) as f32);
+        let (straight, skew) = (
+            self.cell as f32,
+            (self.cell * std::f64::consts::SQRT_2) as f32,
+        );
         while let Some(Reverse((d, i))) = heap.pop() {
             let Some(&far) = field.far.get(i) else {
                 continue;
@@ -788,7 +787,9 @@ fn door_barriers(
 }
 
 fn name_of(object: &Object) -> String {
-    types::text(&object.values, 0).unwrap_or_default().to_owned()
+    types::text(&object.values, 0)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// What is in the way of a person in a wheelchair on every storey of the document.
@@ -849,9 +850,7 @@ pub fn barriers(snapshot: &Snapshot, rules: &Rules) -> Vec<Obstacle> {
             && lift.elevator.conveyor.is_none()
         {
             let car = lift.elevator.car;
-            let short = [0, 1]
-                .into_iter()
-                .find(|&k| car[k] < rules.car[k] - 1.0e-6);
+            let short = [0, 1].into_iter().find(|&k| car[k] < rules.car[k] - 1.0e-6);
             if let Some(k) = short {
                 let [x, y] = lift.elevator.center;
                 out.push(Obstacle {

@@ -49,7 +49,18 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 67] = [
+const HEADERS: [(&str, &str, &str); 78] = [
+    ("code", "Item no.", "Poz no"),
+    ("unit", "Unit", "Birim"),
+    ("quantity", "Quantity", "Miktar"),
+    ("unit_price", "Unit price", "Birim fiyat"),
+    ("amount", "Amount", "Tutar"),
+    ("chapter", "Chapter", "Bölüm"),
+    ("source", "Measured from", "Metraj kaynağı"),
+    ("measure", "Measured", "Ölçülen"),
+    ("filter", "Filter", "Süzgeç"),
+    ("factor", "Factor", "Katsayı"),
+    ("total", "Total", "Toplam"),
     ("keynote", "Keynote", "Açıklama anahtarı"),
     ("description", "Description", "Açıklama"),
     ("material", "Material", "Malzeme"),
@@ -133,6 +144,14 @@ pub fn header(key: &str, language: &str) -> String {
     )
 }
 
+/// The name of a column of a table: the value it stands for, else that of its field.
+fn title(column: &crate::schedule::TableColumn, language: &str) -> String {
+    column
+        .title
+        .clone()
+        .unwrap_or_else(|| header(&column.key, language))
+}
+
 fn title_case(key: &str) -> String {
     let mut out = String::new();
     for (i, word) in key.split('_').enumerate() {
@@ -191,8 +210,8 @@ pub fn grid(
         .columns
         .iter()
         .map(|c| match schedule::unit_of(units, c.measure) {
-            Some(u) => format!("{} ({})", header(&c.key, language), u.symbol),
-            None => header(&c.key, language),
+            Some(u) => format!("{} ({})", title(c, language), u.symbol),
+            None => title(c, language),
         })
         .collect();
     let number = |i: usize, v: f64| {

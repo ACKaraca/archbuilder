@@ -372,7 +372,11 @@ impl Derived {
         }
         let tip = half - LANDING / 2.0;
         lines.push(vec![e.at(-half + LANDING / 2.0, 0.0), e.at(tip, 0.0)]);
-        lines.push(vec![e.at(tip - 0.3, 0.12), e.at(tip, 0.0), e.at(tip - 0.3, -0.12)]);
+        lines.push(vec![
+            e.at(tip - 0.3, 0.12),
+            e.at(tip, 0.0),
+            e.at(tip - 0.3, -0.12),
+        ]);
         lines
     }
 

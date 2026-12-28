@@ -12,7 +12,6 @@ use arc_geom::Polyhedron;
 use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
 use arc_mesh::TriMesh;
 use archbuilder_model::dormer::PartKind;
-use archbuilder_model::elevator::CAR_HEIGHT;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{DORMER, ELEVATOR, LEVEL, ROOF, ROOF_EDGE, STOREY, WALL};
 

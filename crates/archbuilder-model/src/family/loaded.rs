@@ -689,10 +689,13 @@ pub fn outline(snapshot: &Snapshot, component: &Component) -> Vec<[f64; 2]> {
     }
 }
 
+/// The corners in plan and the lowest and highest point ([`standing`]).
+pub type Standing = (Vec<[f64; 2]>, (f64, f64));
+
 /// What a component takes from the floor: the corners in plan of the box around its solids along
 /// its own axes, and its lowest and highest point above the storey. `None` when it has no solid.
 #[must_use]
-pub fn standing(snapshot: &Snapshot, component: &Component) -> Option<(Vec<[f64; 2]>, (f64, f64))> {
+pub fn standing(snapshot: &Snapshot, component: &Component) -> Option<Standing> {
     let evaluation = resolve(snapshot, component)
         .and_then(|r| evaluation(snapshot, &r, &component.values))
         .ok()?;
@@ -709,11 +712,16 @@ pub fn standing(snapshot: &Snapshot, component: &Component) -> Option<(Vec<[f64;
             ))
         })?;
     let transform = super::eval::to_transform(&placement(snapshot, component));
-    let corners = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]]
-        .map(|[x, y]| {
-            let q = transform.transform_point(&Point3::new(x, y, 0.0));
-            [q.x, q.y]
-        });
+    let corners = [
+        [lo[0], lo[1]],
+        [hi[0], lo[1]],
+        [hi[0], hi[1]],
+        [lo[0], hi[1]],
+    ]
+    .map(|[x, y]| {
+        let q = transform.transform_point(&Point3::new(x, y, 0.0));
+        [q.x, q.y]
+    });
     Some((
         corners.to_vec(),
         (lo[2] + component.offset, hi[2] + component.offset),

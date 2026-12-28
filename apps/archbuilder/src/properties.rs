@@ -2204,7 +2204,7 @@ const SPACE_LABELS: [(&str, Message); 7] = [
 ];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
-const ROOF_LABELS: [(&str, Message); 35] = [
+const ROOF_LABELS: [(&str, Message); 37] = [
     (
         "component_shape",
         Message {
@@ -4773,8 +4773,14 @@ fn shown(
                 let mut rows = vec![at::NAME, at::X, at::Y, at::DIRECTION, at::CAR_WIDTH];
                 rows.push(at::INCLINE);
                 rows.extend(conveyor.is_level().then_some(at::LENGTH));
-                fields = rows.iter().filter_map(|k| fields.get(*k).cloned()).collect();
-                values = rows.iter().filter_map(|k| values.get(*k).cloned()).collect();
+                fields = rows
+                    .iter()
+                    .filter_map(|k| fields.get(*k).cloned())
+                    .collect();
+                values = rows
+                    .iter()
+                    .filter_map(|k| values.get(*k).cloned())
+                    .collect();
             }
             fields.truncate(types::elevator::TOP_LEVEL);
             values.truncate(types::elevator::TOP_LEVEL);

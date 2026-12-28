@@ -389,10 +389,7 @@ impl Mapper<'_> {
             Vector3::x(),
         );
         if lift.elevator.conveyor.is_some() {
-            element.body = lift
-                .solids()
-                .ok()
-                .and_then(|s| brep(&s, &WORLD, lift.base));
+            element.body = lift.solids().ok().and_then(|s| brep(&s, &WORLD, lift.base));
         } else {
             element.body = Some(Body::Extrusion {
                 outer: profile(&lift.elevator.car_outline(), true),
