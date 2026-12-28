@@ -5478,6 +5478,13 @@ mod tests {
                     ("height", mass::HEIGHT),
                     ("offset", mass::OFFSET),
                     ("pinned", mass::PINNED),
+                    ("top_size", mass::TOP_SIZE),
+                    ("top_turn", mass::TOP_TURN),
+                    ("top_x", mass::TOP_X),
+                    ("top_y", mass::TOP_Y),
+                    ("belly", mass::BELLY),
+                    ("void", mass::VOID),
+                    ("frame", mass::FRAME),
                 ],
             ),
             (
