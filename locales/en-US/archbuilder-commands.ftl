@@ -1348,3 +1348,23 @@ ab-cmd-title-block-delete-label = Delete Title Block
 ab-cmd-title-block-delete-description = Deletes a title block type; its sheets get the built-in one.
 ab-cmd-sheet-set-title-block-label = Set Title Block of Sheets
 ab-cmd-sheet-set-title-block-description = Gives the named sheets, or all sheets, a title block type.
+
+# Bodies drawn in the project
+ab-cmd-family-draw-label = Draw body
+ab-cmd-family-draw-description = Draws a body in place: an outline raised by a height, straight or with a smaller or larger top. It becomes a family with the height as a parameter, placed where it is drawn.
+ab-cmd-family-turn-label = Turn body
+ab-cmd-family-turn-description = Draws a half section in the plan and turns it once about its left side. Up in the drawing is up in the body.
+ab-cmd-family-draw-add-label = Add to body
+ab-cmd-family-draw-add-description = Adds an outline raised by a height to the family of the selected component. Every component of that family changes.
+ab-cmd-family-draw-cut-label = Cut hole
+ab-cmd-family-draw-cut-description = Cuts an outline from bottom to top through the family of the selected component. Every component of that family changes.
+ab-cmd-component-span-label = Component between points
+ab-cmd-component-span-description = Places a component from each point to the next; its instance parameter Length takes the distance. Without a type it places a railed panel, whose posts repeat with the length.
+ab-prompt-family-draw-first = First corner of the body
+ab-prompt-family-turn-first = First corner of the half section; its left side is the axis
+ab-prompt-family-draw-add-first = First corner of the added body
+ab-prompt-family-draw-cut-first = First corner of the cut
+ab-prompt-component-span-first = First point
+ab-prompt-component-span-next = Next point ({ $count } so far), Enter to finish
+ab-cmd-annotation-tag-match-label = Match tags
+ab-cmd-annotation-tag-match-description = Gives the outline and the text of the selected tag to every other tag on the same kind of element.

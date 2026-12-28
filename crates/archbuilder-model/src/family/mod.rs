@@ -9,6 +9,7 @@ pub mod fixtures;
 pub mod library;
 pub mod loaded;
 pub mod package;
+mod shape;
 pub mod table;
 pub mod templates;
 pub mod text;

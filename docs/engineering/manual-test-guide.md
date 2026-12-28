@@ -1087,6 +1087,18 @@ mass**: click a side each. **Expect:** the side moves square to itself; one wall
 **T-5.42.3 Build.** Select both masses and press **Build from mass**. **Expect:** one building: no walls between the two, a terrace on
 the lower top, a roof on the higher one; the masses stay as frames. One Ctrl+Z takes it back.
 
+**T-5.42.4 Results.** Place three columns and two beams on them, open **Results** in the Structure tab, select the beams and press
+**Put on the selection**. Change **Shown**. **Expect:** diagrams over the frame in 3D with their largest values; stress colors the members;
+after a beam moves, the diagrams follow.
+
+**T-5.42.5 Bodies.** **Draw body**: an outline in a plan, Enter. With it selected **Add to body** and **Cut hole**, an outline each.
+**Expect:** a body in 3D, then a second one, then a hole through both. **Height** in its type changes it. **Turn body** with a half section
+gives a round body.
+
+**T-5.42.6 Between points.** Click four points, Enter. **Expect:** three railed panels, more posts in the longer ones.
+
+**T-5.42.7 Tags.** Tag two doors, give one the outline **Hexagon** in Properties, press **Match tags**. **Expect:** both hexagons.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

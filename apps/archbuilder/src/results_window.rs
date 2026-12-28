@@ -83,9 +83,12 @@ const LIMITS: Message = Message {
 };
 
 /// The most values written in the view.
-const MOST_VALUES: usize = 200;
+const MOST_VALUES: usize = 40;
 /// Values smaller than this part of the largest one are not written.
 const LEAST_VALUE: f64 = 0.05;
+
+/// What the drawn overlays were made for: the quantity, the size, the values and the separator.
+type Look = (Quantity, u32, bool, char);
 
 const fn quantity_name(q: Quantity) -> &'static str {
     match q {
@@ -188,7 +191,7 @@ struct Window {
     running: Option<(Snapshot, Acting, Receiver<Outcome>)>,
     outcome: Option<Outcome>,
     /// The diagram as drawn, with the quantity, the size and the language it was made for.
-    drawn: Option<((Quantity, u32, bool, char), Vec<ProductOverlay>)>,
+    drawn: Option<(Look, Vec<ProductOverlay>)>,
     peak: f64,
     category: CaseCategory,
     down: f64,

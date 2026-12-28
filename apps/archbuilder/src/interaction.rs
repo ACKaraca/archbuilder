@@ -115,7 +115,12 @@ const PROMPTED: [&str; 23] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 28] = [
+const REPEATED: [&str; 33] = [
+    archbuilder_commands::in_place::FAMILY_DRAW,
+    archbuilder_commands::in_place::FAMILY_TURN,
+    archbuilder_commands::in_place::FAMILY_DRAW_ADD,
+    archbuilder_commands::in_place::FAMILY_DRAW_CUT,
+    archbuilder_commands::in_place::COMPONENT_SPAN,
     archbuilder_commands::concrete::RETAINING_WALL_CREATE,
     archbuilder_commands::concrete::BEAM_HOLE,
     MEASURE,

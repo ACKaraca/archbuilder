@@ -63,6 +63,7 @@ pub mod foundation;
 pub mod framing;
 pub mod graphics;
 pub mod group;
+pub mod in_place;
 pub mod insert;
 pub mod loads;
 pub mod mass;
@@ -235,6 +236,7 @@ pub fn registry() -> Result<Registry> {
     edit::register(&mut registry)?;
     room::register(&mut registry)?;
     mass::register(&mut registry)?;
+    in_place::register(&mut registry)?;
     spaces::register(&mut registry)?;
     sun::register(&mut registry)?;
     color_scheme::register(&mut registry)?;

@@ -1347,3 +1347,23 @@ ab-cmd-title-block-delete-label = Anteti Sil
 ab-cmd-title-block-delete-description = Bir antet tipini siler; paftaları hazır antete döner.
 ab-cmd-sheet-set-title-block-label = Paftalara Antet Ver
 ab-cmd-sheet-set-title-block-description = Adı verilen paftalara veya bütün paftalara bir antet tipi verir.
+
+# Projede çizilen gövdeler
+ab-cmd-family-draw-label = Gövde çiz
+ab-cmd-family-draw-description = Yerinde bir gövde çizer: bir yükseklikle yükseltilen, düz veya üstü daha küçük ya da daha büyük bir ana hat. Yüksekliği parametre olan bir aile olur ve çizildiği yere yerleşir.
+ab-cmd-family-turn-label = Döndürülmüş gövde
+ab-cmd-family-turn-description = Planda çizilen yarım kesiti sol kenarı çevresinde bir tur döndürür. Çizimde yukarı, gövdede yukarıdır.
+ab-cmd-family-draw-add-label = Gövdeye ekle
+ab-cmd-family-draw-add-description = Seçili bileşenin ailesine, bir yükseklikle yükseltilen bir ana hat ekler. O ailenin bütün bileşenleri değişir.
+ab-cmd-family-draw-cut-label = Boşluk aç
+ab-cmd-family-draw-cut-description = Seçili bileşenin ailesini bir ana hatla alttan üste keser. O ailenin bütün bileşenleri değişir.
+ab-cmd-component-span-label = Noktalar arası bileşen
+ab-cmd-component-span-description = Her noktadan sonrakine bir bileşen yerleştirir; bileşenin Uzunluk örnek parametresi aradaki mesafeyi alır. Tip verilmezse dikmeleri uzunlukla çoğalan korkuluklu bir pano yerleştirir.
+ab-prompt-family-draw-first = Gövdenin ilk köşesi
+ab-prompt-family-turn-first = Yarım kesitin ilk köşesi; sol kenarı eksendir
+ab-prompt-family-draw-add-first = Eklenen gövdenin ilk köşesi
+ab-prompt-family-draw-cut-first = Kesiğin ilk köşesi
+ab-prompt-component-span-first = İlk nokta
+ab-prompt-component-span-next = Sonraki nokta (şimdiye kadar { $count }), bitirmek için Enter
+ab-cmd-annotation-tag-match-label = Etiketleri eşitle
+ab-cmd-annotation-tag-match-description = Seçili etiketin çerçevesini ve metnini aynı tür öğelerdeki bütün etiketlere verir.

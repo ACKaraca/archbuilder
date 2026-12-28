@@ -394,7 +394,9 @@ The questions raised with this proposal were settled when it was accepted:
 
 1. The version 1 function set is accepted without `exp`, `ln` and `log`.
 2. The limits table closes OQ-01.
-3. M1 offers extrusions and prism voids only; blend, revolve and sweep wait for `arc-brep`.
+3. M1 offers extrusions and prism voids only; blend, revolve and sweep wait for `arc-brep`. Since 0.2.13 a
+   form can also be a tapered extrusion (`taper`) or a turned half section (`turned`), both faceted; these
+   two optional words are written only when used, so other definitions keep their text and checksum.
 4. The IFC defaults per category are accepted, including casework as user-defined furniture and
    the property sets `ArchBuilder_Type`, `ArchBuilder_Instance` and `ArchBuilder_Family`.
 5. Formulas use ASCII formula identifiers.

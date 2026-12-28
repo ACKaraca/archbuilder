@@ -1,0 +1,26 @@
+archbfam-text 1 functions 1.0
+definition id=00000000-0000-0000-0000-000000007106 version=1.0.0 name="Railed panel" category=generic_model hosting=none flags="" ifc_entity="IfcBuildingElementProxy" ifc_type="" source="ArchBuilder starter" license="Apache-2.0"
+parameter key=Height id=00000000-0000-0000-0000-000000000032 name="Height" data=length scope=type role=driving group="Dimensions" order=2 default=1.2
+parameter key=Length id=00000000-0000-0000-0000-000000000031 name="Length" data=length scope=instance role=driving group="Dimensions" order=1 default=3
+parameter key=Post id=00000000-0000-0000-0000-000000000033 name="Post size" data=length scope=type role=driving group="Dimensions" order=3 default=0.08
+parameter key=Spacing id=00000000-0000-0000-0000-000000000034 name="Largest spacing" data=length scope=type role=driving group="Dimensions" order=4 default=1.5
+type id=00000000-0000-0000-0000-000000000041 name="1200"
+plane key=low name="low" axis=z role=none strong=false offset_f="Height * 0.4" offset_u=m
+plane key=lowtop name="lowtop" axis=z role=none strong=false offset_f="Height * 0.4 + Post * 0.6" offset_u=m
+plane key=right name="right" axis=x role=right strong=true offset_f="Length" offset_u=m
+plane key=top name="top" axis=z role=top strong=true offset_f="Height" offset_u=m
+plane key=under name="under" axis=z role=none strong=false offset_f="Height - Post * 0.6" offset_u=m
+profile key=post_outline axis=z
+vertex u=origin_x v=origin_y dv_f="-Post / 2" dv_u=m
+vertex u=origin_x du_f="Post" du_u=m v=origin_y dv_f="-Post / 2" dv_u=m
+vertex u=origin_x du_f="Post" du_u=m v=origin_y dv_f="Post / 2" dv_u=m
+vertex u=origin_x v=origin_y dv_f="Post / 2" dv_u=m
+profile key=rail_outline axis=z
+vertex u=origin_x v=origin_y dv_f="-Post / 4" dv_u=m
+vertex u=right v=origin_y dv_f="-Post / 4" dv_u=m
+vertex u=right v=origin_y dv_f="Post / 4" dv_u=m
+vertex u=origin_x v=origin_y dv_f="Post / 4" dv_u=m
+form key=post kind=solid profile=post_outline from=origin_z to=top material="body" subcategory=""
+form key=rail kind=solid profile=rail_outline from=under to=top material="body" subcategory=""
+form key=rail_low kind=solid profile=rail_outline from=low to=lowtop material="body" subcategory=""
+array key=posts target=post kind=linear axis=x count_f="max(1, ceil(Length / Spacing)) + 1" spacing_f="(Length - Post) / max(1, ceil(Length / Spacing))" spacing_u=m

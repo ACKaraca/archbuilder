@@ -1175,6 +1175,8 @@ pub mod annotation {
     pub const Y: usize = 8;
     /// Whether a note draws a straight leader to its first anchor.
     pub const LEADER: usize = 9;
+    /// The outline of a tag ([`crate::annotation::TagShape`] code); a box when absent.
+    pub const SHAPE: usize = 10;
 
     /// Field positions inside one anchor record.
     pub mod anchor {
@@ -4944,6 +4946,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         ],
         FOUNDATION => vec![crate::foundation::stem_fields()],
         MASS => vec![crate::mass::late_fields()],
+        ANNOTATION => vec![crate::annotation::late_fields()],
         BEAM_SYSTEM => vec![vec![
             FieldDecl::new("both_ways", ValueType::Bool)
                 .optional()

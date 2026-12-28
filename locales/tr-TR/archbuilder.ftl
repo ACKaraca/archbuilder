@@ -2480,3 +2480,25 @@ ab-results-apply = Seçime uygula
 ab-results-combine = Yük birleşimi
 ab-results-add-combination = Birleşim ekle
 ab-results-limits = Kiriş ve kolonların doğrusal elastik hesabı; yönetmelik denetimi yapılmaz.
+
+# Yerinde gövdeler ve etiket çerçeveleri
+ab-tool-body-draw = Gövde çiz
+ab-tool-body-draw-hint = Planda bir ana hat çizin; bir bileşen olur. Yüksekliğini tipinde ayarlayın
+ab-tool-body-turn = Döndürülmüş gövde
+ab-tool-body-turn-hint = Planda yarım bir kesit çizin; sol kenarı çevresinde döndürülür
+ab-tool-body-add = Gövdeye ekle
+ab-tool-body-add-hint = Bir bileşen seçin, sonra ona eklenecek ana hattı çizin
+ab-tool-body-hole = Boşluk aç
+ab-tool-body-hole-hint = Bir bileşen seçin, sonra içinden kesilecek ana hattı çizin
+ab-tool-span = Noktalar arası
+ab-tool-span-hint = Noktalara tıklayın; bileşen uzunluğunu her noktadan sonrakine uyarlar
+ab-tool-tag-match = Etiketleri eşitle
+ab-tool-tag-match-hint = Bir etiket seçin; aynı tür öğelerdeki diğer etiketler onun çerçevesini ve metnini alır
+ab-prop-tag-shape = Çerçeve
+ab-prop-tag-says = Metin şablonu
+ab-tag-shape-box = Kutu
+ab-tag-shape-circle = Daire
+ab-tag-shape-hexagon = Altıgen
+ab-tag-shape-diamond = Baklava
+ab-tag-shape-capsule = Yuvarlatılmış
+ab-tag-shape-plain = Yok

@@ -18,7 +18,9 @@ use arc_command::prompt::{
 };
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Snapshot};
-use archbuilder_model::annotation::{self as model, Anchor, Annotation, Kind, Role, Style};
+use archbuilder_model::annotation::{
+    self as model, Anchor, Annotation, Kind, Role, Style, TagShape,
+};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, ANNOTATION, DOOR, GRID, STOREY, WALL, WINDOW};
 use schemars::JsonSchema;
@@ -35,6 +37,8 @@ pub const WALL_DIMENSION: &str = "archbuilder.annotation.wall_dimension";
 pub const TEXT: &str = "archbuilder.annotation.text";
 /// The identifier of the command that tags a door or window.
 pub const TAG: &str = "archbuilder.annotation.tag";
+/// The identifier of the command that gives the look of one tag to the others of its kind.
+pub const TAG_MATCH: &str = "archbuilder.annotation.tag_match";
 /// The id of the command that marks the elevation of a point of a section or elevation.
 pub const SPOT: &str = "archbuilder.annotation.spot_elevation";
 /// The identifier of the command that tags every door and window of a view that has no tag.
@@ -553,6 +557,7 @@ fn running(ctx: &mut Context<'_>, p: MakeRunningDimension, style: StyleParam) ->
                 wrap: None,
                 position: None,
                 shift: None,
+                shape: None,
             },
         )?;
     }
@@ -758,6 +763,7 @@ fn text(ctx: &mut Context<'_>, p: MakeText) -> Result<Made> {
         text: Some(body),
         wrap: p.wrap,
         position: Some(p.at),
+        shape: TagShape::Box,
     };
     let id = make(ctx, view, &a)?;
     Ok(Made {
@@ -790,6 +796,40 @@ pub struct MakeTag {
     #[serde(default)]
     #[schemars(length(min = 1, max = 256))]
     pub template: Option<String>,
+    /// The outline: a box when absent.
+    #[serde(default)]
+    pub shape: Option<ShapeParam>,
+}
+
+/// The outline of a tag, in a command's parameters.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeParam {
+    /// A rectangle.
+    Box,
+    /// A circle.
+    Circle,
+    /// A hexagon.
+    Hexagon,
+    /// A diamond.
+    Diamond,
+    /// A rectangle with half round ends.
+    Capsule,
+    /// No outline.
+    Plain,
+}
+
+impl From<ShapeParam> for TagShape {
+    fn from(s: ShapeParam) -> Self {
+        match s {
+            ShapeParam::Box => Self::Box,
+            ShapeParam::Circle => Self::Circle,
+            ShapeParam::Hexagon => Self::Hexagon,
+            ShapeParam::Diamond => Self::Diamond,
+            ShapeParam::Capsule => Self::Capsule,
+            ShapeParam::Plain => Self::Plain,
+        }
+    }
 }
 
 fn tag_anchor(ctx: &Context<'_>, view: ObjectId, element: ObjectId) -> Result<Anchor> {
@@ -813,7 +853,12 @@ fn tag_anchor(ctx: &Context<'_>, view: ObjectId, element: ObjectId) -> Result<An
     )
 }
 
-fn new_tag(anchor: Anchor, offset: [f64; 2], text: Option<String>) -> Annotation {
+fn new_tag(
+    anchor: Anchor,
+    offset: [f64; 2],
+    text: Option<String>,
+    shape: Option<ShapeParam>,
+) -> Annotation {
     Annotation {
         kind: Kind::Tag,
         anchors: vec![anchor],
@@ -824,6 +869,7 @@ fn new_tag(anchor: Anchor, offset: [f64; 2], text: Option<String>) -> Annotation
         wrap: None,
         position: Some(offset),
         leader: false,
+        shape: shape.map_or(TagShape::Box, TagShape::from),
     }
 }
 
@@ -840,7 +886,7 @@ fn tag(ctx: &mut Context<'_>, p: MakeTag) -> Result<Made> {
     let text = p
         .template
         .or_else(|| p.mark_only.then(|| model::TAG_MARK.to_owned()));
-    let id = make(ctx, view, &new_tag(anchor, offset, text))?;
+    let id = make(ctx, view, &new_tag(anchor, offset, text, p.shape))?;
     Ok(Made {
         annotation: IdParam(id),
         view: IdParam(view),
@@ -871,6 +917,7 @@ fn spot(ctx: &mut Context<'_>, p: MakeSpot) -> Result<Made> {
         wrap: None,
         position: None,
         leader: false,
+        shape: TagShape::Box,
     };
     let id = make(ctx, view, &a)?;
     Ok(Made {
@@ -895,6 +942,9 @@ pub struct TagAll {
     #[serde(default)]
     #[schemars(length(max = 64))]
     pub category: Option<String>,
+    /// The outline: a box when absent.
+    #[serde(default)]
+    pub shape: Option<ShapeParam>,
 }
 
 /// What `archbuilder.annotation.tag_all` returns.
@@ -943,6 +993,7 @@ fn tag_all(ctx: &mut Context<'_>, p: TagAll) -> Result<Tagged> {
                 a,
                 TAG_OFFSET,
                 p.mark_only.then(|| model::TAG_MARK.to_owned()),
+                p.shape,
             )
             .values(),
         )?);
@@ -984,6 +1035,82 @@ pub struct SetAnnotation {
     /// meters.
     #[serde(default)]
     pub shift: Option<[f64; 2]>,
+    /// The outline of a tag.
+    #[serde(default)]
+    pub shape: Option<ShapeParam>,
+}
+
+/// Parameters of `archbuilder.annotation.tag_match`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MatchTags {
+    /// The tag; else the first selected one.
+    #[serde(default)]
+    pub annotation: Option<IdParam>,
+}
+
+/// What `archbuilder.annotation.tag_match` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TagsMatched {
+    /// How many tags changed.
+    pub changed: usize,
+}
+
+/// Gives the outline and the text of one tag to every other tag of the project on an element of
+/// its kind.
+fn tag_match(ctx: &mut Context<'_>, p: MatchTags) -> Result<TagsMatched> {
+    let snapshot = ctx.snapshot().clone();
+    let tag = |id: ObjectId| {
+        spatial::get(&snapshot, id)
+            .filter(|_| spatial::type_of(&snapshot, id).as_deref() == Some(ANNOTATION))
+            .and_then(|o| Annotation::from_values(&o.values))
+            .filter(|a| a.kind == Kind::Tag)
+            .map(|a| (id, a))
+    };
+    let (id, a) = match p.annotation {
+        Some(IdParam(id)) => tag(id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?,
+        None => ctx
+            .selection()
+            .iter()
+            .find_map(|id| tag(*id))
+            .ok_or_else(|| Error::new(codes::NOTHING_SELECTED))?,
+    };
+    let kind = |a: &Annotation| {
+        a.anchors
+            .first()
+            .and_then(|a| a.object)
+            .and_then(|o| spatial::type_of(&snapshot, o))
+    };
+    let own = kind(&a);
+    let mut changed = 0;
+    let names = [
+        ("text", types::annotation::TEXT),
+        ("shape", types::annotation::SHAPE),
+    ];
+    for object in spatial::objects(&snapshot, ANNOTATION) {
+        let Some(other) = Annotation::from_values(&object.values)
+            .filter(|b| object.id != id && b.kind == Kind::Tag && kind(b) == own)
+        else {
+            continue;
+        };
+        let new = Annotation {
+            text: a.text.clone(),
+            shape: a.shape,
+            ..other
+        }
+        .values();
+        let mut differs = false;
+        for (name, at) in names {
+            let value = new.get(at).cloned().flatten();
+            if value != object.values.get(at).cloned().flatten() {
+                ctx.txn()?.modify(object.id, FieldPath::new(name), value)?;
+                differs = true;
+            }
+        }
+        changed += usize::from(differs);
+    }
+    ensure_valid(ctx)?;
+    Ok(TagsMatched { changed })
 }
 
 /// Measures the dimension `a` in another way.
@@ -1019,6 +1146,8 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
                 a.text = text;
             }
             Kind::Text | Kind::Matchline if text.is_some() => a.text = text,
+            // Without a text the tag says what it says by itself.
+            Kind::Tag => a.text = text,
             Kind::Component
                 if text
                     .as_deref()
@@ -1030,6 +1159,12 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
             Kind::Dimension => return Err(Error::new(codes::ANNOTATION_ANCHORS)),
             _ => return Err(Error::new(codes::ANNOTATION_TEXT_EMPTY)),
         }
+    }
+    if p.shape.is_some() && a.kind != Kind::Tag {
+        return Err(Error::new(codes::KIND_MISMATCH));
+    }
+    if let Some(shape) = p.shape {
+        a.shape = shape.into();
     }
     if let Some(style) = p.style {
         restyle(ctx.snapshot(), &mut a, style.into())?;
@@ -1773,6 +1908,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-annotation-tag-all-description",
         },
         tag_all,
+    ))?;
+    registry.register(spec(
+        TAG_MATCH,
+        Message {
+            message_id: "ab-cmd-annotation-tag-match-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-tag-match-description",
+        },
+        tag_match,
     ))?;
     registry.register(spec(
         SET,

@@ -40,7 +40,8 @@ impl PromptMachine for PointsPrompts {
         let done = |points: Vec<Json>, closed: bool| {
             let mut params = Map::new();
             params.insert("points".into(), Json::Array(points));
-            if closed {
+            // An outline of three points or more is closed anyway.
+            if closed && self.least < 3 {
                 params.insert("closed".into(), Json::from(true));
             }
             for key in self.keep {

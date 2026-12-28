@@ -576,6 +576,8 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
         .map_err(|e| failed_in(&f.key, &e))?;
         let from = run.plane(&f.from, &planes);
         let height = match (&f.to, &f.depth) {
+            // Only the outline is read from it.
+            (None, None) if f.turned => 1.0,
             (Some(to), _) => run.plane(to, &planes) - from,
             (None, d) => run.length(d.as_ref(), "depth", &f.key)?,
         };
@@ -585,6 +587,22 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
             .map_err(|e| failed_in(&f.key, &e))?;
         let solid = extrude(&region, &frame, height, CHORD, &tolerance, &limits)
             .map_err(|e| failed_in(&f.key, &e))?;
+        let solid = if f.turned {
+            super::shape::turned(&solid, profile.axis)
+                .ok_or_else(|| form_failed(&f.key, "axis"))?
+                .map_err(|e| failed_in(&f.key, &e))?
+        } else if let Some(taper) = &f.taper {
+            let size = match run.eval(taper, DataType::Number) {
+                Ok(Evaluated::Number(n)) => n,
+                Ok(_) => return Err(form_failed(&f.key, "taper")),
+                Err(e) => return Err(e.with_arg("form", f.key.as_str())),
+            };
+            super::shape::tapered(&solid, profile.axis, from + height, size)
+                .ok_or_else(|| form_failed(&f.key, "taper"))?
+                .map_err(|e| failed_in(&f.key, &e))?
+        } else {
+            solid
+        };
         let layout = match def.arrays.iter().find(|a| a.target == f.key) {
             Some(a) => Some(run.layout(a, &f.key)?),
             None => None,

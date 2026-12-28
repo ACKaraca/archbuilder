@@ -2442,3 +2442,25 @@ ab-results-apply = Put on the selection
 ab-results-combine = Load combination
 ab-results-add-combination = Add combination
 ab-results-limits = Linear elastic analysis of beams and columns, without code checks.
+
+# Bodies in place and tag outlines
+ab-tool-body-draw = Draw body
+ab-tool-body-draw-hint = Draw an outline in the plan; it becomes a component. Set its height in the type
+ab-tool-body-turn = Turn body
+ab-tool-body-turn-hint = Draw a half section in the plan; it is turned about its left side
+ab-tool-body-add = Add to body
+ab-tool-body-add-hint = Select a component, then draw the outline that is added to it
+ab-tool-body-hole = Cut hole
+ab-tool-body-hole-hint = Select a component, then draw the outline that is cut through it
+ab-tool-span = Between points
+ab-tool-span-hint = Click points; a component adapts its length from each to the next
+ab-tool-tag-match = Match tags
+ab-tool-tag-match-hint = Select a tag; the others on the same kind of element get its outline and text
+ab-prop-tag-shape = Outline
+ab-prop-tag-says = Text template
+ab-tag-shape-box = Box
+ab-tag-shape-circle = Circle
+ab-tag-shape-hexagon = Hexagon
+ab-tag-shape-diamond = Diamond
+ab-tag-shape-capsule = Rounded
+ab-tag-shape-plain = None

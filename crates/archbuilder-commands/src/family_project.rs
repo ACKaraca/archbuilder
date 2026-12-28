@@ -1114,7 +1114,7 @@ pub fn preview_commit(snapshot: &Snapshot, p: &CommitFamily) -> Result<UpdateRep
 /// `archbuilder.family.commit`: publishes the edited definition as the next version of the loaded
 /// family (its version follows the change: patch, minor or major), or loads it as a new family.
 /// The report lists the types and instances the change affects; a preview changes nothing.
-fn commit(ctx: &mut Context<'_>, p: CommitFamily) -> Result<UpdateReport> {
+pub(crate) fn commit(ctx: &mut Context<'_>, p: CommitFamily) -> Result<UpdateReport> {
     let plan = plan_commit(ctx.snapshot(), &p)?;
     if p.preview {
         return Ok(plan.into_report());
@@ -1193,7 +1193,7 @@ pub struct ComponentPlaced {
 
 /// The family type `text` names: an identifier of a family type record, `Family: Type`, or a
 /// type name that only one family type has.
-fn resolve_type(snapshot: &Snapshot, text: &str) -> Result<FamilyType> {
+pub(crate) fn resolve_type(snapshot: &Snapshot, text: &str) -> Result<FamilyType> {
     let all = family_types(snapshot);
     if let Ok(id) = text.parse::<ObjectId>()
         && let Some(t) = all.iter().find(|t| t.id == id)

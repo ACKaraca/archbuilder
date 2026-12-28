@@ -240,6 +240,10 @@ impl Definition {
             if f.cut_host {
                 o.word("cut_host", "true");
             }
+            o.stored("taper", f.taper.as_ref());
+            if f.turned {
+                o.word("turned", "true");
+            }
         }
         let mut symbols: Vec<&SymbolDef> = self.symbols.iter().collect();
         symbols.sort_by(|a, b| a.key.cmp(&b.key));
@@ -780,6 +784,8 @@ impl Reader {
                 subcategory: l.string("subcategory")?,
                 visibility: l.visibility()?,
                 cut_host: l.opt_string("cut_host")?.is_some_and(|v| v == "true"),
+                taper: l.stored("taper")?,
+                turned: l.opt_string("turned")?.is_some_and(|v| v == "true"),
             };
             l.finish()?;
             def.forms.push(form);
