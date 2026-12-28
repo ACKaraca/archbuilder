@@ -454,21 +454,6 @@ pub fn cover(
     Ok(())
 }
 
-/// The material name of the first layer of the type of `object` that has a thickness: the top of
-/// a floor, the outside of a roof. Empty without one.
-#[must_use]
-pub fn face_material(
-    snapshot: &Snapshot,
-    kind: TypeKind,
-    values: &[Option<arc_doc::Value>],
-) -> String {
-    type_of(snapshot, kind, values)
-        .and_then(|t| Layers::from_values(&t.values))
-        .and_then(|l| l.layers.into_iter().find(|l| l.thickness > 1.0e-9))
-        .map(|l| l.material)
-        .unwrap_or_default()
-}
-
 /// The elements to draw again after a commit that changed a material: every layered element.
 #[must_use]
 pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {

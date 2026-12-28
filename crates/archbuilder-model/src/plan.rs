@@ -240,6 +240,7 @@ fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
 pub mod legend;
 pub(crate) mod pictorial;
 mod services;
+pub mod surface;
 pub mod symbols;
 
 pub use services::{dash_pieces, service_labels, size_text, system_line};
@@ -2375,6 +2376,48 @@ impl VerticalSource<'_> {
     }
 }
 
+impl VerticalSource<'_> {
+    /// The joints of the materials of the document.
+    fn surfaces(&self) -> surface::Surfaces {
+        let library = self
+            .materials
+            .get_or_init(|| Arc::new(Library::of(self.snapshot)));
+        surface::Surfaces::of(library, self.scale)
+    }
+
+    /// The material on the outside of the roof `id`, whose body is one part.
+    fn cover(&self, id: ObjectId) -> Option<String> {
+        let object = spatial::get(self.snapshot, id)?;
+        matches!(
+            spatial::type_of(self.snapshot, id).as_deref(),
+            Some(ROOF | ROOF_EXTRUSION)
+        )
+        .then(|| crate::material::face_material(self.snapshot, TypeKind::Roof, &object.values))
+    }
+}
+
+/// A section or elevation: the solids of its source with the joints of their materials.
+struct Faced<'a> {
+    source: &'a VerticalSource<'a>,
+    /// `None` at the coarse level of detail.
+    surfaces: Option<surface::Surfaces>,
+}
+
+impl ViewSource for Faced<'_> {
+    fn objects(&self, def: &ViewDef) -> Result<Vec<ObjectId>> {
+        self.source.objects(def)
+    }
+
+    fn object(&self, id: ObjectId, def: &ViewDef) -> Result<Option<SourceObject>> {
+        let mut object = self.source.object(id, def)?;
+        if let (Some(object), Some(surfaces)) = (&mut object, &self.surfaces) {
+            let cover = self.source.cover(id);
+            surfaces.add(&mut object.parts, cover.as_deref(), Some(def.direction));
+        }
+        Ok(object)
+    }
+}
+
 impl ViewSource for VerticalSource<'_> {
     fn objects(&self, _: &ViewDef) -> Result<Vec<ObjectId>> {
         Ok(self.ids())
@@ -2436,11 +2479,10 @@ impl ViewSource for VerticalSource<'_> {
                     // elevation has their outlines.
                     if let Some(wall) = spatial::get(self.snapshot, id) {
                         let slabs = crate::face_region::slabs(self.snapshot, &wall);
-                        o.parts.extend(
-                            (FACE_KEY..)
-                                .zip(slabs)
-                                .map(|(key, slab)| Part::new(key, Geometry::Solid(slab.solid))),
-                        );
+                        o.parts.extend((FACE_KEY..).zip(slabs).map(|(key, slab)| {
+                            Part::new(key, Geometry::Solid(slab.solid))
+                                .with_join(Some(join_key(&slab.material)))
+                        }));
                     }
                 }
                 (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
@@ -2572,6 +2614,10 @@ pub fn build_vertical(
                     .collect()
             };
             let mut whole = ViewResult::default();
+            let faced = Faced {
+                source: &source,
+                surfaces: (settings.detail != Detail::Coarse).then(|| source.surfaces()),
+            };
             for stretch in settings.stretches() {
                 let drawn =
                     vertical_definition(&settings, &filtered, stretch).and_then(|mut def| {
@@ -2583,7 +2629,7 @@ pub fn build_vertical(
                         );
                         phase_overrides(&mut def, &source.phased);
                         hide_structure(&mut def, MODEL_VIEW, view);
-                        let seen = occluded::seen(&source, &def)?;
+                        let seen = occluded::seen(&faced, &def)?;
                         build_view(&def, &seen, &Tolerance::DEFAULT, cancel)
                     });
                 append(
@@ -2593,6 +2639,7 @@ pub fn build_vertical(
             }
             dash(&mut whole, &source.phased);
             without_seams(snapshot, &settings, &mut whole);
+            surface::soften(&mut whole, settings.scale);
             whole
         },
     );

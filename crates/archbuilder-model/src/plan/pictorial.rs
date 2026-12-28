@@ -7,6 +7,7 @@ use arc_geom::{ClipSide, Plane3, Polyhedron};
 use arc_mesh::TriMesh;
 use arc_view::ViewDirection;
 
+use super::surface::Surfaces;
 use super::{
     Arc, BTreeMap, Cancel, Detail, DetailLevel, Filter, Geometry, LAP, Limits, MODEL_VIEW, Mutex,
     Object, ObjectId, Pass, PlanRange, Point2, Result, Snapshot, SourceObject, Store, Tolerance,
@@ -116,6 +117,8 @@ struct Boxed<'a> {
     source: &'a VerticalSource<'a>,
     lens: Lens,
     walls: Vec<Plane3>,
+    /// `None` at the coarse level of detail.
+    surfaces: Option<Surfaces>,
 }
 
 impl Boxed<'_> {
@@ -123,6 +126,7 @@ impl Boxed<'_> {
         source: &'a VerticalSource<'a>,
         lens: Lens,
         corners: Option<([f64; 3], [f64; 3])>,
+        surfaces: Option<Surfaces>,
     ) -> Result<Boxed<'a>> {
         let mut walls = Vec::from_iter(lens.front()?);
         if let Some((lo, hi)) = corners {
@@ -135,6 +139,7 @@ impl Boxed<'_> {
             source,
             lens,
             walls,
+            surfaces,
         })
     }
 
@@ -177,20 +182,28 @@ impl ViewSource for Boxed<'_> {
         let Some(mut object) = self.source.object(id, def)? else {
             return Ok(None);
         };
-        if self.walls.is_empty() {
-            return Ok(Some(object));
-        }
-        let parts = std::mem::take(&mut object.parts);
-        object.parts = parts
+        object.parts = std::mem::take(&mut object.parts)
             .into_iter()
             .filter_map(|mut part| {
-                let kept = match part.geometry {
+                part.geometry = match part.geometry {
                     Geometry::Solid(solid) => Geometry::Solid(self.inside(solid)?),
                     // shortcut: a mesh on the border of the box stays whole; clip it when it shows.
                     Geometry::Mesh(mesh) if !self.holds(mesh.positions()) => return None,
                     other => other,
                 };
-                part.geometry = self.lens.project(kept)?;
+                Some(part)
+            })
+            .collect();
+        if let Some(surfaces) = &self.surfaces {
+            // In a perspective a face that looks away from the picture may be seen from the side.
+            let facing = (self.lens.eye.is_none()).then_some(def.direction);
+            let cover = self.source.cover(id);
+            surfaces.add(&mut object.parts, cover.as_deref(), facing);
+        }
+        object.parts = std::mem::take(&mut object.parts)
+            .into_iter()
+            .filter_map(|mut part| {
+                part.geometry = self.lens.project(part.geometry)?;
                 Some(part)
             })
             .collect();
@@ -263,10 +276,12 @@ pub fn build_pictorial(
             crate::graphics::apply(snapshot, Some(view), || source.ids(), &mut def.overrides);
             phase_overrides(&mut def, &source.phased);
             hide_structure(&mut def, MODEL_VIEW, view);
-            let boxed = Boxed::new(&source, lens, corners)?;
+            let surfaces = (settings.detail != Detail::Coarse).then(|| source.surfaces());
+            let boxed = Boxed::new(&source, lens, corners, surfaces)?;
             let seen = occluded::seen(&boxed, &def)?;
             let mut whole = build_view(&def, &seen, &Tolerance::DEFAULT, cancel)?;
             without_seams(snapshot, lens, &mut whole);
+            super::surface::soften(&mut whole, settings.scale);
             Ok(whole)
         });
         drawn.unwrap_or_else(|error| failed(view.id, error))

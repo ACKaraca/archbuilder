@@ -50,7 +50,7 @@ pub fn extract_floor(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> 
         &mut extraction,
         snapshot,
         &archbuilder_model::material::Library::of(snapshot),
-        &crate::material_panel::face_material(
+        &archbuilder_model::material::face_material(
             snapshot,
             archbuilder_model::element_type::TypeKind::Floor,
             &object.values,
