@@ -909,13 +909,14 @@ fn mesh_line(text: &str) -> Option<Option<String>> {
     command_path(text, archbuilder_io::command::EXPORT_MESH)
 }
 
-/// The publication a typed `archbuilder.file.publish_pdf path=<file>` (or `publish_dxf`) line
+/// The publication a typed `archbuilder.file.publish_pdf path=<file>` (or `publish_dxf`, `publish_dwg`) line
 /// names, with its file; `None` for any other line and for a publication without a file, which
 /// asks for one in a dialog.
 fn publish_line(text: &str) -> Option<(&'static str, String)> {
     [
         archbuilder_io::publish::PUBLISH_PDF,
         archbuilder_io::publish_dxf::PUBLISH_DXF,
+        archbuilder_io::publish_dxf::PUBLISH_DWG,
     ]
     .into_iter()
     .find_map(|command| Some((command, command_path(text, command)??)))

@@ -172,3 +172,7 @@ ab-cmd-export-cobie-description = Tesis teslim verilerini COBie çalışma kitab
 ab-cmd-export-gbxml-label = gbXML dışa aktar
 ab-cmd-export-gbxml-description = Odaları yüzeyleri, kapıları ve pencereleriyle enerji analizi için yazar.
 ab-io-loss-bolts-not-exported = Birleşimin bulonları IFC dosyasına yazılmaz; levhası dosyadadır.
+ab-io-command-publish-dwg-label = DWG…
+ab-io-command-publish-dwg-description = Bir paftayı ya da bir plan görünümünü, DXF yayımının çizdiği gibi DWG dosyası olarak yazar; yayımı, dondurduğu belge revizyonuyla kaydeder.
+ab-cmd-title-block-set-logo-label = Antete Logo Ver
+ab-cmd-title-block-set-logo-description = Bir antet tipine PNG veya JPEG logo verir; belge görüntüyü saklar.

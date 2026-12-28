@@ -172,3 +172,7 @@ ab-cmd-export-cobie-description = Writes the facility handover data as a COBie s
 ab-cmd-export-gbxml-label = Export gbXML
 ab-cmd-export-gbxml-description = Writes the rooms with their surfaces, doors and windows for energy analysis.
 ab-io-loss-bolts-not-exported = The bolts of a connection are left out of the IFC file; its plate is in it.
+ab-io-command-publish-dwg-label = DWG…
+ab-io-command-publish-dwg-description = Writes one sheet or one plan view as a DWG file, as the DXF publication draws it, and records the publication with the document revision it froze.
+ab-cmd-title-block-set-logo-label = Set Title Block Logo
+ab-cmd-title-block-set-logo-description = Gives a title block type a PNG or JPEG logo; the document keeps the picture.

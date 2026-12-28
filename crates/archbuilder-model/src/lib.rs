@@ -139,6 +139,7 @@ pub mod terrain;
 pub mod texture;
 mod tidy;
 pub mod time;
+pub mod title_block;
 pub mod topo;
 pub mod transform;
 pub mod types;

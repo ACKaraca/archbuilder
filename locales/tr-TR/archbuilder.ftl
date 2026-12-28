@@ -1944,6 +1944,7 @@ cmd-prompt-param =
         [line] Çizgiyi girin.
         [link] Bağlantıyı girin.
         [material] Malzemeyi girin.
+        [title_block] Anteti girin.
         [name] Adı girin.
         [number] Numarayı girin.
         [object] Nesneyi girin.
@@ -2245,3 +2246,27 @@ ab-prop-dimension-style-angular = Açı
 ab-prop-dimension-style-radial = Yarıçap
 ab-prop-dimension-style-baseline = Kademeli
 ab-prop-dimension-style-ordinate = Ordinat
+ab-publish-dwg-title = DWG yayımla
+ab-publish-dwg-filter = DWG (*.dwg)
+ab-sheet-publish-dwg = Bu paftayı DWG olarak yayımla…
+ab-sheet-publish-each = Bütün paftaları ayrı ayrı PDF yayımla…
+ab-sheet-set-publish-each = Takımı pafta başına bir PDF olarak yayımla…
+ab-sheet-title-block = Antet
+ab-sheet-title-block-built-in = Hazır antet
+ab-sheet-title-block-edit = Antetleri düzenle…
+ab-title-block-title = Antet
+ab-title-block-new = Yeni antet
+ab-title-block-none = Henüz kendi antetiniz yok.
+ab-title-block-name = Ad
+ab-title-block-place = Yeri
+ab-title-block-place-corner = Sağ alt köşe
+ab-title-block-place-side = Sağ kenar boyunca
+ab-title-block-place-bottom = Alt kenar boyunca
+ab-title-block-rows = Satırlar
+ab-title-block-rows-hint = Her satıra bir "etiket: değer" yazın. Aşağıdaki sözcükler her paftada doldurulur.
+ab-title-block-logo = Logo seç…
+ab-title-block-logo-remove = Logoyu kaldır
+ab-title-block-logo-title = Logo seç
+ab-title-block-save = Kaydet
+ab-title-block-use-on-all = Bütün paftalarda kullan
+ab-title-block-delete = Sil

@@ -57,6 +57,7 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         | types::OBJECT_STYLE
         | types::REVISION
         | types::SHEET_SET
+        | types::TITLE_BLOCK
         | types::SCHEDULE
         | types::VARIABLE
         | types::MATERIAL

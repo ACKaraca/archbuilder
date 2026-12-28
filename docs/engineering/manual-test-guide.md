@@ -964,6 +964,16 @@ Move a grid line: all three follow.
 to Filled arrow, **Dim. text** to 4 and **Dimension decimals** to 1. All dimensions of this plan change; those of
 another plan do not.
 
+**T-5.37.5 Title blocks.** In the project browser right-click a sheet, **Title block > Edit title blocks…**,
+**New title block**. Set a name, **Along the right side**, the rows `Architect: {author}` and
+`Sheet: {sheet_number} / {sheet_count}`, **Save**, **Choose a logo…** (a PNG), **Use on all sheets**. Open a sheet:
+the strip shows the logo, both rows with their values and the project, sheet, date and scale. Publish it as PDF:
+the same. A new sheet has the same title block; **Built-in** in the menu takes the first one back.
+
+**T-5.37.6 DWG and one PDF per sheet.** Right-click a sheet, **Publish this sheet as DWG…**; the file opens in
+another CAD program with the lines and texts of the sheet, without the logo. In the menu of **Sheets**, **Publish
+all sheets, one PDF each…** writes one file per sheet.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

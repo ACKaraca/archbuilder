@@ -77,6 +77,8 @@ pub const OBJECT_STYLE: &str = "archbuilder.object_style";
 pub const REVISION: &str = "archbuilder.revision";
 /// A named list of sheets published together: its name and members.
 pub const SHEET_SET: &str = "archbuilder.sheet_set";
+/// A title block type: where it stands, rows and a logo (see [`crate::title_block`]).
+pub const TITLE_BLOCK: &str = "archbuilder.title_block";
 
 /// Field positions of `archbuilder.revision`.
 pub mod revision {
@@ -467,7 +469,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 90] = [
+pub const KEYS: [&str; 91] = [
+    TITLE_BLOCK,
     UNDERLAY,
     MASS,
     CONNECTION,
@@ -1558,6 +1561,20 @@ pub mod sheet {
     pub const HEIGHT: usize = 4;
     /// The sheet date, `YYYY-MM-DD`; the title block takes the project's issue date without it.
     pub const DATE: usize = 5;
+    /// The title block type; the built-in block without one.
+    pub const TITLE_BLOCK: usize = 6;
+}
+
+/// Field positions of `archbuilder.title_block`.
+pub mod title_block {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// Where the block stands ([`crate::title_block::Place`]).
+    pub const PLACE: usize = 1;
+    /// The rows, one per line.
+    pub const ROWS: usize = 2;
+    /// The logo: the bytes of a PNG or JPEG file.
+    pub const LOGO: usize = 3;
 }
 
 /// Field positions of `archbuilder.sheet_viewport`.
@@ -2703,6 +2720,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (OBJECT_STYLE, object_style_fields()),
         (REVISION, revision_fields()),
         (SHEET_SET, sheet_set_fields()),
+        (TITLE_BLOCK, crate::title_block::fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
@@ -4755,6 +4773,16 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             optional_length("label_y", COORDINATE_RANGE),
         ]],
         MATERIAL => vec![crate::material::texture_fields()],
+        SHEET => {
+            let mut block = reference_to(TITLE_BLOCK);
+            block.rule.on_delete = OnDelete::Clear;
+            block.rule.cardinality = Cardinality::Optional;
+            vec![vec![
+                FieldDecl::new("title_block", ValueType::Reference(block))
+                    .optional()
+                    .in_aspect("data"),
+            ]]
+        }
         STAIR => vec![vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)]],
         COLUMN => vec![vec![
             optional_length("lean_x", crate::structural::LEAN_RANGE),

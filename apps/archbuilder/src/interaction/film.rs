@@ -148,10 +148,9 @@ fn write_video(
     p: &SaveVideo,
     (total, written): (usize, &AtomicUsize),
 ) -> Result<()> {
-    let io = |e: std::io::Error| Error::new(arc_command::error::codes::PATH_IO).with_source(e);
     let beside = path.with_extension("avi.part");
     let write = || {
-        let file = std::fs::File::create(&beside).map_err(io)?;
+        let file = archbuilder_commands::export_file::create_path(&beside)?;
         let mut video = Video::new(std::io::BufWriter::new(file), (p.width, p.height), p.rate)?;
         for _ in 0..total {
             let Ok((image, horizon)) = pictures.recv() else {

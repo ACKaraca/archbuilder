@@ -222,6 +222,9 @@ fn the_file_menu_has_export_ifc_after_save_as() {
                 command: "archbuilder.file.publish_dxf".into()
             },
             MenuItem::Command {
+                command: "archbuilder.file.publish_dwg".into()
+            },
+            MenuItem::Command {
                 command: "archbuilder.shortcuts.export".into()
             }
         ]

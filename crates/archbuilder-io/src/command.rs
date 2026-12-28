@@ -305,6 +305,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     crate::link::register(registry)?;
     crate::underlay::register(registry)?;
     crate::material::register(registry)?;
+    crate::title_block::register(registry)?;
     crate::picture::register(registry)?;
     crate::clash::register(registry)?;
     crate::issue::register(registry)?;
