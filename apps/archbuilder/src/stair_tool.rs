@@ -178,6 +178,7 @@ impl StairTool {
                     archbuilder_commands::circulation::RAILING_CREATE,
                     MEASURE,
                     archbuilder_commands::walk::VIEW_CREATE_WALK,
+                    archbuilder_commands::numbering::RENUMBER_ALONG,
                 ]
                 .contains(&c)
                     || crate::interaction::DETAILS.contains(&c)) =>

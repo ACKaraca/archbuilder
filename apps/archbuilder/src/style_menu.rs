@@ -65,6 +65,8 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::results_window::show(ui, cx, shown.as_ref());
     crate::performance_window::show(ui, cx);
     crate::macro_window::show(ui, cx);
+    crate::targets_window::show(ui, cx);
+    crate::numbering_window::show(ui, cx);
     crate::graph_window::show(ui, cx);
     let Some(shown) = shown else {
         return;

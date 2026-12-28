@@ -108,6 +108,8 @@ pub enum CategoryParam {
     RunParts,
     /// The bars pipes, trays and conduits are cut from.
     CutList,
+    /// The finishes of the rooms with their amounts.
+    Finishes,
 }
 
 impl From<CategoryParam> for Category {
@@ -142,6 +144,7 @@ impl From<CategoryParam> for Category {
             CategoryParam::Bill => Self::Bill,
             CategoryParam::RunParts => Self::RunParts,
             CategoryParam::CutList => Self::CutList,
+            CategoryParam::Finishes => Self::Finishes,
         }
     }
 }

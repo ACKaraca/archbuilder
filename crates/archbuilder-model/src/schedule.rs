@@ -131,6 +131,8 @@ coded! {
         RunParts = 27, "run_parts";
         /// The bars pipes, trays and conduits are cut from, with the pieces of each.
         CutList = 28, "cut_list";
+        /// The finishes the rooms name, with how much of each there is ([`crate::finish`]).
+        Finishes = 29, "finishes";
     }
 }
 
@@ -167,6 +169,7 @@ impl Category {
             Self::Connections => crate::types::CONNECTION,
             Self::Bill => types::WORK_ITEM,
             Self::RunParts | Self::CutList => crate::types::RUN,
+            Self::Finishes => ROOM,
         }
     }
 
@@ -174,7 +177,7 @@ impl Category {
     const fn gathers(self) -> bool {
         matches!(
             self,
-            Self::Materials | Self::BarList | Self::RunParts | Self::CutList
+            Self::Materials | Self::BarList | Self::RunParts | Self::CutList | Self::Finishes
         )
     }
 
@@ -217,6 +220,7 @@ impl Category {
             Self::Bill => &BILL_COLUMNS,
             Self::RunParts => &RUN_PART_COLUMNS,
             Self::CutList => &CUT_LIST_COLUMNS,
+            Self::Finishes => &FINISH_COLUMNS,
         }
     }
 
@@ -290,6 +294,7 @@ impl Category {
                 "area",
             ],
             Self::CutList => &["position", "section", "stock", "pieces", "rest"],
+            Self::Finishes => &["kind", "name", "area", "length", "rooms"],
             Self::Circuits => &[
                 "panel", "slot", "name", "load", "current", "breaker", "wire",
             ],
@@ -361,6 +366,7 @@ pub struct Source<'a> {
     snapshot: &'a Snapshot,
     object: &'a Object,
     quantities: Option<Quantities>,
+    finish: Option<crate::finish::Finish>,
 }
 
 impl Source<'_> {
@@ -369,6 +375,12 @@ impl Source<'_> {
             .as_ref()
             .and_then(pick)
             .map_or(Cell::Empty, Cell::Number)
+    }
+
+    fn finish(&self, pick: fn(&crate::finish::Finish) -> f64) -> Cell {
+        self.finish
+            .as_ref()
+            .map_or(Cell::Empty, |f| Cell::Number(pick(f)))
     }
 
     fn text(&self, at: usize) -> Cell {
@@ -693,6 +705,52 @@ const CUT_LIST_COLUMNS: [Column; 6] = [
     read("rest", Measure::Length, true),
 ];
 
+/// The columns of the finishes. Their cells are made by [`finish_values`].
+const FINISH_COLUMNS: [Column; 6] = [
+    read("kind", Measure::Text, false),
+    read("name", Measure::Text, false),
+    read("area", Measure::Area, true),
+    read("length", Measure::Length, true),
+    read("rooms", Measure::Text, false),
+    read(COUNT, Measure::Count, true),
+];
+
+/// The cells of a finish of the project.
+fn finish_values(snapshot: &Snapshot, t: &crate::finish::Total) -> BTreeMap<&'static str, Cell> {
+    let rooms: Vec<String> = t
+        .rooms
+        .iter()
+        .filter_map(|id| {
+            let room = spatial::get(snapshot, *id)?;
+            types::text(&room.values, types::room::NUMBER)
+                .or_else(|| types::text(&room.values, types::room::NAME))
+                .map(str::to_owned)
+        })
+        .collect();
+    let some = |v: f64| {
+        if v > 0.0 {
+            Cell::Number(cents(v))
+        } else {
+            Cell::Empty
+        }
+    };
+    BTreeMap::from([
+        ("kind", Cell::Text(docs::surface(snapshot, t.surface))),
+        (
+            "name",
+            if t.name.is_empty() {
+                Cell::Empty
+            } else {
+                Cell::Text(t.name.clone())
+            },
+        ),
+        ("area", some(t.area)),
+        ("length", some(t.length)),
+        ("rooms", Cell::Text(rooms.join(", "))),
+        (COUNT, Cell::Number(count_f64(t.rooms.len()))),
+    ])
+}
+
 /// A column whose cells are made with its row.
 const fn read(key: &'static str, measure: Measure, sum: bool) -> Column {
     col(key, measure, Edit::Read, sum, |_| Cell::Empty)
@@ -862,7 +920,7 @@ const WALL_COLUMNS: [Column; 11] = [
     COUNT_COLUMN,
 ];
 
-const ROOM_COLUMNS: [Column; 14] = [
+const ROOM_COLUMNS: [Column; 20] = [
     BUILDING_COLUMN,
     col("number", Measure::Text, Edit::Field("number"), false, |s| {
         s.text(types::room::NUMBER)
@@ -916,6 +974,24 @@ const ROOM_COLUMNS: [Column; 14] = [
     }),
     col("volume", Measure::Volume, Edit::Read, true, |s| {
         s.q(|q| q.net_volume)
+    }),
+    col("wall_area", Measure::Area, Edit::Read, true, |s| {
+        s.finish(|f| f.walls)
+    }),
+    col("opening_area", Measure::Area, Edit::Read, true, |s| {
+        s.finish(|f| f.openings)
+    }),
+    col("base_length", Measure::Length, Edit::Read, true, |s| {
+        s.finish(|f| f.base)
+    }),
+    col("width", Measure::Length, Edit::Read, false, |s| {
+        s.finish(|f| f.width)
+    }),
+    col("depth", Measure::Length, Edit::Read, false, |s| {
+        s.finish(|f| f.depth)
+    }),
+    col("clear_width", Measure::Length, Edit::Read, false, |s| {
+        s.finish(|f| f.clear)
     }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
@@ -1982,6 +2058,10 @@ pub(crate) fn source_rows(
                 .map(|p| (part_values(snapshot, &p), p.runs))
                 .collect(),
             Category::CutList => cut_list(snapshot, set),
+            Category::Finishes => crate::finish::totals(snapshot)
+                .into_iter()
+                .map(|t| (finish_values(snapshot, &t), t.rooms))
+                .collect(),
             _ => crate::rebar::positions(snapshot)
                 .into_iter()
                 .take(MAX_ROWS)
@@ -2005,6 +2085,11 @@ pub(crate) fn source_rows(
     if category == Category::Views {
         objects.extend(spatial::objects(snapshot, types::MODEL_VIEW));
     }
+    let finishes = if category == Category::Rooms {
+        crate::finish::all(snapshot)
+    } else {
+        BTreeMap::new()
+    };
     objects
         .into_iter()
         .take(MAX_ROWS)
@@ -2013,6 +2098,7 @@ pub(crate) fn source_rows(
                 snapshot,
                 object: &object,
                 quantities: quantity::of(snapshot, &object),
+                finish: finishes.get(&object.id).copied(),
             };
             let values = category
                 .columns()

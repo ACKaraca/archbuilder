@@ -772,6 +772,8 @@ pub mod project {
     pub const TEMPLATE_SOURCE: usize = 42;
     /// The settings of the yearly figures ([`crate::performance::Settings`]), as JSON.
     pub const PERFORMANCE: usize = 43;
+    /// The limits of the plot and the room program ([`crate::targets::Targets`]), as JSON.
+    pub const TARGETS: usize = 44;
 }
 
 /// The longest project information text, in bytes.
@@ -4932,7 +4934,10 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 .in_aspect("geometry"),
             optional_length("length", crate::elevator::LENGTH_RANGE),
         ]],
-        PROJECT => vec![vec![text_field("performance", 1024)]],
+        PROJECT => vec![
+            vec![text_field("performance", 1024)],
+            vec![text_field("targets", crate::targets::MAX_BYTES)],
+        ],
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![crate::material::texture_fields()],
         SCHEDULE => vec![
@@ -5804,6 +5809,7 @@ mod tests {
                     ("construction_method", project::CONSTRUCTION_METHOD),
                     ("template_source", project::TEMPLATE_SOURCE),
                     ("performance", project::PERFORMANCE),
+                    ("targets", project::TARGETS),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

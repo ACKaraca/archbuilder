@@ -239,6 +239,8 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("play" | "oynat", []) => Intent::new(ui::PLAY),
         ("results" | "sonuclar" | "sonuçlar", []) => Intent::new(ui::RESULTS),
         ("performance" | "performans", []) => Intent::new(ui::PERFORMANCE),
+        ("ratios" | "emsal", []) => Intent::new(ui::TARGETS),
+        ("renumber" | "numarala", []) => Intent::new(ui::NUMBERING),
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
         ("graphs" | "grafikler", []) => Intent::new(ui::GRAPHS),
         ("graph" | "grafik", name) if !name.is_empty() => {
@@ -310,7 +312,7 @@ pub(super) fn typed_word(text: &str) -> Option<Intent> {
 }
 
 /// The intent that selects `ids` in the tab's selection.
-pub(super) fn select_intent(ids: &[ObjectId], mode: &str) -> Intent {
+pub(crate) fn select_intent(ids: &[ObjectId], mode: &str) -> Intent {
     Intent::new(OBJECT_SELECT)
         .with(
             "objects",
@@ -1443,6 +1445,14 @@ impl WallInteraction {
             }
             ui::PERFORMANCE => {
                 crate::performance_window::toggle();
+                Ok(())
+            }
+            ui::TARGETS => {
+                crate::targets_window::toggle();
+                Ok(())
+            }
+            ui::NUMBERING => {
+                crate::numbering_window::toggle();
                 Ok(())
             }
             ui::MACROS => {

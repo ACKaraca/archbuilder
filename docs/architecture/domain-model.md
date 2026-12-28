@@ -2286,6 +2286,11 @@ building with `Reference` (the project number), `OccupancyType`, `YearOfConstruc
 types of the IFC4 template. IFC4 has no `Pset_ProjectCommon` and no attribute for an issue date: the date is named in the loss
 report. The file validates against the IFC4 schema with the EXPRESS rules.
 
+The optional text field `targets` holds what the project is held against, as JSON: `plot` (square meters; zero reads the closed
+property lines), `coverage`, `ratio`, `storeys` (zero: no limit), `scheme` with `factors` by use, `below`, and `program`, lines of
+`room`, `department`, `count`, `area` and `beside`. It is at most 32768 bytes; a text that does not parse or is out of range counts
+as no targets. The figures worked out of it are never stored.
+
 ## Templates, standards transfer and purge
 
 A template is an ordinary `.archb` document; the project's `template` flag marks it as one (`archbuilder.property.set` edits it).
