@@ -83,7 +83,8 @@ fn six_sockets_on_a_circuit_add_up_and_follow_a_deleted_device() {
         .run("archbuilder.panel.schedule", json!({"panel": panel}))
         .unwrap()
         .value;
-    assert!((table["phase_load"][0].as_f64().unwrap() - 1200.0).abs() < 1e-9);
+    assert!((table["phase_load"][0].as_f64().unwrap() - 480.0).abs() < 1e-9);
+    assert!((table["load"].as_f64().unwrap() - 1200.0).abs() < 1e-9);
     assert!(table["csv"].as_str().unwrap().contains("\"Circuit 1\""));
 
     let gone: arc_base::ObjectId = sockets[5].parse().unwrap();

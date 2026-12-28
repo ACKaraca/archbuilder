@@ -180,7 +180,7 @@ pub fn schedule_workbook(table: &Table, units: &UnitSettings, language: &str) ->
     workbook_hiding(&[("Schedule", &lines)], Some(table.columns.len() + 1))
 }
 
-fn export(ctx: &mut Context<'_>, p: ExportXlsx) -> Result<XlsxExported> {
+pub(crate) fn export(ctx: &mut Context<'_>, p: ExportXlsx) -> Result<XlsxExported> {
     ctx.checkpoint()?;
     let table = schedules::table_of(ctx, &p.schedule)?;
     let units = archbuilder_model::spatial::unit_settings(ctx.snapshot());

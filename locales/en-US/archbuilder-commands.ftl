@@ -1430,3 +1430,15 @@ ab-cmd-skin-set-label = Glass Roof or Cladding
 ab-cmd-skin-set-description = Turns roofs, vaults and domes into glass on bars and puts cladding panels in front of walls, with the grid of a curtain wall type; also changes or removes them.
 ab-type-wall-glass-roof = Glass Roof
 ab-type-wall-cladding = Cladding
+
+ab-cmd-no-lamp = This type gives no light.
+ab-cmd-electric-settings-label = Electrical settings
+ab-cmd-electric-settings-description = Sets the shares of the load drawn at the same time, the light wanted in rooms and the phases of panels.
+ab-cmd-panel-balance-label = Even out phases
+ab-cmd-panel-balance-description = Moves the circuits of a panel to other slots so that its phases carry about the same.
+ab-cmd-light-layout-label = Lay out lamps
+ab-cmd-light-layout-description = Gives rooms the rows of lamps that light them as much as wanted, in place of the lamps they have.
+ab-cmd-panel-report-label = Report on panels
+ab-cmd-panel-report-description = Lists the connected load, the demand, the phases and the main breaker of every panel.
+ab-cmd-light-report-label = Report on lighting
+ab-cmd-light-report-description = Lists the light of every room against the light wanted.

@@ -19,6 +19,7 @@ ui_deny = [
 # The crates of arc-core (one pinned revision, see the workspace manifest) and the third-party
 # crates a workspace crate may depend on directly. Third-party versions follow the arc-core lock.
 third_party = [
+  "aes",
   "arc-app",
   "arc-base",
   "arc-command",
@@ -38,8 +39,10 @@ third_party = [
   "arc-ui",
   "arc-view",
   "blake3",
+  "cbc",
   "e57",
   "fluent-bundle",
+  "getrandom",
   "hayro",
   "image",
   "laz",
@@ -49,6 +52,7 @@ third_party = [
   "schemars",
   "serde",
   "serde_json",
+  "sha2",
   "toml",
   "unic-langid",
   "ureq",

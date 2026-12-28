@@ -29,6 +29,10 @@ schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 hayro = { workspace = true }
+aes = { workspace = true }
+cbc = { workspace = true }
+sha2 = { workspace = true }
+getrandom = { workspace = true }
 image = { workspace = true }
 e57 = { workspace = true }
 laz = { workspace = true }

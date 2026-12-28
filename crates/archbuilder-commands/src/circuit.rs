@@ -98,13 +98,14 @@ fn taken(slot: u32, poles: u32) -> impl Iterator<Item = u32> {
 }
 
 /// Refuses settings out of range, devices that are not components and slots already taken.
-fn check(snapshot: &Snapshot, c: &Circuit) -> Result<()> {
+pub(crate) fn check(snapshot: &Snapshot, c: &Circuit) -> Result<()> {
     let panel = c.panel.ok_or_else(invalid)?;
     component(snapshot, panel)?;
     for id in &c.loads {
         component(snapshot, *id)?;
     }
     if c.loads.contains(&panel)
+        || circuit::feeds_back(snapshot, panel, &c.loads)
         || !(1..=SLOTS).contains(&c.slot)
         || !(BREAKER_RANGE.0..=BREAKER_RANGE.1).contains(&c.breaker)
         || !(WIRE_RANGE.0..=WIRE_RANGE.1).contains(&c.wire)
@@ -247,6 +248,8 @@ pub struct PanelRow {
     pub breaker: f64,
     /// The load in volt-amperes.
     pub load: f64,
+    /// The load drawn at the same time, in volt-amperes.
+    pub demand: f64,
     /// The voltage drop in percent.
     pub drop_percent: f64,
 }
@@ -256,10 +259,14 @@ pub struct PanelRow {
 pub struct PanelTable {
     /// The circuits by slot.
     pub rows: Vec<PanelRow>,
-    /// The load on L1, L2 and L3 in volt-amperes.
+    /// The demand on L1, L2 and L3 in volt-amperes.
     pub phase_load: [f64; 3],
     /// The whole load in volt-amperes.
     pub load: f64,
+    /// The load drawn at the same time, in volt-amperes.
+    pub demand: f64,
+    /// The smallest standard main breaker with the reserve; none above 200 A.
+    pub main_breaker: Option<f64>,
     /// The two-column table.
     pub csv: String,
 }
@@ -277,26 +284,22 @@ fn field(text: &str) -> String {
 fn panel_table(snapshot: &Snapshot, p: &PanelSchedule) -> Result<PanelTable> {
     component(snapshot, p.panel.0)?;
     let mut rows = Vec::new();
-    let mut phase_load = [0.0; 3];
+    let board = circuit::boards(snapshot)
+        .into_iter()
+        .find(|b| b.id == Some(p.panel.0))
+        .unwrap_or_default();
     for c in circuit::all(snapshot)
         .iter()
         .filter(|c| c.panel == Some(p.panel.0))
     {
         let t = circuit::totals(snapshot, c);
-        let phase = circuit::phase(c.slot, t.poles);
-        for (k, name) in ["L1", "L2", "L3"].iter().enumerate() {
-            if phase.contains(name)
-                && let Some(sum) = phase_load.get_mut(k)
-            {
-                *sum += t.va / f64::from(if t.poles >= 3 { 3_u32 } else { 1 });
-            }
-        }
         rows.push(PanelRow {
             slot: c.slot,
             circuit: c.name.clone(),
-            phase: phase.to_owned(),
+            phase: t.phase.to_owned(),
             breaker: c.breaker,
             load: t.va,
+            demand: t.demand,
             drop_percent: t.drop_percent,
         });
     }
@@ -313,12 +316,19 @@ fn panel_table(snapshot: &Snapshot, p: &PanelSchedule) -> Result<PanelTable> {
         let ([a, b, c], [d, e, f]) = (side(odd), side(even));
         csv.push_str(&format!("{odd},{a},{b},{c},{f},{e},{d},{even}\n"));
     }
-    let [l1, l2, l3] = phase_load;
+    let [l1, l2, l3] = board.phases;
     csv.push_str(&format!("L1,{l1:.0},L2,{l2:.0},L3,{l3:.0}\n"));
+    csv.push_str(&format!(
+        "demand,{:.0},main_breaker_a,{}\n",
+        board.demand,
+        board.main.map_or_else(String::new, |a| format!("{a:.0}"))
+    ));
     Ok(PanelTable {
         load: rows.iter().map(|r| r.load).sum(),
         rows,
-        phase_load,
+        phase_load: board.phases,
+        demand: board.demand,
+        main_breaker: board.main,
         csv,
     })
 }

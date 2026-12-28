@@ -778,6 +778,10 @@ pub mod project {
     pub const TARGETS: usize = 44;
     /// The key tables ([`crate::key_table`]), as JSON.
     pub const KEY_TABLES: usize = 45;
+    /// The settings of the electrical figures ([`crate::electric::Settings`]), as JSON.
+    pub const ELECTRIC: usize = 46;
+    /// The saved sets of files it is handed over as.
+    pub const PUBLISHING: usize = 47;
 }
 
 /// The longest project information text, in bytes.
@@ -4980,6 +4984,10 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![text_field("performance", 1024)],
             vec![text_field("targets", crate::targets::MAX_BYTES)],
             vec![text_field("key_tables", crate::key_table::MAX_BYTES)],
+            vec![
+                text_field("electric", crate::electric::MAX_BYTES),
+                text_field("publishing", crate::publish_setup::MAX_BYTES),
+            ],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5903,6 +5911,8 @@ mod tests {
                     ("performance", project::PERFORMANCE),
                     ("targets", project::TARGETS),
                     ("key_tables", project::KEY_TABLES),
+                    ("electric", project::ELECTRIC),
+                    ("publishing", project::PUBLISHING),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

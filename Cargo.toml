@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.2.20"
+version = "0.2.21"
 edition = "2024"
 rust-version = "1.93"
 license = "Apache-2.0"
@@ -42,6 +42,11 @@ fluent-bundle = { version = "0.16.0", default-features = false }
 unic-langid = { version = "0.9.6", default-features = false }
 # The pictures under a plan, as in arc-core. JPEG adds zune-jpeg (MIT OR Apache-2.0 OR Zlib).
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+# Locks published PDF files with a password (archbuilder-io only, behind `pdf_lock`).
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+sha2 = "0.10"
+getrandom = "0.3"
 # Draws pages of PDF underlays (archbuilder-io only, behind `pdf_page`).
 hayro = "0.10.0"
 # Reads E57 and packed LAS scans (archbuilder-io only, behind `cloud`).

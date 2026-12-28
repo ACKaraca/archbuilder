@@ -89,7 +89,7 @@ pub struct Exported {
     pub report: serde_json::Value,
 }
 
-fn export(ctx: &mut Context<'_>, p: ExportParams) -> Result<Exported> {
+pub(crate) fn export(ctx: &mut Context<'_>, p: ExportParams) -> Result<Exported> {
     ctx.checkpoint()?;
     let path = Path::new(&p.path);
     let file = path
@@ -215,7 +215,10 @@ pub struct MeshExported {
     pub report: serde_json::Value,
 }
 
-fn export_mesh_command(ctx: &mut Context<'_>, p: ExportMeshParams) -> Result<MeshExported> {
+pub(crate) fn export_mesh_command(
+    ctx: &mut Context<'_>,
+    p: ExportMeshParams,
+) -> Result<MeshExported> {
     ctx.checkpoint()?;
     let path = Path::new(&p.path);
     let file = path
@@ -334,6 +337,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     )?;
     crate::publish::register(registry)?;
     crate::publish_dxf::register(registry)?;
+    crate::package::register(registry)?;
     register_shortcuts(registry)?;
     crate::import::register(registry)?;
     crate::standards::register(registry)

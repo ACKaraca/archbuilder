@@ -1015,7 +1015,7 @@ const AREA_COLUMNS: [Column; 7] = [
     COUNT_COLUMN,
 ];
 
-const CIRCUIT_COLUMNS: [Column; 12] = [
+const CIRCUIT_COLUMNS: [Column; 13] = [
     col("panel", Measure::Text, Edit::Read, false, |s| {
         s.circuit(|c, _, panel| Cell::Text(panel(c)))
     }),
@@ -1023,13 +1023,16 @@ const CIRCUIT_COLUMNS: [Column; 12] = [
         s.circuit(|c, _, _| Cell::Number(f64::from(c.slot)))
     }),
     col("phase", Measure::Text, Edit::Read, false, |s| {
-        s.circuit(|c, t, _| Cell::Text(crate::circuit::phase(c.slot, t.poles).to_owned()))
+        s.circuit(|_, t, _| Cell::Text(t.phase.to_owned()))
     }),
     col("name", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(types::circuit::NAME)
     }),
     col("load", Measure::Number, Edit::Read, true, |s| {
         s.circuit(|_, t, _| Cell::Number(t.va))
+    }),
+    col("demand", Measure::Number, Edit::Read, true, |s| {
+        s.circuit(|_, t, _| Cell::Number(t.demand.round()))
     }),
     col("voltage", Measure::Number, Edit::Read, false, |s| {
         s.circuit(|_, t, _| Cell::Number(t.volts))

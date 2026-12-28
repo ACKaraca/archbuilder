@@ -2314,6 +2314,14 @@ The optional text field `key_tables` holds the key tables, as JSON: a list of `n
 column the keys are looked up in), `columns` (the ones that are set) and `rows` of `key` and `values`, one for each column: a text, a
 number in meters or null. It is at most 262144 bytes. Which elements differ from a table is worked out and never stored.
 
+The optional text field `electric` holds what the electrical figures are made with, as JSON: the shares of the load drawn at the
+same time (`lighting`, `sockets`, `machines`, `other`), `reserve`, `upkeep` of the lamps, `desk` height, `rooms` (the light wanted
+in lux by room identifier) and `single` (the panels on one phase). Light, demand and phases are derived and never stored.
+
+The optional text field `publishing` holds the publish setups, as JSON: a list of `name`, `sheets` (a sheet set; every sheet
+without one), `pdf` (`none`, `one` or `each`), `dwg`, `dxf`, `ifc`, `model`, `schedules` and `pattern`, the name of the files for
+single sheets. It is at most 65536 bytes, and no two setups share a name. A password is never part of it.
+
 The optional text field `followed` of a link holds one line for each element that follows the linked model: the identifier here,
 a space, and the key there (the identifier of the element, its `GlobalId` in an IFC file, or `grid:` and the label of a grid
 line). It names at most 3000 pairs; a line whose element is gone or that does not parse is skipped. The optional text field

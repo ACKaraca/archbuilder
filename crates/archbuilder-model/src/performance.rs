@@ -524,7 +524,7 @@ const CLEAN: f64 = 0.8;
 const NEIGHBOR: f64 = 0.2;
 
 /// Whether the segments `a` to `b` and `c` to `d` cross.
-fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+pub(crate) fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     let side = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
         (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
     };
@@ -699,7 +699,7 @@ pub fn daylight(
 }
 
 /// The middles of the squares of `step` that cover `polygon`.
-fn grid(polygon: &[[f64; 2]], step: f64) -> Vec<[f64; 2]> {
+pub(crate) fn grid(polygon: &[[f64; 2]], step: f64) -> Vec<[f64; 2]> {
     let span = |i: usize| {
         polygon
             .iter()

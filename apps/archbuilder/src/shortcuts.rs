@@ -81,6 +81,10 @@ pub mod ui {
     pub const RESULTS: &str = "archbuilder.view.results";
     /// Opens the window with the energy, the carbon and the daylight of the building.
     pub const PERFORMANCE: &str = "archbuilder.view.performance";
+    /// Opens or closes the window that publishes sets of files and prints.
+    pub const PUBLISH: &str = "archbuilder.file.publish_window";
+    /// Opens or closes the window with the light of the rooms and the loads of the panels.
+    pub const ELECTRIC: &str = "archbuilder.view.electric";
     /// Opens or closes the window of the development ratios and the room program.
     pub const TARGETS: &str = "archbuilder.project.targets_window";
     /// Opens or closes the window of the key tables.

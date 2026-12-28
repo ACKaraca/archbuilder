@@ -55,6 +55,7 @@ pub mod datum_view;
 pub mod detail_picker;
 pub mod direct;
 mod display_dialog;
+mod electric_window;
 pub mod extract_ceiling;
 pub mod extract_circulation;
 pub mod extract_component;
@@ -101,7 +102,9 @@ pub mod phase_panel;
 mod photo;
 pub mod picker;
 pub mod plan_state;
+mod printer;
 pub mod properties;
+mod publish_window;
 pub mod ramp_view;
 mod results_window;
 pub mod roof_view;
@@ -492,6 +495,10 @@ const PUBLISH_DWG_TITLE: Message = Message {
     message_id: "ab-publish-dwg-title",
 };
 
+const PUBLISH_PACKAGE_TITLE: Message = Message {
+    message_id: "ab-publish-package-title",
+};
+
 /// The save dialog of File > Export > DXF or DWG: the plan view that is shown, or the sheet the
 /// command names.
 fn publish_cad_dialog(title: &Message, filter: &Message, extension: &str) -> PathDialog {
@@ -601,6 +608,20 @@ fn xlsx_dialog(mode: PathMode) -> PathDialog {
     }
 }
 
+fn publish_package_dialog() -> PathDialog {
+    PathDialog {
+        title: PUBLISH_PACKAGE_TITLE.message_id.into(),
+        ..publish_pdf_dialog()
+    }
+}
+
+fn logo_dialog() -> PathDialog {
+    PathDialog {
+        title: LOGO_TITLE.message_id.into(),
+        ..picture_dialog()
+    }
+}
+
 /// The commands that take a file, each with the dialog that asks for it. A menu entry, a button or
 /// the bare command name opens the dialog; without one, or when it is cancelled, the history says
 /// how to type the path.
@@ -619,10 +640,7 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     );
     add(
         archbuilder_io::title_block::TITLE_BLOCK_SET_LOGO,
-        PathDialog {
-            title: LOGO_TITLE.message_id.into(),
-            ..picture_dialog()
-        },
+        logo_dialog(),
     );
     add(archbuilder_io::picture::SAVE_IMAGE, save_picture_dialog());
     add(archbuilder_io::picture::SAVE_VIDEO, save_video_dialog());
@@ -641,6 +659,10 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     );
     add(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
     add(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
+    add(
+        archbuilder_io::package::PUBLISH_PACKAGE,
+        publish_package_dialog(),
+    );
     add(
         archbuilder_io::publish::EXPORT_SVG,
         PathDialog {
@@ -1398,6 +1420,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             binding("Ctrl+Shift+S", arc_app::commands::FILE_SAVE_AS),
             binding("Ctrl+W", arc_app::commands::FILE_CLOSE),
             binding("Ctrl+Q", arc_app::commands::APP_QUIT),
+            binding("Ctrl+P", shortcuts::ui::PUBLISH),
             binding("F11", arc_app::commands::FULL_SCREEN),
             // Ctrl+Z and Ctrl+Y are the shell's: the command line handles them once.
             // Delete removes the selected walls, else the selected storey.
@@ -1448,6 +1471,10 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                 };
                 out.extend(room_view::shared().overlays_with(&snapshot, language, marks));
                 out.extend(performance_window::overlays(
+                    &snapshot,
+                    room_view::shared().active(),
+                ));
+                out.extend(electric_window::overlays(
                     &snapshot,
                     room_view::shared().active(),
                 ));

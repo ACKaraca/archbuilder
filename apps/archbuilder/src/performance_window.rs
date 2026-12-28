@@ -409,15 +409,15 @@ fn written(value: f64, decimals: usize, separator: char) -> String {
     out
 }
 
-/// The color of a daylight factor.
-fn color(factor: f64) -> [u8; 3] {
-    let mut out = COLORS[0].1;
-    for pair in COLORS.windows(2) {
+/// The color of `value` in `table`, mixed between the colors of its neighbors.
+pub(crate) fn blend(table: &[(f64, [u8; 3])], value: f64) -> [u8; 3] {
+    let mut out = table.first().map_or([0; 3], |c| c.1);
+    for pair in table.windows(2) {
         let [(low, from), (high, to)] = pair else {
             continue;
         };
-        if factor >= *low {
-            let t = ((factor - low) / (high - low)).clamp(0.0, 1.0);
+        if value >= *low {
+            let t = ((value - low) / (high - low)).clamp(0.0, 1.0);
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
@@ -434,31 +434,37 @@ fn color(factor: f64) -> [u8; 3] {
     out
 }
 
-/// The map of `room`: a square for every point, equal neighbors in a row as one.
-fn map(room: &Daylight, out: &mut Vec<ProductOverlay>) {
-    let half = room.step / 2.0;
-    // A quarter of a percent is no difference to the eye.
-    let shade = |v: f64| color((v * 4.0).round() / 4.0);
-    let mut rest = room.points.as_slice();
-    while let Some((first, factor)) = rest.first() {
+/// The points of a room with their values, their distance and the elevation of the floor.
+pub(crate) type Points<'a> = (&'a [([f64; 2], f64)], f64, f64);
+
+/// The map of a room: a square for every point in the color `shade` gives it, equal neighbors in
+/// a row as one.
+pub(crate) fn squares(
+    (points, step, level): Points<'_>,
+    shade: &dyn Fn(f64) -> [u8; 3],
+    out: &mut Vec<ProductOverlay>,
+) {
+    let half = step / 2.0;
+    let mut rest = points;
+    while let Some((first, value)) = rest.first() {
         let run = rest
             .windows(2)
             .take_while(|w| {
                 matches!(w, [a, b] if (a.0[1] - b.0[1]).abs() < 1.0e-6
-                    && b.0[0] - a.0[0] < room.step * 1.5
-                    && shade(b.1) == shade(*factor))
+                    && b.0[0] - a.0[0] < step * 1.5
+                    && shade(b.1) == shade(*value))
             })
             .count();
         let last = rest.get(run).map_or(*first, |p| p.0);
         let (x0, x1) = (first[0] - half, last[0] + half);
         let (y0, y1) = (first[1] - half, first[1] + half);
-        let [r, g, b] = shade(*factor);
+        let [r, g, b] = shade(*value);
         out.push(
             ProductOverlay::Fill {
                 rings: vec![
                     [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
                         .iter()
-                        .map(|p| Point3::new(p[0], p[1], room.level))
+                        .map(|p| Point3::new(p[0], p[1], level))
                         .collect(),
                 ],
             }
@@ -466,6 +472,13 @@ fn map(room: &Daylight, out: &mut Vec<ProductOverlay>) {
         );
         rest = rest.get(run + 1..).unwrap_or_default();
     }
+}
+
+/// The map of the daylight in `room`.
+fn map(room: &Daylight, out: &mut Vec<ProductOverlay>) {
+    // A quarter of a percent is no difference to the eye.
+    let shade = |v: f64| blend(&COLORS, (v * 4.0).round() / 4.0);
+    squares((&room.points, room.step, room.level), &shade, out);
 }
 
 /// The map of the rooms of `storey`, of all without one, while the window shows it and the

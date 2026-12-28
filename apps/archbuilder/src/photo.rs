@@ -14,9 +14,7 @@ use arc_gpu::extract::{Extraction, Extractor};
 use arc_gpu::{MeshItem, RenderItem};
 use arc_mesh::TriMesh;
 use archbuilder_io::photo::{Cover, Lamp, Scene, Skin, View};
-use archbuilder_model::family::def::Category;
-use archbuilder_model::family::library::LIGHT;
-use archbuilder_model::family::loaded::{self, Component};
+use archbuilder_model::family::loaded::Component;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{COMPONENT, ROOM, is_element};
 
@@ -137,22 +135,12 @@ impl Faces {
 /// The light of the lamp `object`, without its place; `None` for what gives no light.
 fn lamp(snapshot: &Snapshot, object: &Object) -> Option<Lamp> {
     let component = Component::of(object)?;
-    let family = loaded::resolve(snapshot, &component).ok()?;
-    if family.definition.header.category != Category::LightingFixture {
-        return None;
-    }
-    let (_, numbers) = loaded::connectors(snapshot, &component);
-    let [flux, kelvin, beam] = LIGHT.map(|key| numbers.get(key).copied());
-    // A lamp of a project made before lamps had light: that of its load. Signs have little.
-    let load = numbers.get("apparent_load").copied().unwrap_or(0.0);
-    let flux = flux.unwrap_or(if load >= 10.0 { 90.0 * load } else { 0.0 });
-    (flux > 0.0).then(|| Lamp {
+    let light = archbuilder_model::electric::light(snapshot, &component)?;
+    Some(Lamp {
         at: [0.0; 3],
-        flux,
-        kelvin: kelvin.unwrap_or(4000.0),
-        beam: Some(beam.unwrap_or(120.0))
-            .filter(|b| *b > 0.0)
-            .map(|b| b.min(180.0).to_radians()),
+        flux: light.flux,
+        kelvin: light.kelvin,
+        beam: light.beam,
     })
 }
 

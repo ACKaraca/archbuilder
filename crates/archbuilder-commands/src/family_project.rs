@@ -501,7 +501,7 @@ pub struct LibraryLoaded {
     pub families: Vec<LibraryFamily>,
 }
 
-fn load_library(ctx: &mut Context<'_>, p: LoadLibrary) -> Result<LibraryLoaded> {
+pub(crate) fn load_library(ctx: &mut Context<'_>, p: LoadLibrary) -> Result<LibraryLoaded> {
     if p.category
         .as_deref()
         .is_some_and(|c| !library::GROUPS.contains(&c))

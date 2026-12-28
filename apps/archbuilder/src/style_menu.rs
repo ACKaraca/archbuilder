@@ -64,6 +64,8 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::film_window::show(ui, cx, shown.as_ref());
     crate::results_window::show(ui, cx, shown.as_ref());
     crate::performance_window::show(ui, cx);
+    crate::electric_window::show(ui, cx);
+    crate::publish_window::show(ui, cx);
     crate::macro_window::show(ui, cx);
     crate::targets_window::show(ui, cx);
     crate::numbering_window::show(ui, cx);
