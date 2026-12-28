@@ -1983,6 +1983,7 @@ ab-prop-component-size = Yükseklik
 ab-prop-component-spacing = Aralık
 ab-prop-component-turn = Dönüş
 ab-prop-region-cut = Kesme yüksekliği
+ab-prop-line-weight = Çizgi kalınlığı (kâğıtta mm)
 ab-prop-travel-width = Net genişlik
 ab-prop-region-below = Kesmenin altındaki derinlik
 ab-tool-drafting-hint = Model olmadan detay çizmek için boş bir görünüm oluşturur
@@ -2106,6 +2107,7 @@ cmd-prompt-param =
         [item] Öğeyi girin.
         [items] Öğeleri girin.
         [key] Anahtarı girin.
+        [keys] Anahtarları girin.
         [kind] Türü girin.
         [length] Uzunluğu girin.
         [level] Seviyeyi girin.
@@ -2598,6 +2600,8 @@ ab-tool-span = Noktalar arası
 ab-tool-span-hint = Noktalara tıklayın; bileşen uzunluğunu her noktadan sonrakine uyarlar
 ab-tool-tag-match = Etiketleri eşitle
 ab-tool-tag-match-hint = Bir etiket seçin; aynı tür öğelerdeki diğer etiketler onun çerçevesini ve metnini alır
+ab-tool-tag-arrange = Etiketleri ayır
+ab-tool-tag-arrange-hint = Bir yazının ya da çizginin üstündeki etiketler boş yere taşınır; seçili etiketler, yoksa görünümdekilerin hepsi
 ab-prop-tag-shape = Çerçeve
 ab-prop-tag-says = Metin şablonu
 ab-tag-shape-box = Kutu
@@ -3162,3 +3166,40 @@ ab-publish-refused = Yazıcı paftaları almadı. { $said }
 ab-publish-package-title = Dosyaları yayımla
 ab-tool-publish-window = Yayınla ve yazdır
 ab-tool-publish-window-hint = Kayıtlı dosya takımları (PDF, DWG, DXF, IFC, listeler), parolalı PDF ve yazıcılar
+ab-tool-details = Detaylar
+ab-tool-details-hint = Detay kitaplığı ve modelden ayrılan çizimler
+ab-tool-keynotes = Anahtar notlar
+ab-tool-keynotes-hint = Metni bütün proje için tek yerde duran numaralı notlar
+ab-details-title = Detaylar
+ab-details-place = Yerleştir
+ab-details-small = Detaylar 1:20 ve daha büyük ölçek içindir. { $scale } ölçekli bu görünümde notları birbirini örter.
+ab-details-drafting = Yeni detay çizimi 1:10
+ab-details-delete = Sil
+ab-details-name = Ad
+ab-details-save = Seçimi detay olarak sakla
+ab-details-save-hint = Bir plandaki ya da detay çizimindeki çizgi, alan ve notları seçin; bütün projelerde kullanılacak bir detay olarak saklanır.
+ab-details-view = Görünüm: { $name }
+ab-details-detach = Modelden ayır
+ab-details-detach-hint = Bu görünümün çizgi, not ve ölçüleriyle bir detay çizimi yapar; model artık onu değiştirmez
+ab-details-from = Alındığı görünüm: { $name }
+ab-details-from-gone = Bu çizimin alındığı görünüm artık projede yok.
+ab-details-check = Kaynak görünümle karşılaştır
+ab-details-same = Kaynak görünüm hâlâ aynı şeyi çiziyor.
+ab-details-changed = Kaynak görünüm o zamandan beri değişti. Bu çizim olduğu gibi kalır; yenisi yapılabilir.
+ab-details-redraw = Kaynak görünümü yeniden ayır
+ab-keynotes-title = Anahtar notlar
+ab-keynotes-none = Projede henüz anahtar not yok.
+ab-keynotes-search = Anahtar not ara
+ab-keynotes-key = Anahtar
+ab-keynotes-text = Metin
+ab-keynotes-group = Grup
+ab-keynotes-new = Yeni
+ab-keynotes-save = Sakla
+ab-keynotes-delete = Sil
+ab-keynotes-place = Anahtarı yerleştir
+ab-keynotes-import = Dosyadan
+ab-keynotes-export = Dosyaya
+ab-keynotes-hint = Çizimde yalnız anahtar görünür. Pafta, görünümlerindeki anahtarların metinlerini listeler: paftaya sağ tıklayıp anahtar notları ekleyin. Metni {"{"}keynote{"}"} olan etiket malzemenin anahtarını gösterir.
+ab-keynotes-file-title = Anahtar notlar
+ab-keynotes-file-filter = Metin dosyası
+ab-sheet-add-keynotes = Anahtar notlar

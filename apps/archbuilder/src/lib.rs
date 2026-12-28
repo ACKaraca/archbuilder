@@ -53,6 +53,7 @@ pub mod corner_tool;
 pub mod datum_tool;
 pub mod datum_view;
 pub mod detail_picker;
+mod detail_window;
 pub mod direct;
 mod display_dialog;
 mod electric_window;
@@ -88,6 +89,7 @@ pub mod interaction;
 pub mod issue_panel;
 pub mod kept;
 mod key_table_window;
+mod keynote_window;
 pub mod labels;
 mod macro_window;
 pub mod material_panel;
@@ -608,6 +610,38 @@ fn xlsx_dialog(mode: PathMode) -> PathDialog {
     }
 }
 
+fn keynote_dialog(mode: PathMode) -> PathDialog {
+    PathDialog {
+        mode,
+        title: Message {
+            message_id: "ab-keynotes-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-keynotes-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["txt".into()],
+        }],
+        default_name: (mode == PathMode::Save).then(|| "keynotes.txt".into()),
+    }
+}
+
+/// The dialogs of the schedules and the keynotes.
+fn table_dialogs() -> [(&'static str, PathDialog); 4] {
+    use archbuilder_io::keynote::{KEYNOTE_EXPORT, KEYNOTE_IMPORT};
+    use archbuilder_io::xlsx::{SCHEDULE_EXPORT_XLSX, SCHEDULE_IMPORT_XLSX};
+    [
+        (SCHEDULE_EXPORT_XLSX, xlsx_dialog(PathMode::Save)),
+        (SCHEDULE_IMPORT_XLSX, xlsx_dialog(PathMode::Open)),
+        (KEYNOTE_EXPORT, keynote_dialog(PathMode::Save)),
+        (KEYNOTE_IMPORT, keynote_dialog(PathMode::Open)),
+    ]
+}
+
 /// The commands that take a file, each with the dialog that asks for it. A menu entry, a button or
 /// the bare command name opens the dialog; without one, or when it is cancelled, the history says
 /// how to type the path.
@@ -697,14 +731,9 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
         shortcuts_dialog(PathMode::Open, SHORTCUTS_IMPORT_TITLE.message_id),
     );
     // The workbook of a schedule is saved where the person says, and read again once changed.
-    add(
-        archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX,
-        xlsx_dialog(PathMode::Save),
-    );
-    add(
-        archbuilder_io::xlsx::SCHEDULE_IMPORT_XLSX,
-        xlsx_dialog(PathMode::Open),
-    );
+    for (command, dialog) in table_dialogs() {
+        add(command, dialog);
+    }
     // A template and the document standards come from are chosen in an open dialog.
     add(
         archbuilder_io::standards::NEW_FROM_TEMPLATE,

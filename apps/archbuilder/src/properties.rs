@@ -2342,7 +2342,7 @@ const SPACE_LABELS: [(&str, Message); 15] = [
 ];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
-const ROOF_LABELS: [(&str, Message); 43] = [
+const ROOF_LABELS: [(&str, Message); 44] = [
     (
         "dimension_hold",
         Message {
@@ -2401,6 +2401,12 @@ const ROOF_LABELS: [(&str, Message); 43] = [
         "component_turn",
         Message {
             message_id: "ab-prop-component-turn",
+        },
+    ),
+    (
+        "line_weight",
+        Message {
+            message_id: "ab-prop-line-weight",
         },
     ),
     (
@@ -5385,7 +5391,7 @@ fn shown(
                         (types::annotation::WRAP, "component_spacing"),
                     ];
                     // One that stands alone has no spacing.
-                    let alone = annotation.is_some_and(|a| a.anchors.len() < 2);
+                    let alone = annotation.as_ref().is_some_and(|a| a.anchors.len() < 2);
                     &rows[..rows.len() - usize::from(alone)]
                 }
                 Some(Kind::Dimension) => {
@@ -5410,6 +5416,7 @@ fn shown(
                 ],
                 Some(Kind::Matchline) => &[(types::annotation::TEXT, "text")],
                 Some(Kind::TravelPath) => &[(types::annotation::OFFSET, "travel_width")],
+                Some(Kind::Line) => &[(types::annotation::OFFSET, "line_weight")],
                 Some(Kind::PlanRegion) => &[
                     (types::annotation::OFFSET, "region_cut"),
                     (types::annotation::WRAP, "region_below"),
@@ -5421,8 +5428,14 @@ fn shown(
                 if let (Some(decl), Some(value)) = (fields.get(*at), values.get(*at)) {
                     let mut decl = decl.clone();
                     (*name).clone_into(&mut decl.name);
+                    let mut value = value.clone();
+                    // Millimeters on paper, whatever the units of the project are.
+                    if *name == "line_weight" {
+                        decl = FieldDecl::new(*name, ValueType::F64);
+                        value = annotation.as_ref().map(|a| Value::F64(a.offset));
+                    }
                     kept_fields.push(decl);
-                    kept_values.push(value.clone());
+                    kept_values.push(value);
                 }
             }
             fields = kept_fields;
@@ -6192,7 +6205,7 @@ pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
             ("wrap", v.filter(|v| v.is_number()).cloned())
         }
         (Some("component_turn"), v) => ("rotation", v.filter(|v| v.is_number()).cloned()),
-        (Some("region_cut" | "component_size" | "travel_width"), v) => {
+        (Some("region_cut" | "component_size" | "travel_width" | "line_weight"), v) => {
             ("offset", v.filter(|v| v.is_number()).cloned())
         }
         _ => return Vec::new(),

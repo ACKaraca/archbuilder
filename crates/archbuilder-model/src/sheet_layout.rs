@@ -750,6 +750,15 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             let d = crate::circuit::diagram(snapshot);
             [item.x, item.y - d.height, item.x + d.width, item.y]
         }
+        ItemKind::Keynotes => {
+            let Some(viewport) = item.viewport else {
+                return point;
+            };
+            let [en, tr] =
+                ["en", "tr"].map(|l| crate::keynote::list(snapshot, viewport, item.size, l).height);
+            let width = crate::keynote::list_width(item.size);
+            [item.x, item.y - en.max(tr), item.x + width, item.y]
+        }
         ItemKind::Legend => {
             let (w, h) = item
                 .viewport

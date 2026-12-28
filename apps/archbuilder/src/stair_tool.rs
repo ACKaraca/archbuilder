@@ -173,6 +173,7 @@ impl StairTool {
             .any(|a| matches!(&a.input, PromptInput::Keyword(k) if k == "sketch"));
         match self.command {
             DETAIL_COMPONENT => self.shapes(points, at),
+            archbuilder_commands::detail_set::DETAIL_INSERT => self.items(at),
             c if !points.is_empty()
                 && ([
                     archbuilder_commands::circulation::RAILING_CREATE,
@@ -231,6 +232,17 @@ impl StairTool {
             }));
         }
         Some(Sketch { lines: out })
+    }
+
+    /// The items of the kept detail with their origin at the pointer.
+    fn items(&self, at: [f64; 2]) -> Option<Sketch> {
+        let items = self.once.as_ref()?.get("items")?.clone();
+        let items: Vec<archbuilder_model::detail_set::Item> = serde_json::from_value(items).ok()?;
+        let mut lines = archbuilder_model::detail_set::outlines(&items);
+        for p in lines.iter_mut().flatten() {
+            *p = [p[0] + at[0], p[1] + at[1]];
+        }
+        Some(Sketch { lines })
     }
 
     /// The command the tool runs, while it runs.

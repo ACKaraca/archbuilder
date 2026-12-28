@@ -310,6 +310,8 @@ pub enum ItemKind {
     ScaleBar,
     /// The single-line diagram of the panels and their circuits.
     SingleLine,
+    /// The keynotes the views on the sheet show, with their texts.
+    Keynotes,
     /// The symbols and systems of the service plans on the sheet.
     Legend,
 }
@@ -323,6 +325,7 @@ impl ItemKind {
             Self::NorthArrow => "north_arrow",
             Self::ScaleBar => "scale_bar",
             Self::SingleLine => "single_line",
+            Self::Keynotes => "keynotes",
             Self::Legend => "legend",
         }
     }
@@ -335,6 +338,7 @@ impl ItemKind {
             Self::NorthArrow,
             Self::ScaleBar,
             Self::SingleLine,
+            Self::Keynotes,
             Self::Legend,
         ]
         .into_iter()
@@ -347,17 +351,17 @@ impl ItemKind {
 pub struct Item {
     /// What it is.
     pub kind: ItemKind,
-    /// The x on the sheet, in millimeters: the left of a schedule or legend, else the center of
+    /// The x on the sheet, in millimeters: the left of a schedule, legend or list, else the center of
     /// the symbol.
     pub x: f64,
-    /// The y on the sheet, in millimeters: the top of a schedule or legend, else the center of
+    /// The y on the sheet, in millimeters: the top of a schedule, legend or list, else the center of
     /// the symbol.
     pub y: f64,
     /// The schedule shown.
     pub schedule: Option<ObjectId>,
-    /// The viewport whose scale a scale bar measures; for a legend, any viewport of its sheet.
+    /// The viewport whose scale a scale bar measures; for a legend and for keynotes, any viewport of the sheet.
     pub viewport: Option<ObjectId>,
-    /// A schedule's tallest column and a north arrow's height in millimeters; a scale bar's
+    /// A schedule's tallest column, a north arrow's height and the width of a list of keynotes in millimeters; a scale bar's
     /// length in meters of the model (0: a round length that fits).
     pub size: f64,
     /// The order of placing on the sheet.
@@ -437,7 +441,7 @@ pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error
     let ok = match item.kind {
         ItemKind::Schedule => item.schedule.is_some(),
         ItemKind::NorthArrow | ItemKind::SingleLine => true,
-        ItemKind::ScaleBar | ItemKind::Legend => item
+        ItemKind::ScaleBar | ItemKind::Legend | ItemKind::Keynotes => item
             .viewport
             .and_then(|v| spatial::get(snapshot, v))
             .is_some_and(|v| v.header.owner == object.header.owner),

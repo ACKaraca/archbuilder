@@ -193,7 +193,8 @@ pub(crate) const NO_STOREY: [&str; 8] = [
 ];
 
 /// The detail commands and those that draw a path of clicked points in the plan.
-pub(crate) const DETAILS: [&str; 14] = [
+pub(crate) const DETAILS: [&str; 15] = [
+    archbuilder_commands::detail_set::DETAIL_INSERT,
     archbuilder_commands::travel::TRAVEL_PATH,
     archbuilder_commands::detail::DETAIL_COMPONENT,
     archbuilder_commands::detail::PLAN_REGION,
@@ -4780,6 +4781,21 @@ impl WallInteraction {
                     env,
                     run,
                     archbuilder_commands::detail::DETAIL_COMPONENT,
+                    preset,
+                )
+            });
+        }
+        if command == archbuilder_commands::detail_set::DETAIL_INSERT
+            && intent.params.contains_key("items")
+            && !intent.params.contains_key("points")
+        {
+            self.stop_all();
+            let preset = intent.params.clone();
+            return self.with_stairs(cx, |tool, env, run| {
+                tool.begin_once(
+                    env,
+                    run,
+                    archbuilder_commands::detail_set::DETAIL_INSERT,
                     preset,
                 )
             });

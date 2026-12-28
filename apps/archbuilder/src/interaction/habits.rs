@@ -254,6 +254,8 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
             Intent::new(ui::PUBLISH)
         }
         ("electric" | "elektrik", []) => Intent::new(ui::ELECTRIC),
+        ("details" | "detaylar", []) => Intent::new(ui::DETAILS),
+        ("keynotes" | "anahtarnotlar", []) => Intent::new(ui::KEYNOTES),
         ("keys" | "anahtar", []) => Intent::new(ui::KEY_TABLES),
         ("colors" | "renkler", []) => Intent::new(ui::COLOR_ROOMS),
         ("groundmap" | "arazimap" | "araziharitasi", []) => Intent::new(ui::GROUND_MAP),
@@ -1491,6 +1493,14 @@ impl WallInteraction {
             }
             ui::TARGETS => {
                 crate::targets_window::toggle();
+                Ok(())
+            }
+            ui::DETAILS => {
+                crate::detail_window::toggle();
+                Ok(())
+            }
+            ui::KEYNOTES => {
+                crate::keynote_window::toggle();
                 Ok(())
             }
             ui::KEY_TABLES => {

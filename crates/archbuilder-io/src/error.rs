@@ -64,6 +64,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-xlsx-cell",
     };
+    /// A text file has no keynotes, or keys that cannot be kept.
+    pub const KEYNOTE_FILE: ErrorCode = ErrorCode {
+        code: "ab.io.keynote_file",
+        category: Category::InvalidInput,
+        message_id: "ab-io-keynote-file",
+    };
     /// The file is not a BCF file that can be read.
     pub const BCF_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.bcf_unreadable",

@@ -2322,6 +2322,14 @@ The optional text field `publishing` holds the publish setups, as JSON: a list o
 without one), `pdf` (`none`, `one` or `each`), `dwg`, `dxf`, `ifc`, `model`, `schedules` and `pattern`, the name of the files for
 single sheets. It is at most 65536 bytes, and no two setups share a name. A password is never part of it.
 
+The optional text field `keynotes` holds the keynotes, as JSON: a list of `key`, `text` and `parent` (the key of the group), sorted by
+key, at most 5000 and 1048576 bytes. The text of a note shows only the key of a place `{key:…}`. A sheet item of the kind `keynotes`
+names any viewport of its sheet, like a legend; which keys it lists is derived from the views on the sheet.
+
+The view setting `source` marks a drafting view as a detached drawing: the identifier of the view it was made from, a space, and a
+number over what that view drew then (FNV-1a in hexadecimal). A detail line can carry its weight in millimeters as `offset` and the
+text `dashed`. Details of the library are files of the application, not part of a project.
+
 The optional text field `followed` of a link holds one line for each element that follows the linked model: the identifier here,
 a space, and the key there (the identifier of the element, its `GlobalId` in an IFC file, or `grid:` and the label of a grid
 line). It names at most 3000 pairs; a line whose element is gone or that does not parse is skipped. The optional text field

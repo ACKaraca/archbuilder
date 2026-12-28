@@ -316,6 +316,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     crate::daylight::register(registry)?;
     crate::issue::register(registry)?;
     crate::xlsx::register(registry)?;
+    crate::keynote::register(registry)?;
     crate::ids::register(registry)?;
     crate::compare::register(registry)?;
     crate::cobie::register(registry)?;

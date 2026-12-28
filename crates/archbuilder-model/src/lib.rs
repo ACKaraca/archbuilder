@@ -69,6 +69,8 @@ pub mod crop;
 pub mod curtain;
 pub mod datum;
 pub mod design_option;
+pub mod detail_library;
+pub mod detail_set;
 pub mod detail_shape;
 pub mod dormer;
 pub mod drawing;
@@ -101,6 +103,7 @@ pub mod hold;
 pub mod insert;
 pub mod join;
 pub mod key_table;
+pub mod keynote;
 pub mod layered;
 pub mod leaves;
 pub mod link;
@@ -152,6 +155,7 @@ pub mod stair;
 mod stair_winding;
 pub mod structural;
 pub mod sun;
+pub mod tag_layout;
 pub mod targets;
 pub mod terrain;
 pub mod texture;
@@ -327,6 +331,31 @@ pub mod defaults {
             format!("Detay Çizimi {n}")
         } else {
             format!("Drafting {n}")
+        }
+    }
+
+    /// The heading of the keynotes on a sheet.
+    #[must_use]
+    pub fn keynotes(language: &str) -> &'static str {
+        if turkish(language) {
+            "Anahtar notlar"
+        } else {
+            "Keynotes"
+        }
+    }
+
+    /// The name of the `n`th drawing of the view `name` without the model.
+    #[must_use]
+    pub fn detached(language: &str, name: &str, n: usize) -> String {
+        let word = if turkish(language) {
+            "bağımsız"
+        } else {
+            "detached"
+        };
+        if n == 1 {
+            format!("{name} ({word})")
+        } else {
+            format!("{name} ({word} {n})")
         }
     }
 
