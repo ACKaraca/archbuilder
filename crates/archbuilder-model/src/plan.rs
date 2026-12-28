@@ -2867,6 +2867,12 @@ pub struct Hits {
 }
 
 impl Hits {
+    /// Every object the drawing has under the point.
+    #[must_use]
+    pub fn all(&self) -> std::collections::BTreeSet<ObjectId> {
+        self.direct.iter().chain(&self.joined).copied().collect()
+    }
+
     /// Orders `stack` (the objects under a point in picking order, from the model) by what the
     /// drawing shows: only objects the drawing has under the point stay, in the order of the
     /// stack; direct hits the stack lacks come after.

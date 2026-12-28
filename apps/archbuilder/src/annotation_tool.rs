@@ -140,7 +140,15 @@ pub fn hover(
 ) -> Option<Hit> {
     // What the view does not show, such as the storey above, is not taken.
     let seen = |id: ObjectId| unseen.binary_search(&id).is_err();
-    let stack = archbuilder_model::pick::stack(snapshot, &[], at, aperture, None);
+    // A dimension takes four kinds: the bodies of all others need no look.
+    let only = (mode != Mode::Tag).then(|| {
+        [WALL, DOOR, WINDOW, GRID]
+            .into_iter()
+            .flat_map(|key| spatial::objects(snapshot, key))
+            .map(|o| o.id)
+            .collect()
+    });
+    let stack = archbuilder_model::pick::stack_of(snapshot, &[], at, aperture, None, only.as_ref());
     for id in stack.into_iter().filter(|id| seen(*id)) {
         let key = spatial::type_of(snapshot, id)?;
         let accepted = match mode {

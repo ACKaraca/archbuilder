@@ -611,15 +611,21 @@ fn plan_candidates(
     aperture: f64,
     selection: &[ObjectId],
 ) -> Vec<ObjectId> {
-    let stack = || archbuilder_model::pick::stack(snapshot, &[], at, aperture, None);
+    let stack = |only: &std::collections::BTreeSet<ObjectId>| {
+        archbuilder_model::pick::stack_of(snapshot, &[], at, aperture, None, Some(only))
+    };
     match crate::plan_state::peek(snapshot, view) {
-        Some(built) => archbuilder_model::plan::hits(&built, at, aperture).filter(stack()),
+        Some(built) => {
+            let hits = archbuilder_model::plan::hits(&built, at, aperture);
+            let under = stack(&hits.all());
+            hits.filter(under)
+        }
         None if selection.is_empty() => Vec::new(),
         None => {
             let shown = in_plan(snapshot, view);
-            stack()
+            stack(&selection.iter().copied().collect())
                 .into_iter()
-                .filter(|id| selection.contains(id) && shown(*id))
+                .filter(|id| shown(*id))
                 .collect()
         }
     }

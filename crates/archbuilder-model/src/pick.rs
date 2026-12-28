@@ -6,8 +6,11 @@
 //! Within a kind the object of the higher storey comes first, as it is the one a view from above
 //! sees; walls and levels further from the point come later.
 
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
 use arc_base::ObjectId;
-use arc_doc::Snapshot;
+use arc_doc::{Object, Snapshot};
 
 use crate::floor::Derived;
 use crate::room::{self, Entry};
@@ -54,9 +57,14 @@ fn storey_elevation(snapshot: &Snapshot, owner: Option<ObjectId>) -> f64 {
 }
 
 /// The runs whose centerline passes within half their width (or `aperture`) of `at`.
-fn runs_near(snapshot: &Snapshot, at: [f64; 2], aperture: f64) -> Vec<ObjectId> {
-    crate::run::all(snapshot)
-        .iter()
+fn runs_near(
+    snapshot: &Snapshot,
+    runs: &[Arc<Object>],
+    at: [f64; 2],
+    aperture: f64,
+) -> Vec<ObjectId> {
+    runs.iter()
+        .filter_map(|o| crate::run::derived(snapshot, o))
         .take(MAX_PER_KIND)
         .filter(|d| {
             let reach = (d.run.outer().0 / 2.0).max(aperture);
@@ -113,11 +121,6 @@ fn areas_at(snapshot: &Snapshot, at: [f64; 2], aperture: f64, out: &mut Vec<Obje
 /// finds the door or window whose opening it enters first (a vertical ray through `at` without
 /// one).
 #[must_use]
-#[allow(
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    reason = "one list of the pickable kinds"
-)]
 pub fn stack(
     snapshot: &Snapshot,
     rooms: &[Entry],
@@ -125,11 +128,69 @@ pub fn stack(
     aperture: f64,
     ray: Option<([f64; 3], [f64; 3])>,
 ) -> Vec<ObjectId> {
+    stack_of(snapshot, rooms, at, aperture, ray, None)
+}
+
+/// As [`stack`], of the objects `only` names when it is given: a caller that knows what can lie
+/// under the point (a drawing, a selection) spares the bodies of every other element, which a
+/// large project cannot derive at each move of the pointer.
+#[must_use]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "one list of the pickable kinds"
+)]
+pub fn stack_of(
+    snapshot: &Snapshot,
+    rooms: &[Entry],
+    at: [f64; 2],
+    aperture: f64,
+    ray: Option<([f64; 3], [f64; 3])>,
+    only: Option<&BTreeSet<ObjectId>>,
+) -> Vec<ObjectId> {
+    let named: Option<Vec<(String, Arc<Object>)>> = only.map(|ids| {
+        ids.iter()
+            .filter_map(|id| {
+                Some((
+                    spatial::type_of(snapshot, *id)?,
+                    spatial::get(snapshot, *id)?,
+                ))
+            })
+            .collect()
+    });
+    let objects = |key: &str| -> Vec<Arc<Object>> {
+        match &named {
+            Some(named) => named
+                .iter()
+                .filter(|(k, _)| k == key)
+                .map(|(_, o)| Arc::clone(o))
+                .collect(),
+            None => spatial::objects(snapshot, key),
+        }
+    };
+    // Whether a kind can be there at all, for the helpers that read their kind whole.
+    let any = |keys: &[&str]| {
+        named
+            .as_ref()
+            .is_none_or(|n| n.iter().any(|(k, _)| keys.contains(&k.as_str())))
+    };
     let mut out: Vec<ObjectId> = Vec::new();
     let ray = ray.unwrap_or(([at[0], at[1], 1.0e4], [0.0, 0.0, -1.0]));
-    out.extend(crate::insert::pick(snapshot, ray));
+    if any(&[
+        crate::types::DOOR,
+        crate::types::WINDOW,
+        crate::types::WALL_OPENING,
+        crate::types::FAMILY_INSERT,
+    ]) {
+        out.extend(crate::insert::pick(snapshot, ray));
+    }
     // Runs hang over the storey they serve: before the walls under them.
-    out.extend(runs_near(snapshot, at, aperture));
+    out.extend(runs_near(
+        snapshot,
+        &objects(crate::types::RUN),
+        at,
+        aperture,
+    ));
     // A group instance is picked at its reference point; its elements are picked as walls.
     for instance in crate::group::instances(snapshot).iter().take(MAX_PER_KIND) {
         let d = (instance.origin[0] - at[0]).hypot(instance.origin[1] - at[1]);
@@ -139,7 +200,7 @@ pub fn stack(
     }
     // Structural elements are small and lie inside walls and floors: picked before them.
     for key in crate::structural::KINDS {
-        for object in spatial::objects(snapshot, key).iter().take(MAX_PER_KIND) {
+        for object in objects(key).iter().take(MAX_PER_KIND) {
             // Cheap rejection before the body is derived.
             let near = crate::structural::anchors(key, &object.values)
                 .iter()
@@ -169,7 +230,7 @@ pub fn stack(
             }
         }
     }
-    let mut walls: Vec<(f64, f64, ObjectId)> = spatial::objects(snapshot, WALL)
+    let mut walls: Vec<(f64, f64, ObjectId)> = objects(WALL)
         .iter()
         .take(MAX_PER_KIND)
         .filter_map(|o| {
@@ -183,10 +244,7 @@ pub fn stack(
     // A roof's lines come next; anywhere else over it, it comes after the floors.
     let mut on_lines: Vec<(f64, ObjectId)> = Vec::new();
     let mut over: Vec<(f64, ObjectId)> = Vec::new();
-    for o in spatial::objects(snapshot, crate::types::ROOF)
-        .iter()
-        .take(MAX_PER_KIND)
-    {
+    for o in objects(crate::types::ROOF).iter().take(MAX_PER_KIND) {
         let Ok(d) = crate::roof::Derived::of(snapshot, o) else {
             continue;
         };
@@ -213,7 +271,7 @@ pub fn stack(
         }
     }
     // A roof by extrusion like a roof: on the lines of its pieces, else over it.
-    for o in spatial::objects(snapshot, crate::types::ROOF_EXTRUSION)
+    for o in objects(crate::types::ROOF_EXTRUSION)
         .iter()
         .take(MAX_PER_KIND)
     {
@@ -242,10 +300,7 @@ pub fn stack(
         }
     }
     // A floor edge lies along its floor's edges: picked on its line, before the floor.
-    for o in spatial::objects(snapshot, crate::types::FLOOR_EDGE)
-        .iter()
-        .take(MAX_PER_KIND)
-    {
+    for o in objects(crate::types::FLOOR_EDGE).iter().take(MAX_PER_KIND) {
         let Some(d) = crate::floor_edge::Derived::of(snapshot, o) else {
             continue;
         };
@@ -264,10 +319,7 @@ pub fn stack(
         }
     }
     // A roof edge element lies along its roof's eave: picked on its line, like a floor edge.
-    for o in spatial::objects(snapshot, crate::types::ROOF_EDGE)
-        .iter()
-        .take(MAX_PER_KIND)
-    {
+    for o in objects(crate::types::ROOF_EDGE).iter().take(MAX_PER_KIND) {
         let Some(d) = crate::roof_edge::Derived::of(snapshot, o) else {
             continue;
         };
@@ -286,10 +338,7 @@ pub fn stack(
         }
     }
     // A dormer is picked over its opening in the roof.
-    for o in spatial::objects(snapshot, crate::types::DORMER)
-        .iter()
-        .take(MAX_PER_KIND)
-    {
+    for o in objects(crate::types::DORMER).iter().take(MAX_PER_KIND) {
         if let Some(dormer) = crate::dormer::Dormer::from_values(&o.values)
             && crate::floor::Boundary::polygons(vec![dormer.opening()]).contains(at)
         {
@@ -297,10 +346,7 @@ pub fn stack(
         }
     }
     // A component is picked over its footprint.
-    for o in spatial::objects(snapshot, crate::types::COMPONENT)
-        .iter()
-        .take(MAX_PER_KIND)
-    {
+    for o in objects(crate::types::COMPONENT).iter().take(MAX_PER_KIND) {
         let Some(c) = crate::family::loaded::Component::of(o) else {
             continue;
         };
@@ -311,7 +357,7 @@ pub fn stack(
     }
     // A foreign element is picked over its mesh's plan box, widened by the aperture.
     // shortcut: each hover decodes the meshes of up to MAX_PER_KIND foreign elements; store the plan box beside the mesh once a format change is approved.
-    for o in spatial::objects(snapshot, crate::types::FOREIGN_ELEMENT)
+    for o in objects(crate::types::FOREIGN_ELEMENT)
         .iter()
         .take(MAX_PER_KIND)
     {
@@ -329,10 +375,7 @@ pub fn stack(
     out.extend(on_lines.into_iter().map(|(_, id)| id));
     // A ceiling's edge is picked before what lies under it: the plan draws it dashed over the room.
     let mut edges: Vec<(f64, ObjectId)> = Vec::new();
-    for o in spatial::objects(snapshot, crate::types::CEILING)
-        .iter()
-        .take(MAX_PER_KIND)
-    {
+    for o in objects(crate::types::CEILING).iter().take(MAX_PER_KIND) {
         let Some(d) = crate::ceiling::derived(snapshot, o) else {
             continue;
         };
@@ -352,7 +395,7 @@ pub fn stack(
     edges.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(edges.into_iter().map(|(_, id)| id));
     // Stairs come after walls: a stair stands between walls, in front of the room around it.
-    let mut stairs: Vec<(f64, ObjectId)> = spatial::objects(snapshot, crate::types::STAIR)
+    let mut stairs: Vec<(f64, ObjectId)> = objects(crate::types::STAIR)
         .iter()
         .take(MAX_PER_KIND)
         .filter_map(|o| {
@@ -367,7 +410,7 @@ pub fn stack(
     stairs.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(stairs.into_iter().map(|(_, id)| id));
     // Ramps like stairs; railings by their line.
-    let mut circulation: Vec<(f64, ObjectId)> = spatial::objects(snapshot, crate::types::RAMP)
+    let mut circulation: Vec<(f64, ObjectId)> = objects(crate::types::RAMP)
         .iter()
         .take(MAX_PER_KIND)
         .filter_map(|o| {
@@ -380,7 +423,7 @@ pub fn stack(
         })
         .collect();
     circulation.extend(
-        spatial::objects(snapshot, crate::types::RAILING)
+        objects(crate::types::RAILING)
             .iter()
             .take(MAX_PER_KIND)
             .filter_map(|o| {
@@ -400,7 +443,7 @@ pub fn stack(
             cuts.push((-s.z.1, s.id));
         }
     }
-    for o in spatial::objects(snapshot, crate::types::VERTICAL_OPENING)
+    for o in objects(crate::types::VERTICAL_OPENING)
         .iter()
         .take(MAX_PER_KIND)
     {
@@ -425,7 +468,7 @@ pub fn stack(
         .collect();
     hit_rooms.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(hit_rooms.into_iter().map(|(_, id)| id));
-    let mut floors: Vec<(f64, ObjectId)> = spatial::objects(snapshot, FLOOR)
+    let mut floors: Vec<(f64, ObjectId)> = objects(FLOOR)
         .iter()
         .take(MAX_PER_KIND)
         .filter_map(|o| {
@@ -436,10 +479,7 @@ pub fn stack(
     floors.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(floors.into_iter().map(|(_, id)| id));
     // Separation lines are thin: on the line, before the floors under them.
-    for o in spatial::objects(snapshot, crate::types::SEPARATION)
-        .iter()
-        .take(MAX_PER_KIND)
-    {
+    for o in objects(crate::types::SEPARATION).iter().take(MAX_PER_KIND) {
         if let Some(l) = crate::separation::Separation::from_values(&o.values)
             && segment_distance(l.start, l.end, at) <= aperture
         {
@@ -455,7 +495,7 @@ pub fn stack(
         crate::types::TERRAIN,
         crate::types::LINK,
     ] {
-        for o in spatial::objects(snapshot, key).iter().take(MAX_PER_KIND) {
+        for o in objects(key).iter().take(MAX_PER_KIND) {
             let mut corners = crate::topo::plan_points(key, o);
             if key != crate::types::PROPERTY_LINE {
                 corners.extend(corners.first().copied());
@@ -469,7 +509,7 @@ pub fn stack(
         }
     }
     // A ceiling hangs above the plan's cut: it never comes before what the plan cuts or fills.
-    let mut ceilings: Vec<(f64, ObjectId)> = spatial::objects(snapshot, crate::types::CEILING)
+    let mut ceilings: Vec<(f64, ObjectId)> = objects(crate::types::CEILING)
         .iter()
         .take(MAX_PER_KIND)
         .filter_map(|o| {
@@ -480,7 +520,7 @@ pub fn stack(
     ceilings.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(ceilings.into_iter().map(|(_, id)| id));
     let plane = level_plane(snapshot);
-    let mut levels: Vec<(f64, ObjectId)> = spatial::objects(snapshot, LEVEL)
+    let mut levels: Vec<(f64, ObjectId)> = objects(LEVEL)
         .iter()
         .filter(|_| near_level_outline(plane, at, aperture))
         .map(|o| {
@@ -492,12 +532,14 @@ pub fn stack(
         .collect();
     levels.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(levels.into_iter().map(|(_, id)| id));
-    areas_at(snapshot, at, aperture, &mut out);
+    if any(&[crate::types::AREA]) {
+        areas_at(snapshot, at, aperture, &mut out);
+    }
     // Datum lines are thin: they are picked where nothing else is.
     out.extend(crate::datum::pick(snapshot, at, aperture));
     // The lines of an underlay lie under everything.
     out.extend(
-        spatial::objects(snapshot, crate::types::UNDERLAY)
+        objects(crate::types::UNDERLAY)
             .iter()
             .filter(|o| {
                 crate::underlay::near(o, at, aperture, MAX_PER_KIND)
@@ -506,9 +548,8 @@ pub fn stack(
             })
             .map(|o| o.id),
     );
-    out.dedup();
-    let mut seen = std::collections::BTreeSet::new();
-    out.retain(|id| seen.insert(*id));
+    let mut seen = BTreeSet::new();
+    out.retain(|id| only.is_none_or(|o| o.contains(id)) && seen.insert(*id));
     out
 }
 

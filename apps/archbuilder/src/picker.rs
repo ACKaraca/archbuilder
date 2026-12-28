@@ -132,7 +132,20 @@ impl Picker {
         } else {
             self.rooms(snapshot).to_vec()
         };
-        let mut stack = archbuilder_model::pick::stack(snapshot, &rooms, at, aperture, ray);
+        // Only those are asked for, and the datum lines, which no drawing holds.
+        let only = self.view_hits.as_ref().map(|hits| {
+            let mut only = hits.all();
+            for key in archbuilder_model::types::DATUMS {
+                only.extend(
+                    archbuilder_model::spatial::objects(snapshot, key)
+                        .iter()
+                        .map(|o| o.id),
+                );
+            }
+            only
+        });
+        let mut stack =
+            archbuilder_model::pick::stack_of(snapshot, &rooms, at, aperture, ray, only.as_ref());
         stack.retain(|id| shown(*id));
         if let Some(hits) = &self.view_hits {
             // What the drawing shows under the pointer, in the order of the list; datum lines
