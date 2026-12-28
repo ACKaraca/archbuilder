@@ -476,14 +476,26 @@ pub fn settings(snapshot: &Snapshot, id: ObjectId) -> Option<ModelView> {
     ModelView::from_values(&spatial::get(snapshot, id)?.values)
 }
 
+/// The coarsest scale at which a plan marks sections and elevations: a mark would cover the building of
+/// a site plan.
+const MARKER_SCALE: f64 = 200.0;
+
 /// The sections and elevations of `building` shown in the plan view `plan`: a plan of a selection
-/// set marks the views of its set, every other plan those of the whole model.
+/// set marks the views of its set, every other plan those of the whole model.  A plan of a small scale
+/// has no marks.
 #[must_use]
 pub fn markers(
     snapshot: &Snapshot,
     building: ObjectId,
     plan: Option<ObjectId>,
 ) -> Vec<Arc<Object>> {
+    let scale = plan
+        .and_then(|p| spatial::get(snapshot, p))
+        .and_then(|p| crate::view::PlanView::from_values(&p.values))
+        .map_or(0.0, |p| p.scale);
+    if scale > MARKER_SCALE {
+        return Vec::new();
+    }
     let set_of = |view| crate::selection::of_view(snapshot, view).map(|(set, _)| set);
     let set = plan.and_then(set_of);
     let mut views = spatial::children(snapshot, MODEL_VIEW, building);

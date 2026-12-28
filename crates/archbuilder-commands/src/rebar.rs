@@ -1,12 +1,12 @@
 //! `archbuilder.rebar.cage` puts longitudinal bars and ties into columns and beams;
-//! `archbuilder.rebar.area` puts meshes into floors and walls. Sets are edited through
+//! `archbuilder.rebar.area` puts meshes into floors, walls and foundations. Sets are edited through
 //! `archbuilder.property.set` and leave with their host.
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
-use archbuilder_model::rebar::{BarLayout, Grade, MeshFace, Rebar, bars};
+use archbuilder_model::rebar::{BarLayout, Grade, Hook, MeshFace, Rebar, bars};
 use archbuilder_model::spatial;
-use archbuilder_model::types::{BEAM, COLUMN, FLOOR, REBAR, WALL};
+use archbuilder_model::types::{BEAM, COLUMN, FLOOR, FOUNDATION, REBAR, WALL};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -29,7 +29,8 @@ fn invalid() -> Error {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RebarParams {
-    /// The columns and beams of a cage, the floors and walls of a mesh; else the selected ones.
+    /// The columns and beams of a cage, the floors, walls and foundations of a
+    /// mesh; else the selected ones.
     #[serde(default)]
     pub hosts: Option<Vec<IdParam>>,
     /// The diameter of the longitudinal or mesh bars.
@@ -59,13 +60,26 @@ pub struct RebarParams {
     /// `B420C` (default), `B500B` or `B500C`.
     #[serde(default)]
     pub grade: Option<String>,
-    /// `first_face` (a floor's bottom), `second_face` (its top) or `both`; else the bottom of a
-    /// floor and both faces of a wall.
+    /// `first_face` (the bottom of a floor or foundation), `second_face` (its top) or `both`; else the
+    /// bottom of a floor or foundation and both faces of a wall.
     #[serde(default)]
     pub face: Option<String>,
+    /// The bends at both ends of the longitudinal or mesh bars, toward the inside: `no_hook`
+    /// (default), `hook_90`, `hook_135` or `hook_180`.
+    #[serde(default)]
+    pub hook: Option<String>,
+    /// The length of the bent leg; else by the diameter.
+    #[serde(default)]
+    pub hook_length: Option<QuantityParam>,
+    /// How far the longitudinal bars run past the top of a column or the end of a beam.
+    #[serde(default)]
+    pub extension: Option<QuantityParam>,
+    /// Whether the ties are one winding bar.
+    #[serde(default)]
+    pub spiral: bool,
 }
 
-fn hosts(ctx: &Context<'_>, p: &RebarParams, kinds: [&str; 2]) -> Result<Vec<(ObjectId, String)>> {
+fn hosts(ctx: &Context<'_>, p: &RebarParams, kinds: &[&str]) -> Result<Vec<(ObjectId, String)>> {
     let snapshot = ctx.snapshot();
     let ids: Vec<ObjectId> = match &p.hosts {
         Some(list) => list.iter().map(|IdParam(id)| *id).collect(),
@@ -97,11 +111,16 @@ fn set_of(ctx: &Context<'_>, p: &RebarParams, host: ObjectId, layout: BarLayout)
             .find(|g| g.name().eq_ignore_ascii_case(t))
             .ok_or_else(invalid)?,
     };
-    let diameter = if layout == BarLayout::Ties {
-        &p.tie
-    } else {
-        &p.bar
+    let hook = match p.hook.as_deref() {
+        None => Hook::None,
+        Some(t) => *Hook::ALL
+            .iter()
+            .find(|h| h.name() == t)
+            .ok_or_else(invalid)?,
     };
+    let ties = layout == BarLayout::Ties;
+    let hook = if ties { Hook::None } else { hook };
+    let diameter = if ties { &p.tie } else { &p.bar };
     Ok(Rebar {
         diameter: meters(diameter, d.diameter)?,
         cover: meters(&p.cover, d.cover)?,
@@ -111,6 +130,17 @@ fn set_of(ctx: &Context<'_>, p: &RebarParams, host: ObjectId, layout: BarLayout)
         count_x: p.count_x.unwrap_or(d.count_x),
         count_y: p.count_y.unwrap_or(d.count_y),
         grade,
+        hooks: [hook; 2],
+        hook_length: match &p.hook_length {
+            Some(_) if hook != Hook::None => Some(meters(&p.hook_length, 0.0)?),
+            _ => None,
+        },
+        extension: if layout == BarLayout::Longitudinal {
+            meters(&p.extension, 0.0)?
+        } else {
+            0.0
+        },
+        spiral: ties && p.spiral,
         ..d
     })
 }
@@ -146,7 +176,7 @@ fn place(ctx: &mut Context<'_>, sets: Vec<Rebar>) -> Result<MembersCreated> {
 
 fn cage(ctx: &mut Context<'_>, p: &RebarParams) -> Result<MembersCreated> {
     let mut sets = Vec::new();
-    for (host, kind) in hosts(ctx, p, [COLUMN, BEAM])? {
+    for (host, kind) in hosts(ctx, p, &[COLUMN, BEAM])? {
         let ties = set_of(ctx, p, host, BarLayout::Ties)?;
         let mut long = set_of(ctx, p, host, BarLayout::Longitudinal)?;
         // The longitudinal bars sit inside the ties.
@@ -161,7 +191,7 @@ fn cage(ctx: &mut Context<'_>, p: &RebarParams) -> Result<MembersCreated> {
 
 fn area(ctx: &mut Context<'_>, p: &RebarParams) -> Result<MembersCreated> {
     let mut sets = Vec::new();
-    for (host, kind) in hosts(ctx, p, [FLOOR, WALL])? {
+    for (host, kind) in hosts(ctx, p, &[FLOOR, WALL, FOUNDATION])? {
         let faces: &[MeshFace] = match p.face.as_deref() {
             None if kind == WALL => &MeshFace::ALL,
             None => &[MeshFace::First],

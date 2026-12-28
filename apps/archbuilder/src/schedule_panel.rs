@@ -40,7 +40,19 @@ const SAVE_XLSX: Message = Message {
 const ADD: Message = Message {
     message_id: "ab-schedules-add",
 };
-const NEW: [(Category, Message); 24] = [
+const NEW: [(Category, Message); 26] = [
+    (
+        Category::Connections,
+        Message {
+            message_id: "ab-schedules-new-connections",
+        },
+    ),
+    (
+        Category::BarList,
+        Message {
+            message_id: "ab-schedules-new-bar-list",
+        },
+    ),
     (
         Category::Members,
         Message {
@@ -196,7 +208,73 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 57] = [
+const COLUMNS: [(&str, Message); 68] = [
+    (
+        "bolt",
+        Message {
+            message_id: "ab-schedule-col-bolt",
+        },
+    ),
+    (
+        "bolts",
+        Message {
+            message_id: "ab-schedule-col-bolts",
+        },
+    ),
+    (
+        "weld",
+        Message {
+            message_id: "ab-schedule-col-weld",
+        },
+    ),
+    (
+        "position",
+        Message {
+            message_id: "ab-schedule-col-position",
+        },
+    ),
+    (
+        "shape",
+        Message {
+            message_id: "ab-schedule-col-shape",
+        },
+    ),
+    (
+        "shape_code",
+        Message {
+            message_id: "ab-schedule-col-shape-code",
+        },
+    ),
+    (
+        "grade",
+        Message {
+            message_id: "ab-schedule-col-grade",
+        },
+    ),
+    (
+        "size_a",
+        Message {
+            message_id: "ab-schedule-col-size-a",
+        },
+    ),
+    (
+        "size_b",
+        Message {
+            message_id: "ab-schedule-col-size-b",
+        },
+    ),
+    (
+        "size_c",
+        Message {
+            message_id: "ab-schedule-col-size-c",
+        },
+    ),
+    (
+        "total_length",
+        Message {
+            message_id: "ab-schedule-col-total-length",
+        },
+    ),
     (
         "kind",
         Message {

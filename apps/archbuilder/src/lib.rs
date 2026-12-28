@@ -110,6 +110,7 @@ pub mod snap;
 pub mod stair_tool;
 pub mod stair_view;
 mod style_menu;
+mod sun_path;
 pub mod title_block_panel;
 pub mod tool_type;
 pub mod type_panel;
@@ -1409,6 +1410,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                         .is_none_or(|s| s.shows(archbuilder_model::view::Category::Ramp));
                     out.extend(ramp_view::labels(&snapshot, language, shows_ramps));
                 } else {
+                    out.extend(sun_path::overlays(&snapshot, language));
                     out.extend(stair_view::overlays(&snapshot, language));
                     out.extend(roof_view::overlays(&snapshot, language));
                     out.extend(ceiling_view::overlays(&snapshot, language));
@@ -1421,14 +1423,14 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     .flatten()
                     .and_then(|s| archbuilder_model::spatial::get(&snapshot, s))
                     .map(|s| archbuilder_model::spatial::storey_elevation(&snapshot, &s));
-                let overrides = plan_state::current_in(tab, &snapshot)
+                let (overrides, hidden) = plan_state::current_in(tab, &snapshot)
                     .and_then(|v| archbuilder_model::spatial::get(&snapshot, v))
                     .and_then(|o| archbuilder_model::view::PlanView::from_values(&o.values))
-                    .map(|v| v.datum_views)
+                    .map(|v| (v.datum_views, v.hidden))
                     .unwrap_or_default();
                 if planned || extras.grids {
                     out.extend(datum_view::overlays(&snapshot, level, &overrides, &|id| {
-                        room_view::shared().is_hidden(id)
+                        hidden.contains(&id) || room_view::shared().is_hidden(id)
                     }));
                 }
                 // The marks lie flat at the storey: seen from the side they float before the walls.

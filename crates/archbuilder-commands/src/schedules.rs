@@ -98,6 +98,10 @@ pub enum CategoryParam {
     Revisions,
     /// The members of selection sets.
     Members,
+    /// The bending schedule of the reinforcing bars.
+    BarList,
+    /// The steel connections.
+    Connections,
 }
 
 impl From<CategoryParam> for Category {
@@ -127,6 +131,8 @@ impl From<CategoryParam> for Category {
             CategoryParam::Views => Self::Views,
             CategoryParam::Revisions => Self::Revisions,
             CategoryParam::Members => Self::Members,
+            CategoryParam::BarList => Self::BarList,
+            CategoryParam::Connections => Self::Connections,
         }
     }
 }
@@ -647,6 +653,7 @@ fn cell_json(cell: &sched::Cell) -> serde_json::Value {
         sched::Cell::Number(v) => json!(v),
         sched::Cell::Bool(b) => json!(b),
         sched::Cell::Error(e) => json!({ "error": e }),
+        sched::Cell::Shape(points) => json!({ "line": points }),
     }
 }
 

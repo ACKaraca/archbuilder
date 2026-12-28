@@ -905,3 +905,137 @@ fn a_bent_beam_follows_its_arc() {
     let straight = share(&straight);
     assert!((bent - straight).abs() < 0.01, "{bent} {straight}");
 }
+
+#[test]
+fn hooks_spirals_and_footing_meshes_make_a_bending_schedule() {
+    use archbuilder_model::schedule as sched;
+    let env = Env::new();
+    let beam = json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "section": "300x500"});
+    let beam = run(&env, "archbuilder.beam.create", beam)["member"].clone();
+    let made = run(
+        &env,
+        "archbuilder.rebar.cage",
+        json!({"hosts": [beam], "hook": "hook_90"}),
+    );
+    let bars = |set| {
+        let s = env.snapshot();
+        rebar::bars(&s, &spatial::get(&s, set).unwrap())
+    };
+    // Two legs of twelve diameters, less a bend of two diameters each.
+    let long = bars(id(&made["members"][0]));
+    close(long[0].length, 4.924 + 2.0 * (0.192 - 0.032));
+    assert_eq!((long[0].path.len(), long[0].bend.code), (4, "21"));
+    let column = json!({"at": [9.0, 0.0], "section": "D400"});
+    let column = run(&env, "archbuilder.column.create", column)["member"].clone();
+    let made = run(
+        &env,
+        "archbuilder.rebar.cage",
+        json!({"hosts": [column], "spiral": true, "extension": 0.8}),
+    );
+    let spiral = bars(id(&made["members"][1]));
+    assert_eq!((spiral.len(), spiral[0].bend.code), (1, "77"));
+    // A turn is 1 m around; the column is 3 m high with 0.1 m turns at its ends.
+    assert!(
+        spiral[0].length > 15.0 && spiral[0].length < 35.0,
+        "{}",
+        spiral[0].length
+    );
+    let pad = run(
+        &env,
+        "archbuilder.footing.create",
+        json!({"at": [20.0, 0.0], "width": 2.0, "length": 2.0, "thickness": 0.5}),
+    )["members"][0]
+        .clone();
+    let made = run(
+        &env,
+        "archbuilder.rebar.area",
+        json!({"hosts": [pad], "hook": "hook_180"}),
+    );
+    let mesh = bars(id(&made["members"][0]));
+    assert_eq!((mesh.len(), mesh[0].path.len()), (20, 6));
+
+    let table = |s: &arc_doc::Snapshot| {
+        sched::table(s, &sched::Schedule::new("B", sched::Category::BarList)).unwrap()
+    };
+    let s = env.snapshot();
+    let t = table(&s);
+    let at = |key: &str| t.columns.iter().position(|c| c.key == key).unwrap();
+    let codes: Vec<String> = t
+        .rows
+        .iter()
+        .map(|r| r.cells[at("shape_code")].display())
+        .collect();
+    for code in ["21", "51", "00", "77", "99"] {
+        assert!(codes.iter().any(|c| c == code), "{code}: {codes:?}");
+    }
+    let total: usize = spatial::objects(&s, REBAR)
+        .iter()
+        .map(|o| rebar::bars(&s, o).len())
+        .sum();
+    #[allow(clippy::cast_precision_loss, reason = "a small count")]
+    let total = total as f64;
+    assert_eq!(t.total.sums[at("bars")], Some(total));
+    assert!(matches!(&t.rows[0].cells[at("shape")], sched::Cell::Shape(p) if p.len() > 1));
+}
+
+#[test]
+fn the_connection_library_puts_its_plates_where_the_member_is() {
+    use archbuilder_model::connection::parts;
+    let env = Env::new();
+    let beam = json!({"start": [0.0, 0.0], "end": [6.0, 0.0], "section": "IPE300"});
+    let beam = run(&env, "archbuilder.beam.create", beam)["member"].clone();
+    let column = json!({"at": [20.0, 0.0], "section": "HEB200"});
+    let column = run(&env, "archbuilder.column.create", column)["member"].clone();
+    let place = |kind: &str, params: serde_json::Value| {
+        let made = run(&env, &format!("archbuilder.connection.{kind}"), params);
+        let s = env.snapshot();
+        let of = |m| parts(&s, &spatial::get(&s, id(m)).unwrap()).unwrap();
+        let list: Vec<_> = made["members"].as_array().unwrap().iter().map(of).collect();
+        list
+    };
+    let axis = body(&env, id(&beam)).frame.0.z;
+    // Kind, plates and bolts of one connection.
+    for (kind, plates, bolts) in [
+        ("angle_cleat", 4, 9),
+        ("haunch", 3, 8),
+        ("splice", 4, 30),
+        ("gusset", 1, 4),
+        ("stiffener", 2, 0),
+    ] {
+        let made = place(kind, json!({"hosts": [beam], "weld": 0.005}));
+        for p in &made {
+            assert_eq!((p.plates.len(), p.bolts.len()), (plates, bolts), "{kind}");
+            for solid in p.plates.iter().flat_map(|b| &b.solids) {
+                assert!(solid.volume() > 1.0e-5, "{kind}: {}", solid.volume());
+            }
+        }
+        // The end at x = 6 has its parts there.
+        let last = made.last().unwrap().plates[0].solids[0].bounding_box();
+        assert!(last.max().x > 5.7 && last.max().x < 6.3, "{kind}: {last:?}");
+        if kind == "haunch" {
+            // The haunch hangs under the beam and ends where it says.
+            let web = made[0].plates[1].solids[0].bounding_box();
+            assert!(web.max().z < axis - 0.14 && web.min().z < axis - 0.3);
+            assert!((web.max().x - 0.36).abs() < 0.03, "{web:?}");
+        }
+    }
+    let far = json!({"hosts": [beam], "at_end": "start", "reach": 2.0});
+    let far = place("stiffener", far);
+    let there = far[0].plates[0].solids[0].bounding_box();
+    assert!((there.min().x - 2.0).abs() < 0.02, "{there:?}");
+    let cap = place("cap_plate", json!({"hosts": [column]}));
+    let top = body(&env, id(&column)).z.1;
+    let plate = cap[0].plates[0].solids[0].bounding_box();
+    assert!((plate.min().z - top).abs() < 1.0e-6, "{plate:?} {top}");
+    let refused = env.run("archbuilder.connection.gusset", json!({"hosts": [column]}));
+    assert!(refused.is_err());
+
+    let s = env.snapshot();
+    let schedule = archbuilder_model::schedule::Schedule::new(
+        "C",
+        archbuilder_model::schedule::Category::Connections,
+    );
+    let t = archbuilder_model::schedule::table(&s, &schedule).unwrap();
+    assert_eq!(t.rows.len(), 11);
+    assert!(t.rows.iter().all(|r| r.cells.len() == 8));
+}

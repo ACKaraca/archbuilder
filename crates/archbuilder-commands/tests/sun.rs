@@ -67,3 +67,30 @@ fn shadows_turn_on_draw_and_turn_off() {
     assert_eq!(off["on"], false);
     assert!(sun::of_view(&env.snapshot(), id).is_none());
 }
+
+#[test]
+fn a_study_is_a_sheet_with_a_plan_for_each_day_and_time() {
+    use archbuilder_model::{sheet, spatial, types};
+    let env = Env::new();
+    env.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [6.0, 0.0], "height": 3.0}),
+    )
+    .unwrap();
+    let bad = json!({"times": ["9"]});
+    assert!(env.run("archbuilder.sun.study", bad).is_err());
+    let made = env.run("archbuilder.sun.study", json!({})).unwrap().value;
+    assert_eq!(made["views"].as_array().unwrap().len(), 9);
+    let snapshot = env.snapshot();
+    let placed = sheet::viewports(&snapshot, made["sheet"].as_str().unwrap().parse().unwrap());
+    assert_eq!(placed.len(), 9);
+    for v in made["views"].as_array().unwrap() {
+        let view = v.as_str().unwrap().parse().unwrap();
+        assert_eq!(
+            spatial::type_of(&snapshot, view).as_deref(),
+            Some(types::PLAN_VIEW)
+        );
+        let sun = sun::of_view(&snapshot, view).unwrap();
+        assert!([3, 6, 12].contains(&sun.date.1));
+    }
+}

@@ -16,7 +16,7 @@ use archbuilder_model::plan::legend;
 use archbuilder_model::schedule::Cell;
 use archbuilder_model::schedule::{self, Schedule};
 use archbuilder_model::sheet::{self, ItemKind as Kind};
-use archbuilder_model::sheet_layout::{GAP, PAD, ROW, TEXT, TITLE, cell_text, cut};
+use archbuilder_model::sheet_layout::{GAP, PAD, ROW, SKETCH, TEXT, TITLE, cell_text, cut};
 pub use archbuilder_model::sheet_layout::{Grid, grid, rows_per_block};
 use archbuilder_model::{drawing, sheet_layout, spatial};
 
@@ -128,12 +128,34 @@ pub(crate) fn schedule_items(
                     pen,
                     notes,
                 )?);
+                if let Some(Cell::Shape(points)) = row.and_then(|r| r.cells.get(column)) {
+                    let at = (x + PAD / 2.0, row_top - ROW);
+                    items.extend(sketch(source, at, points)?);
+                }
                 x += w;
             }
         }
         left += width + GAP;
     }
     Ok(items)
+}
+
+/// The sketch `points`, in a box three wide and one high, in the row whose bottom is at `y`.
+fn sketch(source: ObjectId, (x, y): (f64, f64), points: &[[f64; 2]]) -> Result<Vec<Item>> {
+    let scale = SKETCH / 3.0;
+    let low = y + (ROW - scale) / 2.0;
+    points
+        .iter()
+        .zip(points.iter().skip(1))
+        .map(|(a, b)| {
+            line(
+                source,
+                (x + a[0] * scale, low + a[1] * scale),
+                (x + b[0] * scale, low + b[1] * scale),
+                ink(0.0, 0.25),
+            )
+        })
+        .collect()
 }
 
 /// The colored cells of `rows`, the first of which starts at `(left, top)`.

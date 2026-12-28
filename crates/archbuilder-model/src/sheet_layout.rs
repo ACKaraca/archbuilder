@@ -27,6 +27,8 @@ pub const TITLE: f64 = 7.0;
 pub const TEXT: f64 = 2.5;
 /// The width of one character of table text, in millimeters.
 pub const CHAR: f64 = 1.6;
+/// The width of the sketch of a bar shape in a cell, in millimeters.
+pub const SKETCH: f64 = 10.5;
 /// The padding of a cell, in millimeters.
 pub const PAD: f64 = 3.0;
 /// The gap between two columns of one schedule, in millimeters.
@@ -47,7 +49,7 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 53] = [
+const HEADERS: [(&str, &str, &str); 67] = [
     ("keynote", "Keynote", "Açıklama anahtarı"),
     ("description", "Description", "Açıklama"),
     ("material", "Material", "Malzeme"),
@@ -100,6 +102,20 @@ const HEADERS: [(&str, &str, &str); 53] = [
     ("section", "Section", "Kesit"),
     ("set", "Set", "Küme"),
     ("mass", "Mass (kg)", "Kütle (kg)"),
+    ("position", "Position", "Poz"),
+    ("shape", "Shape", "Şekil"),
+    ("shape_code", "Shape code", "Şekil kodu"),
+    ("diameter", "Diameter", "Çap"),
+    ("grade", "Grade", "Sınıf"),
+    ("bars", "Bars", "Çubuk sayısı"),
+    ("size_a", "a", "a"),
+    ("size_b", "b", "b"),
+    ("size_c", "c", "c"),
+    ("total_length", "Total length", "Toplam uzunluk"),
+    ("host", "Element", "Eleman"),
+    ("bolt", "Bolt", "Bulon çapı"),
+    ("bolts", "Bolts", "Bulon sayısı"),
+    ("weld", "Weld", "Kaynak kalınlığı"),
     ("drop", "Voltage drop (%)", "Gerilim düşümü (%)"),
 ];
 
@@ -223,7 +239,11 @@ pub fn grid(
             // A count of characters is small enough for the conversion to be exact.
             #[expect(clippy::cast_precision_loss, reason = "a count of characters")]
             let n = longest as f64;
-            n * CHAR + PAD
+            let sketch = table
+                .rows
+                .iter()
+                .any(|r| matches!(r.cells.get(i), Some(Cell::Shape(_))));
+            (n * CHAR).max(if sketch { SKETCH } else { 0.0 }) + PAD
         })
         .collect();
     let per = rows_per_block(height);

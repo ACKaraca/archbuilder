@@ -187,7 +187,7 @@ const FLOOR_TINT: Color = Color::new(0.3, 0.3, 0.3, 0.22);
 /// The tint of a shadow; overlapping shadows read darker.
 const SHADOW_TINT: Color = Color::new(0.2, 0.22, 0.3, 0.3);
 /// How far around the walls of the storey shadows are drawn, in meters.
-const SHADOW_MARGIN: f64 = 4.0;
+const SHADOW_MARGIN: f64 = 8.0;
 
 fn fill_of(function: Function, core: bool) -> CutFill {
     let v = if core {
@@ -463,6 +463,10 @@ impl PlanSource<'_> {
             return Vec::new();
         }
         let mut out = Vec::new();
+        if self.pass == Pass::Floors && self.sun.is_some() {
+            // One drawing holds every shadow: the first caster stands for it.
+            out.extend(crate::sun::casters(s).first());
+        }
         for building in spatial::buildings(s) {
             let storeys = spatial::storeys(s, building.id);
             let of = |key| {

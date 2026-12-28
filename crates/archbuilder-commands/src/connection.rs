@@ -1,5 +1,5 @@
-//! `archbuilder.connection.base_plate`, `.end_plate` and `.fin_plate` put bolted steel
-//! connections on the selected columns and beams. They are edited through
+//! `archbuilder.connection.*` puts steel connections on the selected columns and beams: base and
+//! cap plates, end and fin plates, angle cleats, haunches, splices, gussets and stiffeners. They are edited through
 //! `archbuilder.property.set` and leave with their host.
 
 use arc_base::{Error, ObjectId, Result};
@@ -7,7 +7,7 @@ use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use archbuilder_model::connection::{BeamEnd, Connection, ConnectionKind, parts};
 use archbuilder_model::spatial;
 use archbuilder_model::structural;
-use archbuilder_model::types::{BEAM, COLUMN, CONNECTION};
+use archbuilder_model::types::CONNECTION;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -21,6 +21,19 @@ pub const END_PLATE: &str = "archbuilder.connection.end_plate";
 /// The identifier of the fin-plate command.
 pub const FIN_PLATE: &str = "archbuilder.connection.fin_plate";
 
+/// The identifier of the angle-cleat command.
+pub const ANGLE_CLEAT: &str = "archbuilder.connection.angle_cleat";
+/// The identifier of the haunch command.
+pub const HAUNCH: &str = "archbuilder.connection.haunch";
+/// The identifier of the splice command.
+pub const SPLICE: &str = "archbuilder.connection.splice";
+/// The identifier of the gusset command.
+pub const GUSSET: &str = "archbuilder.connection.gusset";
+/// The identifier of the stiffener command.
+pub const STIFFENER: &str = "archbuilder.connection.stiffener";
+/// The identifier of the cap-plate command.
+pub const CAP_PLATE: &str = "archbuilder.connection.cap_plate";
+
 /// The most hosts one call connects.
 const MAX_HOSTS: usize = 500;
 
@@ -32,10 +45,11 @@ fn invalid() -> Error {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionParams {
-    /// Steel columns for a base plate, steel beams else; without them the selected ones.
+    /// Steel columns for a base or cap plate, steel beams else, both for a splice or stiffeners;
+    /// without them the selected ones.
     #[serde(default)]
     pub hosts: Option<Vec<IdParam>>,
-    /// `start`, `end` or `both` (default), for beams.
+    /// `start`, `end` or `both` (default; `end` for a splice). The start of a column is its foot.
     #[serde(default)]
     pub at_end: Option<String>,
     /// The plate thickness.
@@ -56,6 +70,25 @@ pub struct ConnectionParams {
     /// Bolt columns.
     #[serde(default)]
     pub columns: Option<i64>,
+    /// The length of a haunch, of half a splice or of a gusset beyond the end; for stiffeners the
+    /// distance from the end. Without it from the section.
+    #[serde(default)]
+    pub reach: Option<QuantityParam>,
+    /// The throat of the welds.
+    #[serde(default)]
+    pub weld: Option<QuantityParam>,
+}
+
+/// The ends of a member that `at_end` names for a connection of `kind`.
+fn ends_of(kind: ConnectionKind, at_end: Option<&str>) -> Result<&'static [BeamEnd]> {
+    Ok(match (kind, at_end) {
+        (ConnectionKind::BasePlate, _) => &[BeamEnd::Start],
+        (ConnectionKind::CapPlate, _) | (ConnectionKind::Splice, None) => &[BeamEnd::End],
+        (_, Some("start")) => &[BeamEnd::Start],
+        (_, Some("end")) => &[BeamEnd::End],
+        (_, None | Some("both")) => &BeamEnd::ALL,
+        _ => return Err(invalid()),
+    })
 }
 
 fn connect(
@@ -63,11 +96,6 @@ fn connect(
     p: &ConnectionParams,
     kind: ConnectionKind,
 ) -> Result<MembersCreated> {
-    let host_key = if kind == ConnectionKind::BasePlate {
-        COLUMN
-    } else {
-        BEAM
-    };
     let snapshot = ctx.snapshot();
     let ids: Vec<ObjectId> = match &p.hosts {
         Some(list) => list.iter().map(|IdParam(id)| *id).collect(),
@@ -76,7 +104,9 @@ fn connect(
     // Steel members only.
     let hosts: Vec<ObjectId> = ids
         .into_iter()
-        .filter(|id| spatial::type_of(snapshot, *id).as_deref() == Some(host_key))
+        .filter(|id| {
+            spatial::type_of(snapshot, *id).is_some_and(|k| kind.hosts().contains(&k.as_str()))
+        })
         .filter(|id| {
             spatial::get(snapshot, *id)
                 .and_then(|o| structural::body(snapshot, &o))
@@ -87,12 +117,7 @@ fn connect(
     if hosts.is_empty() {
         return Err(Error::new(crate::error::codes::NOTHING_SELECTED));
     }
-    let ends: &[BeamEnd] = match (kind, p.at_end.as_deref()) {
-        (ConnectionKind::BasePlate, _) | (_, Some("start")) => &[BeamEnd::Start],
-        (_, Some("end")) => &[BeamEnd::End],
-        (_, None | Some("both")) => &BeamEnd::ALL,
-        _ => return Err(invalid()),
-    };
+    let ends = ends_of(kind, p.at_end.as_deref())?;
     let meters = |q: &Option<QuantityParam>, default: f64| -> Result<f64> {
         q.as_ref()
             .map_or(Ok(default), |q| crate::length(ctx, q).map(|q| q.value()))
@@ -109,6 +134,8 @@ fn connect(
                 bolt: meters(&p.bolt_diameter, d.bolt)?,
                 rows: p.rows.unwrap_or(d.rows),
                 columns: p.columns.unwrap_or(d.columns),
+                reach: meters(&p.reach, d.reach)?,
+                weld: p.weld.as_ref().map(|_| meters(&p.weld, 0.0)).transpose()?,
                 ..d.clone()
             });
         }
@@ -148,36 +175,107 @@ struct Msg {
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one entry per connection")]
 pub fn register(registry: &mut Registry) -> Result<()> {
-    let text = |m: Msg| m.message_id;
-    registry.register(CommandSpec::new(
-        BASE_PLATE,
-        text(Msg {
-            message_id: "ab-cmd-base-plate-label",
-        }),
-        text(Msg {
-            message_id: "ab-cmd-base-plate-description",
-        }),
-        |ctx: &mut Context<'_>, p: ConnectionParams| connect(ctx, &p, ConnectionKind::BasePlate),
-    ))?;
-    registry.register(CommandSpec::new(
-        END_PLATE,
-        text(Msg {
-            message_id: "ab-cmd-end-plate-label",
-        }),
-        text(Msg {
-            message_id: "ab-cmd-end-plate-description",
-        }),
-        |ctx: &mut Context<'_>, p: ConnectionParams| connect(ctx, &p, ConnectionKind::EndPlate),
-    ))?;
-    registry.register(CommandSpec::new(
-        FIN_PLATE,
-        text(Msg {
-            message_id: "ab-cmd-fin-plate-label",
-        }),
-        text(Msg {
-            message_id: "ab-cmd-fin-plate-description",
-        }),
-        |ctx: &mut Context<'_>, p: ConnectionParams| connect(ctx, &p, ConnectionKind::FinPlate),
-    ))
+    let kinds: [(&str, ConnectionKind, Msg, Msg); 9] = [
+        (
+            BASE_PLATE,
+            ConnectionKind::BasePlate,
+            Msg {
+                message_id: "ab-cmd-base-plate-label",
+            },
+            Msg {
+                message_id: "ab-cmd-base-plate-description",
+            },
+        ),
+        (
+            END_PLATE,
+            ConnectionKind::EndPlate,
+            Msg {
+                message_id: "ab-cmd-end-plate-label",
+            },
+            Msg {
+                message_id: "ab-cmd-end-plate-description",
+            },
+        ),
+        (
+            FIN_PLATE,
+            ConnectionKind::FinPlate,
+            Msg {
+                message_id: "ab-cmd-fin-plate-label",
+            },
+            Msg {
+                message_id: "ab-cmd-fin-plate-description",
+            },
+        ),
+        (
+            ANGLE_CLEAT,
+            ConnectionKind::AngleCleat,
+            Msg {
+                message_id: "ab-cmd-angle-cleat-label",
+            },
+            Msg {
+                message_id: "ab-cmd-angle-cleat-description",
+            },
+        ),
+        (
+            HAUNCH,
+            ConnectionKind::Haunch,
+            Msg {
+                message_id: "ab-cmd-haunch-label",
+            },
+            Msg {
+                message_id: "ab-cmd-haunch-description",
+            },
+        ),
+        (
+            SPLICE,
+            ConnectionKind::Splice,
+            Msg {
+                message_id: "ab-cmd-splice-label",
+            },
+            Msg {
+                message_id: "ab-cmd-splice-description",
+            },
+        ),
+        (
+            GUSSET,
+            ConnectionKind::Gusset,
+            Msg {
+                message_id: "ab-cmd-gusset-label",
+            },
+            Msg {
+                message_id: "ab-cmd-gusset-description",
+            },
+        ),
+        (
+            STIFFENER,
+            ConnectionKind::Stiffener,
+            Msg {
+                message_id: "ab-cmd-stiffener-label",
+            },
+            Msg {
+                message_id: "ab-cmd-stiffener-description",
+            },
+        ),
+        (
+            CAP_PLATE,
+            ConnectionKind::CapPlate,
+            Msg {
+                message_id: "ab-cmd-cap-plate-label",
+            },
+            Msg {
+                message_id: "ab-cmd-cap-plate-description",
+            },
+        ),
+    ];
+    for (id, kind, label, description) in kinds {
+        registry.register(CommandSpec::new(
+            id,
+            label.message_id,
+            description.message_id,
+            move |ctx: &mut Context<'_>, p: ConnectionParams| connect(ctx, &p, kind),
+        ))?;
+    }
+    Ok(())
 }

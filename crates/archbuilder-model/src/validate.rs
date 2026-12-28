@@ -1198,6 +1198,8 @@ fn structure_overlaps(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>
                     types::connection::HOST,
                     types::connection::KIND,
                     types::connection::END,
+                    // Stiffeners stand at several places of one member.
+                    types::connection::REACH,
                 ],
                 types::REBAR => vec![types::rebar::HOST, types::rebar::LAYOUT, types::rebar::FACE],
                 _ => (1..values.len().saturating_sub(1)).collect(),

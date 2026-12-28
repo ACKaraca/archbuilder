@@ -123,6 +123,15 @@ const OWN_COLORS: Message = Message {
 const SEE_THROUGH: Message = Message {
     message_id: "ab-display-see-through",
 };
+const SUN_PATH: Message = Message {
+    message_id: "ab-display-sun-path",
+};
+const RUN_DAY: Message = Message {
+    message_id: "ab-display-run-day",
+};
+const STOP: Message = Message {
+    message_id: "ab-display-stop-day",
+};
 const NO_SUN: Message = Message {
     message_id: "ab-display-no-sun",
 };
@@ -161,6 +170,8 @@ struct Draft {
     weight: f64,
     /// The fading that comes back the same way.
     fade: Fade,
+    /// The minute of the day while the sun runs through it.
+    running: Option<f64>,
 }
 
 thread_local! {
@@ -175,6 +186,7 @@ pub fn open(shown: Shown) {
         look: shown.look,
         weight: shown.look.silhouettes.unwrap_or(WEIGHT),
         fade: shown.look.fade.unwrap_or_default(),
+        running: None,
     }));
 }
 
@@ -217,6 +229,10 @@ fn intent(style: VisualStyle, look: &Look) -> Intent {
 /// Draws the window while it is open. `shown` is the 3D view of the viewport: another view, or a
 /// drawing, closes the window.
 pub fn show(ui: &Ui, cx: &mut PanelContext<'_>, shown: Option<&Shown>) {
+    crate::sun_path::follow(shown.map(|s| {
+        let look = preview(s.tab, s.view).map_or(s.look, |(_, look)| look);
+        look.sun
+    }));
     OPEN.with_borrow_mut(|open| {
         let Some(draft) = open else {
             return;
@@ -398,14 +414,55 @@ fn light_options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) 
                 lit,
             );
         });
+        let mut path = crate::sun_path::on();
+        if check(ui, say, &mut path, &SUN_PATH, Ok(())) {
+            crate::sun_path::set(path);
+        }
         let used = faces.is_ok() && (look.shadows || (look.sunlight && lit.is_ok()));
-        let shown = ui.add_enabled_ui(used, |ui| sun_options(ui, &mut look.sun, say, separator));
+        let shown = ui.add_enabled_ui(used || path, |ui| {
+            run_day(ui, &mut draft.running, &mut look.sun, say);
+            sun_options(ui, &mut look.sun, say, separator);
+        });
+        let used = used || path;
         if !used {
             shown.response.on_disabled_hover_text(say(&NO_SUN));
         } else if look.sun.position().altitude <= 0.0 {
             kit::note(ui, &say(&NIGHT));
         }
     });
+}
+
+/// The button that runs the sun through its day, and the step of this frame.
+fn run_day(ui: &mut Ui, running: &mut Option<f64>, sun: &mut sun::Setting, say: Say<'_>) {
+    /// Minutes of the day in a second.
+    const SPEED: f64 = 75.0;
+    let text = if running.is_some() { &STOP } else { &RUN_DAY };
+    if ui.button(say(text)).clicked() {
+        *running = if running.is_some() { None } else { Some(0.0) };
+    }
+    let Some(minute) = running else {
+        return;
+    };
+    let way = sun::day(0.0, sun);
+    let (Some((first, _)), Some((last, _))) = (way.first(), way.last()) else {
+        *running = None;
+        return;
+    };
+    let step = f64::from(ui.input(|i| i.stable_dt).min(0.2)) * SPEED;
+    let next = (*minute + step).max(f64::from(*first));
+    if next > f64::from(*last) {
+        *running = None;
+        return;
+    }
+    *minute = next;
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a minute of the day"
+    )]
+    let whole = next as u32;
+    sun.time = (whole / 60, whole % 60);
+    ui.ctx().request_repaint();
 }
 
 /// The time, date and place of the sun.

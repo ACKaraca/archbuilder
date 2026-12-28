@@ -325,6 +325,32 @@ pub mod defaults {
         format!("{word} {n}")
     }
 
+    /// The name of the plan of a shadow study at a day and time; from `n` = 2 on with the number.
+    #[must_use]
+    pub fn shadow_view(
+        language: &str,
+        (_, month, day): (i32, u32, u32),
+        (hour, minute): (u32, u32),
+        n: usize,
+    ) -> String {
+        let name = if turkish(language) {
+            format!("Gölge {day:02}.{month:02} {hour:02}.{minute:02}")
+        } else {
+            format!("Shadows {month:02}-{day:02} {hour:02}:{minute:02}")
+        };
+        if n < 2 { name } else { format!("{name} ({n})") }
+    }
+
+    /// The name and the number of the `n`th sheet of a shadow study.
+    #[must_use]
+    pub fn shadow_sheet(language: &str, n: usize) -> (&'static str, String) {
+        if turkish(language) {
+            ("Gölge Etüdü", format!("GE-{n:02}"))
+        } else {
+            ("Shadow Study", format!("SH-{n:02}"))
+        }
+    }
+
     /// The number of the `n`th sheet of such drawings: `AS-01`, `MA-01`.
     #[must_use]
     pub fn assembly_sheet(language: &str, n: usize) -> String {
