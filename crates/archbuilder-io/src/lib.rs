@@ -21,6 +21,7 @@ pub mod link;
 pub mod material;
 pub mod mesh;
 mod pdf_page;
+pub mod photo;
 pub mod picture;
 pub mod publish;
 pub mod publish_dxf;

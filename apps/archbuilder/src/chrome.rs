@@ -575,6 +575,17 @@ fn services_tab() -> CommandTab {
                         "system-check",
                         ButtonSize::Small,
                     ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-run-draw-parts",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-run-draw-parts-hint",
+                        }),
+                        archbuilder_commands::run_drawings::RUN_DRAW_PARTS,
+                        "run-parts",
+                        ButtonSize::Small,
+                    ),
                 ],
             ),
             group(
@@ -3797,6 +3808,7 @@ pub fn icons() -> Vec<(String, String)> {
         "area-plan",
         "set",
         "set-draw",
+        "run-parts",
         "statistics",
         "variables",
         "parameters",

@@ -77,6 +77,38 @@ const BACKGROUNDS: [(&str, Message); 3] = [
         },
     ),
 ];
+const RENDERING: Message = Message {
+    message_id: "ab-film-rendering",
+};
+const PHOTO_HINT: Message = Message {
+    message_id: "ab-film-photo-hint",
+};
+const RENDERINGS: [(&str, Message); 4] = [
+    (
+        "view",
+        Message {
+            message_id: "ab-film-as-view",
+        },
+    ),
+    (
+        "draft",
+        Message {
+            message_id: "ab-film-draft",
+        },
+    ),
+    (
+        "photo",
+        Message {
+            message_id: "ab-film-photo",
+        },
+    ),
+    (
+        "fine",
+        Message {
+            message_id: "ab-film-fine",
+        },
+    ),
+];
 /// The sizes offered, in pixels.
 const SIZES: [(u32, u32); 6] = [
     (1280, 720),
@@ -92,13 +124,14 @@ struct Choice {
     open: bool,
     size: usize,
     background: usize,
+    rendering: usize,
     /// The time being typed or dragged, until it is written.
     seconds: Option<f64>,
 }
 
 thread_local! {
     static CHOICE: RefCell<Choice> = const {
-        RefCell::new(Choice { open: false, size: 1, background: 0, seconds: None })
+        RefCell::new(Choice { open: false, size: 1, background: 0, rendering: 0, seconds: None })
     };
 }
 
@@ -190,25 +223,41 @@ fn picture(ui: &mut Ui, choice: &mut Choice, say: Say<'_>, started: &mut Vec<Int
             .response
             .labelled_by(label);
     });
-    let behind = |at: usize| {
-        BACKGROUNDS
-            .get(at)
-            .map_or_else(String::new, |(_, m)| say(m, &[]))
+    let mut choose = |id: &str, label: &Message, names: &[(&str, Message)], at: &mut usize| {
+        let name = |at: usize| names.get(at).map_or_else(String::new, |(_, m)| say(m, &[]));
+        kit::field(ui, &say(label, &[]), |ui, label| {
+            kit::combo(id)
+                .selected_text(name(*at))
+                .show_ui(ui, |ui| {
+                    for k in 0..names.len() {
+                        ui.selectable_value(at, k, name(k));
+                    }
+                })
+                .response
+                .labelled_by(label);
+        });
     };
-    kit::field(ui, &say(&BACKGROUND, &[]), |ui, label| {
-        kit::combo("ab-film-background")
-            .selected_text(behind(choice.background))
-            .show_ui(ui, |ui| {
-                for at in 0..BACKGROUNDS.len() {
-                    ui.selectable_value(&mut choice.background, at, behind(at));
-                }
-            })
-            .response
-            .labelled_by(label);
-    });
-    kit::note(ui, &say(&HINT, &[]));
+    choose(
+        "ab-film-background",
+        &BACKGROUND,
+        &BACKGROUNDS,
+        &mut choice.background,
+    );
+    choose(
+        "ab-film-rendering",
+        &RENDERING,
+        &RENDERINGS,
+        &mut choice.rendering,
+    );
+    let hint = if choice.rendering == 0 {
+        &HINT
+    } else {
+        &PHOTO_HINT
+    };
+    kit::note(ui, &say(hint, &[]));
     if kit::primary(ui, &say(&SAVE_PICTURE, &[]), true).clicked() {
-        started.push(sized(SAVE_IMAGE, *choice));
+        let rendering = RENDERINGS.get(choice.rendering).map_or("view", |r| r.0);
+        started.push(sized(SAVE_IMAGE, *choice).with("rendering", rendering));
     }
 }
 

@@ -1511,7 +1511,8 @@ impl<'p, 'a> Job<'p, 'a> {
         let mut devices: Vec<(&'static str, Spot, f64, u8)> = Vec::new();
         for room in rooms {
             for at in route::ceiling_spots(room, obstacles) {
-                devices.push(("luminaire", Spot { at, turn: 0.0 }, level.height - 0.2, 0));
+                // Under the floor of the storey above, not in it.
+                devices.push(("luminaire", Spot { at, turn: 0.0 }, level.height - 0.4, 0));
             }
             let mut walls = route::wall_spots(level, room, obstacles, 0.04, 0.1);
             walls.retain(|s| dist(s.at, panel_spot.at) > 0.5);

@@ -342,6 +342,17 @@ pub mod defaults {
         format!("{word} {n}")
     }
 
+    /// The name of the set numbered `n` of runs that are made in the shop.
+    #[must_use]
+    pub fn fabrication(language: &str, n: usize) -> String {
+        let word = if turkish(language) {
+            "İmalat"
+        } else {
+            "Fabrication"
+        };
+        format!("{word} {n}")
+    }
+
     /// The name of the plan of a shadow study at a day and time; from `n` = 2 on with the number.
     #[must_use]
     pub fn shadow_view(
@@ -375,8 +386,8 @@ pub mod defaults {
         format!("{prefix}-{n:02}")
     }
 
-    /// The name of the view or list `kind` (`plan`, `elevation`, `section`, `3d`, `parts`) of the
-    /// set `name`: `Assembly 1 Section`; from `n` = 2 on with the number.
+    /// The name of the view or list `kind` (`plan`, `elevation`, `section`, `3d`, `parts`,
+    /// `cuts`, `blanks`) of the set `name`: `Assembly 1 Section`; from `n` = 2 on with the number.
     #[must_use]
     pub fn assembly_view(language: &str, name: &str, kind: &str, n: usize) -> String {
         let word = match (kind, turkish(language)) {
@@ -387,6 +398,10 @@ pub mod defaults {
             ("section", false) => "Section",
             ("parts", true) => "Parça Listesi",
             ("parts", false) => "Parts List",
+            ("cuts", true) => "Kesim Listesi",
+            ("cuts", false) => "Cut List",
+            ("blanks", true) => "Kanal Açınımları",
+            ("blanks", false) => "Flat Patterns",
             _ => "3D",
         };
         if n < 2 {

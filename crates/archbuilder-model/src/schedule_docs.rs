@@ -148,6 +148,21 @@ pub(crate) fn of_element(snapshot: &Snapshot, object: &Object, key: &str) -> Opt
     Some(word(snapshot, english, turkish))
 }
 
+/// What a part of a run is, in the language of the document.
+pub(crate) fn part_kind(snapshot: &Snapshot, part: &crate::fabrication::Part) -> String {
+    use crate::fabrication::PartKind;
+    use crate::run::Domain;
+    let (english, turkish) = match (part.kind, part.domain) {
+        (PartKind::Straight, Domain::Duct) => ("Duct", "Düz kanal"),
+        (PartKind::Straight, Domain::Pipe) => ("Pipe", "Boru"),
+        (PartKind::Straight, Domain::Tray) => ("Cable tray", "Kablo tavası"),
+        (PartKind::Straight, Domain::Conduit) => ("Conduit", "Boru (kablo)"),
+        (PartKind::Elbow { radius: 0.0, .. }, _) => ("Miter", "Gönye birleşim"),
+        (PartKind::Elbow { .. }, _) => ("Elbow", "Dirsek"),
+    };
+    word(snapshot, english, turkish)
+}
+
 /// The names of the selection sets `element` is in.
 pub(crate) fn sets_with(snapshot: &Snapshot, element: arc_base::ObjectId) -> String {
     let names: Vec<String> = crate::selection::all(snapshot)

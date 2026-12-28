@@ -8,7 +8,8 @@ use arc_doc::Snapshot;
 use archbuilder_model::crop::Crop;
 use archbuilder_model::model_view::{Camera, DEFAULT_FOV, ModelView, ViewKind};
 use archbuilder_model::schedule::{Category as Listed, Schedule};
-use archbuilder_model::sheet_layout::{BLOCK_HEIGHT, BORDER};
+use archbuilder_model::sheet::{Item, ItemKind};
+use archbuilder_model::sheet_layout::{BLOCK_HEIGHT, BORDER, extent, rows_per_block};
 use archbuilder_model::types::{
     self, GRID, MODEL_VIEW, PLAN_VIEW, SCHEDULE, SELECTION_SET, SHEET, WALL,
 };
@@ -36,11 +37,11 @@ const AROUND: f64 = 0.2;
 /// The scales a drawing takes, the largest that fits.
 const SCALES: [f64; 9] = [1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0];
 /// The paper.
-const PAPER: &str = "A3";
+pub(crate) const PAPER: &str = "A3";
 /// How much of the paper's width the plan and the elevation take.
 const LEFT: f64 = 0.62;
 /// The room a title takes under its drawing, in millimeters.
-const TITLE: f64 = 16.0;
+pub(crate) const TITLE: f64 = 16.0;
 /// The room the level heads take on both sides of a drawing together, in millimeters.
 const HEADS: f64 = 70.0;
 /// The distance of the first dimension line from the members and of the next from it, in
@@ -79,6 +80,8 @@ pub struct SetDrawn {
     pub schedule: IdParam,
     /// The sheet.
     pub sheet: IdParam,
+    /// The sheet of the parts list, when the list is too long for the first one.
+    pub list_sheet: Option<IdParam>,
 }
 
 /// The box around the members, turned so that its long side runs along `along`.
@@ -199,13 +202,17 @@ fn places(snapshot: &Snapshot, members: &[ObjectId]) -> Option<(ObjectId, Object
 }
 
 fn draw(ctx: &mut Context<'_>, p: DrawSet) -> Result<SetDrawn> {
-    let tongue = language(ctx);
-    let set = match p.set {
-        Some(set) => expect(ctx.snapshot(), set.0, SELECTION_SET)?.id,
+    draw_with(ctx, p, Listed::Members)
+}
+
+/// The set to draw: the one named, or a new one of what is selected.
+fn set_for(ctx: &mut Context<'_>, p: DrawSet, tongue: &str) -> Result<ObjectId> {
+    match p.set {
+        Some(set) => Ok(expect(ctx.snapshot(), set.0, SELECTION_SET)?.id),
         None => {
             let used = selection::all(ctx.snapshot());
             let name = crate::model_view::name_or(p.name, || {
-                free_name(&used, 1, |n| defaults::assembly(&tongue, n))
+                free_name(&used, 1, |n| defaults::assembly(tongue, n))
             });
             let made = make(
                 ctx,
@@ -217,9 +224,15 @@ fn draw(ctx: &mut Context<'_>, p: DrawSet) -> Result<SetDrawn> {
             if made.members == 0 {
                 return Err(Error::new(codes::NOTHING_SELECTED));
             }
-            made.set.0
+            Ok(made.set.0)
         }
-    };
+    }
+}
+
+/// Draws the set with a list of the category `listed` of its members.
+pub(crate) fn draw_with(ctx: &mut Context<'_>, p: DrawSet, listed: Listed) -> Result<SetDrawn> {
+    let tongue = language(ctx);
+    let set = set_for(ctx, p, &tongue)?;
     let object = expect(ctx.snapshot(), set, SELECTION_SET)?;
     let name = types::text(&object.values, 0)
         .unwrap_or_default()
@@ -252,8 +265,8 @@ fn draw(ctx: &mut Context<'_>, p: DrawSet) -> Result<SetDrawn> {
         set_setting(ctx, view, selection::SETTING, Some(&set.to_string()))?;
     }
     measure(ctx, (plan, front, across), &members, scale, &frame)?;
-    let schedule = parts_list(ctx, set, &name)?;
-    let sheet = sheet_of(ctx, &tongue, &name)?;
+    let schedule = parts_list(ctx, set, &name, listed)?;
+    let sheet = sheet_of(ctx, &tongue, &name, PAPER)?;
     let (upper, lower) = (
         BORDER + BLOCK_HEIGHT + rows * 0.75 + TITLE / 4.0,
         BORDER + BLOCK_HEIGHT + rows * 0.25 + TITLE / 4.0,
@@ -275,7 +288,12 @@ fn draw(ctx: &mut Context<'_>, p: DrawSet) -> Result<SetDrawn> {
     }
     // Under a short list there is room for the 3D view.
     let quarter = rows / 4.0;
-    let short = members.len() <= SHORT_LIST;
+    let lines = if listed == Listed::RunParts {
+        archbuilder_model::fabrication::parts(ctx.snapshot(), Some(set)).len()
+    } else {
+        members.len()
+    };
+    let short = lines <= SHORT_LIST;
     if short {
         let at = (east, BORDER + BLOCK_HEIGHT + quarter / 2.0 + TITLE / 4.0);
         place_solid(ctx, (sheet, solid), at, (right - TITLE, quarter - TITLE))?;
@@ -289,7 +307,14 @@ fn draw(ctx: &mut Context<'_>, p: DrawSet) -> Result<SetDrawn> {
         y: Some(BORDER + BLOCK_HEIGHT + rows / 2.0),
         size: Some(if short { quarter } else { rows / 2.0 } - TITLE / 2.0),
     };
-    place_item(ctx, list)?;
+    // A list that is longer than its place gets a sheet of its own.
+    let fits = rows_per_block(rows / 2.0 - TITLE / 2.0) > lines;
+    let list_sheet = if short || fits {
+        place_item(ctx, list)?;
+        None
+    } else {
+        Some(IdParam(list_sheet(ctx, schedule, &name)?))
+    };
     ensure_valid(ctx)?;
     ctx.set_selection_after(vec![sheet]);
     Ok(SetDrawn {
@@ -297,6 +322,7 @@ fn draw(ctx: &mut Context<'_>, p: DrawSet) -> Result<SetDrawn> {
         views: views.into_iter().map(IdParam).collect(),
         schedule: IdParam(schedule),
         sheet: IdParam(sheet),
+        list_sheet,
     })
 }
 
@@ -521,21 +547,75 @@ fn model_views(
     Ok(out)
 }
 
-fn parts_list(ctx: &mut Context<'_>, set: ObjectId, name: &str) -> Result<ObjectId> {
+/// A new schedule of the category `listed` of the set, named after it.
+pub(crate) fn parts_list(
+    ctx: &mut Context<'_>,
+    set: ObjectId,
+    name: &str,
+    listed: Listed,
+) -> Result<ObjectId> {
     let tongue = language(ctx);
     let project =
         spatial::project(ctx.snapshot()).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
     let used = spatial::objects(ctx.snapshot(), SCHEDULE);
     let title = free_name(&used, 1, |n| {
-        defaults::assembly_view(&tongue, name, "parts", n)
+        let kind = if listed == Listed::CutList {
+            "cuts"
+        } else {
+            "parts"
+        };
+        defaults::assembly_view(&tongue, name, kind, n)
     });
-    let mut schedule = Schedule::new(&title, Listed::Members);
+    let mut schedule = Schedule::new(&title, listed);
     schedule.set = Some(set);
     create(ctx, SCHEDULE, Some(project.id), schedule.values())
 }
 
+/// A sheet with nothing but `schedule`, on the smallest paper it fits.
+pub(crate) fn list_sheet(
+    ctx: &mut Context<'_>,
+    schedule: ObjectId,
+    name: &str,
+) -> Result<ObjectId> {
+    let item = |(_, _, height): &(&str, f64, f64)| Item {
+        kind: ItemKind::Schedule,
+        schedule: Some(schedule),
+        viewport: None,
+        x: BORDER + TITLE / 2.0,
+        y: height - BORDER - TITLE / 2.0,
+        size: height - 2.0 * BORDER - BLOCK_HEIGHT - TITLE,
+        order: 0,
+    };
+    let [largest, .., smallest, _] = sheet::PAPERS;
+    let paper = sheet::PAPERS
+        .iter()
+        .rev()
+        .filter(|p| p.1 >= smallest.1)
+        .find(|p| extent(ctx.snapshot(), &item(p))[2] <= p.1 - BORDER)
+        .unwrap_or(&largest);
+    let place = item(paper);
+    let tongue = language(ctx);
+    let sheet = sheet_of(ctx, &tongue, name, paper.0)?;
+    let list = PlaceItem {
+        sheet: IdParam(sheet),
+        kind: "schedule".to_owned(),
+        schedule: Some(IdParam(schedule)),
+        viewport: None,
+        x: Some(place.x),
+        y: Some(place.y),
+        size: Some(place.size),
+    };
+    place_item(ctx, list)?;
+    Ok(sheet)
+}
+
 /// A new sheet named after the set, with the first free number.
-fn sheet_of(ctx: &mut Context<'_>, tongue: &str, name: &str) -> Result<ObjectId> {
+pub(crate) fn sheet_of(
+    ctx: &mut Context<'_>,
+    tongue: &str,
+    name: &str,
+    paper: &str,
+) -> Result<ObjectId> {
     let used = spatial::objects(ctx.snapshot(), SHEET);
     let number = (1..100_000)
         .map(|n| defaults::assembly_sheet(tongue, n))
@@ -548,7 +628,7 @@ fn sheet_of(ctx: &mut Context<'_>, tongue: &str, name: &str) -> Result<ObjectId>
     let sheet = CreateSheet {
         number,
         name: Some(name.to_owned()),
-        paper: Some(PAPER.to_owned()),
+        paper: Some(paper.to_owned()),
         width: None,
         height: None,
         portrait: false,

@@ -5,7 +5,8 @@
 //! family fits every run (`archbuilder.component.place` gives the sizes).
 
 use super::{
-    Axis, C, Category, FD, FH, FW, Joint, Part, Rating, Spec, about, bx, d, disc, h, l, s, spec, w,
+    Axis, C, Category, FD, FH, FW, Joint, LIGHT, Part, Rating, Spec, about, bx, d, disc, h, l, s,
+    spec, w,
 };
 
 /// The accessories that stand in a run: key, category, length, entity and predefined type.
@@ -485,7 +486,24 @@ pub(super) fn ratings(key: &str) -> &'static [Rating] {
         };
     }
     match key {
-        "wall_light" => load!(15.0, 230.0, 1.0),
+        "wall_light" => &[
+            (
+                "apparent_load",
+                "Apparent load (VA)",
+                "Görünür güç (VA)",
+                15.0,
+            ),
+            ("voltage", "Voltage (V)", "Gerilim (V)", 230.0),
+            ("poles", "Poles", "Kutup sayısı", 1.0),
+            (LIGHT[0], "Light (lm)", "Işık akısı (lm)", 1000.0),
+            (LIGHT[1], "Color of light (K)", "Işık rengi (K)", 3000.0),
+            (
+                LIGHT[2],
+                "Beam (°), 0: all sides",
+                "Işık açısı (°), 0: her yön",
+                0.0,
+            ),
+        ],
         "emergency_light" | "exit_sign" => load!(5.0, 230.0, 1.0),
         "extract_fan" => &[
             ("flow", "Flow (l/s)", "Debi (l/s)", 25.0),

@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::Instant;
 
@@ -16,6 +16,7 @@ use arc_geom::view::{Projection, ViewFrame};
 use arc_ui::Intent;
 use archbuilder_commands::error::codes;
 use archbuilder_commands::walk::VIEW_SET_WALK;
+use archbuilder_io::photo::{self as traced, Paths, Progress};
 use archbuilder_io::picture::{
     Background, Horizon, SaveImage, SaveVideo, Video, jpeg, lay_behind, write_image,
 };
@@ -26,6 +27,7 @@ use archbuilder_model::walk::Walk;
 
 use super::WallInteraction;
 use super::views::{camera_of, frame_of};
+use crate::photo::{self, Shown};
 use crate::shortcuts::ui;
 
 struct Message {
@@ -52,6 +54,9 @@ const PLAYING: Message = Message {
 };
 const SAVING: Message = Message {
     message_id: "ab-film-saving",
+};
+const TRACING: Message = Message {
+    message_id: "ab-film-tracing",
 };
 
 /// The pictures drawn ahead of the thread that writes them.
@@ -101,7 +106,7 @@ struct Film {
     size: (u32, u32),
     /// The frames asked for, written and wanted.
     next: usize,
-    written: Arc<AtomicUsize>,
+    written: Arc<Progress>,
     total: usize,
     /// The view the pictures are of: its elements and style are drawn.
     view: Option<ObjectId>,
@@ -109,6 +114,13 @@ struct Film {
     pictures: Option<Sender<Drawn>>,
     done: Receiver<Result<()>>,
     path: PathBuf,
+}
+
+impl Drop for Film {
+    /// The thread of a film that is gone has nothing more to do.
+    fn drop(&mut self) {
+        self.written.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// What of a walk goes on in this tab.
@@ -146,7 +158,7 @@ fn write_video(
     pictures: &Receiver<Drawn>,
     path: &Path,
     p: &SaveVideo,
-    (total, written): (usize, &AtomicUsize),
+    (total, written): (usize, &Progress),
 ) -> Result<()> {
     let beside = path.with_extension("avi.part");
     let write = || {
@@ -159,7 +171,7 @@ fn write_video(
             let mut image = image?;
             lay_behind(&mut image.rgba8, image.width, p.background, horizon);
             video.frame(&jpeg(&image.rgba8, image.width, image.height)?)?;
-            written.fetch_add(1, Ordering::Relaxed);
+            written.rows.fetch_add(1, Ordering::Relaxed);
         }
         video.finish()?;
         archbuilder_commands::export_file::move_to(&beside, path)
@@ -170,6 +182,17 @@ fn write_video(
         let _ = std::fs::remove_file(&beside);
     }
     result
+}
+
+/// Puts white behind a plain, not premultiplied, picture.
+fn on_white(rgba: &mut [u8]) {
+    for pixel in rgba.chunks_exact_mut(4) {
+        let a = u32::from(pixel[3]);
+        for c in pixel.iter_mut() {
+            *c = u8::try_from((u32::from(*c) * a + 255 * (255 - a)) / 255).unwrap_or(u8::MAX);
+        }
+        pixel[3] = 255;
+    }
 }
 
 fn stopped() -> Error {
@@ -286,11 +309,26 @@ impl WallInteraction {
         let p: SaveImage = serde_json::from_value(intent.params.clone().into())
             .map_err(|e| Error::new(PARAMS_INVALID).with_source(e))?;
         p.check()?;
+        let height = p.height;
         let Some(view) = self.view_3d(cx) else {
             return Ok(());
         };
         let path = PathBuf::from(&p.path);
         let to = path.clone();
+        if let Some(paths) = p.rendering.paths() {
+            let write = self.traced(cx, p, paths)?;
+            // Rows of the picture take the place of frames; the viewport draws none of them.
+            self.film(
+                Err(*cx.camera()),
+                ((0, 0), usize::try_from(height).unwrap_or(1), view),
+                path,
+                write,
+            );
+            if let Some(film) = &mut self.habits.filming.film {
+                film.pictures = None;
+            }
+            return Ok(());
+        }
         self.film(
             Err(*cx.camera()),
             ((p.width, p.height), 1, view),
@@ -298,6 +336,37 @@ impl WallInteraction {
             move |pictures, _| write_picture(pictures, &to, p.background),
         );
         Ok(())
+    }
+
+    /// What puts the photorealistic picture `p` of the open 3D view together and writes it.
+    fn traced(
+        &self,
+        cx: &InteractionContext<'_>,
+        p: SaveImage,
+        paths: Paths,
+    ) -> Result<impl FnOnce(&Receiver<Drawn>, &Progress) -> Result<()> + Send + 'static> {
+        let snapshot = cx.document()?.snapshot();
+        let look = self.habits.shown_3d.map(|s| s.look).unwrap_or_default();
+        let lists = &self.habits.lists;
+        let shown = Shown {
+            hidden: lists.hidden.iter().copied().collect(),
+            isolated: lists.isolated.as_ref().map(|l| l.iter().copied().collect()),
+            sun: archbuilder_model::sun::toward(self.habits.true_north, &look.sun),
+            section: (self.habits.section.as_ref())
+                .and_then(|s| s.volume.as_ref())
+                .map(|b| [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]]),
+            sky: p.background == Background::Sky,
+        };
+        let camera = photo::view(cx.camera());
+        Ok(move |_: &Receiver<Drawn>, progress: &Progress| {
+            let scene = photo::scene(&snapshot, &shown, &progress.stop)?;
+            let size = (p.width, p.height);
+            let mut rgba = traced::render(&scene, &camera, size, paths, progress)?;
+            if p.background == Background::White {
+                on_white(&mut rgba);
+            }
+            write_image(Path::new(&p.path), &rgba, p.width, p.height)
+        })
     }
 
     /// Saves the walk of the open 3D view as the video `intent` names.
@@ -342,12 +411,12 @@ impl WallInteraction {
         route: std::result::Result<Route, ViewFrame>,
         (size, total, view): ((u32, u32), usize, Option<ObjectId>),
         path: PathBuf,
-        write: impl FnOnce(&Receiver<Drawn>, &AtomicUsize) -> Result<()> + Send + 'static,
+        write: impl FnOnce(&Receiver<Drawn>, &Progress) -> Result<()> + Send + 'static,
     ) {
         self.stop_play();
         let (pictures, drawn) = channel();
         let (finished, done) = channel();
-        let written = Arc::new(AtomicUsize::new(0));
+        let written = Arc::new(Progress::default());
         let count = Arc::clone(&written);
         std::thread::spawn(move || {
             // Nobody waits for the end of a film the person stopped.
@@ -407,7 +476,7 @@ impl WallInteraction {
             }
             return;
         }
-        if film.next >= film.written.load(Ordering::Relaxed) + AHEAD {
+        if film.next >= film.written.rows.load(Ordering::Relaxed) + AHEAD {
             return;
         }
         let Some(pictures) = film.pictures.clone() else {
@@ -456,11 +525,17 @@ impl WallInteraction {
             (&PLAYING, Vec::new())
         } else {
             let film = filming.film.as_ref().filter(|f| f.total > 1)?;
-            let written = film.written.load(Ordering::Relaxed);
-            (
-                &SAVING,
-                vec![("done", number(written)), ("total", number(film.total))],
-            )
+            let written = film.written.rows.load(Ordering::Relaxed);
+            // No picture is asked of the viewport for a photorealistic one: its size is none.
+            if film.size.0 == 0 {
+                let percent = 100 * written / film.total.max(1);
+                (&TRACING, vec![("percent", number(percent))])
+            } else {
+                (
+                    &SAVING,
+                    vec![("done", number(written)), ("total", number(film.total))],
+                )
+            }
         };
         let localizer = self.localizer(cx.language())?;
         Some(localizer.format(message.message_id, &args).text)

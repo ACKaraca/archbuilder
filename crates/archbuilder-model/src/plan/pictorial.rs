@@ -259,6 +259,7 @@ pub fn build_pictorial(
         scale: settings.scale,
         materials: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
+        runs: crate::selection::of_view(snapshot, view.id).is_some(),
     };
     source.phased = phased(snapshot, view, source.ids());
     let key = Filter::default().key();

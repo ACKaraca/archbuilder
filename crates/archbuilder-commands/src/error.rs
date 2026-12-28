@@ -179,6 +179,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-set-no-body",
     };
+    /// There is no duct, pipe or tray to draw.
+    pub const NO_RUNS: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_runs",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-runs",
+    };
     /// The run is too short where an accessory should stand.
     pub const ACCESSORY_NO_ROOM: ErrorCode = ErrorCode {
         code: "ab.cmd.accessory_no_room",

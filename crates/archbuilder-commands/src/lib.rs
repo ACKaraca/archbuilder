@@ -90,6 +90,7 @@ pub mod roof_parts;
 pub mod room;
 pub mod run;
 mod run_accessory;
+pub mod run_drawings;
 pub mod schedule;
 pub mod schedules;
 pub mod selection;
@@ -275,6 +276,7 @@ pub fn registry() -> Result<Registry> {
     walk::register(&mut registry)?;
     selection::register(&mut registry)?;
     set_drawings::register(&mut registry)?;
+    run_drawings::register(&mut registry)?;
     sheet::register(&mut registry)?;
     title_block::register(&mut registry)?;
     schedule::register(&mut registry)?;

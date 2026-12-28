@@ -26,6 +26,7 @@ use arc_solve::Value as SolveValue;
 use crate::element_type::{self as et, TypeKind};
 use crate::error::codes;
 use crate::expr::{self, DataType, Evaluated, Formula};
+use crate::fabrication::PartKind;
 use crate::quantity::{self, Quantities};
 use crate::schedule_docs as docs;
 use crate::spatial;
@@ -126,6 +127,10 @@ coded! {
         Connections = 25, "connections";
         /// The work items of the bill of quantities ([`crate::work_item`]).
         Bill = 26, "bill";
+        /// The parts of ducts, pipes and trays with their marks ([`crate::fabrication`]).
+        RunParts = 27, "run_parts";
+        /// The bars pipes, trays and conduits are cut from, with the pieces of each.
+        CutList = 28, "cut_list";
     }
 }
 
@@ -161,12 +166,16 @@ impl Category {
             Self::BarList => crate::types::REBAR,
             Self::Connections => crate::types::CONNECTION,
             Self::Bill => types::WORK_ITEM,
+            Self::RunParts | Self::CutList => crate::types::RUN,
         }
     }
 
     /// Whether a row gathers what several elements share instead of listing one element.
     const fn gathers(self) -> bool {
-        matches!(self, Self::Materials | Self::BarList)
+        matches!(
+            self,
+            Self::Materials | Self::BarList | Self::RunParts | Self::CutList
+        )
     }
 
     /// Whether the category lists objects of the type `key`.
@@ -206,6 +215,8 @@ impl Category {
             Self::BarList => &BAR_LIST_COLUMNS,
             Self::Connections => &CONNECTION_COLUMNS,
             Self::Bill => &BILL_COLUMNS,
+            Self::RunParts => &RUN_PART_COLUMNS,
+            Self::CutList => &CUT_LIST_COLUMNS,
         }
     }
 
@@ -267,6 +278,18 @@ impl Category {
                 "measure",
                 "filter",
             ],
+            Self::RunParts => &[
+                "mark",
+                "kind",
+                "section",
+                "length",
+                "angle",
+                "radius",
+                "count",
+                "total_length",
+                "area",
+            ],
+            Self::CutList => &["position", "section", "stock", "pieces", "rest"],
             Self::Circuits => &[
                 "panel", "slot", "name", "load", "current", "breaker", "wire",
             ],
@@ -629,27 +652,141 @@ const CONNECTION_COLUMNS: [Column; 9] = [
     COUNT_COLUMN,
 ];
 
-const BAR_LIST_COLUMNS: [Column; 14] = {
-    const fn read(key: &'static str, measure: Measure, sum: bool) -> Column {
-        col(key, measure, Edit::Read, sum, |_| Cell::Empty)
-    }
-    [
-        read("position", Measure::Count, false),
-        read("shape", Measure::Text, false),
-        read("shape_code", Measure::Text, false),
-        read("diameter", Measure::Length, false),
-        read("grade", Measure::Text, false),
-        read("bars", Measure::Number, true),
-        read("size_a", Measure::Length, false),
-        read("size_b", Measure::Length, false),
-        read("size_c", Measure::Length, false),
-        read("length", Measure::Length, false),
-        read("total_length", Measure::Length, true),
-        read("mass", Measure::Number, true),
-        read("host", Measure::Text, false),
-        read(COUNT, Measure::Count, true),
-    ]
-};
+const BAR_LIST_COLUMNS: [Column; 14] = [
+    read("position", Measure::Count, false),
+    read("shape", Measure::Text, false),
+    read("shape_code", Measure::Text, false),
+    read("diameter", Measure::Length, false),
+    read("grade", Measure::Text, false),
+    read("bars", Measure::Number, true),
+    read("size_a", Measure::Length, false),
+    read("size_b", Measure::Length, false),
+    read("size_c", Measure::Length, false),
+    read("length", Measure::Length, false),
+    read("total_length", Measure::Length, true),
+    read("mass", Measure::Number, true),
+    read("host", Measure::Text, false),
+    read(COUNT, Measure::Count, true),
+];
+
+/// The columns of the parts of runs. Their cells are made by [`part_values`].
+const RUN_PART_COLUMNS: [Column; 10] = [
+    read("mark", Measure::Text, false),
+    read("kind", Measure::Text, false),
+    read("section", Measure::Text, false),
+    read("length", Measure::Length, false),
+    read("angle", Measure::Number, false),
+    read("radius", Measure::Length, false),
+    read(COUNT, Measure::Count, true),
+    read("total_length", Measure::Length, true),
+    read("area", Measure::Area, true),
+    read("host", Measure::Text, false),
+];
+
+/// The columns of the cut list. Their cells are made by [`cut_list`].
+const CUT_LIST_COLUMNS: [Column; 6] = [
+    read("position", Measure::Count, false),
+    read("section", Measure::Text, false),
+    read("stock", Measure::Length, true),
+    read("pieces", Measure::Text, false),
+    read(COUNT, Measure::Count, true),
+    read("rest", Measure::Length, true),
+];
+
+/// A column whose cells are made with its row.
+const fn read(key: &'static str, measure: Measure, sum: bool) -> Column {
+    col(key, measure, Edit::Read, sum, |_| Cell::Empty)
+}
+
+fn millimeters(v: f64) -> Cell {
+    Cell::Number((v * 1000.0).round() / 1000.0)
+}
+
+/// The cells of a part of the runs.
+fn part_values(snapshot: &Snapshot, p: &crate::fabrication::Part) -> BTreeMap<&'static str, Cell> {
+    let runs: Vec<String> = p
+        .runs
+        .iter()
+        .filter_map(|id| {
+            let run = spatial::get(snapshot, *id)?;
+            types::text(&run.values, 0).map(str::to_owned)
+        })
+        .collect();
+    let (angle, radius) = match p.kind {
+        PartKind::Straight => (Cell::Empty, Cell::Empty),
+        PartKind::Elbow { angle, radius, .. } => (
+            Cell::Number((angle.to_degrees() * 10.0).round() / 10.0),
+            millimeters(radius),
+        ),
+    };
+    let count = count_f64(p.count);
+    BTreeMap::from([
+        ("mark", Cell::Text(p.mark.clone())),
+        ("kind", Cell::Text(docs::part_kind(snapshot, p))),
+        ("section", Cell::Text(p.size_text())),
+        ("length", millimeters(p.length)),
+        ("angle", angle),
+        ("radius", radius),
+        (COUNT, Cell::Number(count)),
+        ("total_length", millimeters(p.length * count)),
+        (
+            "area",
+            p.sheet()
+                .map_or(Cell::Empty, |a| Cell::Number(cents(a * count))),
+        ),
+        ("host", Cell::Text(runs.join(", "))),
+    ])
+}
+
+/// The rows of the cut list with the runs their pieces are for.
+fn cut_list(
+    snapshot: &Snapshot,
+    set: Option<ObjectId>,
+) -> Vec<(BTreeMap<&'static str, Cell>, Vec<ObjectId>)> {
+    let parts = crate::fabrication::parts(snapshot, set);
+    crate::fabrication::bars(&parts)
+        .into_iter()
+        .take(MAX_ROWS)
+        .zip(1..)
+        .filter_map(|(bar, number)| {
+            let mut pieces: Vec<(usize, usize)> = Vec::new();
+            for piece in &bar.pieces {
+                match pieces.last_mut() {
+                    Some((last, n)) if last == piece => *n += 1,
+                    _ => pieces.push((*piece, 1)),
+                }
+            }
+            let text: Vec<String> = pieces
+                .iter()
+                .filter_map(|(k, n)| {
+                    let p = parts.get(*k)?;
+                    let times = if *n > 1 {
+                        format!("{n} x ")
+                    } else {
+                        String::new()
+                    };
+                    Some(format!("{times}{} ({:.0} mm)", p.mark, p.length * 1000.0))
+                })
+                .collect();
+            let mut runs: Vec<ObjectId> = pieces
+                .iter()
+                .filter_map(|(k, _)| parts.get(*k))
+                .flat_map(|p| p.runs.iter().copied())
+                .collect();
+            runs.sort_unstable();
+            runs.dedup();
+            let cells = BTreeMap::from([
+                ("position", Cell::Number(count_f64(number))),
+                ("section", Cell::Text(parts.get(bar.like)?.size_text())),
+                ("stock", Cell::Number(bar.stock)),
+                ("pieces", Cell::Text(text.join(" + "))),
+                (COUNT, Cell::Number(count_f64(bar.pieces.len()))),
+                ("rest", millimeters(bar.rest)),
+            ]);
+            Some((cells, runs))
+        })
+        .collect()
+}
 
 /// The cells of a line of the bending schedule.
 fn bar_values(snapshot: &Snapshot, p: &crate::rebar::Position) -> BTreeMap<&'static str, Cell> {
@@ -1834,19 +1971,23 @@ pub(crate) fn source_rows(
             .collect();
     }
     if category.gathers() {
-        let lines: Vec<(BTreeMap<&'static str, Cell>, Vec<ObjectId>)> =
-            if category == Category::Materials {
-                takeoff(snapshot)
-                    .into_iter()
-                    .map(|t| (t.values(), t.elements))
-                    .collect()
-            } else {
-                crate::rebar::positions(snapshot)
-                    .into_iter()
-                    .take(MAX_ROWS)
-                    .map(|p| (bar_values(snapshot, &p), p.sets))
-                    .collect()
-            };
+        let lines: Vec<(BTreeMap<&'static str, Cell>, Vec<ObjectId>)> = match category {
+            Category::Materials => takeoff(snapshot)
+                .into_iter()
+                .map(|t| (t.values(), t.elements))
+                .collect(),
+            Category::RunParts => crate::fabrication::parts(snapshot, set)
+                .into_iter()
+                .take(MAX_ROWS)
+                .map(|p| (part_values(snapshot, &p), p.runs))
+                .collect(),
+            Category::CutList => cut_list(snapshot, set),
+            _ => crate::rebar::positions(snapshot)
+                .into_iter()
+                .take(MAX_ROWS)
+                .map(|p| (bar_values(snapshot, &p), p.sets))
+                .collect(),
+        };
         return lines
             .into_iter()
             .zip(1_u128..)

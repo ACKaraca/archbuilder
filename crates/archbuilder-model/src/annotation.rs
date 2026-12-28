@@ -124,6 +124,11 @@ coded! {
         /// The shortest walking path from the first point to the second with the clear width of
         /// the offset ([`crate::travel`]), with its length; found again as the model changes.
         TravelPath = 14, "travel_path";
+        /// The parts of the runs of a selection set (its text; every run without one), made again
+        /// as the runs change ([`crate::fabrication`]): in a drafting view the flat patterns of
+        /// the ducts, right and below of its point, on pages as wide as the wrap of which the
+        /// offset counts, from zero; in a plan the joints and marks of the parts.
+        Fabrication = 15, "fabrication";
     }
 }
 
@@ -1437,6 +1442,133 @@ impl Pen<'_> {
         self.add(id, drawn, false);
     }
 
+    /// The flat patterns of a page, or the marks of the parts in a plan.
+    fn fabrication(&mut self, id: ObjectId, a: &Annotation, view: &Object) {
+        let set = a.text.as_deref().and_then(|t| t.parse().ok());
+        if !crate::crop::is_drafting(self.snapshot, view.id) {
+            self.part_marks(id, set, view.header.owner);
+            return;
+        }
+        let Some(at) = a.anchors.first().map(|n| n.at) else {
+            return;
+        };
+        let parts = crate::fabrication::parts(self.snapshot, set);
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a page number"
+        )]
+        let page = a.offset.max(0.0).round() as usize;
+        let h = self.height;
+        let width = a.wrap.unwrap_or(4.0);
+        let pages = crate::fabrication::pages(&parts, width, blank_room(h));
+        let mut cuts = Drawn::default();
+        let mut folds = Vec::new();
+        for laid in pages.into_iter().nth(page).unwrap_or_default() {
+            let Some(part) = parts.get(laid.part) else {
+                continue;
+            };
+            let place = |p: &[f64; 2]| [at[0] + laid.at[0] + p[0], at[1] + laid.at[1] + p[1]];
+            let line: Vec<Point2> = laid
+                .blank
+                .outline
+                .iter()
+                .chain(laid.blank.outline.first())
+                .map(|p| point(place(p)))
+                .collect();
+            let _ = cuts.polyline(Part::Frame, &line);
+            folds.extend(laid.blank.folds.iter().map(|f| f.map(|p| place(&p))));
+            let (w, l) = laid.blank.size();
+            let times = part.count * laid.blank.count;
+            let above = place(&[0.0, l]);
+            for (k, text) in [
+                format!("{}  {times} x", part.mark),
+                format!("{:.0} x {:.0}", w * 1000.0, l * 1000.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let up = if k == 0 { 3.3 } else { 1.8 };
+                self.out.texts.push(Text {
+                    annotation: id,
+                    text,
+                    at: [above[0], above[1] + up * h],
+                    align: Align::TopLeft,
+                    rotation: 0.0,
+                    height: h,
+                    overridden: false,
+                    orphaned: false,
+                });
+            }
+        }
+        self.add(id, cuts, false);
+        for fold in folds {
+            self.dashes(id, &fold, &[1.2 * h, 0.6 * h]);
+        }
+    }
+
+    /// A tick at each joint and the mark beside the middle of each part of the runs of `storey`.
+    /// A mark that would cover another one is left out: the 3D view and the list still tell the part.
+    fn part_marks(&mut self, id: ObjectId, set: Option<ObjectId>, storey: Option<ObjectId>) {
+        let (parts, places) = crate::fabrication::parts_in_place(self.snapshot, set);
+        let h = self.height;
+        let mut ticks = Drawn::default();
+        let mut marked: Vec<([f64; 2], f64)> = Vec::new();
+        for place in places.iter().filter(|p| p.storey == storey) {
+            let Some(part) = parts.get(place.part) else {
+                continue;
+            };
+            let [a, b] = place.ends.map(|p| point([p[0], p[1]]));
+            let along = b - a;
+            let length = along.norm();
+            let half = part.section.0 / 2.0;
+            let side = if length > half.max(1.0e-6) {
+                let across = perp(along / length);
+                for end in [a, b] {
+                    let _ = ticks.polyline(
+                        Part::Frame,
+                        &[
+                            end - across * (half + 0.4 * h),
+                            end + across * (half + 0.4 * h),
+                        ],
+                    );
+                }
+                // Above a part that lies, left of one that stands.
+                if across.y > 1.0e-6 || (across.y.abs() <= 1.0e-6 && across.x < 0.0) {
+                    across
+                } else {
+                    -across
+                }
+            } else {
+                Vector2::new(
+                    std::f64::consts::FRAC_1_SQRT_2,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                )
+            };
+            let at = a + along * 0.5 + side * (half + h);
+            #[allow(clippy::cast_precision_loss, reason = "a short mark")]
+            let wide = part.mark.chars().count() as f64 * 0.7 * h;
+            let covers = |(p, w): &([f64; 2], f64)| {
+                (p[0] - at.x).abs() < (w + wide) / 2.0 && (p[1] - at.y).abs() < 1.2 * h
+            };
+            if marked.iter().any(covers) {
+                continue;
+            }
+            marked.push(([at.x, at.y], wide));
+            self.out.texts.push(Text {
+                annotation: id,
+                text: part.mark.clone(),
+                at: [at.x, at.y],
+                align: Align::Center,
+                rotation: 0.0,
+                height: h,
+                overridden: false,
+                orphaned: false,
+            });
+        }
+        self.add(id, ticks, false);
+    }
+
     /// The dashed outline of a plan region, seen in the window and not printed.
     fn region(&mut self, id: ObjectId, a: &Annotation) {
         let mut points: Vec<[f64; 2]> = a.anchors.iter().map(|n| n.at).collect();
@@ -2442,12 +2574,20 @@ fn draw(
                 pen.detail(entry.id, a);
             }
             Kind::Component => pen.component(entry.id, a),
+            Kind::Fabrication => pen.fabrication(entry.id, a, &object),
             Kind::TravelPath => pen.travel(entry.id, a, view),
             Kind::Tag => pen.tag(entry.id, a, orphaned),
             Kind::SpotElevation => pen.spot(entry.id, a, view, orphaned),
         }
     }
     pen.out
+}
+
+/// The gap between flat patterns drawn with texts `height` meters high, and the width of the text
+/// above each.
+#[must_use]
+pub fn blank_room(height: f64) -> (f64, f64) {
+    (2.5 * height, 9.0 * height)
 }
 
 /// The lineweight of annotation strokes, in millimeters.

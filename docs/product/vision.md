@@ -67,7 +67,7 @@ processes. The capability areas are listed in
 | Non-goal | Reason |
 |---|---|
 | Reverse engineering undocumented file formats or binaries, and running the compiled or protected scripts of other applications | Excluded for legal reasons by the suite's clean-room policy; native project and family files are exchanged through connectors that use the other application's public API ([30](capabilities/30-application-connectors.md)) |
-| A built-in path tracer | Photoreal output comes from RenderBuilder through the Arc Scene contract, which keeps one renderer for the suite |
+| A production renderer | Photoreal output comes from RenderBuilder through the Arc Scene contract, which keeps one renderer for the suite. Until RenderBuilder is ready, ArchBuilder makes simple photorealistic pictures itself |
 | Detailed civil design (alignments, corridors, grading optimization, networks) | Covered by CivilBuilder; ArchBuilder exchanges terrain and context with it |
 | Federated clash management across many models, 4D sequencing and 5D cost review | Covered by Arc Review; ArchBuilder provides in-document interference checks and BCF |
 | Native finite-element kernels, nonlinear and dynamic analysis, and code design checks | Linear static solving of simple cases runs in an open solver process (AB-ANALYT-051); other analyses and code design checks stay with analysis software, and results are imported and displayed |
