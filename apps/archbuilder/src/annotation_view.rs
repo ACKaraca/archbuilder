@@ -10,6 +10,18 @@ use archbuilder_model::annotation::{self, Align, Drawing};
 use archbuilder_model::plan;
 use archbuilder_model::spatial;
 
+/// What is filled in the color of its line: a gray that stands out on a light and a dark ground.
+const SOLID: [u8; 4] = [150, 155, 162, 255];
+
+thread_local! {
+    static GROUND: std::cell::Cell<[u8; 4]> = const { std::cell::Cell::new([255; 4]) };
+}
+
+/// Says the color of the ground of the drawing area, which masks are drawn in.
+pub fn set_ground(color: [u8; 4]) {
+    GROUND.set(color);
+}
+
 /// How far above the level the annotations are drawn, in meters.
 const RISE: f64 = 3.06;
 const INK: OverlayColor = OverlayColor::Ink;
@@ -108,6 +120,20 @@ fn placed(
     }
     for fill in &drawing.fills {
         let points = plan::flatten(&arc_geom::Curve2::Polyline(fill.outline.clone()));
+        // A mask covers the drawing under it with the ground of the view, as paper does in print.
+        let inside = match fill.background {
+            Some(b) if b >= 1.0 => arc_ui::OverlayColor::Rgba(GROUND.get()),
+            Some(_) => arc_ui::OverlayColor::Ink,
+            None => arc_ui::OverlayColor::Rgba(SOLID),
+        };
+        if points.len() >= 3 {
+            out.push(
+                ProductOverlay::Fill {
+                    rings: vec![points.iter().copied().map(at).collect()],
+                }
+                .colored(inside),
+            );
+        }
         if points.len() >= 2 {
             out.push(
                 ProductOverlay::Path {

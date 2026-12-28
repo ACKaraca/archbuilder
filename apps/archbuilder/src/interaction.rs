@@ -138,7 +138,8 @@ const REPEATED: [&str; 19] = [
 ];
 
 /// The detail commands and those that draw a path of clicked points in the plan.
-pub(crate) const DETAILS: [&str; 12] = [
+pub(crate) const DETAILS: [&str; 13] = [
+    archbuilder_commands::detail::DETAIL_COMPONENT,
     archbuilder_commands::detail::PLAN_REGION,
     archbuilder_commands::detail::MATCHLINE,
     archbuilder_commands::model_view::VIEW_CREATE_STEPPED,
@@ -2482,6 +2483,7 @@ impl Interaction for WallInteraction {
             {
                 self.stop_all();
                 crate::component_picker::close();
+                crate::detail_picker::close();
             }
             cx.ask(intent);
             return Ok(());
@@ -2531,6 +2533,7 @@ impl Interaction for WallInteraction {
         let action = if kept { LineAction::Cancel } else { action };
         if matches!(action, LineAction::Cancel | LineAction::ClearInput) {
             crate::component_picker::close();
+            crate::detail_picker::close();
             self.picker.reset();
             self.direct.cancel();
             self.band = None;
@@ -4656,6 +4659,25 @@ impl WallInteraction {
         {
             self.stop_all();
             return self.with_stairs(cx, |tool, env, run| tool.begin(env, run, command));
+        }
+        // The button opens the list of shapes; its choice comes back without points.
+        if command == archbuilder_commands::detail::DETAIL_COMPONENT
+            && !intent.params.contains_key("points")
+        {
+            if intent.params.is_empty() {
+                self.stop_all();
+                crate::detail_picker::open();
+                return Ok(());
+            }
+            let preset = intent.params.clone();
+            return self.with_stairs(cx, |tool, env, run| {
+                tool.begin_once(
+                    env,
+                    run,
+                    archbuilder_commands::detail::DETAIL_COMPONENT,
+                    preset,
+                )
+            });
         }
         if let Some(command) = DETAILS
             .into_iter()

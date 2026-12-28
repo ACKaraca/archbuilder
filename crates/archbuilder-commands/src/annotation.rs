@@ -846,6 +846,13 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
                 a.text = text;
             }
             Kind::Text | Kind::Matchline if text.is_some() => a.text = text,
+            Kind::Component
+                if text
+                    .as_deref()
+                    .is_some_and(|t| archbuilder_model::detail_shape::of_key(t).is_some()) =>
+            {
+                a.text = text;
+            }
             Kind::Region if text.as_deref().is_some_and(crate::detail::is_pattern) => a.text = text,
             Kind::Dimension => return Err(Error::new(codes::ANNOTATION_ANCHORS)),
             _ => return Err(Error::new(codes::ANNOTATION_TEXT_EMPTY)),
@@ -862,6 +869,10 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
     }
     if let Some(offset) = p.offset {
         a.offset = offset_of(Some(offset))?;
+        let size = archbuilder_model::detail_shape::SIZE_RANGE;
+        if a.kind == Kind::Component && !(size.0..=size.1).contains(&a.offset) {
+            return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+        }
     }
     if let Some(rotation) = p.rotation.filter(|r| r.is_finite()) {
         a.rotation = rotation;

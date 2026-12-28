@@ -1890,6 +1890,7 @@ occurrence's); a window type is `SINGLE_PANEL` or `DOUBLE_PANEL_VERTICAL`.
 | `ModelView`, stepped | View setting `section.steps`: `length:offset` pairs joined by `;`, at most 32 | A section whose cut moves sideways by `offset` at `length` along its line; one drawing per stretch, side by side |
 | `Material`, look in 3D | `texture` (enum), `texture_size` (width of a repeat in meters, 0 = usual), `texture_angle` (radians), `picture` (the bytes of a PNG or JPEG file, encoding `archbuilder.picture` 1) | The patterns are made from `color` when they are drawn and are not stored |
 | `ModelView`, walk | View setting `walk`: the seconds and the cameras (eye and target), at most 60 | The camera glides through them in order; times between cameras follow the length of the way |
+| `Annotation`, kind `detail_component` | `text` (key of the shape), `offset` (its height), `rotation`, `wrap` (spacing of a repeat), one free anchor or the path | The lines of the shape are made when it is drawn and are not stored |
 | `ViewTemplate`, `ViewFilter` | Controlled properties, rule tree | Bound by views |
 | `DetailLayer` | Drafting entities, annotations | Owned by one model view |
 | `Annotation` | Kind, anchors, style, overrides, state (record `archbuilder.annotation`, schema 1.0, owned by a plan view; fields in `types::annotation`: kind, anchors with role, object, other, point; style, rotation, offset, text, wrap, x, y, leader; refs clear on delete, state is derived) | Owned by a detail layer, drafting view or sheet |

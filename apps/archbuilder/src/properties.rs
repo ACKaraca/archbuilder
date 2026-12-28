@@ -2150,7 +2150,31 @@ const SPACE_LABELS: [(&str, Message); 7] = [
 ];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
-const ROOF_LABELS: [(&str, Message); 31] = [
+const ROOF_LABELS: [(&str, Message); 35] = [
+    (
+        "component_shape",
+        Message {
+            message_id: "ab-prop-component-shape",
+        },
+    ),
+    (
+        "component_size",
+        Message {
+            message_id: "ab-prop-component-size",
+        },
+    ),
+    (
+        "component_spacing",
+        Message {
+            message_id: "ab-prop-component-spacing",
+        },
+    ),
+    (
+        "component_turn",
+        Message {
+            message_id: "ab-prop-component-turn",
+        },
+    ),
     (
         "region_cut",
         Message {
@@ -3278,6 +3302,11 @@ fn label_text(localize: &dyn Localize, name: &str) -> String {
     const OVERHANG: Message = Message {
         message_id: "ab-prop-roof-edge-overhang",
     };
+    if let Some(shape) = name.strip_prefix(SHAPE_NAME) {
+        return crate::detail_picker::name_of(shape)
+            .and_then(|id| localize.message(id, &[]))
+            .unwrap_or_else(|| shape.to_owned());
+    }
     if let Some(layer) = name.strip_prefix(UNDERLAY_LAYER) {
         return localize
             .message(
@@ -4660,25 +4689,34 @@ fn shown(
         // `archbuilder.annotation.set` ([`annotation_edits`]).
         types::ANNOTATION => {
             use archbuilder_model::annotation::Kind;
-            let keep: &[(usize, &str)] =
-                match archbuilder_model::annotation::Annotation::from_values(&object.values)
-                    .map(|a| a.kind)
-                {
-                    Some(Kind::Dimension) => &[
-                        (types::annotation::STYLE, "style"),
-                        (types::annotation::TEXT, "override_text"),
-                    ],
-                    Some(Kind::Text) => &[
-                        (types::annotation::TEXT, "text"),
-                        (types::annotation::WRAP, "wrap"),
-                    ],
-                    Some(Kind::Matchline) => &[(types::annotation::TEXT, "text")],
-                    Some(Kind::PlanRegion) => &[
-                        (types::annotation::OFFSET, "region_cut"),
-                        (types::annotation::WRAP, "region_below"),
-                    ],
-                    _ => &[],
-                };
+            let annotation = archbuilder_model::annotation::Annotation::from_values(&object.values);
+            let keep: &[(usize, &str)] = match annotation.as_ref().map(|a| a.kind) {
+                Some(Kind::Component) => {
+                    let rows: &[(usize, &str)] = &[
+                        (types::annotation::TEXT, "component_shape"),
+                        (types::annotation::OFFSET, "component_size"),
+                        (types::annotation::ROTATION, "component_turn"),
+                        (types::annotation::WRAP, "component_spacing"),
+                    ];
+                    // One that stands alone has no spacing.
+                    let alone = annotation.is_some_and(|a| a.anchors.len() < 2);
+                    &rows[..rows.len() - usize::from(alone)]
+                }
+                Some(Kind::Dimension) => &[
+                    (types::annotation::STYLE, "style"),
+                    (types::annotation::TEXT, "override_text"),
+                ],
+                Some(Kind::Text) => &[
+                    (types::annotation::TEXT, "text"),
+                    (types::annotation::WRAP, "wrap"),
+                ],
+                Some(Kind::Matchline) => &[(types::annotation::TEXT, "text")],
+                Some(Kind::PlanRegion) => &[
+                    (types::annotation::OFFSET, "region_cut"),
+                    (types::annotation::WRAP, "region_below"),
+                ],
+                _ => &[],
+            };
             let (mut kept_fields, mut kept_values) = (Vec::new(), Vec::new());
             for (at, name) in keep {
                 if let (Some(decl), Some(value)) = (fields.get(*at), values.get(*at)) {
@@ -4690,6 +4728,13 @@ fn shown(
             }
             fields = kept_fields;
             values = kept_values;
+            // The name of the shape; another shape is another component.
+            if let (Some("component_shape"), Some(Some(Value::String(key)))) =
+                (fields.first().map(|f| f.name.as_str()), values.first_mut())
+            {
+                *key = label(&format!("{SHAPE_NAME}{key}"));
+                read_only.push("component_shape".to_owned());
+            }
         }
         // The building's base elevation has no effect yet: the levels carry the elevations.
         BUILDING => read_only.push("elevation".to_owned()),
@@ -4769,6 +4814,8 @@ fn phase_rows(
 
 /// The row of a layer of an underlay: whether it is drawn. Its label is the name after the colon.
 const UNDERLAY_LAYER: &str = "underlay_layer:";
+/// Before the key of the shape of a detail component whose name is asked for.
+const SHAPE_NAME: &str = "component_shape:";
 /// The most layers of an underlay with a row; `archbuilder.underlay.set` takes every one.
 const MAX_LAYER_ROWS: usize = 300;
 
@@ -5295,8 +5342,13 @@ pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
             ("style", style.map(serde_json::Value::from))
         }
         (Some("text" | "override_text"), Some(v)) => ("text", v.is_string().then(|| v.clone())),
-        (Some("wrap" | "region_below"), v) => ("wrap", v.filter(|v| v.is_number()).cloned()),
-        (Some("region_cut"), v) => ("offset", v.filter(|v| v.is_number()).cloned()),
+        (Some("wrap" | "region_below" | "component_spacing"), v) => {
+            ("wrap", v.filter(|v| v.is_number()).cloned())
+        }
+        (Some("component_turn"), v) => ("rotation", v.filter(|v| v.is_number()).cloned()),
+        (Some("region_cut" | "component_size"), v) => {
+            ("offset", v.filter(|v| v.is_number()).cloned())
+        }
         _ => return Vec::new(),
     };
     let Some(objects) = params.get("objects").and_then(|o| o.as_array()) else {
@@ -5312,6 +5364,11 @@ pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
                     let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;
                     let note = Annotation::from_values(&object.values)?;
                     serde_json::Value::from(note.wrap.unwrap_or(0.0) + change)
+                }
+                Some(change) if name == "rotation" => {
+                    let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;
+                    let component = Annotation::from_values(&object.values)?;
+                    serde_json::Value::from(component.rotation + change)
                 }
                 Some(change) if name == "offset" => {
                     let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;

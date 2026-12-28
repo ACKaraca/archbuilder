@@ -118,6 +118,9 @@ coded! {
         PlanRegion = 11, "plan_region";
         /// The line along which a plan is divided between views, with its text.
         Matchline = 12, "matchline";
+        /// A shape of [`crate::detail_shape`] (its text) as high as the offset: once at its only
+        /// point, turned by the rotation, or repeated along its points at the spacing of the wrap.
+        Component = 13, "detail_component";
     }
 }
 
@@ -1259,6 +1262,56 @@ impl Pen<'_> {
         self.add(id, drawn, false);
     }
 
+    /// A detail component: its shape at its point, or at each place along its points.
+    fn component(&mut self, id: ObjectId, a: &Annotation) {
+        use crate::detail_shape::{Inside, along, of_key, pieces};
+        let Some(shape) = a.text.as_deref().and_then(of_key) else {
+            return;
+        };
+        let points: Vec<[f64; 2]> = a.anchors.iter().map(|n| n.at).collect();
+        let places = match points.as_slice() {
+            [] => return,
+            [at] => vec![(*at, 0.0)],
+            path => along(
+                path,
+                a.wrap.unwrap_or(shape.spacing * a.offset.abs()),
+                shape.stacked,
+            ),
+        };
+        let lines = pieces(shape.key, a.offset.abs());
+        let mut drawn = Drawn::default();
+        for (at, angle) in places {
+            let (sin, cos) = (angle + a.rotation).sin_cos();
+            for piece in &lines {
+                let line: Vec<Point2> = piece
+                    .points
+                    .iter()
+                    .map(|[x, y]| Point2::new(at[0] + x * cos - y * sin, at[1] + x * sin + y * cos))
+                    .collect();
+                let _ = drawn.polyline(Part::Frame, &line);
+                let background = match piece.inside {
+                    Inside::Open => continue,
+                    Inside::Cover => Some(1.0),
+                    Inside::Solid => None,
+                };
+                let vertices = line
+                    .iter()
+                    .skip(1)
+                    .map(|p| PolylineVertex::new(*p, 0.0))
+                    .collect();
+                if let Ok(outline) = Polyline2::new(vertices, true) {
+                    self.out.fills.push(Fill {
+                        background,
+                        annotation: id,
+                        outline,
+                        orphaned: false,
+                    });
+                }
+            }
+        }
+        self.add(id, drawn, false);
+    }
+
     /// The dashed outline of a plan region, seen in the window and not printed.
     fn region(&mut self, id: ObjectId, a: &Annotation) {
         let mut points: Vec<[f64; 2]> = a.anchors.iter().map(|n| n.at).collect();
@@ -2034,6 +2087,7 @@ fn draw(
             Kind::Line | Kind::Region | Kind::Mask | Kind::Insulation | Kind::BreakLine => {
                 pen.detail(entry.id, a);
             }
+            Kind::Component => pen.component(entry.id, a),
             Kind::Tag => pen.tag(entry.id, a, orphaned),
             Kind::SpotElevation => pen.spot(entry.id, a, view, orphaned),
         }

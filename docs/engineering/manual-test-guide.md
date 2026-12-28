@@ -943,6 +943,18 @@ axes or selection. With **Transparent**, a PNG has no background.
 counts the pictures; you can go on working in the view; the AVI file plays in the media player of the system
 and takes that time. Esc while it is saved leaves no file.
 
+### 5.37 Release 0.2.8: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.8.
+
+**T-5.37.1 Detail component.** In a plan or a drafting view, **Annotate > Component**, choose Steel I section,
+**Place**, click two places, Esc. **Expect:** the shape follows the pointer and stands at both places; what lies
+under it is hidden. Select one: **Height** and **Turn** change it in Properties.
+
+**T-5.37.2 Repeat.** The same with Reinforcing bar, **Repeat along a path** and a spacing of 150 mm; click a
+path with a corner, Enter. **Expect:** filled bars at even gaps, one at each end. Change **Spacing**: the count
+follows. With Brick along a line straight up, the bricks lie level.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

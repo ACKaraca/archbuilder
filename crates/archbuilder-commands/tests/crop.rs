@@ -222,6 +222,48 @@ fn a_plan_drawing_has_its_grids_with_bubbles_cut_at_the_crop() {
 }
 
 #[test]
+fn a_component_stands_once_or_repeats_along_a_path() {
+    let env = Env::new();
+    wall(&env, [0.0, 0.0], [4.0, 0.0]);
+    let made = env
+        .run("archbuilder.view.create_drafting", json!({}))
+        .unwrap();
+    let view = id_of(&made.value, "view");
+    let make = |params: Json| env.run("archbuilder.detail.component", params);
+    let v = view.to_string();
+    let beam = id_of(
+        &make(json!({"view": v, "points": [[0.0, 0.0]], "shape": "i_section", "size": 0.3}))
+            .unwrap()
+            .value,
+        "annotation",
+    );
+    let bars = id_of(
+        &make(json!({"view": v, "points": [[1.0, 0.0], [2.0, 0.0]], "shape": "rebar", "spacing": 0.2}))
+            .unwrap()
+            .value,
+        "annotation",
+    );
+    let fills = |id| {
+        let drawn = annotation::drawing(&env.snapshot(), view, '.');
+        drawn
+            .fills
+            .into_iter()
+            .filter(|f| f.annotation == id)
+            .count()
+    };
+    assert_eq!((fills(beam), fills(bars)), (1, 6));
+    let set = |params: Json| env.run("archbuilder.annotation.set", params);
+    let bars = bars.to_string();
+    set(json!({"annotation": bars, "wrap": 0.1, "text": "bolt"})).unwrap();
+    assert_eq!(fills(bars.parse().unwrap()), 11 * 3);
+    assert!(set(json!({"annotation": bars, "text": "nothing"})).is_err());
+    assert!(set(json!({"annotation": bars, "offset": 0.0})).is_err());
+    assert!(make(json!({"view": v, "points": [[0.0, 0.0]], "shape": "x"})).is_err());
+    let two = json!([[0.0, 0.0], [1.0, 0.0]]);
+    assert!(make(json!({"view": v, "points": two, "repeat": false})).is_err());
+}
+
+#[test]
 fn a_drafting_view_holds_detail_items_and_a_mask_prints_as_paper() {
     let env = Env::new();
     wall(&env, [0.0, 0.0], [4.0, 0.0]);

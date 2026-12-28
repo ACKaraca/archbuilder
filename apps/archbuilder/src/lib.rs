@@ -51,6 +51,7 @@ pub mod component_picker;
 pub mod corner_tool;
 pub mod datum_tool;
 pub mod datum_view;
+pub mod detail_picker;
 pub mod direct;
 mod display_dialog;
 pub mod extract_ceiling;

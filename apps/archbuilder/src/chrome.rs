@@ -2141,6 +2141,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-detail-component",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-component-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_COMPONENT,
+                            "detail-component",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-detail-break",
                             },
                             Some(Message {
@@ -3407,6 +3418,7 @@ pub fn icons() -> Vec<(String, String)> {
         "detail-region",
         "detail-mask",
         "detail-insulation",
+        "detail-component",
         "detail-break",
         "view-drafting",
         "save-camera",
