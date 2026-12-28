@@ -1792,7 +1792,8 @@ fn site_plan(
     };
     let there = view::all(snapshot)
         .into_iter()
-        .find(|v| view_settings::of_view(snapshot, v.id, SITE_VIEW).is_some());
+        // The plans of a shadow study are seen like a site plan but are not it.
+        .find(|v| view_settings::of_view(snapshot, v.id, SITE_VIEW).as_deref() == Some("true"));
     if let Some(view) = there {
         refresh_site(out, scene, houses, (view.id, plot));
         return;

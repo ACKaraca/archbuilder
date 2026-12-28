@@ -116,6 +116,10 @@ coded! {
         Revisions = 22, "revisions";
         /// The members of selection sets, the parts list of a set.
         Members = 23, "members";
+        /// The bending schedule: one row per shape, diameter and length of reinforcing bar.
+        BarList = 24, "bar_list";
+        /// Steel connections with their plates, bolts and welds.
+        Connections = 25, "connections";
     }
 }
 
@@ -148,7 +152,14 @@ impl Category {
             Self::Views => types::PLAN_VIEW,
             Self::Revisions => types::REVISION,
             Self::Members => types::SELECTION_SET,
+            Self::BarList => crate::types::REBAR,
+            Self::Connections => crate::types::CONNECTION,
         }
+    }
+
+    /// Whether a row gathers what several elements share instead of listing one element.
+    const fn gathers(self) -> bool {
+        matches!(self, Self::Materials | Self::BarList)
     }
 
     /// Whether the category lists objects of the type `key`.
@@ -185,6 +196,8 @@ impl Category {
             Self::Views => &VIEW_COLUMNS,
             Self::Revisions => &REVISION_COLUMNS,
             Self::Members => &SET_COLUMNS,
+            Self::BarList => &BAR_LIST_COLUMNS,
+            Self::Connections => &CONNECTION_COLUMNS,
         }
     }
 
@@ -212,6 +225,29 @@ impl Category {
             Self::Views => &["name", "kind", "scale", "sheet"],
             Self::Revisions => &["number", "date", "description", "sheet"],
             Self::Members => &["mark", "kind", "type", "length", "volume", "mass"],
+            Self::Connections => &[
+                "mark",
+                "kind",
+                "host",
+                "thickness",
+                "bolt",
+                "bolts",
+                "weld",
+                "mass",
+            ],
+            Self::BarList => &[
+                "position",
+                "shape",
+                "shape_code",
+                "diameter",
+                "bars",
+                "size_a",
+                "size_b",
+                "size_c",
+                "length",
+                "total_length",
+                "mass",
+            ],
             Self::Circuits => &[
                 "panel", "slot", "name", "load", "current", "breaker", "wire",
             ],
@@ -313,6 +349,10 @@ impl Source<'_> {
                 .map_or(Cell::Empty, Cell::Text),
             _ => Cell::Empty,
         }
+    }
+
+    fn connection(&self) -> Option<crate::connection::Connection> {
+        crate::connection::Connection::from_values(&self.object.values)
     }
 
     fn is(&self, key: &str) -> bool {
@@ -526,6 +566,110 @@ const REBAR_COLUMNS: [Column; 7] = [
     col("mass", Measure::Number, Edit::Read, true, |s| s.mass()),
     COUNT_COLUMN,
 ];
+
+const CONNECTION_COLUMNS: [Column; 9] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("kind", Measure::Text, Edit::Read, false, |s| {
+        s.connection().map_or(Cell::Empty, |c| {
+            Cell::Text(crate::schedule_docs::connection(s.snapshot, c.kind))
+        })
+    }),
+    col("host", Measure::Text, Edit::Read, false, |s| {
+        s.named("host")
+    }),
+    col(
+        "thickness",
+        Measure::Length,
+        Edit::Field("thickness"),
+        false,
+        |s| {
+            let c = s.connection();
+            c.map_or(Cell::Empty, |c| Cell::Number(c.thickness))
+        },
+    ),
+    col(
+        "bolt",
+        Measure::Length,
+        Edit::Field("bolt_diameter"),
+        false,
+        |s| {
+            let c = s.connection();
+            c.map_or(Cell::Empty, |c| Cell::Number(c.bolt))
+        },
+    ),
+    col("bolts", Measure::Number, Edit::Read, true, |s| {
+        crate::connection::parts(s.snapshot, s.object)
+            .map_or(Cell::Empty, |p| Cell::Number(count_f64(p.bolts.len())))
+    }),
+    col("weld", Measure::Length, Edit::Field("weld"), false, |s| {
+        let weld = s.connection().and_then(|c| c.weld);
+        weld.map_or(Cell::Empty, Cell::Number)
+    }),
+    col("mass", Measure::Number, Edit::Read, true, |s| s.mass()),
+    COUNT_COLUMN,
+];
+
+const BAR_LIST_COLUMNS: [Column; 14] = {
+    const fn read(key: &'static str, measure: Measure, sum: bool) -> Column {
+        col(key, measure, Edit::Read, sum, |_| Cell::Empty)
+    }
+    [
+        read("position", Measure::Count, false),
+        read("shape", Measure::Text, false),
+        read("shape_code", Measure::Text, false),
+        read("diameter", Measure::Length, false),
+        read("grade", Measure::Text, false),
+        read("bars", Measure::Number, true),
+        read("size_a", Measure::Length, false),
+        read("size_b", Measure::Length, false),
+        read("size_c", Measure::Length, false),
+        read("length", Measure::Length, false),
+        read("total_length", Measure::Length, true),
+        read("mass", Measure::Number, true),
+        read("host", Measure::Text, false),
+        read(COUNT, Measure::Count, true),
+    ]
+};
+
+/// The cells of a line of the bending schedule.
+fn bar_values(snapshot: &Snapshot, p: &crate::rebar::Position) -> BTreeMap<&'static str, Cell> {
+    let size = |k: usize| {
+        p.bend
+            .sizes
+            .get(k)
+            .copied()
+            .flatten()
+            .map_or(Cell::Empty, |v| Cell::Number(cents(v)))
+    };
+    let total = p.length * count_f64(p.bars);
+    let steel = std::f64::consts::PI * p.diameter * p.diameter / 4.0 * crate::rebar::DENSITY;
+    let hosts: Vec<String> = p
+        .hosts
+        .iter()
+        .filter_map(|id| {
+            let host = spatial::get(snapshot, *id)?;
+            types::text(&host.values, 0).map(str::to_owned)
+        })
+        .collect();
+    BTreeMap::from([
+        ("position", Cell::Number(count_f64(p.number))),
+        ("shape", Cell::Shape(p.bend.sketch())),
+        ("shape_code", Cell::Text(p.bend.code.to_owned())),
+        ("diameter", Cell::Number(p.diameter)),
+        ("grade", Cell::Text(p.grade.name().to_uppercase())),
+        ("bars", Cell::Number(count_f64(p.bars))),
+        ("size_a", size(0)),
+        ("size_b", size(1)),
+        ("size_c", size(2)),
+        ("length", Cell::Number(p.length)),
+        ("total_length", Cell::Number(cents(total))),
+        ("mass", Cell::Number(cents(total * steel))),
+        ("host", Cell::Text(hosts.join(", "))),
+        (COUNT, Cell::Number(count_f64(p.sets.len()))),
+    ])
+}
 
 const WALL_COLUMNS: [Column; 11] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
@@ -1065,6 +1209,8 @@ pub enum Cell {
     Bool(bool),
     /// A calculated field that failed: the error code.
     Error(String),
+    /// A sketch: a line in a box three wide and one high, from its lower left.
+    Shape(Vec<[f64; 2]>),
 }
 
 impl Cell {
@@ -1084,7 +1230,7 @@ impl Cell {
     #[must_use]
     pub fn display(&self) -> String {
         match self {
-            Self::Empty => String::new(),
+            Self::Empty | Self::Shape(_) => String::new(),
             Self::Text(t) | Self::Error(t) => t.clone(),
             Self::Number(v) => plain(*v),
             Self::Bool(b) => b.to_string(),
@@ -1637,16 +1783,28 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
 
     // Every element's values by key; the filter and the sort read keys that are not shown.
     let mut items: Vec<(ObjectId, BTreeMap<&str, Cell>)> = Vec::new();
-    // A takeoff row stands for a material, under a stand-in identifier.
+    // A row of a takeoff or a bending schedule stands for several elements, under a stand-in
+    // identifier.
     let mut used: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
-    let rows_of: Vec<(ObjectId, BTreeMap<&str, Cell>)> = if category == Category::Materials {
-        takeoff(snapshot)
+    let rows_of: Vec<(ObjectId, BTreeMap<&str, Cell>)> = if category.gathers() {
+        let lines: Vec<(BTreeMap<&str, Cell>, Vec<ObjectId>)> = if category == Category::Materials {
+            takeoff(snapshot)
+                .into_iter()
+                .map(|t| (t.values(), t.elements))
+                .collect()
+        } else {
+            crate::rebar::positions(snapshot)
+                .into_iter()
+                .take(MAX_ROWS)
+                .map(|p| (bar_values(snapshot, &p), p.sets))
+                .collect()
+        };
+        lines
             .into_iter()
             .zip(1_u128..)
-            .map(|(t, n)| {
+            .map(|((values, elements), n)| {
                 let id = <ObjectId as arc_base::id::Identifier>::from_u128(n);
-                let values = t.values();
-                used.insert(id, t.elements);
+                used.insert(id, elements);
                 (id, values)
             })
             .collect()
@@ -1776,7 +1934,7 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
     // An aggregated row counts its elements.
     for row in &mut rows {
         for (c, cell) in columns.iter().zip(&mut row.cells) {
-            if c.key == COUNT && !c.calculated && category != Category::Materials {
+            if c.key == COUNT && !c.calculated && !category.gathers() {
                 *cell = Cell::Number(count_f64(row.elements.len()));
             }
         }

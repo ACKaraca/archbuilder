@@ -1489,6 +1489,16 @@ pub mod rebar {
     pub const FACE: usize = 11;
     /// The field `pinned`.
     pub const PINNED: usize = 12;
+    /// The bend at the start of each bar (absent: none).
+    pub const START_HOOK: usize = 17;
+    /// The bend at the end of each bar (absent: none).
+    pub const END_HOOK: usize = 18;
+    /// The length of the bent leg (absent: by the diameter).
+    pub const HOOK_LENGTH: usize = 19;
+    /// How far longitudinal bars run past the end of their host (absent: not).
+    pub const EXTENSION: usize = 20;
+    /// Whether the ties are one winding bar.
+    pub const SPIRAL: usize = 21;
 }
 
 /// Field positions of `archbuilder.load_case`.
@@ -1545,6 +1555,10 @@ pub mod connection {
     pub const COLUMNS: usize = 9;
     /// The field `pinned`.
     pub const PINNED: usize = 10;
+    /// How far it runs along the member (absent: from the section).
+    pub const REACH: usize = 15;
+    /// The throat of the welds (absent: not given).
+    pub const WELD: usize = 16;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -3678,7 +3692,7 @@ fn arcs_field(minor: u32) -> FieldDecl {
     .since_minor(minor)
 }
 
-fn optional_length(name: &str, range: (f64, f64)) -> FieldDecl {
+pub(crate) fn optional_length(name: &str, range: (f64, f64)) -> FieldDecl {
     FieldDecl::new(name, ValueType::Quantity(Dimension::LENGTH))
         .optional()
         .with_bound(real(range))
@@ -4793,6 +4807,8 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             optional_length("lean_y", crate::structural::LEAN_RANGE),
         ]],
         BEAM => vec![vec![optional_length("bend", crate::structural::BEND_RANGE)]],
+        REBAR => vec![crate::rebar::late_fields()],
+        CONNECTION => vec![crate::connection::late_fields()],
         ROOF_EXTRUSION => vec![vec![
             FieldDecl::new("revolved", ValueType::Bool)
                 .optional()

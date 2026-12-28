@@ -27,6 +27,8 @@ const SECTION_TYPE: u32 = role::CALLER_FIRST + 16;
 const PILE: u32 = role::CALLER_FIRST + 17;
 /// The role of a member of a beam system or truss in [`derived_id`].
 const PIECE: u32 = role::CALLER_FIRST + 18;
+/// The role of a further plate of a connection in [`derived_id`].
+const PLATE: u32 = role::CALLER_FIRST + 20;
 /// The role of a bar of a set in [`derived_id`].
 const BAR: u32 = role::CALLER_FIRST + 19;
 const FOOTING_SET: &str = "Qto_FootingBaseQuantities";
@@ -147,23 +149,33 @@ impl Mapper<'_> {
         }
     }
 
-    /// The plate of a connection as an `IfcPlate`; the schema writer has no fasteners, so the
+    /// The plates of a connection, each an `IfcPlate`; the schema writer has no fasteners, so the
     /// bolts are reported.
     fn connection(&mut self, object: &Object, storey: ObjectId, level: f64) {
-        let solid = connection::parts(self.snapshot, object)
-            .and_then(|p| brep(&p.plate.solids, &WORLD, level));
-        let Some(solid) = solid else {
+        let Some(parts) = connection::parts(self.snapshot, object) else {
             return self.lose(reasons::NOT_EXPORTED, "IFCPLATE", object);
         };
-        let mut element = Element::new(
-            object.id.as_u128(),
-            ElementKind::Plate,
-            &name_of(object),
-            storey.as_u128(),
-        );
-        element.body = Some(solid);
-        self.elements.push(element);
-        self.exported += 1;
+        for (k, plate) in (0_u32..).zip(&parts.plates) {
+            let Some(solid) = brep(&plate.solids, &WORLD, level) else {
+                return self.lose(reasons::BODY_NOT_EXPORTED, "IFCPLATE", object);
+            };
+            let id = object.id.as_u128();
+            let (id, name) = if k == 0 {
+                (id, name_of(object))
+            } else {
+                (
+                    derived_id(id, PLATE, k),
+                    format!("{} {}", name_of(object), k + 1),
+                )
+            };
+            let mut element = Element::new(id, ElementKind::Plate, &name, storey.as_u128());
+            element.body = Some(solid);
+            self.elements.push(element);
+            self.exported += 1;
+        }
+        if parts.bolts.is_empty() {
+            return;
+        }
         self.lose(reasons::BOLTS_NOT_EXPORTED, "IFCMECHANICALFASTENER", object);
     }
 

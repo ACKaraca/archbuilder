@@ -173,6 +173,20 @@ pub fn toward(true_north: f64, setting: &Setting) -> [f64; 3] {
     [around.cos() * flat, around.sin() * flat, sun.altitude.sin()]
 }
 
+/// The way of the sun on the day of `setting`: the direction toward it at every ten minutes it is
+/// up, with the minute of the day.
+#[must_use]
+pub fn day(true_north: f64, setting: &Setting) -> Vec<(u32, [f64; 3])> {
+    (0..24 * 60)
+        .step_by(10)
+        .map(|minute| {
+            let time = (minute / 60, minute % 60);
+            (minute, toward(true_north, &Setting { time, ..*setting }))
+        })
+        .filter(|(_, d)| d[2] > 0.0)
+        .collect()
+}
+
 /// The horizontal move of a shadow per meter of height, in project coordinates; `None` while the
 /// sun is down.
 #[must_use]

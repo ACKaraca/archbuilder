@@ -2890,6 +2890,108 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "start_hook",
+        Message {
+            message_id: "ab-prop-struct-start-hook",
+        },
+    ),
+    (
+        "end_hook",
+        Message {
+            message_id: "ab-prop-struct-end-hook",
+        },
+    ),
+    (
+        "hook_length",
+        Message {
+            message_id: "ab-prop-struct-hook-length",
+        },
+    ),
+    (
+        "extension",
+        Message {
+            message_id: "ab-prop-struct-extension",
+        },
+    ),
+    (
+        "spiral",
+        Message {
+            message_id: "ab-prop-struct-spiral",
+        },
+    ),
+    (
+        "no_hook",
+        Message {
+            message_id: "ab-prop-struct-no-hook",
+        },
+    ),
+    (
+        "hook_90",
+        Message {
+            message_id: "ab-prop-struct-hook-90",
+        },
+    ),
+    (
+        "hook_135",
+        Message {
+            message_id: "ab-prop-struct-hook-135",
+        },
+    ),
+    (
+        "hook_180",
+        Message {
+            message_id: "ab-prop-struct-hook-180",
+        },
+    ),
+    (
+        "angle_cleat",
+        Message {
+            message_id: "ab-prop-struct-angle-cleat",
+        },
+    ),
+    (
+        "haunch",
+        Message {
+            message_id: "ab-prop-struct-haunch",
+        },
+    ),
+    (
+        "splice",
+        Message {
+            message_id: "ab-prop-struct-splice",
+        },
+    ),
+    (
+        "gusset",
+        Message {
+            message_id: "ab-prop-struct-gusset",
+        },
+    ),
+    (
+        "stiffener",
+        Message {
+            message_id: "ab-prop-struct-stiffener",
+        },
+    ),
+    (
+        "cap_plate",
+        Message {
+            message_id: "ab-prop-struct-cap-plate",
+        },
+    ),
+    (
+        "reach",
+        Message {
+            message_id: "ab-prop-struct-reach",
+        },
+    ),
+    (
+        "weld",
+        Message {
+            message_id: "ab-prop-struct-weld",
+        },
+    ),
+    (
         "b420c",
         Message {
             message_id: "ab-prop-struct-b420c",

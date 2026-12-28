@@ -1447,6 +1447,72 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "fin-plate",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-angle-cleat",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-angle-cleat-hint",
+                            }),
+                            archbuilder_commands::connection::ANGLE_CLEAT,
+                            "angle-cleat",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-haunch",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-haunch-hint",
+                            }),
+                            archbuilder_commands::connection::HAUNCH,
+                            "haunch",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-splice",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-splice-hint",
+                            }),
+                            archbuilder_commands::connection::SPLICE,
+                            "splice",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-gusset",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-gusset-hint",
+                            }),
+                            archbuilder_commands::connection::GUSSET,
+                            "gusset",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-stiffener",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-stiffener-hint",
+                            }),
+                            archbuilder_commands::connection::STIFFENER,
+                            "stiffener",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-cap-plate",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-cap-plate-hint",
+                            }),
+                            archbuilder_commands::connection::CAP_PLATE,
+                            "cap-plate",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
             ],
@@ -1759,6 +1825,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::sun::VIEW_SUN,
                             "shadows",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-sun-study",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-sun-study-hint",
+                            }),
+                            archbuilder_commands::sun::SUN_STUDY,
+                            "sun-study",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -3349,9 +3426,16 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "sun-study",
         "base-plate",
         "end-plate",
         "fin-plate",
+        "angle-cleat",
+        "haunch",
+        "splice",
+        "gusset",
+        "stiffener",
+        "cap-plate",
         "analytical",
         "rebar-cage",
         "rebar-area",

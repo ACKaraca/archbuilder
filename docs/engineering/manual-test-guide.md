@@ -1002,6 +1002,31 @@ sheet with an elevation, a plan, a section and a parts list that show these elem
 the set under **Selection sets** and a 3D view of it alone. Select another wall, right-click the set, **Add the
 selection**: it appears in all drawings and in the list.
 
+### 5.39 Release 0.2.10: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.10.
+
+**T-5.39.1 Hooks.** Reinforce a concrete beam (**Structure > Rebar cage**), select its longitudinal bars, set **Bend at start**
+and **Bend at end** to 90° leg. **Expect:** in 3D the bars turn up or down inside the beam; the mass in Properties grows.
+
+**T-5.39.2 Spiral.** Reinforce a round concrete column (section `D400`), select the ties, tick **Spiral tie**. **Expect:** one bar
+winds up the column. Ctrl+Z gives the ties back.
+
+**T-5.39.3 Foundation.** Select a pad footing, **Area rebar**. **Expect:** a mesh near its bottom.
+
+**T-5.39.4 Bending schedule.** In the Schedules panel make a **Bending Schedule** and place it on a sheet. **Expect:** one row per
+shape and length; the sheet shows a sketch in each row.
+
+**T-5.39.5 Connections.** Select a steel beam (`IPE300`) and press each new button of **Connections** in turn; undo after
+each. **Expect:** cleats beside the web, a haunch under both ends, plates over the flanges at the end, stiffeners between the
+flanges. A concrete beam gives a message and no plate.
+
+**T-5.39.6 Shadow study.** **View > Shadow study**. **Expect:** a sheet with nine plans, a row per day and a column per time; the
+shadows of December are the longest.
+
+**T-5.39.7 Sun path.** In 3D open **Display options**, group Light, tick **Sun path**, turn shadows on and press **Run through
+the day**. **Expect:** a ring with N, E, S, W, the arcs of the sun with the hours, and shadows that turn without stutter.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

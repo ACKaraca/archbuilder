@@ -3,6 +3,7 @@
 
 use arc_doc::{Object, Snapshot};
 
+use crate::connection::ConnectionKind;
 use crate::model_view::{ModelView, ViewKind};
 use crate::sheet::{self, Sheet};
 use crate::types::{self, PLAN_VIEW};
@@ -123,6 +124,22 @@ const KINDS: [(&str, &str, &str); 27] = [
         "İçe aktarılan öğe",
     ),
 ];
+
+/// What a steel connection of `kind` is called in a schedule.
+pub(crate) fn connection(snapshot: &Snapshot, kind: ConnectionKind) -> String {
+    let (english, turkish) = match kind {
+        ConnectionKind::BasePlate => ("Base plate", "Taban levhası"),
+        ConnectionKind::EndPlate => ("End plate", "Alın levhası"),
+        ConnectionKind::FinPlate => ("Fin plate", "Gövde levhası"),
+        ConnectionKind::AngleCleat => ("Angle cleats", "Köşebentli birleşim"),
+        ConnectionKind::Haunch => ("Haunch", "Guseli birleşim"),
+        ConnectionKind::Splice => ("Splice", "Ek levhalı birleşim"),
+        ConnectionKind::Gusset => ("Gusset plate", "Bayrak levhası"),
+        ConnectionKind::Stiffener => ("Stiffeners", "Berkitme levhaları"),
+        ConnectionKind::CapPlate => ("Cap plate", "Başlık levhası"),
+    };
+    word(snapshot, english, turkish)
+}
 
 /// The text of the field `key` of any element of the model.
 pub(crate) fn of_element(snapshot: &Snapshot, object: &Object, key: &str) -> Option<String> {

@@ -2691,6 +2691,7 @@ impl Interaction for WallInteraction {
                     || text.trim() == STATISTICS
                     || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
                     || text.trim() == archbuilder_commands::set_drawings::SET_DRAW
+                    || text.trim() == archbuilder_commands::sun::SUN_STUDY
                     || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
                     || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE
                     || text.trim() == archbuilder_commands::loads::SPACE_LOADS
@@ -4754,9 +4755,15 @@ impl WallInteraction {
         };
         self.after_command(cx);
         self.say_outcome(cx, command, &outcome.value);
-        // An assembly shows itself: its sheet and views wait in the browser.
-        if command == archbuilder_commands::set_drawings::SET_DRAW
-            && let Some(view) = outcome.value.pointer("/views/3").and_then(|v| v.as_str())
+        // An assembly or a shadow study shows itself: its sheet and other views wait in the browser.
+        let first = match command {
+            archbuilder_commands::set_drawings::SET_DRAW => Some("/views/3"),
+            archbuilder_commands::sun::SUN_STUDY => Some("/views/0"),
+            _ => None,
+        };
+        if let Some(view) = first
+            .and_then(|at| outcome.value.pointer(at))
+            .and_then(|v| v.as_str())
         {
             return self.open_view(
                 cx,
