@@ -73,6 +73,8 @@ pub(crate) fn running_prompt() -> &'static str {
 pub const TYPED_WORDS: &[&str] = &[
     "results",
     "performance",
+    "ratios",
+    "renumber",
     "macros",
     "graphs",
     "hide",
@@ -1045,6 +1047,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::spaces::VIEW_CREATE_AREA_PLAN,
                             "area-plan",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-ratios",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-ratios-hint",
+                            }),
+                            "ratios",
+                            "ratios",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-renumber",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-renumber-hint",
+                            }),
+                            "renumber",
+                            "renumber",
                             ButtonSize::Small,
                         ),
                     ],
@@ -3935,6 +3959,8 @@ pub fn icons() -> Vec<(String, String)> {
         "analytical-solve",
         "results",
         "performance",
+        "ratios",
+        "renumber",
         "macros",
         "graphs",
         "check-rules",

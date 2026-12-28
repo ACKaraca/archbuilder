@@ -163,6 +163,18 @@ pub(crate) fn part_kind(snapshot: &Snapshot, part: &crate::fabrication::Part) ->
     word(snapshot, english, turkish)
 }
 
+/// What a finish is laid on, in the language of the project.
+pub(crate) fn surface(snapshot: &Snapshot, surface: crate::finish::Surface) -> String {
+    use crate::finish::Surface;
+    let (english, turkish) = match surface {
+        Surface::Floor => ("Floor", "Zemin"),
+        Surface::Wall => ("Wall", "Duvar"),
+        Surface::Ceiling => ("Ceiling", "Tavan"),
+        Surface::Base => ("Base", "Süpürgelik"),
+    };
+    word(snapshot, english, turkish)
+}
+
 /// The names of the selection sets `element` is in.
 pub(crate) fn sets_with(snapshot: &Snapshot, element: arc_base::ObjectId) -> String {
     let names: Vec<String> = crate::selection::all(snapshot)

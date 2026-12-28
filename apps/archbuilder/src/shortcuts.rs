@@ -81,6 +81,10 @@ pub mod ui {
     pub const RESULTS: &str = "archbuilder.view.results";
     /// Opens the window with the energy, the carbon and the daylight of the building.
     pub const PERFORMANCE: &str = "archbuilder.view.performance";
+    /// Opens or closes the window of the development ratios and the room program.
+    pub const TARGETS: &str = "archbuilder.project.targets_window";
+    /// Opens or closes the window that numbers elements.
+    pub const NUMBERING: &str = "archbuilder.element.numbering_window";
     /// Opens or closes the window of the macros.
     pub const MACROS: &str = "archbuilder.macro.window";
     /// Runs a macro: its `text` or its `name`.

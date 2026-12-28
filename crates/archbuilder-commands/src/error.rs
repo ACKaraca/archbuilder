@@ -179,6 +179,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-set-no-body",
     };
+    /// There is no element of the kind to number.
+    pub const NOTHING_TO_NUMBER: ErrorCode = ErrorCode {
+        code: "ab.cmd.nothing_to_number",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-nothing-to-number",
+    };
     /// There is no duct, pipe or tray to draw.
     pub const NO_RUNS: ErrorCode = ErrorCode {
         code: "ab.cmd.no_runs",

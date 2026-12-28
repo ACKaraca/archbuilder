@@ -1199,6 +1199,37 @@ is refused, since the two nodes would need each other's result.
 
 Expect: every wall longer than 5 m is half as high as it is long; one undo brings all heights back.
 
+### 5.48 Areas, room program, finishes and numbers
+
+**T-5.48.1 Ratios**
+
+1. Draw a closed property line of 20 by 25 m and a house of 10 by 10 m (outer faces) with two storeys on it.
+2. Open **Areas and Room Program** in the Rooms group. Set the largest coverage to 0.15 and choose **Keep**.
+
+**Expect:** plot 500 m², coverage 0.20 in red with its limit, floor area ratio 0.40, two storeys of 100 m². Undo takes the
+limit back, and the field follows.
+
+**T-5.48.2 Room program**
+
+1. In the second tab choose **Add a room**, name it as a room of the house, ask for 2 and a least area larger than it has.
+2. Write the name of another room under **Beside**. Choose **Keep**.
+
+**Expect:** the line counts the rooms, says which are too small and which are not beside the other; each button selects them.
+
+**T-5.48.3 Finishes**
+
+1. Give two rooms a floor and a wall finish, then make the schedule **Finishes**.
+
+**Expect:** one row for each finish with its area and its rooms; a door in a wall takes its area off the walls.
+
+**T-5.48.4 Renumber**
+
+1. Open **Renumber**, choose rooms and the pattern `{level}{n}` with two digits, then **Number all**.
+2. Choose **Along a line…**, click points through some rooms from the right and press `Enter`.
+
+**Expect:** rooms of the lowest storey are 001, 002, …, those above 101, …; the second run numbers in the order of the line and
+leaves rooms far from it alone. Each run is one undo step.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

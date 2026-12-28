@@ -19,6 +19,7 @@ mod corners;
 mod film;
 mod geometry;
 mod habits;
+pub(crate) use habits::select_intent;
 mod outcome;
 mod sketch;
 mod types;
@@ -4762,6 +4763,27 @@ impl WallInteraction {
                     env,
                     run,
                     archbuilder_commands::detail::DETAIL_COMPONENT,
+                    preset,
+                )
+            });
+        }
+        if command == archbuilder_commands::numbering::RENUMBER_ALONG
+            && !intent.params.contains_key("points")
+        {
+            self.stop_all();
+            let mut preset = intent.params.clone();
+            // The line is drawn in the plan of one storey, and numbers that one.
+            let snapshot = cx.document()?.snapshot();
+            if let Some((storey, _)) = self.working_storey(&snapshot, cx.selection()) {
+                preset
+                    .entry("storey")
+                    .or_insert_with(|| storey.to_string().into());
+            }
+            return self.with_stairs(cx, |tool, env, run| {
+                tool.begin_once(
+                    env,
+                    run,
+                    archbuilder_commands::numbering::RENUMBER_ALONG,
                     preset,
                 )
             });

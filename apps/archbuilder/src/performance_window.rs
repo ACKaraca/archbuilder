@@ -20,8 +20,9 @@ use archbuilder_model::{types, units};
 
 use crate::properties::kit;
 
-struct Message {
-    message_id: &'static str,
+/// A message of the application.
+pub(crate) struct Message {
+    pub(crate) message_id: &'static str,
 }
 
 const TITLE: Message = Message {
@@ -574,20 +575,20 @@ impl Window {
 }
 
 /// The message of an identifier with its arguments.
-type Localize<'a> = dyn Fn(&str, &[(&str, Value)]) -> String + 'a;
+pub(crate) type Localize<'a> = dyn Fn(&str, &[(&str, Value)]) -> String + 'a;
 
 /// Texts and numbers in the language of the window.
-struct Say<'a> {
-    message: &'a Localize<'a>,
-    separator: char,
+pub(crate) struct Say<'a> {
+    pub(crate) message: &'a Localize<'a>,
+    pub(crate) separator: char,
 }
 
 impl Say<'_> {
-    fn text(&self, message: &Message) -> String {
+    pub(crate) fn text(&self, message: &Message) -> String {
         (self.message)(message.message_id, &[])
     }
 
-    fn with(&self, message: &Message, numbers: &[(&str, String)]) -> String {
+    pub(crate) fn with(&self, message: &Message, numbers: &[(&str, String)]) -> String {
         let args: Vec<_> = numbers
             .iter()
             .map(|(k, v)| (*k, Value::Text(v.clone())))
@@ -595,7 +596,7 @@ impl Say<'_> {
         (self.message)(message.message_id, &args)
     }
 
-    fn number(&self, value: f64, decimals: usize) -> String {
+    pub(crate) fn number(&self, value: f64, decimals: usize) -> String {
         written(value, decimals, self.separator)
     }
 }
@@ -690,7 +691,7 @@ fn body(ui: &mut Ui, w: &Window, settings: &Settings, say: &Say<'_>) {
 }
 
 /// The rows of a table in a box that scrolls: a name and what is said of it.
-fn list(ui: &mut Ui, salt: &str, rows: &[(String, String)]) {
+pub(crate) fn list(ui: &mut Ui, salt: &str, rows: &[(String, String)]) {
     let row = arc_ui::theme::tokens(ui).metrics.row_height;
     egui::ScrollArea::vertical()
         .id_salt(salt)
@@ -809,7 +810,7 @@ fn energy(
 }
 
 /// A number a spreadsheet reads: without spaces between the thousands.
-fn plain(value: f64, decimals: usize, say: &Say<'_>) -> String {
+pub(crate) fn plain(value: f64, decimals: usize, say: &Say<'_>) -> String {
     say.number(value, decimals).replace('\u{202f}', "")
 }
 

@@ -47,7 +47,13 @@ const ITEM_DELETE: Message = Message {
 const ADD: Message = Message {
     message_id: "ab-schedules-add",
 };
-const NEW: [(Category, Message); 29] = [
+const NEW: [(Category, Message); 30] = [
+    (
+        Category::Finishes,
+        Message {
+            message_id: "ab-schedules-new-finishes",
+        },
+    ),
     (
         Category::RunParts,
         Message {
@@ -233,7 +239,43 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 84] = [
+const COLUMNS: [(&str, Message); 90] = [
+    (
+        "rooms",
+        Message {
+            message_id: "ab-schedule-col-rooms",
+        },
+    ),
+    (
+        "wall_area",
+        Message {
+            message_id: "ab-schedule-col-wall-area",
+        },
+    ),
+    (
+        "opening_area",
+        Message {
+            message_id: "ab-schedule-col-opening-area",
+        },
+    ),
+    (
+        "base_length",
+        Message {
+            message_id: "ab-schedule-col-base-length",
+        },
+    ),
+    (
+        "depth",
+        Message {
+            message_id: "ab-schedule-col-depth",
+        },
+    ),
+    (
+        "clear_width",
+        Message {
+            message_id: "ab-schedule-col-clear-width",
+        },
+    ),
     (
         "code",
         Message {
