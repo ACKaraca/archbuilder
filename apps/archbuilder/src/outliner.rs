@@ -19,6 +19,7 @@ use archbuilder_model::model_view::{ModelView, ViewKind};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, BUILDING, SITE};
 
+use crate::kept::Kept;
 use crate::properties::kit::{self, Row};
 
 /// A message of the application.
@@ -336,6 +337,9 @@ impl Structure {
     }
 }
 
+/// The rows shown and what they were made for.
+type Listed = ((BTreeSet<ObjectId>, String, String), Vec<(ObjectId, u8)>);
+
 /// The outliner panel.
 #[derive(Default)]
 pub struct OutlinerPanel {
@@ -343,6 +347,8 @@ pub struct OutlinerPanel {
     filter: String,
     /// The model tree of the snapshot it was made from.
     model: Option<(Snapshot, Structure)>,
+    /// The rows of that tree, with the closed nodes, the filter and the language they are for.
+    rows: Option<Listed>,
     /// The nodes the user closed: the tree starts open.
     closed: BTreeSet<ObjectId>,
     /// The row a range of rows is chosen from.
@@ -659,22 +665,25 @@ impl OutlinerPanel {
 
     /// The Systems branch: a click selects the runs of the system.
     fn systems(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot) {
-        let all: Vec<_> = spatial::objects(snapshot, archbuilder_model::types::SYSTEM)
-            .iter()
-            .filter_map(|o| archbuilder_model::run::System::of(o))
-            .collect();
-        if all.is_empty() {
-            return;
-        }
-        let runs = archbuilder_model::run::all(snapshot);
-        let rows = all.into_iter().map(|system| {
-            let members: Vec<String> = runs
+        static ROWS: Kept<(), Vec<(String, Vec<String>)>> = Kept::new();
+        let rows = ROWS.get(snapshot, (), || {
+            let runs = archbuilder_model::run::all(snapshot);
+            let row = |system: archbuilder_model::run::System| {
+                let members = runs
+                    .iter()
+                    .filter(|d| d.run.system == Some(system.id))
+                    .map(|d| d.id.to_string())
+                    .collect();
+                (system.name, members)
+            };
+            let systems = spatial::objects(snapshot, archbuilder_model::types::SYSTEM);
+            let systems = systems
                 .iter()
-                .filter(|d| d.run.system == Some(system.id))
-                .map(|d| d.id.to_string())
-                .collect();
-            (system.name, members.len().to_string(), false, members)
+                .filter_map(|o| archbuilder_model::run::System::of(o));
+            Some(std::sync::Arc::new(systems.map(row).collect()))
         });
+        let rows = rows.iter().flat_map(|rows| rows.iter().cloned());
+        let rows = rows.map(|(name, members)| (name, members.len().to_string(), false, members));
         self.branch(ui, cx, &SYSTEMS, "system", rows.collect());
     }
 
@@ -742,11 +751,28 @@ impl OutlinerPanel {
             Some((of, model)) if of.ptr_eq(snapshot) => model,
             _ => {
                 let model = Structure::new(snapshot);
+                self.rows = None;
                 &self.model.insert((snapshot.clone(), model)).1
             }
         };
         let filter = self.filter.trim();
-        let rows = model.rows(&self.closed, filter, cx.language);
+        // Kept: the filter reads the text of every element of the project.
+        let current = self
+            .rows
+            .take_if(|((closed, text, language), _)| {
+                *closed == self.closed && text == filter && language == cx.language
+            })
+            .unwrap_or_else(|| {
+                (
+                    (
+                        self.closed.clone(),
+                        filter.to_owned(),
+                        cx.language.to_owned(),
+                    ),
+                    model.rows(&self.closed, filter, cx.language),
+                )
+            });
+        let rows = &self.rows.insert(current).1;
         let selection = cx
             .view
             .as_deref()

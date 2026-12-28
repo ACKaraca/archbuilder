@@ -83,6 +83,7 @@ pub mod graphics_panel;
 pub mod insert_tool;
 pub mod interaction;
 pub mod issue_panel;
+pub mod kept;
 pub mod labels;
 pub mod material_panel;
 pub mod menu;
@@ -1486,9 +1487,7 @@ fn section_overlays(
     let side = annotation_view::Side::of(&snapshot, id)?;
     let mut out = section_view::overlays(&snapshot, &object, &settings, language);
     let separator = archbuilder_model::units::decimal_separator(language);
-    out.extend(side.overlays(&archbuilder_model::annotation::drawing(
-        &snapshot, id, separator,
-    )));
+    out.extend(side.overlays(&annotation_view::drawing(&snapshot, id, separator)));
     Some(out)
 }
 

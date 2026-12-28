@@ -12,8 +12,8 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use arc_base::math::{Point3, Vector3};
 use arc_base::{Cancel, Error, Limits, ObjectId, Result, Tolerance};

@@ -857,7 +857,7 @@ pub fn annotations_in(
     band: ([f64; 2], [f64; 2]),
     crossing: bool,
 ) -> Vec<ObjectId> {
-    let drawing = model::drawing(snapshot, view, '.');
+    let drawing = crate::annotation_view::drawing(snapshot, view, '.');
     let mut found = std::collections::BTreeMap::new();
     let lines = drawing
         .strokes
@@ -900,7 +900,7 @@ pub fn annotation_at(
     at: [f64; 2],
     aperture: f64,
 ) -> Option<ObjectId> {
-    let drawing = model::drawing(snapshot, view, '.');
+    let drawing = crate::annotation_view::drawing(snapshot, view, '.');
     let mut found: Option<(f64, ObjectId)> = None;
     let mut offer = |d: f64, id: ObjectId| {
         if d <= aperture && found.as_ref().is_none_or(|(b, _)| d < *b) {
