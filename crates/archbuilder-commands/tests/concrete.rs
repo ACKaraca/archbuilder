@@ -150,7 +150,23 @@ fn a_lintel_rests_beside_its_opening_and_is_made_once() {
         near(b.length, 1.4) && near(b.z.0, 2.1) && near(b.z.1, 2.3),
         "{b:?}"
     );
+    // It takes its space from the wall: nothing is counted twice.
+    assert!(archbuilder_model::bodies::marks(&env.snapshot()).is_empty());
     assert!(env.run("archbuilder.lintel.create", json!({})).is_err());
+    // It ends with the wall and does not reach into the storey above.
+    let low = env
+        .run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 9.0], "end": [6.0, 9.0], "height": 2.2}),
+        )
+        .unwrap();
+    env.run(
+        "archbuilder.door.place",
+        json!({"wall": low.value["wall"], "distance": 3.0, "width": 1.0, "height": 2.1}),
+    )
+    .unwrap();
+    let made = env.run("archbuilder.lintel.create", json!({})).unwrap();
+    assert!(near(body(&env, id_of(&made.value["members"][0])).z.1, 2.2));
 }
 
 #[test]

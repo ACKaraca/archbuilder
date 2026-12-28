@@ -792,8 +792,11 @@ impl TableSource for Shown {
         let name = self.headers.get(index)?.clone();
         let rows = self.table.rows.len().min(SIZING_ROWS);
         let cells = self.cells(0..rows, index..index + 1);
+        // The amounts are nil until prices are typed in: they need room from the start.
+        let money = self.table.columns.get(index)?.key == "amount";
+        let least = if money { 120.0 } else { 0.0 };
         Some(ColumnInfo {
-            width: column_width(&name, cells.iter().flatten()),
+            width: column_width(&name, cells.iter().flatten()).max(least),
             name,
             sortable: false,
         })
@@ -1083,8 +1086,9 @@ impl SchedulePanel {
         ui.horizontal(|ui| {
             kit::muted(ui, format!("{}: {totals}", say(localize, TOTAL.message_id)));
             button(ui);
-            if table.category == Category::Bill {
-                bill_buttons(ui, cx, current);
+            if table.category == Category::Bill && bill_buttons(ui, cx, current) {
+                // The rows move: a kept cursor would stand on another item.
+                self.view = TableView::default();
             }
             if kit::action(
                 ui,
@@ -1164,10 +1168,11 @@ impl SchedulePanel {
 }
 
 /// The buttons that add a work item to the bill of quantities and delete the one of the row
-/// `current`.
-fn bill_buttons(ui: &mut Ui, cx: &mut PanelContext<'_>, current: Option<&sched::Row>) {
+/// `current`; whether one was clicked.
+fn bill_buttons(ui: &mut Ui, cx: &mut PanelContext<'_>, current: Option<&sched::Row>) -> bool {
     let label = say(cx.localize, ITEM_ADD.message_id);
-    if kit::action(ui, "plus", &label, true).clicked() {
+    let added = kit::action(ui, "plus", &label, true).clicked();
+    if added {
         cx.actions.push(Action::Intent(Intent::new(WORK_ITEM_SAVE)));
     }
     let label = say(cx.localize, ITEM_DELETE.message_id);
@@ -1177,6 +1182,7 @@ fn bill_buttons(ui: &mut Ui, cx: &mut PanelContext<'_>, current: Option<&sched::
             Intent::new(WORK_ITEM_DELETE).with("items", arc_ui::object_list(&row.elements)),
         ));
     }
+    added || button.clicked()
 }
 
 /// What `edit` makes of the row, the column and the text of an edited cell.

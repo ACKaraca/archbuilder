@@ -143,6 +143,15 @@ const REPEATED: [&str; 25] = [
     archbuilder_commands::site::PARKING_CREATE,
 ];
 
+/// The commands of [`REPEATED`] whose elements belong to the site and not to a storey.
+pub(crate) const ON_SITE: [&str; 5] = [
+    archbuilder_commands::site::TERRAIN_CREATE,
+    archbuilder_commands::site::PAD_CREATE,
+    archbuilder_commands::site::PROPERTY_LINE_CREATE,
+    archbuilder_commands::site::REGION_CREATE,
+    archbuilder_commands::site::PARKING_CREATE,
+];
+
 /// The detail commands and those that draw a path of clicked points in the plan.
 pub(crate) const DETAILS: [&str; 14] = [
     archbuilder_commands::travel::TRAVEL_PATH,
@@ -7364,6 +7373,24 @@ fn changed_warnings(
 #[cfg(test)]
 mod tests {
     use super::{MAX_NOTICES, export_base, export_line, push_bounded};
+
+    /// The tool names the storey of the plan to a command it repeats; one that does not know the
+    /// parameter would refuse every drawing at its last click.
+    #[test]
+    fn a_repeated_command_takes_a_storey_or_is_known_to_take_none() {
+        let registry = archbuilder_commands::registry().unwrap();
+        for command in super::REPEATED {
+            if command == super::MEASURE {
+                continue;
+            }
+            let schema = registry.get(command).unwrap().params_schema();
+            assert_eq!(
+                schema.pointer("/properties/storey").is_none(),
+                super::ON_SITE.contains(&command),
+                "{command}"
+            );
+        }
+    }
 
     #[test]
     fn a_drag_at_the_edge_pans_the_view_towards_it() {

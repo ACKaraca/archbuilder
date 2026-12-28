@@ -5,6 +5,7 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{Accept, PointDims, PromptSequence, PromptStep};
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Value};
+use archbuilder_model::bodies::State;
 use archbuilder_model::foundation::{self, Foundation, FoundationKind};
 use archbuilder_model::framing::{BeamSystem, SpacingRule};
 use archbuilder_model::insert::{self, Insert};
@@ -36,6 +37,8 @@ pub const BEAM_HOLE: &str = "archbuilder.beam.hole";
 const MAX_MADE: usize = 2000;
 /// How near a point must be to a beam in plan, in meters.
 const REACH: f64 = 1.0;
+/// The least height of a lintel, in meters.
+const LEAST_LINTEL: f64 = 0.05;
 /// The mark of a beam a command made over an opening: the places of two lintels that are one.
 const SAME: f64 = 1.0e-3;
 
@@ -348,7 +351,7 @@ pub struct CreateLintels {
     /// The storey, when no opening is named or selected.
     #[serde(default)]
     pub storey: Option<IdParam>,
-    /// The height of the lintel; 0.2 m.
+    /// The height of the lintel; 0.2 m. Less where the wall ends sooner.
     #[serde(default)]
     pub depth: Option<QuantityParam>,
     /// How far it rests on the wall at each side; 0.2 m.
@@ -376,7 +379,7 @@ fn lintels(ctx: &mut Context<'_>, p: CreateLintels) -> Result<MembersCreated> {
     }
     let depth = meters(ctx, p.depth.as_ref(), 0.2)?;
     let bearing = meters(ctx, p.bearing.as_ref(), 0.2)?;
-    if !(0.05..=5.0).contains(&depth) || !(0.0..=2.0).contains(&bearing) {
+    if !(LEAST_LINTEL..=5.0).contains(&depth) || !(0.0..=2.0).contains(&bearing) {
         return Err(invalid());
     }
     let snapshot = ctx.snapshot().clone();
@@ -388,7 +391,7 @@ fn lintels(ctx: &mut Context<'_>, p: CreateLintels) -> Result<MembersCreated> {
     let tongue = language(ctx);
     let mut made = Vec::new();
     for id in ids {
-        let Some((storey, mut beam, thickness)) = over(&snapshot, id, bearing) else {
+        let Some((host, storey, mut beam)) = over(&snapshot, id, bearing) else {
             continue;
         };
         let same = |b: &Beam| {
@@ -400,12 +403,15 @@ fn lintels(ctx: &mut Context<'_>, p: CreateLintels) -> Result<MembersCreated> {
         if there.iter().any(same) {
             continue;
         }
-        beam.section = rectangle(ctx, thickness, depth)?;
+        beam.section = rectangle(ctx, host.1, depth.min(host.2))?;
         if !beam.sizes_ok() {
             return Err(invalid());
         }
         let name = next_name(ctx.txn()?.snapshot(), BEAM, storey, &tongue);
-        made.push(create(ctx, BEAM, Some(storey), beam.values(&name))?);
+        let lintel = create(ctx, BEAM, Some(storey), beam.values(&name))?;
+        // The lintel takes its space from the wall it rests in, so no volume counts twice.
+        crate::bodies::set_state(ctx, lintel, host.0, State::Joined)?;
+        made.push(lintel);
     }
     if made.is_empty() {
         return Err(nothing());
@@ -414,15 +420,20 @@ fn lintels(ctx: &mut Context<'_>, p: CreateLintels) -> Result<MembersCreated> {
     done(ctx, made)
 }
 
-/// The storey, the lintel on the head of the opening `id` and the thickness of its wall; `None` in
-/// a curved or leaning wall and where the head reaches the wall's top.
-fn over(snapshot: &arc_doc::Snapshot, id: ObjectId, bearing: f64) -> Option<(ObjectId, Beam, f64)> {
+/// The wall of the opening `id` with its thickness and the height left above the opening, its
+/// storey and the lintel on its head; `None` in a curved or leaning wall and where the head is
+/// near the wall's top.
+fn over(
+    snapshot: &arc_doc::Snapshot,
+    id: ObjectId,
+    bearing: f64,
+) -> Option<((ObjectId, f64, f64), ObjectId, Beam)> {
     let object = spatial::get(snapshot, id)?;
     let opening = Insert::of(snapshot, &object)?;
     let host = spatial::get(snapshot, object.header.owner?)?;
     let wall = Wall::from_values(&host.values)
         .filter(|w| w.bulge == 0.0 && w.lean == [0.0, 0.0])
-        .filter(|w| opening.top() < w.height - SAME)?;
+        .filter(|w| w.height - opening.top() >= LEAST_LINTEL)?;
     let [a, b] = foundation::middle_line(&wall);
     let length = (b[0] - a[0]).hypot(b[1] - a[1]);
     let (lo, hi) = opening.extent();
@@ -448,7 +459,8 @@ fn over(snapshot: &arc_doc::Snapshot, id: ObjectId, bearing: f64) -> Option<(Obj
         bend: 0.0,
         holes: Vec::new(),
     };
-    Some((host.header.owner?, beam, wall.thickness))
+    let room = wall.height - opening.top();
+    Some(((host.id, wall.thickness, room), host.header.owner?, beam))
 }
 
 /// Parameters of `archbuilder.beam.hole`.
