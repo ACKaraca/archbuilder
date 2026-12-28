@@ -958,8 +958,7 @@ fn check_roof_elements(
                 codes::BOUNDARY_INVALID,
             ),
             types::MASS => (
-                crate::mass::Mass::from_values(&object.values)
-                    .is_some_and(|m| m.solid(0.0).is_ok()),
+                crate::mass::Mass::from_values(&object.values).is_some_and(|m| m.is_valid()),
                 codes::BOUNDARY_INVALID,
             ),
             types::SEPARATION => (

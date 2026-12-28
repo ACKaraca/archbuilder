@@ -362,7 +362,7 @@ pub fn first_type(snapshot: &arc_doc::Snapshot) -> Option<arc_base::ObjectId> {
     .map(|t| t.id)
 }
 
-fn curtain_wall(
+pub(crate) fn curtain_wall(
     ctx: &mut Context<'_>,
     mut p: crate::wall::CreateWall,
 ) -> Result<crate::wall::WallCreated> {

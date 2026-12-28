@@ -7,6 +7,7 @@ mod common;
 use arc_base::ObjectId;
 use arc_command::{Invocation, Invoker};
 use archbuilder_model::analytical;
+use archbuilder_model::frame_diagram::{self, Quantity};
 use archbuilder_model::rebar;
 use archbuilder_model::structural::{self, Beam, Column};
 use archbuilder_model::types::{self, BEAM, COLUMN, CONNECTION, LEVEL, REBAR, SECTION_TYPE};
@@ -421,6 +422,23 @@ fn a_beam_cage_matches_the_hand_calculation_follows_and_leaves_with_its_beam() {
     }
 }
 
+/// Every diagram of all cases together has lines and values, the moments those of `solved`.
+fn diagrams_agree(env: &Env, solved: &Json) {
+    let frame = frame_diagram::solve(&env.snapshot(), None, None).unwrap();
+    for q in Quantity::ALL {
+        let drawn = frame.diagram(q, 1.0);
+        assert!(drawn.peak > 0.0 && !drawn.lines.is_empty(), "{q:?}");
+        assert!((drawn.values[0].1.abs() - drawn.peak).abs() < 1.0e-6 * drawn.peak);
+    }
+    let members = solved["members"].as_array().unwrap().iter();
+    let largest = members
+        .map(|m| m["moment"].as_f64().unwrap())
+        .fold(0.0, f64::max);
+    let drawn = frame.diagram(Quantity::Moment, 1.0).peak;
+    // The command gives both planes together, the diagram the stronger one.
+    assert!(drawn <= largest * 1.000_001 && drawn > 0.7 * largest);
+}
+
 #[test]
 fn a_two_bay_frame_has_its_nodes_reports_a_floating_end_and_carries_its_loads() {
     let env = Env::new();
@@ -481,6 +499,7 @@ fn a_two_bay_frame_has_its_nodes_reports_a_floating_end_and_carries_its_loads() 
     let ratio = ultimate["max_displacement"].as_f64().unwrap()
         / solved["max_displacement"].as_f64().unwrap();
     assert!((ratio - 1.4).abs() < 1.0e-6);
+    diagrams_agree(&env, &solved);
     // The two changes since: the loads and the combination.
     for _ in 0..2 {
         assert!(env.document.undo().wait().unwrap().value);
@@ -500,12 +519,19 @@ fn a_two_bay_frame_has_its_nodes_reports_a_floating_end_and_carries_its_loads() 
         json!({"case": "nothing", "hosts": [stray["member"]], "fz": -1.0}),
         json!({"case": "G", "hosts": [stray["member"]]}),
         json!({"case": "G", "hosts": [stray["member"]], "fz": -1.0, "kind": "area"}),
+        json!({"category": "rain", "hosts": [stray["member"]], "fz": -1.0}),
     ] {
         assert!(
             env.run("archbuilder.load.create", bad.clone()).is_err(),
             "{bad}"
         );
     }
+    // A category finds its case, and makes one only once.
+    for _ in 0..2 {
+        let load = json!({"category": "live", "hosts": [stray["member"]], "fz": -1.0});
+        run(&env, "archbuilder.load.create", load);
+    }
+    assert_eq!(spatial::objects(&env.snapshot(), types::LOAD_CASE).len(), 2);
 }
 
 #[test]

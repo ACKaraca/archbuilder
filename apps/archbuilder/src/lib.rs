@@ -96,6 +96,7 @@ pub mod picker;
 pub mod plan_state;
 pub mod properties;
 pub mod ramp_view;
+mod results_window;
 pub mod roof_view;
 pub mod room_tool;
 pub mod room_view;
@@ -1421,6 +1422,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     out.extend(ramp_view::labels(&snapshot, language, shows_ramps));
                 } else {
                     out.extend(sun_path::overlays(&snapshot, language));
+                    out.extend(results_window::overlays(&snapshot, language));
                     out.extend(stair_view::overlays(&snapshot, language));
                     out.extend(roof_view::overlays(&snapshot, language));
                     out.extend(ceiling_view::overlays(&snapshot, language));

@@ -111,8 +111,13 @@ pub struct LoadParams {
     /// The columns, beams or floors; else the selected ones.
     #[serde(default)]
     pub hosts: Option<Vec<IdParam>>,
-    /// The load case, by identifier or name.
-    pub case: String,
+    /// The load case, by identifier or name; else the first one of `category`.
+    #[serde(default)]
+    pub case: Option<String>,
+    /// Without `case`: `dead` (default), `live`, `snow`, `wind` or `seismic`; its case is made when
+    /// there is none, the dead one with the members' own weight.
+    #[serde(default)]
+    pub category: Option<String>,
     /// `line` (default for members), `point` or `area` (floors).
     #[serde(default)]
     pub kind: Option<String>,
@@ -149,14 +154,44 @@ fn record(
     create(ctx, key, Some(owner), values)
 }
 
-fn case(ctx: &mut Context<'_>, p: CaseParams) -> Result<Records> {
-    let category = match p.category.as_deref() {
-        None => CaseCategory::Dead,
-        Some(t) => *CaseCategory::ALL
+fn category_of(name: Option<&str>) -> Result<CaseCategory> {
+    match name {
+        None => Ok(CaseCategory::Dead),
+        Some(t) => CaseCategory::ALL
             .iter()
             .find(|c| c.name() == t)
-            .ok_or_else(invalid)?,
+            .copied()
+            .ok_or_else(invalid),
+    }
+}
+
+/// The first case of the category `name`, made when there is none.
+fn case_of(ctx: &mut Context<'_>, name: Option<&str>) -> Result<ObjectId> {
+    let category = category_of(name)?;
+    let found = spatial::objects(ctx.snapshot(), LOAD_CASE)
+        .iter()
+        .find(|o| CaseCategory::of_field(&o.values, types::load_case::CATEGORY) == category)
+        .map(|o| o.id);
+    if let Some(id) = found {
+        return Ok(id);
+    }
+    let (en, tr) = match category {
+        CaseCategory::Dead => ("Dead load", "Ölü yük"),
+        CaseCategory::Live => ("Live load", "Hareketli yük"),
+        CaseCategory::Snow => ("Snow", "Kar"),
+        CaseCategory::Wind => ("Wind", "Rüzgâr"),
+        CaseCategory::Seismic => ("Earthquake", "Deprem"),
     };
+    let name = stem(ctx, en, tr);
+    let rest = vec![
+        Some(Value::Enum(category.code())),
+        Some(Value::Bool(category == CaseCategory::Dead)),
+    ];
+    record(ctx, LOAD_CASE, name.to_string(), rest)
+}
+
+fn case(ctx: &mut Context<'_>, p: CaseParams) -> Result<Records> {
+    let category = category_of(p.category.as_deref())?;
     let fallback = stem(ctx, "Load case", "Yük durumu");
     let name = p
         .name
@@ -191,8 +226,11 @@ fn combination(ctx: &mut Context<'_>, p: CombinationParams) -> Result<Records> {
 }
 
 fn load(ctx: &mut Context<'_>, p: &LoadParams) -> Result<Records> {
+    let case = match &p.case {
+        Some(name) => find(ctx.snapshot(), LOAD_CASE, name)?,
+        None => case_of(ctx, p.category.as_deref())?,
+    };
     let snapshot = ctx.snapshot();
-    let case = find(snapshot, LOAD_CASE, &p.case)?;
     let ids: Vec<ObjectId> = match &p.hosts {
         Some(list) => list.iter().map(|IdParam(id)| *id).collect(),
         None => ctx.selection().to_vec(),

@@ -946,6 +946,39 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-mass-push",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-push-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_PUSH,
+                            "mass-push",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-mass-wall",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-wall-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_WALL,
+                            "mass-wall",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-mass-curtain",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-curtain-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_CURTAIN,
+                            "mass-curtain",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-mass-build",
                             },
                             Some(Message {
@@ -1504,6 +1537,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::analytical::ANALYTICAL_SOLVE,
                             "analytical-solve",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-results",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-results-hint",
+                            }),
+                            "results",
+                            "results",
                             ButtonSize::Large,
                         ),
                     ],
@@ -3646,6 +3690,9 @@ pub fn icons() -> Vec<(String, String)> {
         "separation",
         "mass",
         "mass-build",
+        "mass-push",
+        "mass-wall",
+        "mass-curtain",
         "shadows",
         "color-rooms",
         "area",
@@ -3752,6 +3799,7 @@ pub fn icons() -> Vec<(String, String)> {
         "export-mesh",
         "publish-pdf",
         "analytical-solve",
+        "results",
         "check-rules",
         "circuit",
         "compare",

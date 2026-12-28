@@ -77,6 +77,8 @@ pub mod ui {
     pub const PLAY: &str = "archbuilder.view.play";
     /// Opens the window that saves the 3D view as a picture and its walk as a video.
     pub const PICTURE: &str = "archbuilder.view.picture";
+    /// Opens the window with the diagrams of the frame analysis.
+    pub const RESULTS: &str = "archbuilder.view.results";
     /// Switches the section box of the open saved 3D view on or off.
     pub const SECTION_BOX: &str = "archbuilder.view.toggle_section_box";
     /// Shows the hidden elements of the open view, colored, or hides them again.

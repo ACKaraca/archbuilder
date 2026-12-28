@@ -2189,6 +2189,20 @@ pub mod mass {
     pub const OFFSET: usize = 3;
     /// Whether it is pinned.
     pub const PINNED: usize = 4;
+    /// The size of the top against the base.
+    pub const TOP_SIZE: usize = PINNED + 1;
+    /// How far the top is turned.
+    pub const TOP_TURN: usize = PINNED + 2;
+    /// How far the top is moved along x.
+    pub const TOP_X: usize = PINNED + 3;
+    /// How far the top is moved along y.
+    pub const TOP_Y: usize = PINNED + 4;
+    /// How much wider the middle is.
+    pub const BELLY: usize = PINNED + 5;
+    /// Whether it is cut out of the masses it overlaps.
+    pub const VOID: usize = PINNED + 6;
+    /// Whether the 3D view draws only its edges.
+    pub const FRAME: usize = PINNED + 7;
 }
 
 /// Field positions of `archbuilder.body_join`.
@@ -4929,6 +4943,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![crate::structural::holes_field()],
         ],
         FOUNDATION => vec![crate::foundation::stem_fields()],
+        MASS => vec![crate::mass::late_fields()],
         BEAM_SYSTEM => vec![vec![
             FieldDecl::new("both_ways", ValueType::Bool)
                 .optional()

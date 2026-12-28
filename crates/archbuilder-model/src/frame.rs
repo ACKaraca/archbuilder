@@ -53,6 +53,33 @@ pub struct MemberForces {
     pub deflection: f64,
 }
 
+/// The parts a member is divided in for [`Station`]s.
+pub const PARTS: u8 = 10;
+
+/// The forces and the displacement at one point of a member. In the two planes of the section: the
+/// first along its width, the second along its depth.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Station {
+    /// The axial force, N; positive in tension.
+    pub axial: f64,
+    /// The shear along the width and the depth, N.
+    pub shear: [f64; 2],
+    /// The bending moment in the plane of the width and in that of the depth, N m; positive when
+    /// the fibers on the negative side of the axis are in tension.
+    pub moment: [f64; 2],
+    /// How far the point moves, in global axes, m.
+    pub moved: Vector3,
+}
+
+/// The stations of a member, from its start, and the directions of its width and depth.
+#[derive(Debug, Clone)]
+pub struct Along {
+    /// [`PARTS`] and one stations.
+    pub stations: Vec<Station>,
+    /// The directions of the width and of the depth.
+    pub planes: [Vector3; 2],
+}
+
 /// The result of a solve.
 #[derive(Debug, Clone, Default)]
 pub struct Solution {
@@ -62,6 +89,8 @@ pub struct Solution {
     pub reactions: Vec<Vector3>,
     /// The forces of each member, in the order of the members.
     pub members: Vec<MemberForces>,
+    /// The forces along each member, in the order of the members.
+    pub along: Vec<Along>,
 }
 
 type Local = [[f64; 12]; 12];
@@ -244,8 +273,57 @@ impl Skyline {
     }
 }
 
-/// The forces the members need at the degrees of freedom, and the forces of each member.
-fn member_forces(elements: &[Element], u: &[f64], size: usize) -> (Vec<f64>, Vec<MemberForces>) {
+/// The stations of `e` from its end forces `f` and displacements `d`, both local.
+fn along(e: &Element, f: &[f64; 12], d: &[f64; 12]) -> Along {
+    let l = e.length;
+    let stations = (0..=PARTS)
+        .map(|k| {
+            let t = f64::from(k) / f64::from(PARTS);
+            let x = t * l;
+            let half = x * x / 2.0;
+            // The shape between the ends: of their displacements and rotations, and of the load
+            // on the held member (load x²(l-x)²/24EI, and k = 12EI/l³).
+            let ends = [
+                1.0 - 3.0 * t * t + 2.0 * t * t * t,
+                l * (t - 2.0 * t * t + t * t * t),
+                3.0 * t * t - 2.0 * t * t * t,
+                l * (t * t * t - t * t),
+            ];
+            let bent = |at: [usize; 4], sense: f64, load: f64, k: f64| {
+                ends[0] * d[at[0]]
+                    + sense * ends[1] * d[at[1]]
+                    + ends[2] * d[at[2]]
+                    + sense * ends[3] * d[at[3]]
+                    + load * l * (t * (1.0 - t)).powi(2) / (2.0 * k)
+            };
+            let moved = e.r[0] * (d[0] * (1.0 - t) + d[6] * t)
+                + e.r[1] * bent([1, 5, 7, 11], 1.0, e.w[1], e.k[1][1])
+                + e.r[2] * bent([2, 4, 8, 10], -1.0, e.w[2], e.k[2][2]);
+            Station {
+                axial: -f[0] - e.w[0] * x,
+                shear: [f[1] + e.w[1] * x, f[2] + e.w[2] * x],
+                moment: [
+                    -f[5] + f[1] * x + e.w[1] * half,
+                    f[4] + f[2] * x + e.w[2] * half,
+                ],
+                moved,
+            }
+        })
+        .collect();
+    Along {
+        stations,
+        planes: [e.r[1], e.r[2]],
+    }
+}
+
+/// The forces the members need at the degrees of freedom, the forces of each member and those
+/// along it.
+fn member_forces(
+    elements: &[Element],
+    u: &[f64],
+    size: usize,
+) -> (Vec<f64>, Vec<MemberForces>, Vec<Along>) {
+    let mut lines = Vec::with_capacity(elements.len());
     let mut internal = vec![0.0; size];
     let mut members = Vec::with_capacity(elements.len());
     for e in elements {
@@ -261,6 +339,7 @@ fn member_forces(elements: &[Element], u: &[f64], size: usize) -> (Vec<f64>, Vec
         for (at, value) in e.dof.iter().zip(turn(&e.r, &f, true)) {
             internal[*at] += value;
         }
+        lines.push(along(e, &f, &d));
         let largest = |a: f64, b: f64| if a.abs() >= b.abs() { a } else { b };
         // The moment halfway: that of the start end and the load on the half.
         let eighth = e.length * e.length / 8.0;
@@ -282,7 +361,7 @@ fn member_forces(elements: &[Element], u: &[f64], size: usize) -> (Vec<f64>, Vec
             moment: moment.into_iter().fold(0.0, f64::max),
         });
     }
-    (internal, members)
+    (internal, members, lines)
 }
 
 /// Solves `frame`; `None` when it is empty, too large, or can move as a mechanism.
@@ -354,7 +433,7 @@ pub fn solve(frame: &Frame) -> Option<Solution> {
         }
     }
     let u = matrix.solve(right)?;
-    let (internal, members) = member_forces(&elements, &u, size);
+    let (internal, members, along) = member_forces(&elements, &u, size);
     let at = |v: &[f64], node: usize| {
         let base = order[node] * 6;
         Vector3::new(v[base], v[base + 1], v[base + 2])
@@ -375,6 +454,7 @@ pub fn solve(frame: &Frame) -> Option<Solution> {
             .map(|(node, _)| at(&internal, *node) - at(&applied, *node))
             .collect(),
         members,
+        along,
     })
 }
 
@@ -397,6 +477,29 @@ mod tests {
 
     fn close(a: f64, b: f64) {
         assert!((a - b).abs() <= 1.0e-6 * b.abs().max(1.0), "{a} != {b}");
+    }
+
+    #[test]
+    fn the_stations_of_a_simple_beam_match_the_textbook() {
+        // 2 kN/m over 6 m on two pins, turning held at the start only: wL²/8 and 5wL⁴/384EI.
+        let frame = Frame {
+            nodes: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(6.0, 0.0, 0.0)],
+            members: vec![Member {
+                gj: 5.0e6,
+                ..member(0, 1, Vector3::new(0.0, 0.0, -2000.0))
+            }],
+            supports: vec![(0, 4), (1, 3)],
+            forces: Vec::new(),
+        };
+        let s = solve(&frame).unwrap_or_default();
+        let line = &s.along[0];
+        let middle = line.stations[usize::from(PARTS / 2)];
+        close(middle.moment[1], 9000.0);
+        close(middle.moved.z, -5.0 * 2000.0 * 1296.0 / (384.0 * 2.0e7));
+        close(line.stations[0].shear[1], 6000.0);
+        close(line.stations[usize::from(PARTS)].shear[1], -6000.0);
+        close(line.stations[usize::from(PARTS)].moment[1], 0.0);
+        close(line.stations[0].moment[0], 0.0);
     }
 
     #[test]

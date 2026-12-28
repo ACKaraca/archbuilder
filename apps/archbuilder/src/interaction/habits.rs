@@ -231,6 +231,7 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("savecamera" | "kamerakaydet", []) => Intent::new(ui::SAVE_CAMERA),
         ("addcamera" | "kameraekle", []) => Intent::new(ui::ADD_CAMERA),
         ("play" | "oynat", []) => Intent::new(ui::PLAY),
+        ("results" | "sonuclar" | "sonuçlar", []) => Intent::new(ui::RESULTS),
         ("picture" | "goruntu" | "görüntü", []) => Intent::new(ui::PICTURE),
         ("sectionbox" | "kesitkutusu", []) => Intent::new(ui::SECTION_BOX),
         _ => return None,
@@ -1364,6 +1365,10 @@ impl WallInteraction {
             ui::PLAY => self.play(cx),
             ui::PICTURE => {
                 crate::film_window::toggle();
+                Ok(())
+            }
+            ui::RESULTS => {
+                crate::results_window::toggle();
                 Ok(())
             }
             archbuilder_io::picture::SAVE_IMAGE => self.save_image(cx, intent),

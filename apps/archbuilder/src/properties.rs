@@ -2158,11 +2158,59 @@ const DEFAULT_VIEW: Message = Message {
 };
 
 /// Labels of the fields of separation lines, area schemes and areas.
-const SPACE_LABELS: [(&str, Message); 7] = [
+const SPACE_LABELS: [(&str, Message); 15] = [
     (
         "mass_floors",
         Message {
             message_id: "ab-prop-mass-floors",
+        },
+    ),
+    (
+        "mass_volume",
+        Message {
+            message_id: "ab-prop-mass-volume",
+        },
+    ),
+    (
+        "top_size",
+        Message {
+            message_id: "ab-prop-mass-top-size",
+        },
+    ),
+    (
+        "top_turn",
+        Message {
+            message_id: "ab-prop-mass-top-turn",
+        },
+    ),
+    (
+        "top_x",
+        Message {
+            message_id: "ab-prop-mass-top-x",
+        },
+    ),
+    (
+        "top_y",
+        Message {
+            message_id: "ab-prop-mass-top-y",
+        },
+    ),
+    (
+        "belly",
+        Message {
+            message_id: "ab-prop-mass-belly",
+        },
+    ),
+    (
+        "void",
+        Message {
+            message_id: "ab-prop-mass-void",
+        },
+    ),
+    (
+        "frame",
+        Message {
+            message_id: "ab-prop-mass-frame",
         },
     ),
     (
@@ -4889,18 +4937,17 @@ fn shown(
         }
         // A mass shows the floors inside its height and their area.
         types::MASS => {
-            if let Some(mass) = archbuilder_model::mass::Mass::from_values(&object.values) {
-                let floors = archbuilder_model::mass::floors(snapshot, object).len();
-                #[allow(clippy::cast_precision_loss, reason = "a count of storeys")]
-                let gross = mass.footprint() * floors as f64;
-                for (name, value) in [
-                    ("mass_floors", floors.to_string()),
-                    ("gross_floor_area", format!("{gross:.2} m²")),
-                ] {
-                    fields.push(text_field(name));
-                    values.push(Some(Value::String(value)));
-                    read_only.push(name.to_owned());
-                }
+            let floors = archbuilder_model::mass::floors(snapshot, object).len();
+            let gross = archbuilder_model::mass::gross_area(snapshot, object);
+            let volume = archbuilder_model::mass::volume(snapshot, object).unwrap_or(0.0);
+            for (name, value) in [
+                ("mass_floors", floors.to_string()),
+                ("gross_floor_area", format!("{gross:.2} m²")),
+                ("mass_volume", format!("{volume:.2} m³")),
+            ] {
+                fields.push(text_field(name));
+                values.push(Some(Value::String(value)));
+                read_only.push(name.to_owned());
             }
         }
         // An area shows the size and the perimeter its boundary gives.

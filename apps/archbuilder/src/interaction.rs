@@ -115,7 +115,7 @@ const PROMPTED: [&str; 23] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 25] = [
+const REPEATED: [&str; 28] = [
     archbuilder_commands::concrete::RETAINING_WALL_CREATE,
     archbuilder_commands::concrete::BEAM_HOLE,
     MEASURE,
@@ -135,6 +135,9 @@ const REPEATED: [&str; 25] = [
     archbuilder_commands::elevator::MOVING_WALK_CREATE,
     archbuilder_commands::spaces::SEPARATION_CREATE,
     archbuilder_commands::mass::MASS_CREATE,
+    archbuilder_commands::mass::MASS_PUSH,
+    archbuilder_commands::mass::MASS_WALL,
+    archbuilder_commands::mass::MASS_CURTAIN,
     archbuilder_commands::spaces::AREA_CREATE,
     archbuilder_commands::site::TERRAIN_CREATE,
     archbuilder_commands::site::PAD_CREATE,

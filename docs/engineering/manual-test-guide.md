@@ -1074,6 +1074,19 @@ column per storey with the number of doors and a total.
 slab**, then tick **Both directions**; press **Lintels**; click a beam with **Hole in beam**. **Expect:** each shows in 3D; Ctrl+Z
 takes it back.
 
+### 5.42 Release 0.2.13: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.13.
+
+**T-5.42.1 Masses.** Draw two overlapping outlines with **Mass**, give one a smaller height in Properties and the other **Top size**
+0.8. Draw a third across them and tick **Void**. **Expect:** solid bodies in 3D, the void cut out of both, its edges in red.
+
+**T-5.42.2 Sides.** **Push side**: click a side of a mass in a plan, then a point outside. **Wall on mass** and **Curtain on
+mass**: click a side each. **Expect:** the side moves square to itself; one wall or curtain wall on every storey of that side.
+
+**T-5.42.3 Build.** Select both masses and press **Build from mass**. **Expect:** one building: no walls between the two, a terrace on
+the lower top, a roof on the higher one; the masses stay as frames. One Ctrl+Z takes it back.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
