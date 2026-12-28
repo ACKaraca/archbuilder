@@ -1051,7 +1051,8 @@ and a 3D view.
 
 Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.12.
 
-**T-5.41.1 Joints and line types.** Open an elevation of a house with brick walls. In **Display options** set the line type
+**T-5.41.1 Joints and line types.** In the **Materials** panel give the brick of the outer walls the
+texture **Brick**, then open an elevation. In **Display options** set the line type
 of a category to dashed. **Expect:** the joints of the brick, and dashed lines of that category only.
 
 **T-5.41.2 Site.** On a terrain draw a **Region** and a **Parking** row; type a **Setback** for a parcel. **Expect:** the region has its
