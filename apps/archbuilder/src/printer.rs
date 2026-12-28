@@ -212,7 +212,8 @@ $doc.Print()
             let number = sizes.len() + 1;
             let page = archbuilder_io::pdf_page::print_page(pdf.clone(), number)
                 .ok_or(Fault::Failed(String::new()))?;
-            std::fs::write(folder.join(format!("{number:05}.png")), &page.png)
+            let picture = folder.join(format!("{number:05}.png"));
+            archbuilder_commands::export_file::write_path(&picture, &page.png)
                 .map_err(|e| Fault::Failed(e.to_string()))?;
             sizes.push(format!(
                 "{:.2}x{:.2}",
