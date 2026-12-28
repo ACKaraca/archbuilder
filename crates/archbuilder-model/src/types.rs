@@ -1566,6 +1566,10 @@ pub mod rebar {
     pub const EXTENSION: usize = 20;
     /// Whether the ties are one winding bar.
     pub const SPIRAL: usize = 21;
+    /// The length bars are delivered in (absent: 12 m).
+    pub const STOCK_LENGTH: usize = 22;
+    /// How far two pieces of a bar overlap (absent: by the diameter and the grade).
+    pub const LAP_LENGTH: usize = 23;
 }
 
 /// Field positions of `archbuilder.load_case`.
@@ -5022,6 +5026,7 @@ pub const MATERIAL_KEYS: [&str; 9] = [
 /// each batch is appended behind everything the type had, with the next minor version, so that
 /// no field a document already holds changes its place or its version. A new field of an
 /// element goes here, never into the list of its own fields.
+#[allow(clippy::too_many_lines, reason = "one table")]
 fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
     match key {
         // The place of the label: absent, the label stands where the room's point and the fit

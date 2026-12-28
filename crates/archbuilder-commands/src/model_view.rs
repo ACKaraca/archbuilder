@@ -546,6 +546,7 @@ fn stepped_spec() -> CommandSpec {
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one list of commands")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     for s in [
         CommandSpec::new(

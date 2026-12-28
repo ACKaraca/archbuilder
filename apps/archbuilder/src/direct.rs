@@ -1822,6 +1822,31 @@ fn roof_ghost(points: &[V2], z: f64) -> ProductOverlay {
     }
 }
 
+/// The section line `view` with its place `grip` dragged to `at`.
+fn cut_drag(i: &Input<'_>, z: f64, (view, grip): (ObjectId, Grip), at: V2, out: &mut Out) {
+    let snapshot = i.snapshot;
+    let Some(old) = archbuilder_model::model_view::settings(snapshot, view) else {
+        return;
+    };
+    let free = matches!(grip, Grip::Start | Grip::End);
+    let scene = level_scene(i, &[], &[], at);
+    let hit = land(i, &scene, at, None, None, false).filter(|_| free);
+    let to = hit.as_ref().map_or(at, |h| h.point);
+    out.to = to;
+    out.snap = hit.as_ref().map(|h| (h.kind, h.point));
+    let new = old.regripped(grip, to);
+    out.valid = new.is_some();
+    if let Some((points, depth)) = new {
+        out.height = depth;
+        if grip == Grip::Depth {
+            let text = length_text(depth, i.unit, i.separator);
+            out.label = Some((p3(to, z), text));
+        }
+        out.ghost = vec![path_ghost(&points, z)];
+        out.path = points;
+    }
+}
+
 /// The distances from what is dragged, at its new place, to the nearest faces of the walls that
 /// do not follow it.
 fn live_distances(
@@ -2685,28 +2710,7 @@ impl Direct {
                 );
                 out.label = Some((p3(at, drag.z), length_text(width, i.unit, i.separator)));
             }
-            What::Cut { view, grip } => {
-                let Some(old) = archbuilder_model::model_view::settings(snapshot, *view) else {
-                    return;
-                };
-                let free = matches!(grip, Grip::Start | Grip::End);
-                let scene = level_scene(i, &[], &[], at);
-                let hit = land(i, &scene, at, None, None, false).filter(|_| free);
-                let to = hit.as_ref().map_or(at, |h| h.point);
-                out.to = to;
-                out.snap = hit.as_ref().map(|h| (h.kind, h.point));
-                let new = old.regripped(*grip, to);
-                out.valid = new.is_some();
-                if let Some((points, depth)) = new {
-                    out.height = depth;
-                    if *grip == Grip::Depth {
-                        let text = length_text(depth, i.unit, i.separator);
-                        out.label = Some((p3(to, drag.z), text));
-                    }
-                    out.ghost = vec![path_ghost(&points, drag.z)];
-                    out.path = points;
-                }
-            }
+            What::Cut { view, grip } => cut_drag(i, drag.z, (*view, *grip), at, &mut out),
             What::RailingPoint { railing, vertex } => {
                 let Some(d) = spatial::get(snapshot, *railing)
                     .and_then(|o| archbuilder_model::railing::Derived::of(snapshot, &o).ok())
@@ -2928,6 +2932,7 @@ impl Direct {
         }
     }
 
+    #[allow(clippy::too_many_lines, reason = "one arm per kind of drag")]
     fn command_of(drag: &Drag) -> Option<Command> {
         let out = &drag.out;
         if !out.valid || out.refused.is_some() {

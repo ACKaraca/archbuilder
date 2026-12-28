@@ -484,6 +484,47 @@ fn stem(d: &Foundation, p: &Place) -> Option<(Vec<Polyhedron>, Vec<[[f64; 2]; 2]
     Some((solids, lines))
 }
 
+/// A line `depth` inside a face of a stem over one segment of its path.
+pub(crate) struct StemFace {
+    /// The line at the foot and at the top of the stem, in plan.
+    pub lines: [[[f64; 2]; 2]; 2],
+    /// The height of the top of the base.
+    pub top: f64,
+}
+
+/// The lines `depth` inside the front or the back of the stem of the retaining wall `object`.
+pub(crate) fn stem_faces(
+    snapshot: &Snapshot,
+    object: &Object,
+    d: &Foundation,
+    front: bool,
+    depth: f64,
+) -> Vec<StemFace> {
+    let Some(p) = place(snapshot, object, d) else {
+        return Vec::new();
+    };
+    let face = d.width / 2.0 - d.toe;
+    let line = |thickness: f64| {
+        let at = if front {
+            face - depth
+        } else {
+            face - thickness + depth
+        };
+        band(&p.path, at, at)
+    };
+    line(d.stem_bottom)
+        .into_iter()
+        .zip(line(d.stem_top))
+        .filter_map(|(foot, head)| match (foot.as_slice(), head.as_slice()) {
+            ([a, b, ..], [c, e, ..]) => Some(StemFace {
+                lines: [[*a, *b], [*c, *e]],
+                top: p.top,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The plan rings of the piles of the cap `d`; `local` places a point of the cap.
 fn cap_piles(d: &Foundation, local: &dyn Fn(f64, f64) -> [f64; 2]) -> Vec<Vec<[f64; 2]>> {
     #[allow(clippy::cast_precision_loss, reason = "at most twenty piles a side")]

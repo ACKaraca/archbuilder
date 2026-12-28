@@ -1109,6 +1109,7 @@ pub const TAGGABLE: &[&str] = &[
     crate::types::COLUMN,
     crate::types::BEAM,
     crate::types::FOUNDATION,
+    crate::types::REBAR,
     crate::types::RUN,
 ];
 
@@ -1139,9 +1140,14 @@ pub fn tag_text(
     let kind = element_type
         .as_ref()
         .and_then(|t| types::text(&t.values, 0).map(str::to_owned))
+        .or_else(|| crate::rebar::label_of(snapshot, &object, separator))
         .or_else(|| structural_size(snapshot, &object));
     let Some(template) = template else {
         return Some(match kind {
+            // Reinforcement goes by its position numbers.
+            Some(kind) if spatial::type_of(snapshot, element).as_deref() == Some(types::REBAR) => {
+                kind
+            }
             Some(kind) => format!("{mark}\n{kind}"),
             None => mark,
         });

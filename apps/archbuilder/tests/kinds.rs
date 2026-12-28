@@ -647,3 +647,23 @@ fn the_rows_of_an_underlay_set_its_layers_its_plans_and_its_factor() {
         assert_eq!(calls[0].params.get(sent), Some(&expected), "{field}");
     }
 }
+
+#[test]
+fn every_row_of_the_properties_panel_has_a_label() {
+    let rig = Rig::new();
+    rig.every_kind();
+    let s = rig.snapshot();
+    let bare: std::collections::BTreeSet<String> = s
+        .iter()
+        .flat_map(|(_, o)| {
+            let kind = spatial::type_of(&s, o.id).unwrap_or_default();
+            // Types and materials have panels of their own.
+            let own = kind.ends_with("_type") || kind == types::MATERIAL;
+            archbuilder::properties::rows_without_label(&s, o.id)
+                .into_iter()
+                .filter(move |_| !own)
+                .map(move |row| format!("{kind}.{row}"))
+        })
+        .collect();
+    assert!(bare.is_empty(), "{bare:#?}");
+}

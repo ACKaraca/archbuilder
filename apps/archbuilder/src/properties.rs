@@ -1143,6 +1143,84 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "colored",
+        Message {
+            message_id: "ab-prop-colored",
+        },
+    ),
+    (
+        "mirror",
+        Message {
+            message_id: "ab-prop-mirror",
+        },
+    ),
+    (
+        "profile",
+        Message {
+            message_id: "ab-prop-profile",
+        },
+    ),
+    (
+        "origin_x",
+        Message {
+            message_id: "ab-prop-origin-x",
+        },
+    ),
+    (
+        "origin_y",
+        Message {
+            message_id: "ab-prop-origin-y",
+        },
+    ),
+    (
+        "category",
+        Message {
+            message_id: "ab-prop-category",
+        },
+    ),
+    (
+        "hosting",
+        Message {
+            message_id: "ab-prop-hosting",
+        },
+    ),
+    (
+        "ifc_entity",
+        Message {
+            message_id: "ab-prop-ifc-entity",
+        },
+    ),
+    (
+        "ifc_type",
+        Message {
+            message_id: "ab-prop-ifc-type",
+        },
+    ),
+    (
+        "license",
+        Message {
+            message_id: "ab-prop-license",
+        },
+    ),
+    (
+        "version",
+        Message {
+            message_id: "ab-prop-version",
+        },
+    ),
+    (
+        "title",
+        Message {
+            message_id: "ab-prop-title",
+        },
+    ),
+    (
+        "order",
+        Message {
+            message_id: "ab-prop-order",
+        },
+    ),
+    (
         "railing_left",
         Message {
             message_id: "ab-prop-stair-railing-left",
@@ -2146,6 +2224,18 @@ const KINDS: &[(&str, Message)] = &[
         types::UNDERLAY,
         Message {
             message_id: "ab-kind-underlay",
+        },
+    ),
+    (
+        types::SHEET,
+        Message {
+            message_id: "ab-kind-sheet",
+        },
+    ),
+    (
+        types::SHEET_VIEWPORT,
+        Message {
+            message_id: "ab-kind-sheet-viewport",
         },
     ),
     (
@@ -3262,6 +3352,18 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "stock_length",
+        Message {
+            message_id: "ab-prop-struct-stock-length",
+        },
+    ),
+    (
+        "lap_length",
+        Message {
+            message_id: "ab-prop-struct-lap-length",
+        },
+    ),
+    (
         "no_hook",
         Message {
             message_id: "ab-prop-struct-no-hook",
@@ -3415,6 +3517,18 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
         "second_face",
         Message {
             message_id: "ab-prop-struct-second-face",
+        },
+    ),
+    (
+        "stem_front",
+        Message {
+            message_id: "ab-prop-struct-stem-front",
+        },
+    ),
+    (
+        "stem_back",
+        Message {
+            message_id: "ab-prop-struct-stem-back",
         },
     ),
     (
@@ -3899,6 +4013,9 @@ pub(crate) fn label_text(localize: &dyn Localize, name: &str) -> String {
                 .unwrap_or_else(|| name.to_owned());
         }
     }
+    if let Some(key) = name.strip_prefix(FAMILY_VALUE_FIELD) {
+        return key.to_owned();
+    }
     LABELS
         .iter()
         .chain(CIRC_LABELS.iter())
@@ -4080,6 +4197,54 @@ fn length_field() -> FieldDecl {
     FieldDecl::new("elevation", ValueType::Quantity(Dimension::LENGTH))
         .with_bound(Bound::Real { min, max })
         .in_aspect("geometry")
+}
+
+/// The fields of a kind that the application keeps for itself, not shown as rows.
+const KEPT: &[(&str, &str)] = &[
+    (types::LINK, "followed"),
+    (types::FAMILY, "family"),
+    (types::FAMILY, "checksum"),
+    (types::GROUP, "levels"),
+    (types::GROUP, "member_levels"),
+    (types::GROUP, "origin_x"),
+    (types::GROUP, "origin_y"),
+    (types::GROUP, "revision"),
+    (types::GROUP_INSTANCE, "checks"),
+    (types::GROUP_INSTANCE, "definition"),
+    (types::GROUP_INSTANCE, "exclusions"),
+    (types::GROUP_INSTANCE, "level_map"),
+    (types::GROUP_INSTANCE, "mirror"),
+    (types::GROUP_INSTANCE, "offset_exceptions"),
+    (types::GROUP_INSTANCE, "text_exceptions"),
+    (types::PROJECT, "detail_parts"),
+    (types::PROJECT, "electric"),
+    (types::PROJECT, "key_tables"),
+    (types::PROJECT, "keynotes"),
+    (types::PROJECT, "performance"),
+    (types::PROJECT, "publishing"),
+    (types::PROJECT, "targets"),
+    (types::PROJECT, "template_source"),
+];
+
+/// The rows of the object `id` that would show the name of a field instead of a label.
+#[doc(hidden)]
+#[must_use]
+pub fn rows_without_label(snapshot: &Snapshot, id: arc_base::ObjectId) -> Vec<String> {
+    let localize = crate::messages("en-US");
+    let Some((localize, object)) = localize.zip(spatial::get(snapshot, id)) else {
+        return Vec::new();
+    };
+    let Some(key) = spatial::type_of(snapshot, id) else {
+        return Vec::new();
+    };
+    let label = |name: &str| label_text(&*localize, name);
+    shown(snapshot, &key, &object, &label)
+        .into_iter()
+        .flat_map(|s| s.fields)
+        .map(|f| f.name)
+        .filter(|n| label(n) == **n && parameter_label(snapshot, &*localize, n).is_none())
+        .map(|n| n.to_string())
+        .collect()
 }
 
 /// The fields of `object` as the grid shows them. A storey's fields are its name and its level's
@@ -5503,6 +5668,15 @@ fn shown(
     }
     if matches!(key, types::PLAN_VIEW | types::MODEL_VIEW) {
         view_rows(snapshot, object, &mut fields, &mut values, &mut read_only);
+    }
+    // What the application keeps for itself is not a property to read or change.
+    for (_, name) in KEPT.iter().filter(|(kind, _)| *kind == key) {
+        if let Some(at) = fields.iter().position(|f| f.name == *name) {
+            fields.remove(at);
+            if at < values.len() {
+                values.remove(at);
+            }
+        }
     }
     Some(Shown {
         key: key.to_owned(),

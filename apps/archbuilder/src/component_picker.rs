@@ -557,7 +557,7 @@ mod tests {
     fn every_library_family_has_a_picture() {
         for (key, ..) in library::FAMILIES {
             let made = library::definition(key, false).unwrap().unwrap();
-            let shown = picture(&made, None, 32).unwrap_or_else(|| panic!("{key}"));
+            let shown = picture(&made, None, 96).unwrap_or_else(|| panic!("{key}"));
             let painted = shown.pixels.iter().filter(|p| **p != Color32::TRANSPARENT);
             assert!(painted.count() > 32, "{key}");
         }

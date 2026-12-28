@@ -1018,6 +1018,7 @@ fn legend_items(
 
 /// Draws one viewport: the view's drawing at its scale, and its title line. `None` when the view
 /// draws nothing.
+#[allow(clippy::too_many_lines, reason = "the steps share the viewport")]
 fn viewport_items(
     snapshot: &Snapshot,
     fonts: &Fonts,
@@ -1495,6 +1496,7 @@ fn preview_texts(notes: &[Note], cover: &mut impl FnMut(ObjectId, [f64; 2])) -> 
 ///
 /// # Errors
 /// `ab.io.publish_sheet_unknown` for an object that is not a sheet, and the errors of drawing.
+#[allow(clippy::too_many_lines, reason = "the steps share the page")]
 pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<Preview> {
     use arc_geom::CurveFlatten;
     let object = spatial::get(snapshot, sheet)

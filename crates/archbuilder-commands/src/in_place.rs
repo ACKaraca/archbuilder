@@ -873,6 +873,7 @@ fn outline(first: &Msg, keep: &'static [&'static str]) -> Arc<PointsPrompts> {
 ///
 /// # Errors
 /// The errors of the registry.
+#[allow(clippy::too_many_lines, reason = "one list of commands")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     let label = |m: Msg| m.message_id;
     registry.register(

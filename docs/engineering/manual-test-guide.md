@@ -1386,6 +1386,14 @@ does not show the inner layers.
 2. Press Change…, click a free place, add a line, select it all and keep it under the same name: every place changes.
 3. Select a placed one and a wall, press Follow element, then move and rotate the wall: the detail goes along. Undo restores both.
 
+### 5.62 Reinforcement: laps, curved and sloped hosts, tags
+
+1. Draw a 20 m beam of concrete and give it a cage: the bending schedule lists pieces of 12 m and a rest. Change Bar length and Lap
+   of the set in Properties: the pieces change.
+2. Give a curved wall and a sloped floor a mesh: the bars follow. Cut a section to see the cover.
+3. Give a retaining wall a mesh: four sets appear, two in its stem.
+4. Type `archbuilder.annotation.tag_all category=rebar` in a plan: tags with position numbers like those of the bending schedule.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
