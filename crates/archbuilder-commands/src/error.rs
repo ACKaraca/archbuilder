@@ -711,6 +711,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-circuit-selected",
     };
+    /// The project has no family type of a lamp that gives light.
+    pub const NO_LAMP: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_lamp",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-lamp",
+    };
     /// No floor, roof or ceiling is named or selected to host a vertical opening.
     pub const NO_HOST_SELECTED: ErrorCode = ErrorCode {
         code: "ab.cmd.no_host_selected",

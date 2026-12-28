@@ -1429,3 +1429,15 @@ ab-cmd-skin-set-label = Cam Çatı ya da Cephe Kaplaması
 ab-cmd-skin-set-description = Çatı, tonoz ve kubbeleri kayıtlar üzerinde cama çevirir, duvarların önüne kaplama panelleri koyar; ızgarayı bir giydirme cephe tipinden alır. Değiştirir ve kaldırır da.
 ab-type-wall-glass-roof = Cam Çatı
 ab-type-wall-cladding = Cephe Kaplaması
+
+ab-cmd-no-lamp = Projede lamba yok. Önce tesisat ailelerini yükleyin.
+ab-cmd-electric-settings-label = Elektrik ayarları
+ab-cmd-electric-settings-description = Aynı anda çekilen yük oranlarını, odalarda istenen aydınlığı ve panoların faz sayısını belirler.
+ab-cmd-panel-balance-label = Fazları dengele
+ab-cmd-panel-balance-description = Panonun devrelerini, fazları birbirine yakın yük taşıyacak biçimde başka yuvalara taşır.
+ab-cmd-light-layout-label = Lambaları yerleştir
+ab-cmd-light-layout-description = Odalara, istenen aydınlığı veren lamba sıralarını var olan lambaların yerine koyar.
+ab-cmd-panel-report-label = Pano raporu
+ab-cmd-panel-report-description = Her panonun kurulu gücünü, talep gücünü, fazlarını ve ana şalterini listeler.
+ab-cmd-light-report-label = Aydınlatma raporu
+ab-cmd-light-report-description = Her odanın aydınlığını istenen aydınlıkla birlikte listeler.

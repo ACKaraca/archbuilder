@@ -72,6 +72,7 @@ pub mod design_option;
 pub mod detail_shape;
 pub mod dormer;
 pub mod drawing;
+pub mod electric;
 pub mod element_type;
 pub mod elevator;
 pub mod error;

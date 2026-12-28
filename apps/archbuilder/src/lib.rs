@@ -55,6 +55,7 @@ pub mod datum_view;
 pub mod detail_picker;
 pub mod direct;
 mod display_dialog;
+mod electric_window;
 pub mod extract_ceiling;
 pub mod extract_circulation;
 pub mod extract_component;
@@ -1448,6 +1449,10 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                 };
                 out.extend(room_view::shared().overlays_with(&snapshot, language, marks));
                 out.extend(performance_window::overlays(
+                    &snapshot,
+                    room_view::shared().active(),
+                ));
+                out.extend(electric_window::overlays(
                     &snapshot,
                     room_view::shared().active(),
                 ));

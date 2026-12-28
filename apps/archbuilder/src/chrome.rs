@@ -71,6 +71,7 @@ pub(crate) fn running_prompt() -> &'static str {
 /// The words of the command line that the buttons of the application start besides registered
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
+    "electric",
     "results",
     "performance",
     "ratios",
@@ -602,17 +603,30 @@ fn services_tab() -> CommandTab {
                 Message {
                     message_id: "ab-group-circuits",
                 },
-                vec![icon_button(
-                    Message {
-                        message_id: "ab-tool-circuit",
-                    },
-                    Some(Message {
-                        message_id: "ab-tool-circuit-hint",
-                    }),
-                    archbuilder_commands::circuit::CIRCUIT_CREATE,
-                    "circuit",
-                    ButtonSize::Large,
-                )],
+                vec![
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-circuit",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-circuit-hint",
+                        }),
+                        archbuilder_commands::circuit::CIRCUIT_CREATE,
+                        "circuit",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-electric",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-electric-hint",
+                        }),
+                        "electric",
+                        "electric",
+                        ButtonSize::Large,
+                    ),
+                ],
             ),
             group(
                 Message {
@@ -4084,6 +4098,7 @@ pub fn icons() -> Vec<(String, String)> {
         "analytical-solve",
         "results",
         "performance",
+        "electric",
         "ratios",
         "renumber",
         "macros",

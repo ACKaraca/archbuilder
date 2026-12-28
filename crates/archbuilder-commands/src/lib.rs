@@ -49,6 +49,7 @@ pub mod datum;
 pub mod detail;
 pub mod earth;
 pub mod edit;
+pub mod electric;
 pub mod element_type;
 pub mod elevator;
 pub mod error;
@@ -257,6 +258,7 @@ pub fn registry() -> Result<Registry> {
     sizing::register(&mut registry)?;
     loads::register(&mut registry)?;
     performance::register(&mut registry)?;
+    electric::register(&mut registry)?;
     targets::register(&mut registry)?;
     key_table::register(&mut registry)?;
     hold::register(&mut registry)?;

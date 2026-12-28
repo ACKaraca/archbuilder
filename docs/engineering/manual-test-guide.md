@@ -1300,6 +1300,16 @@ does not show the inner layers.
 4. Save a copy, move a wall, delete another, add a third, and **Compare** with the copy. **Expect:** green, orange and red in the plan
    and in 3D, a list whose rows go to their elements, and no colors after the window is closed.
 
+### 5.53 Light of the rooms and loads of the panels
+
+1. Draw an office of 8 by 5 m, place a room called "Office" and one lamp in it, make a circuit with a panel, and open **Electrical**
+   in the Services tab. **Expect:** the room is listed far below 500 lx with a warning and colored on the plan.
+2. Click the room, then **Lay out lamps**. **Expect:** even rows of lamps, the room at 500 lx or a little more, the lamps on the same
+   circuit; one undo brings the old lamp back. Set 300 lx and lay out again after deleting some lamps: fewer lamps.
+3. Place a second panel, select both panels and make a circuit. Open **Panels**. **Expect:** the upper panel shows the demand of
+   the lower one, and a single-line diagram on a sheet hangs the lower panel below the circuit that feeds it.
+4. Make three circuits of sockets and press **Even out phases**. **Expect:** L1, L2 and L3 carry about the same.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
