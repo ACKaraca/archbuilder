@@ -62,6 +62,9 @@ fn every_file_command_of_the_menus_and_buttons_asks_for_its_file() {
             archbuilder_commands::analytical::ANALYTICAL_SOLVE,
             archbuilder_io::underlay::UNDERLAY_RELOAD,
             archbuilder_io::link::LINK_RELOAD,
+            archbuilder_io::follow::FOLLOW,
+            archbuilder_io::follow::TAKE_OVER,
+            archbuilder_io::scan_terrain::FROM_SCAN,
         ]
         .contains(&command.as_str())
         {
