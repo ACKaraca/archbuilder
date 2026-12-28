@@ -87,6 +87,20 @@ status per capability lives in issues.
   move, copy, pin, hide), shown in 3D and plan, reloaded on request with a content hash; the
   geometry is kept in the model, so it opens without the file. Not built: snapping to linked geometry, automatic reload, moving a link with the model's
   coordinate system, links inside links, exporting links to IFC (listed as a loss).
+- Yearly figures (AB-PERF, a part): the **Performance** window and `archbuilder.analysis.energy`, `.carbon` and `.daylight`.
+  Energy is a monthly balance of every enclosed room (envelope, air, sun by orientation and latitude, gains with their
+  utilization). Carbon is the mass of layers, structure and reinforcement times the factor of the material, windows and
+  doors by their area, and the energy of 60 years beside it. Daylight is the daylight factor on a grid in every room under
+  the overcast sky of the CIE, with everything that has a shape in its way, drawn as a color map in plans and 3D. The
+  climate and the values are kept with the project (`archbuilder.analysis.settings`); the figures are never stored. Not
+  built: hourly simulation, weather files, skylights, shading of the sun by neighbors, life cycle modules, design codes.
+- Point clouds (AB-LINK-006, a subset): a scan (LAS, LAZ, E57, PLY, PTS, XYZ or text) linked with **Link**; the project keeps
+  the path, the place and the bounds, not the points, which are read again in the background when the project opens. In 3D
+  at most one million points of a scan are drawn, in their colors; a plan shows the slice of 10 cm at its cut. A scan in
+  map coordinates goes where the survey point of the project says, else beside the scans already linked, else to the
+  origin. **Reload link**, or a new path in Properties, reads a file that moved. A scan on a network path is drawn only after it was linked or
+  reloaded in the session. Not built: snapping to points, points in sections, elevations and exports, clipping a scan
+  to a box, classes and levels of detail that follow the camera.
 - Underlays (`archbuilder.underlay.add`, AB-LINK-005 and AB-LINK-007, subsets): a DXF or DWG drawing, a PNG or JPEG picture or a page of a PDF file drawn faintly under the plans of its storey or of every storey, with the layers of a drawing turned on and off, aligned by two points, snapped to by the tools and read again on request; its content is kept in the project, so it opens without the file. Not built: pictures inside a drawing (counted and reported), fills with holes (drawn as outlines), drawings in sections, elevations and 3D, pictures in DXF files (counted) and in the preview of a sheet in the window, snapping to the lines of a PDF page.
 - Elements from an underlay (first steps of #185): the assistance panel reads a DXF or DWG underlay without a language model and proposes the walls, doors with their swing, windows, passages, columns, named rooms and the floor it shows on one storey; layer names tell what lines stand for, a person can choose it, and unnamed layers are guessed. Not built: curved walls, stairs, furniture, dimensions, heights from texts, several storeys in one drawing, pictures and PDF pages.
 - Measuring (`archbuilder.measure.points`, AB-DATUM-042, subset): lengths with X, Y and Z parts, angles, enclosed area and perimeter of a chain of points, live beside the pointer and copyable from the command history. Picked points lie on the storey's plane (the command takes a height); measuring a picked face, points on faces in 3D and in sections, and measuring in a read-only document from the window are not built.

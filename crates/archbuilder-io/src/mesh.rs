@@ -1011,6 +1011,10 @@ pub(crate) fn element_meshes(snapshot: &Snapshot, limits: &Limits) -> Result<Vec
         }
     }
     for object in spatial::objects(snapshot, types::LINK) {
+        // The frame of a scan is no body.
+        if archbuilder_model::link::is_scan(&object.values) {
+            continue;
+        }
         if let Some(mesh) = archbuilder_model::link::placed(&object.values) {
             out.push((object, types::LINK, vec![mesh]));
         }

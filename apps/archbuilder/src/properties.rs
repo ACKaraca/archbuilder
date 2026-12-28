@@ -5033,8 +5033,10 @@ fn shown(
                     values.remove(at);
                 }
             }
-            read_only.extend(["path", "kind", "hash"].map(str::to_owned));
+            read_only.extend(["kind", "hash"].map(str::to_owned));
+            // A new path reads the file there ([`link_edits`]).
             if key == types::UNDERLAY {
+                read_only.push("path".to_owned());
                 underlay_rows(snapshot, object, &mut fields, &mut values, &mut read_only);
             }
         }
@@ -5427,6 +5429,26 @@ fn underlay_rows(
         values.push(Some(Value::String(storey)));
         read_only.push("underlay_storey".to_owned());
     }
+}
+
+/// The commands that make the grid edit `intent` of links: a new path reads the file there, any
+/// other field is edited as it is.
+#[must_use]
+pub fn link_edits(intent: &Intent) -> Vec<Intent> {
+    let of = |key: &str| intent.params.get(key);
+    if of("field").and_then(|f| f.as_str()) != Some("path") {
+        return vec![intent.clone()];
+    }
+    let objects = of("objects").and_then(|o| o.as_array());
+    objects
+        .into_iter()
+        .flatten()
+        .map(|id| {
+            Intent::new(archbuilder_io::link::LINK_RELOAD)
+                .with("link", id.clone())
+                .with("path", of("value").cloned().unwrap_or_default())
+        })
+        .collect()
 }
 
 /// The commands that make the grid edit `intent` of underlays: a layer or the plans they are shown
@@ -6327,6 +6349,16 @@ impl Panel for PropertiesPanel {
                         .into_iter()
                         .map(Action::Intent),
                 );
+            } else if first_key == types::LINK && !mixed {
+                cx.actions
+                    .extend(link_edits(&intent).into_iter().map(|edit| {
+                        // The controller reads the file in its folder.
+                        if edit.command == archbuilder_io::link::LINK_RELOAD {
+                            Action::Start(edit)
+                        } else {
+                            Action::Intent(edit)
+                        }
+                    }));
             } else if first_key == types::UNDERLAY && !mixed {
                 let storey = cx
                     .tab

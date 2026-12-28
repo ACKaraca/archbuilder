@@ -106,6 +106,7 @@ mod occluded;
 pub mod opening;
 pub mod parameter;
 pub mod penetrations;
+pub mod performance;
 pub mod phase;
 pub mod pick;
 pub mod plan;

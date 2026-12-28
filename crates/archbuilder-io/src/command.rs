@@ -308,6 +308,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     crate::title_block::register(registry)?;
     crate::picture::register(registry)?;
     crate::clash::register(registry)?;
+    crate::daylight::register(registry)?;
     crate::issue::register(registry)?;
     crate::xlsx::register(registry)?;
     crate::ids::register(registry)?;

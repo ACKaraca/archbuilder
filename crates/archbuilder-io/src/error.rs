@@ -112,6 +112,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-underlay-invalid",
     };
+    /// No link is named or selected, and the project has none or several.
+    pub const LINK_NONE: ErrorCode = ErrorCode {
+        code: "ab.io.link_none",
+        category: Category::InvalidInput,
+        message_id: "ab-io-link-none",
+    };
     /// The file to link is the model that is open, or a copy of it.
     pub const LINK_SELF: ErrorCode = ErrorCode {
         code: "ab.io.link_self",
@@ -123,6 +129,18 @@ pub mod codes {
         code: "ab.io.link_empty",
         category: Category::InvalidInput,
         message_id: "ab-io-link-empty",
+    };
+    /// A scan file cannot be read.
+    pub const SCAN_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.scan_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-scan-unreadable",
+    };
+    /// A scan file has no point near enough to its first one.
+    pub const SCAN_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.io.scan_empty",
+        category: Category::InvalidInput,
+        message_id: "ab-io-scan-empty",
     };
     /// The file given to the import is not an IFC file the reader can read.
     pub const IMPORT_UNREADABLE: ErrorCode = ErrorCode {

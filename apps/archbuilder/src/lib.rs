@@ -46,6 +46,7 @@ pub mod ceiling_view;
 pub mod chrome;
 pub mod circ_types;
 pub mod clipboard;
+mod cloud_view;
 pub mod color_legend;
 pub mod component_picker;
 pub mod corner_tool;
@@ -91,6 +92,7 @@ pub mod modify_tool;
 pub mod opening_view;
 pub mod outliner;
 pub mod overlap_view;
+mod performance_window;
 pub mod phase_panel;
 pub mod picker;
 pub mod plan_state;
@@ -311,7 +313,11 @@ fn link_dialog() -> PathDialog {
         .into(),
         filters: vec![PathFilter {
             message_id: "ab-link-filter".into(),
-            extensions: vec!["archb".into(), "ifc".into()],
+            extensions: ["archb", "ifc"]
+                .into_iter()
+                .chain(archbuilder_io::cloud::EXTENSIONS)
+                .map(Into::into)
+                .collect(),
         }],
         default_name: None,
     }
@@ -1412,6 +1418,10 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     (false, false) => room_view::Marks::Selected,
                 };
                 out.extend(room_view::shared().overlays_with(&snapshot, language, marks));
+                out.extend(performance_window::overlays(
+                    &snapshot,
+                    room_view::shared().active(),
+                ));
                 if planned {
                     // The roofs are in the drawing (overhead when above the cut): no tint here.
                     out.extend(stair_view::labels(&snapshot, language));

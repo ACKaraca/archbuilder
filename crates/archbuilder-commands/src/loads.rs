@@ -26,6 +26,18 @@ fn invalid() -> Error {
     Error::new(arc_command::error::codes::PARAMS_INVALID)
 }
 
+/// `text` as a cell of a comma-separated table; one that a spreadsheet would read as a formula is
+/// marked as text.
+#[must_use]
+pub fn quoted(text: &str) -> String {
+    let safe = if text.starts_with(['=', '+', '-', '@']) {
+        "'"
+    } else {
+        ""
+    };
+    format!("\"{safe}{}\"", text.replace('"', "\"\""))
+}
+
 /// Parameters of `archbuilder.space.set`; only what is given changes.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -216,14 +228,6 @@ fn report(ctx: &Context<'_>, p: &SpaceLoads) -> Result<LoadReport> {
     }
     let mut zones: BTreeMap<String, [f64; 2]> = BTreeMap::new();
     let mut csv = String::from("room,zone,area_m2,wall_m2,window_m2,heating_w,cooling_w\n");
-    let quoted = |text: &str| {
-        let safe = if text.starts_with(['=', '+', '-', '@']) {
-            "'"
-        } else {
-            ""
-        };
-        format!("\"{safe}{}\"", text.replace('"', "\"\""))
-    };
     let mut rooms = Vec::new();
     for load in loads::of(ctx.snapshot(), &design) {
         let Some(room) = load.room else {

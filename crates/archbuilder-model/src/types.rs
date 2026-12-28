@@ -767,6 +767,8 @@ pub mod project {
     pub const CONSTRUCTION_METHOD: usize = 41;
     /// The file name of the template the project was made from (AB-DATUM-001).
     pub const TEMPLATE_SOURCE: usize = 42;
+    /// The settings of the yearly figures ([`crate::performance::Settings`]), as JSON.
+    pub const PERFORMANCE: usize = 43;
 }
 
 /// The longest project information text, in bytes.
@@ -2086,9 +2088,10 @@ pub mod link {
     pub const NAME: usize = 0;
     /// The path of the linked file.
     pub const PATH: usize = 1;
-    /// `archb` or `ifc`.
+    /// `archb`, `ifc` or `scan`.
     pub const KIND: usize = 2;
-    /// The hash of the geometry read.
+    /// The hash of the geometry read; of a scan, what its coordinates are read against and its
+    /// number of points.
     pub const HASH: usize = 3;
     /// Where the file's origin is.
     pub const X: usize = 4;
@@ -3995,7 +3998,7 @@ fn link_fields() -> Vec<FieldDecl> {
         name_field("identity"),
         text_field("path", 4096),
         text_field("kind", 8),
-        text_field("hash", 32),
+        text_field("hash", 48),
         at("x"),
         at("y"),
         at("z"),
@@ -4915,6 +4918,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 .in_aspect("geometry"),
             optional_length("length", crate::elevator::LENGTH_RANGE),
         ]],
+        PROJECT => vec![vec![text_field("performance", 1024)]],
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![crate::material::texture_fields()],
         SCHEDULE => vec![
@@ -5777,6 +5781,7 @@ mod tests {
                     ("year_of_construction", project::YEAR_OF_CONSTRUCTION),
                     ("construction_method", project::CONSTRUCTION_METHOD),
                     ("template_source", project::TEMPLATE_SOURCE),
+                    ("performance", project::PERFORMANCE),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

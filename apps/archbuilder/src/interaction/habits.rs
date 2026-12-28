@@ -232,6 +232,7 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("addcamera" | "kameraekle", []) => Intent::new(ui::ADD_CAMERA),
         ("play" | "oynat", []) => Intent::new(ui::PLAY),
         ("results" | "sonuclar" | "sonuçlar", []) => Intent::new(ui::RESULTS),
+        ("performance" | "performans", []) => Intent::new(ui::PERFORMANCE),
         ("picture" | "goruntu" | "görüntü", []) => Intent::new(ui::PICTURE),
         ("sectionbox" | "kesitkutusu", []) => Intent::new(ui::SECTION_BOX),
         _ => return None,
@@ -1365,6 +1366,10 @@ impl WallInteraction {
             ui::PLAY => self.play(cx),
             ui::PICTURE => {
                 crate::film_window::toggle();
+                Ok(())
+            }
+            ui::PERFORMANCE => {
+                crate::performance_window::toggle();
                 Ok(())
             }
             ui::RESULTS => {

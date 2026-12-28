@@ -72,6 +72,7 @@ pub(crate) fn running_prompt() -> &'static str {
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
     "results",
+    "performance",
     "hide",
     "isolate",
     "unhide",
@@ -539,6 +540,17 @@ fn services_tab() -> CommandTab {
                         }),
                         archbuilder_commands::loads::SPACE_LOADS,
                         "system-loads",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-performance",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-performance-hint",
+                        }),
+                        "performance",
+                        "performance",
                         ButtonSize::Large,
                     ),
                     icon_button(
@@ -3159,6 +3171,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-link-reload",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-link-reload-hint",
+                            }),
+                            archbuilder_io::link::LINK_RELOAD,
+                            "underlay-reload",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-import-ifc",
                             },
                             None,
@@ -3875,6 +3898,7 @@ pub fn icons() -> Vec<(String, String)> {
         "publish-pdf",
         "analytical-solve",
         "results",
+        "performance",
         "check-rules",
         "circuit",
         "compare",

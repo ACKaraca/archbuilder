@@ -63,6 +63,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::display_dialog::show(ui, cx, shown.as_ref());
     crate::film_window::show(ui, cx, shown.as_ref());
     crate::results_window::show(ui, cx, shown.as_ref());
+    crate::performance_window::show(ui, cx);
     let Some(shown) = shown else {
         return;
     };

@@ -390,7 +390,33 @@ impl Material {
         if let Some((_, _, Some(pattern))) = found {
             out.cut_pattern = *pattern;
         }
-        out
+        out.layered()
+    }
+
+    /// The physical values of a layer that is not solid: studs with air or insulation between them
+    /// count as the whole layer, and an air gap keeps heat as still air does. Only the values the
+    /// class or an older version gave are replaced.
+    fn layered(mut self) -> Self {
+        let folded = names::fold(&self.name);
+        let has = |words: &[&str]| words.iter().any(|w| folded.contains(&names::fold(w)));
+        let whole = |words: &[&str]| {
+            folded
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| words.iter().any(|x| names::fold(x) == w))
+        };
+        if self.class == Class::Metal
+            && self.density.to_bits() == 7850.0_f64.to_bits()
+            && has(&["stud", "dikme"])
+        {
+            (self.density, self.conductivity) = (70.0, 0.4);
+        } else if self.class == Class::Generic
+            && self.density <= 0.0
+            && self.conductivity <= 0.0
+            && whole(&["air", "hava"])
+        {
+            (self.density, self.conductivity, self.heat_capacity) = (1.2, 0.2, 1005.0);
+        }
+        self
     }
 
     /// The material stored in `object`.
@@ -425,6 +451,7 @@ impl Material {
             texture_size: number(field::TEXTURE_SIZE),
             texture_angle: number(field::TEXTURE_ANGLE),
         }
+        .layered()
     }
 
     /// The values of the record, but for its picture.
@@ -677,6 +704,19 @@ mod tests {
             let m = Material::guess(name);
             assert_eq!((m.class, m.cut_pattern), (class, pattern), "{name}");
         }
+    }
+
+    #[test]
+    fn studs_and_air_gaps_are_not_solid() {
+        let studs = Material::guess("Çelik dikme");
+        assert!(studs.class == Class::Metal && studs.density < 100.0);
+        assert!(Material::guess("Structural steel").density > 7000.0);
+        assert!(Material::guess("Air gap").conductivity > 0.0);
+        let own = Material {
+            density: 90.0,
+            ..studs
+        };
+        assert!((own.layered().density - 90.0).abs() < 1e-9);
     }
 
     #[test]
