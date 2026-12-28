@@ -42,7 +42,7 @@ macro_rules! coded {
 
             /// The variant of a stored value.
             #[allow(dead_code, reason = "not every coded enum is read from a field")]
-            pub(crate) fn of_field(values: &[Option<::arc_doc::Value>], at: usize) -> Self {
+            pub fn of_field(values: &[Option<::arc_doc::Value>], at: usize) -> Self {
                 match values.get(at) {
                     Some(Some(::arc_doc::Value::Enum(code))) => Self::from_code(*code),
                     _ => Self::default(),
@@ -84,6 +84,7 @@ pub mod floor_edge;
 pub mod foreign;
 pub mod foundation;
 pub mod frame;
+pub mod frame_diagram;
 pub mod framing;
 pub mod graphics;
 pub mod group;

@@ -1757,6 +1757,8 @@ fn shapes(parts: &[Part]) -> Result<(Vec<PlaneDef>, Vec<ProfileDef>, Vec<FormDef
             subcategory: String::new(),
             visibility: Visibility::default(),
             cut_host: part.cut,
+            taper: None,
+            turned: false,
         });
     }
     Ok((planes.list, profiles, forms))

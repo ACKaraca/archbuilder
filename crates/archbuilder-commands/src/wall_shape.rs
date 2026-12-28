@@ -327,7 +327,7 @@ pub struct SetLean {
     pub interior_degrees: Option<f64>,
 }
 
-fn set_lean(ctx: &mut Context<'_>, p: SetLean) -> Result<Shaped> {
+pub(crate) fn set_lean(ctx: &mut Context<'_>, p: SetLean) -> Result<Shaped> {
     let ids = walls_of(ctx, p.walls)?;
     let (exterior, interior) = match (p.degrees, p.exterior_degrees, p.interior_degrees) {
         (Some(d), None, None) => (d, d),

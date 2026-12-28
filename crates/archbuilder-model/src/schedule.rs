@@ -459,12 +459,11 @@ impl Source<'_> {
 
     /// The floor area of the mass on every storey inside it.
     fn mass_area(&self) -> Cell {
-        let Some(mass) = crate::mass::Mass::from_values(&self.object.values) else {
-            return Cell::Empty;
-        };
-        #[allow(clippy::cast_precision_loss, reason = "a count of storeys")]
-        let floors = crate::mass::floors(self.snapshot, self.object).len() as f64;
-        Cell::Number(mass.footprint() * floors)
+        Cell::Number(crate::mass::gross_area(self.snapshot, self.object))
+    }
+
+    fn mass_volume(&self) -> Cell {
+        crate::mass::volume(self.snapshot, self.object).map_or(Cell::Empty, Cell::Number)
     }
 
     fn scheme(&self) -> Cell {
@@ -840,7 +839,7 @@ const CIRCUIT_COLUMNS: [Column; 12] = [
     COUNT_COLUMN,
 ];
 
-const MASS_COLUMNS: [Column; 5] = [
+const MASS_COLUMNS: [Column; 6] = [
     col("name", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(types::mass::NAME)
     }),
@@ -848,6 +847,9 @@ const MASS_COLUMNS: [Column; 5] = [
         types::meters(&s.object.values, types::mass::HEIGHT).map_or(Cell::Empty, Cell::Number)
     }),
     col("area", Measure::Area, Edit::Read, true, |s| s.mass_area()),
+    col("volume", Measure::Volume, Edit::Read, true, |s| {
+        s.mass_volume()
+    }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
 ];

@@ -128,6 +128,25 @@ coded! {
 }
 
 coded! {
+    /// The outline a tag draws around its text.
+    TagShape {
+        /// A rectangle.
+        #[default]
+        Box = 0, "tag_box";
+        /// A circle.
+        Circle = 1, "tag_circle";
+        /// A hexagon with its points at the sides.
+        Hexagon = 2, "tag_hexagon";
+        /// A diamond.
+        Diamond = 3, "tag_diamond";
+        /// A rectangle with half round ends.
+        Capsule = 4, "tag_capsule";
+        /// No outline.
+        Plain = 5, "tag_plain";
+    }
+}
+
+coded! {
     /// How a dimension is measured.
     Style {
         /// Along the line from the first to the last anchor.
@@ -352,6 +371,8 @@ pub struct Annotation {
     pub position: Option<[f64; 2]>,
     /// Whether a note draws a leader to its first anchor.
     pub leader: bool,
+    /// The outline of a tag.
+    pub shape: TagShape,
 }
 
 impl Annotation {
@@ -368,6 +389,7 @@ impl Annotation {
             wrap: None,
             position: None,
             leader: false,
+            shape: TagShape::Box,
         }
     }
 
@@ -399,6 +421,7 @@ impl Annotation {
             wrap: types::meters(values, f::WRAP),
             position,
             leader: matches!(values.get(f::LEADER), Some(Some(Value::Bool(true)))),
+            shape: TagShape::of_field(values, f::SHAPE),
         })
     }
 
@@ -422,8 +445,26 @@ impl Annotation {
             length(self.position.map(|p| p[0])),
             length(self.position.map(|p| p[1])),
             Some(Value::Bool(self.leader)),
+            (self.shape != TagShape::Box).then(|| Value::Enum(self.shape.code())),
         ]
     }
+}
+
+/// The fields added after the first files: the outline of a tag, a box when absent.
+pub(crate) fn late_fields() -> Vec<FieldDecl> {
+    let shapes = TagShape::ALL.iter();
+    vec![
+        FieldDecl::new(
+            "shape",
+            ValueType::Enum(
+                shapes
+                    .map(|s| EnumVariant::new(s.name(), s.code()))
+                    .collect(),
+            ),
+        )
+        .optional()
+        .in_aspect("graphics"),
+    ]
 }
 
 /// The declaration of the record's fields.
@@ -949,7 +990,15 @@ pub const TAG_MARK: &str = "{mark}";
 
 /// The middle of the plan extent of the element `id`, where its tag stands.
 fn middle_of(snapshot: &Snapshot, id: ObjectId) -> Option<[f64; 2]> {
-    let points: Vec<[f64; 3]> = crate::pick::outline(snapshot, &[], id).concat();
+    let mut points: Vec<[f64; 3]> = crate::pick::outline(snapshot, &[], id).concat();
+    if points.is_empty()
+        && let Some(c) = spatial::get(snapshot, id)
+            .filter(|_| spatial::type_of(snapshot, id).as_deref() == Some(crate::types::COMPONENT))
+            .and_then(|o| crate::family::loaded::Component::of(&o))
+    {
+        let corners = crate::family::loaded::outline(snapshot, &c);
+        points.extend(corners.iter().map(|p| [p[0], p[1], 0.0]));
+    }
     let first = points.first()?;
     let (low, high) = points.iter().fold((*first, *first), |(l, h), p| {
         (
@@ -1696,6 +1745,69 @@ impl Pen<'_> {
         }
     }
 
+    /// The outline of a tag around a text block of `(width, height)`; how far it reaches from the
+    /// middle up and down.
+    fn tag_outline(
+        &mut self,
+        id: ObjectId,
+        shape: TagShape,
+        at: [f64; 2],
+        (width, height): (f64, f64),
+        orphaned: bool,
+    ) -> f64 {
+        let (hw, hh) = (
+            width / 2.0 + self.height * 0.3,
+            height / 2.0 + self.height * 0.2,
+        );
+        // An arc of radius `r` about `(x, 0)` in `n` pieces.
+        let arc = |x: f64, r: f64, from: f64, to: f64, n: u32| {
+            (0..=n).map(move |i| {
+                let t = from + (to - from) * f64::from(i) / f64::from(n);
+                [x + r * t.cos(), r * t.sin()]
+            })
+        };
+        let (half, tau) = (std::f64::consts::FRAC_PI_2, std::f64::consts::TAU);
+        let corners: Vec<[f64; 2]> = match shape {
+            TagShape::Plain => return hh,
+            TagShape::Box => {
+                self.frame(id, point(at), 0.0, (width, height), orphaned);
+                return height;
+            }
+            TagShape::Circle => arc(0.0, hw.hypot(hh), 0.0, tau, 32).collect(),
+            TagShape::Hexagon => vec![
+                [hw + hh * 0.6, 0.0],
+                [hw, hh],
+                [-hw, hh],
+                [-hw - hh * 0.6, 0.0],
+                [-hw, -hh],
+                [hw, -hh],
+                [hw + hh * 0.6, 0.0],
+            ],
+            // The corners of the text lie on the sides.
+            TagShape::Diamond => vec![
+                [2.0 * hw, 0.0],
+                [0.0, 2.0 * hh],
+                [-2.0 * hw, 0.0],
+                [0.0, -2.0 * hh],
+                [2.0 * hw, 0.0],
+            ],
+            TagShape::Capsule => arc(hw, hh, -half, half, 12)
+                .chain(arc(-hw, hh, half, 3.0 * half, 12))
+                .chain([[hw, -hh]])
+                .collect(),
+        };
+        let reach = corners.iter().map(|p| p[1]).fold(hh, f64::max);
+        let points: Vec<Point2> = corners
+            .iter()
+            .map(|p| point([at[0] + p[0], at[1] + p[1]]))
+            .collect();
+        let mut drawn = Drawn::default();
+        if drawn.polyline(Part::Frame, &points).is_ok() {
+            self.add(id, drawn, orphaned);
+        }
+        reach
+    }
+
     /// A measured length as this view writes it.
     fn length(&self, units: crate::units::UnitSettings, meters: f64) -> String {
         if let Some(decimals) = self.decimals {
@@ -2035,11 +2147,11 @@ impl Pen<'_> {
             text_width(widest, self.height),
             self.height * lines.len().max(1) as f64,
         );
-        self.frame(id, point(at), 0.0, block, orphaned);
+        let edge = self.tag_outline(id, a.shape, at, block, orphaned);
         // A tag that stands away from its element is tied to it by a line.
         let far = off[0].hypot(off[1]);
         if far > TAG_LEADER {
-            let keep = 1.0 - (block.1.max(self.height) / far).min(1.0);
+            let keep = 1.0 - (edge.max(self.height) / far).min(1.0);
             let end = point([base[0] + off[0] * keep, base[1] + off[1] * keep]);
             let mut drawn = Drawn::default();
             if drawn.polyline(Part::Frame, &[point(base), end]).is_ok() {

@@ -71,6 +71,7 @@ pub(crate) fn running_prompt() -> &'static str {
 /// The words of the command line that the buttons of the application start besides registered
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
+    "results",
     "hide",
     "isolate",
     "unhide",
@@ -946,6 +947,39 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-mass-push",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-push-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_PUSH,
+                            "mass-push",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-mass-wall",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-wall-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_WALL,
+                            "mass-wall",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-mass-curtain",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-curtain-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_CURTAIN,
+                            "mass-curtain",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-mass-build",
                             },
                             Some(Message {
@@ -1096,17 +1130,74 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     Message {
                         message_id: "ab-group-components",
                     },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-component",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-component-hint",
-                        }),
-                        archbuilder_commands::family_project::COMPONENT_PLACE,
-                        "component",
-                        ButtonSize::Large,
-                    )],
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-component",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-component-hint",
+                            }),
+                            archbuilder_commands::family_project::COMPONENT_PLACE,
+                            "component",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-body-draw",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-body-draw-hint",
+                            }),
+                            archbuilder_commands::in_place::FAMILY_DRAW,
+                            "body-draw",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-body-turn",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-body-turn-hint",
+                            }),
+                            archbuilder_commands::in_place::FAMILY_TURN,
+                            "body-turn",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-span",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-span-hint",
+                            }),
+                            archbuilder_commands::in_place::COMPONENT_SPAN,
+                            "span",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-body-add",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-body-add-hint",
+                            }),
+                            archbuilder_commands::in_place::FAMILY_DRAW_ADD,
+                            "body-add",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-body-hole",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-body-hole-hint",
+                            }),
+                            archbuilder_commands::in_place::FAMILY_DRAW_CUT,
+                            "body-cut",
+                            ButtonSize::Small,
+                        ),
+                    ],
                 ),
                 group(
                     Message {
@@ -1504,6 +1595,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::analytical::ANALYTICAL_SOLVE,
                             "analytical-solve",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-results",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-results-hint",
+                            }),
+                            "results",
+                            "results",
                             ButtonSize::Large,
                         ),
                     ],
@@ -2546,6 +2648,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::annotation::TAG_ALL,
                             "tag-all",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-tag-match",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-tag-match-hint",
+                            }),
+                            archbuilder_commands::annotation::TAG_MATCH,
+                            "tag-match",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -3646,6 +3759,15 @@ pub fn icons() -> Vec<(String, String)> {
         "separation",
         "mass",
         "mass-build",
+        "mass-push",
+        "mass-wall",
+        "mass-curtain",
+        "body-draw",
+        "body-turn",
+        "body-add",
+        "body-cut",
+        "span",
+        "tag-match",
         "shadows",
         "color-rooms",
         "area",
@@ -3752,6 +3874,7 @@ pub fn icons() -> Vec<(String, String)> {
         "export-mesh",
         "publish-pdf",
         "analytical-solve",
+        "results",
         "check-rules",
         "circuit",
         "compare",

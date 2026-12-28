@@ -252,7 +252,12 @@ fn prism(snapshot: &Snapshot, object: &Object) -> Option<(Vec<[f64; 2]>, f64, f6
         MASS => {
             let mass = Mass::from_values(&object.values)?;
             let base = crate::mass::base(snapshot, object, &mass);
-            Some((mass.points, base, base + mass.height))
+            if mass.void {
+                return None;
+            }
+            // Around every level of it: the shadow is a hull anyway.
+            let around = mass.levels().iter().flat_map(|t| mass.ring(*t)).collect();
+            Some((around, base, base + mass.height))
         }
         _ => None,
     }

@@ -600,7 +600,7 @@ pub fn region(outline: &[P]) -> Option<Region> {
         .ok()
 }
 
-fn area(region: &Region) -> f64 {
+pub(crate) fn area(region: &Region) -> f64 {
     region.measure(&Tolerance::DEFAULT).map_or(0.0, |m| m.area)
 }
 

@@ -149,6 +149,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-mass-no-storey",
     };
+    /// No side of a mass is near the point given.
+    pub const MASS_NO_SIDE: ErrorCode = ErrorCode {
+        code: "ab.cmd.mass_no_side",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-mass-no-side",
+    };
     /// No loaded family type has the name or identifier given.
     pub const FAMILY_TYPE_UNKNOWN: ErrorCode = ErrorCode {
         code: "ab.cmd.family_type_unknown",

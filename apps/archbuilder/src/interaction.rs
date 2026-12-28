@@ -115,7 +115,12 @@ const PROMPTED: [&str; 23] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 25] = [
+const REPEATED: [&str; 33] = [
+    archbuilder_commands::in_place::FAMILY_DRAW,
+    archbuilder_commands::in_place::FAMILY_TURN,
+    archbuilder_commands::in_place::FAMILY_DRAW_ADD,
+    archbuilder_commands::in_place::FAMILY_DRAW_CUT,
+    archbuilder_commands::in_place::COMPONENT_SPAN,
     archbuilder_commands::concrete::RETAINING_WALL_CREATE,
     archbuilder_commands::concrete::BEAM_HOLE,
     MEASURE,
@@ -135,6 +140,9 @@ const REPEATED: [&str; 25] = [
     archbuilder_commands::elevator::MOVING_WALK_CREATE,
     archbuilder_commands::spaces::SEPARATION_CREATE,
     archbuilder_commands::mass::MASS_CREATE,
+    archbuilder_commands::mass::MASS_PUSH,
+    archbuilder_commands::mass::MASS_WALL,
+    archbuilder_commands::mass::MASS_CURTAIN,
     archbuilder_commands::spaces::AREA_CREATE,
     archbuilder_commands::site::TERRAIN_CREATE,
     archbuilder_commands::site::PAD_CREATE,
@@ -143,8 +151,11 @@ const REPEATED: [&str; 25] = [
     archbuilder_commands::site::PARKING_CREATE,
 ];
 
-/// The commands of [`REPEATED`] whose elements belong to the site and not to a storey.
-pub(crate) const ON_SITE: [&str; 5] = [
+/// The commands of [`REPEATED`] that take no storey: their elements belong to the site, or they
+/// change the selected body.
+pub(crate) const NO_STOREY: [&str; 7] = [
+    archbuilder_commands::in_place::FAMILY_DRAW_ADD,
+    archbuilder_commands::in_place::FAMILY_DRAW_CUT,
     archbuilder_commands::site::TERRAIN_CREATE,
     archbuilder_commands::site::PAD_CREATE,
     archbuilder_commands::site::PROPERTY_LINE_CREATE,
@@ -7386,7 +7397,7 @@ mod tests {
             let schema = registry.get(command).unwrap().params_schema();
             assert_eq!(
                 schema.pointer("/properties/storey").is_none(),
-                super::ON_SITE.contains(&command),
+                super::NO_STOREY.contains(&command),
                 "{command}"
             );
         }

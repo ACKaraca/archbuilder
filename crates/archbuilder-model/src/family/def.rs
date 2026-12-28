@@ -2,7 +2,8 @@
 //! validation and limits. Only authored data is here: the parsed trees, the evaluated planes,
 //! solids and symbols are derived by [`super::eval`] and never stored.
 //!
-//! M1 forms are extrusions and prism voids between reference planes or by a depth; profiles are
+//! Forms are extrusions (straight or tapered), bodies turned about the vertical axis, and prism
+//! voids, between reference planes or by a depth; profiles are
 //! closed loops whose vertices are anchored to reference planes.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -478,7 +479,7 @@ pub struct Visibility {
     pub when: Option<Formula>,
 }
 
-/// A form: an extrusion of a profile.
+/// A form: an extrusion of a profile, or a profile turned about the vertical axis.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormDef {
     /// The key.
@@ -501,6 +502,12 @@ pub struct FormDef {
     pub visibility: Visibility,
     /// A void that cuts the host element (a hosted family) instead of the family's own solids.
     pub cut_host: bool,
+    /// The size of the far end of an extrusion against its profile, about the middle of the
+    /// profile: a number, 1 is straight.
+    pub taper: Option<Stored>,
+    /// The profile, in a vertical plane through the origin, is turned once about the vertical
+    /// axis through the origin; the form then has no extent of its own.
+    pub turned: bool,
 }
 
 /// A position along one axis: a reference plane (the origin without one) plus an offset.
@@ -886,7 +893,22 @@ impl Definition {
                 return Err(invalid("form", "open_profile"));
             }
             self.plane_ok("form", Some(&f.from), profile.axis)?;
+            if f.kind == FormKind::Void && (f.turned || f.taper.is_some()) {
+                return Err(invalid("form", "void_shape"));
+            }
+            if let Some(t) = &f.taper {
+                self.check_stored("form", t, DataType::Number)?;
+            }
+            if f.turned
+                && (profile.axis == Axis::Z
+                    || f.from != origin_key(profile.axis)
+                    || f.taper.is_some())
+            {
+                return Err(invalid("form", "turned"));
+            }
             match (&f.to, &f.depth) {
+                (None, None) if f.turned => {}
+                _ if f.turned => return Err(invalid("form", "extent")),
                 (Some(to), None) => {
                     self.plane_ok("form", Some(to), profile.axis)?;
                     if *to == f.from {
@@ -1065,7 +1087,8 @@ impl Definition {
         out.extend(
             self.forms
                 .iter()
-                .filter_map(|f| f.depth.as_ref().map(|d| ("form", d))),
+                .flat_map(|f| [&f.depth, &f.taper].into_iter().flatten())
+                .map(|d| ("form", d)),
         );
         out.extend(
             self.types

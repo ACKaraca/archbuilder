@@ -1074,6 +1074,31 @@ column per storey with the number of doors and a total.
 slab**, then tick **Both directions**; press **Lintels**; click a beam with **Hole in beam**. **Expect:** each shows in 3D; Ctrl+Z
 takes it back.
 
+### 5.42 Release 0.2.13: what to try by hand on Windows
+
+Use a release build, as in 5.29. T-5.29.1 applies with version 0.2.13.
+
+**T-5.42.1 Masses.** Draw two overlapping outlines with **Mass**, give one a smaller height in Properties and the other **Top size**
+0.8. Draw a third across them and tick **Void**. **Expect:** solid bodies in 3D, the void cut out of both, its edges in red.
+
+**T-5.42.2 Sides.** **Push side**: click a side of a mass in a plan, then a point outside. **Wall on mass** and **Curtain on
+mass**: click a side each. **Expect:** the side moves square to itself; one wall or curtain wall on every storey of that side.
+
+**T-5.42.3 Build.** Select both masses and press **Build from mass**. **Expect:** one building: no walls between the two, a terrace on
+the lower top, a roof on the higher one; the masses stay as frames. One Ctrl+Z takes it back.
+
+**T-5.42.4 Results.** Place three columns and two beams on them, open **Results** in the Structure tab, select the beams and press
+**Put on the selection**. Change **Shown**. **Expect:** diagrams over the frame in 3D with their largest values; stress colors the members;
+after a beam moves, the diagrams follow.
+
+**T-5.42.5 Bodies.** **Draw body**: an outline in a plan, Enter. With it selected **Add to body** and **Cut hole**, an outline each.
+**Expect:** a body in 3D, then a second one, then a hole through both. **Height** in its type changes it. **Turn body** with a half section
+gives a round body.
+
+**T-5.42.6 Between points.** Click four points, Enter. **Expect:** three railed panels, more posts in the longer ones.
+
+**T-5.42.7 Tags.** Tag two doors, give one the outline **Hexagon** in Properties, press **Match tags**. **Expect:** both hexagons.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

@@ -723,13 +723,14 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
         Some(crate::types::MASS) => crate::mass::Mass::from_values(&object.values)
             .map(|m| {
                 let z = crate::mass::base(snapshot, &object, &m);
-                let ring = |z: f64| {
+                let ring = |t: f64| {
+                    let z = z + m.height * t;
                     let mut ring: Vec<[f64; 3]> =
-                        m.points.iter().map(|p| [p[0], p[1], z]).collect();
+                        m.ring(t).iter().map(|p| [p[0], p[1], z]).collect();
                     ring.extend(ring.first().copied());
                     ring
                 };
-                vec![ring(z), ring(z + m.height)]
+                vec![ring(0.0), ring(1.0)]
             })
             .unwrap_or_default(),
         Some(crate::types::AREA) => crate::area::entry(snapshot, &object)

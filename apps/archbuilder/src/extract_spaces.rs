@@ -7,7 +7,9 @@ use arc_base::math::Point3;
 use arc_base::{Cancel, Color, ObjectId, Result};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
-use arc_gpu::{Extraction, LineItem, LinePath, LineStyle, LineWidth, RenderItem};
+use arc_gpu::{
+    Extraction, LineItem, LinePath, LineStyle, LineWidth, MeshInstance, MeshItem, RenderItem,
+};
 use archbuilder_model::mass::{self, Mass};
 use archbuilder_model::separation::Separation;
 use archbuilder_model::spatial;
@@ -103,49 +105,86 @@ const MASS_COLOR: Color = Color {
     a: 1.0,
 };
 
-/// The frame of a mass: its base and top outlines, the upright edges and a ring on every storey
-/// that holds a floor of it.
+const MASS_FACE: Color = Color {
+    r: 0.78,
+    g: 0.76,
+    b: 0.86,
+    a: 1.0,
+};
+const VOID_COLOR: Color = Color {
+    r: 0.85,
+    g: 0.35,
+    b: 0.3,
+    a: 1.0,
+};
+
+/// A mass: its body without the voids that cut it, and a line around it on every storey that holds a
+/// floor of it; as a frame its outlines and upright edges in place of the body. A void is a frame.
 ///
 /// # Errors
 /// None; the extractor interface returns a result.
 #[expect(clippy::cast_possible_truncation, reason = "display precision")]
 pub fn extract_mass(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> Result<Extraction> {
+    let mut out = Extraction::default();
     let Some(m) = Mass::from_values(&object.values) else {
-        return Ok(Extraction::default());
+        return Ok(out);
     };
     let base = mass::base(snapshot, object, &m);
-    let ring = |z: f64| LinePath {
-        points: m
-            .points
-            .iter()
-            .map(|p| [p[0] as f32, p[1] as f32, z as f32])
-            .collect(),
-        closed: true,
-    };
-    let mut paths: Vec<LinePath> = mass::floors(snapshot, object)
-        .iter()
-        .map(|f| ring(f.1))
-        .collect();
-    paths.push(ring(base));
-    paths.push(ring(base + m.height));
-    paths.extend(m.points.iter().map(|p| {
-        LinePath {
-            points: [base, base + m.height]
-                .iter()
-                .map(|z| [p[0] as f32, p[1] as f32, *z as f32])
-                .collect(),
-            closed: false,
+    let point = |p: &[f64; 2], z: f64| [p[0] as f32, p[1] as f32, z as f32];
+    let mut paths: Vec<LinePath> = Vec::new();
+    if !m.void {
+        for (_, z, plan) in mass::plans(snapshot, &[object]) {
+            for (outer, holes) in archbuilder_model::cleanup::flatten_parts(&plan) {
+                paths.extend(std::iter::once(outer).chain(holes).map(|l| LinePath {
+                    points: l.iter().map(|p| point(p, z)).collect(),
+                    closed: true,
+                }));
+            }
         }
+    }
+    if m.void || m.frame {
+        let rings: Vec<(f64, Vec<[f64; 2]>)> = m
+            .levels()
+            .iter()
+            .map(|t| (base + m.height * t, m.ring(*t)))
+            .collect();
+        paths.extend(
+            [rings.first(), rings.last()]
+                .into_iter()
+                .flatten()
+                .map(|(z, ring)| LinePath {
+                    points: ring.iter().map(|p| point(p, *z)).collect(),
+                    closed: true,
+                }),
+        );
+        paths.extend((0..m.points.len()).map(|k| {
+            LinePath {
+                points: rings
+                    .iter()
+                    .filter_map(|(z, ring)| Some(point(ring.get(k)?, *z)))
+                    .collect(),
+                closed: false,
+            }
+        }));
+    } else if let Some((mesh, _)) =
+        mass::body(snapshot, object).filter(|(b, _)| !b.triangles().is_empty())
+    {
+        let low = mesh.bounding_box().min();
+        let origin = Point3::new(low.x, low.y, low.z);
+        let geometry = out.add_geometry(mesh, origin);
+        out.items.push(RenderItem::Mesh(MeshItem {
+            geometry,
+            origin,
+            instances: vec![MeshInstance::new(MASS_FACE)],
+        }));
+    }
+    out.items.push(RenderItem::Lines(LineItem {
+        origin: Point3::new(0.0, 0.0, 0.0),
+        paths,
+        style: LineStyle::round(LineWidth::Screen(1.5)),
+        color: if m.void { VOID_COLOR } else { MASS_COLOR },
     }));
-    Ok(Extraction {
-        items: vec![RenderItem::Lines(LineItem {
-            origin: Point3::new(0.0, 0.0, 0.0),
-            paths,
-            style: LineStyle::round(LineWidth::Screen(1.5)),
-            color: MASS_COLOR,
-        })],
-        ..Extraction::default()
-    })
+    Ok(out)
 }
 
 /// The lines and areas to extract again after a commit: all of them when a wall, a wall type, a
