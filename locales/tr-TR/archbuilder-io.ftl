@@ -135,6 +135,9 @@ ab-io-command-save-video-label = Videoyu Kaydet
 ab-io-command-save-video-description = Açık 3D görünümün yürüyüşünü AVI videosu olarak kaydeder
 ab-io-command-save-presentation-label = Sunumu Kaydet
 ab-io-command-save-presentation-description = Açık 3D görünümün çevresinde bir turu ve yürüyüşünü tarayıcı için bir sayfa olarak kaydeder
+ab-io-command-insulation-report-label = Isı Yalıtım Raporunu Kaydet
+ab-io-command-insulation-report-description = TS 825 denetimini her bileşenin kesiti, katmanları ve yoğuşmasıyla yazdırılabilir bir sayfa olarak kaydeder
+ab-io-climate-zone-unknown = İklim bölgesini nem ve ses penceresinden seçin ya da proje adresini iliyle birlikte yazın.
 ab-io-picture-needs-window = Bir görünümün görüntü ve videosunu uygulama penceresi çizer: orada Görünüm > Görüntü ve video düğmesini kullanın.
 ab-io-picture-invalid = Görüntü böyle kaydedilemez: bir kenar 16 ile 8192 piksel arasındadır, görüntü .png veya .jpg, video .avi dosyasıdır.
 ab-io-video-too-long = Video 2 GB'tan büyük olurdu. Daha küçük bir boyut veya daha kısa bir yürüyüş seçin.
@@ -260,3 +263,14 @@ ab-cmd-export-labels-label = QR kodlu etiketler
 ab-cmd-export-labels-description = Her bileşen için etiketi olan, yazdırılacak bir sayfa yazar: QR kod, işaret, tip, mahal ve seri numarası. Kod aynı metni ya da bir adresle bileşenin kimliğini taşır.
 ab-cmd-scan-find-label = Taramada bina bul
 ab-cmd-scan-find-description = Bağlı bir taramanın noktalarında kat, duvar, kolon ve döşeme arar ve bunları oluşturan komutun parametreleri olarak verir.
+
+# The second language of the sheets.
+ab-cmd-sheet-second-language-label = Paftaların ikinci dili
+ab-cmd-sheet-second-language-description = Paftaları ikinci bir dilde de veya yalnız o dilde yazar; bilinmeyen sözcükler için kendi çevirileriniz kullanılır.
+ab-cmd-sheet-texts-label = Paftalardaki metinler
+ab-cmd-sheet-texts-description = Paftalardaki her metni ikinci dildeki karşılığıyla listeler.
+
+# The measurement book.
+ab-cmd-bill-export-register-label = Metraj cetvelini yaz
+ab-cmd-bill-export-register-description = Her iş kaleminin miktarının elemanlardan nasıl çıktığını bir elektronik tablo dosyasına yazar.
+ab-io-register-empty = Projede iş kalemi yok. Önce keşif listesini oluşturun.

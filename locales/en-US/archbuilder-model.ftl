@@ -14,6 +14,7 @@ ab-model-insert-overlap = "{ $name }" overlaps "{ $other }" in the same wall. Mo
 ab-model-insert-operation = "{ $name }" cannot operate as { $operation }: a door swings with one or two leaves, slides, folds or pivots, and a window is fixed, casement, awning, hopper, sliding, folding or pivoting.
 ab-model-insert-profile = The outline of "{ $name }" crosses itself, has no area or leaves the opening's width and height.
 ab-model-insert-frame = The frame of "{ $name }" leaves no clear opening. Make the opening larger or the frame bars narrower.
+ab-model-sashes = The panes of "{ $name }" do not fit in its frame. Give them less room, or make the type larger.
 ab-model-insert-meets-wall = "{ $name }" would open into the wall "{ $other }", which meets or crosses its wall there. Move it clear of that wall.
 ab-model-floor-malformed = The floor "{ $name }" has no usable boundary: each loop needs at least three points inside the allowed range, and its edges must be readable.
 ab-model-floor-edge-short = The floor "{ $name }" has an edge shorter than a millimeter. Move the points apart or remove one.

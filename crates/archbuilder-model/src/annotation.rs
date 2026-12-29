@@ -33,15 +33,18 @@ use arc_geom::{Curve2, Polyline2, PolylineVertex};
 
 use crate::crop::Crop;
 use crate::element_type::{self, TypeKind};
-use crate::insert::Insert;
+use crate::insert::{self, Facing, Insert};
 use crate::types::{
     self, ANNOTATION, DOOR, ELEMENTS, GRID, PLAN_VIEW, WALL, WINDOW, annotation as f,
 };
-use crate::wall::Wall;
-use crate::{datum, spatial};
+use crate::view::Detail;
+use crate::wall::{JoinStyle, LocationLine, Wall};
+use crate::{datum, floor, spatial};
 
 /// The most rows of one legend.
 const MAX_LEGEND_ROWS: usize = 200;
+/// How many doors or windows a legend draws beside each other.
+const PICTURES_IN_A_ROW: usize = 6;
 
 /// The element types a legend's category name stands for.
 #[must_use]
@@ -109,7 +112,8 @@ coded! {
         BreakLine = 7, "break_line";
         /// A cloud around what a revision changed (its text names the revision).
         RevisionCloud = 8, "revision_cloud";
-        /// A table of the types of a category in use (its text): a sample and the name of each.
+        /// A table of the types of a category in use (its text): a sample and the name of each, or
+        /// for doors and windows the elevation, the size and the number of each.
         Legend = 9, "legend";
         /// The elevation of a point of a section or elevation, with its marker.
         SpotElevation = 10, "spot_elevation";
@@ -623,6 +627,69 @@ fn line_cross(a: [[f64; 2]; 2], b: [[f64; 2]; 2]) -> Option<[f64; 2]> {
     Some([a[0][0] + r[0] * t, a[0][1] + r[1] * t])
 }
 
+/// The corner of `wall` at one end on its left or right face, where the face meets the wall it is
+/// joined to there: the next one around the joint on that side, whether that ends at the joint or
+/// runs through it. The square corner of the wall alone where it meets none.
+fn joined_corner(
+    snapshot: &Snapshot,
+    object: &Object,
+    wall: &Wall,
+    at_end: bool,
+    left: bool,
+) -> [f64; 2] {
+    let d = if at_end { wall.length() } else { 0.0 };
+    let (p, t) = (wall.point_at(d), wall.tangent_at(d));
+    let (low, high) = wall.extent();
+    let plain = corner(p, t, if left { high } else { low });
+    let Some(storey) = object.header.owner.filter(|_| !wall.is_arc()) else {
+        return plain;
+    };
+    // Away from the joint along this wall, and the sense of turning toward the asked side.
+    let away = if at_end { [-t[0], -t[1]] } else { t };
+    let sense = if left == at_end { -1.0 } else { 1.0 };
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.0e-3;
+    let mut next: Option<(f64, [[f64; 2]; 2])> = None;
+    for (id, other) in floor::storey_walls(snapshot, storey) {
+        if id == object.id {
+            continue;
+        }
+        let u = other.tangent_at(0.0);
+        let rel = [p[0] - other.start[0], p[1] - other.start[1]];
+        let along = rel[0] * u[0] + rel[1] * u[1];
+        let across = u[0] * rel[1] - u[1] * rel[0];
+        let (o_low, o_high) = other.extent();
+        let ways: &[f64] = if near(p, other.start) {
+            &[1.0]
+        } else if near(p, other.end) {
+            &[-1.0]
+        } else if (0.0..=other.length()).contains(&along)
+            && (o_low - 1.0e-3..=o_high + 1.0e-3).contains(&across)
+        {
+            &[1.0, -1.0]
+        } else {
+            continue;
+        };
+        for way in ways {
+            let v = [u[0] * way, u[1] * way];
+            let turn = (sense * (away[0] * v[1] - away[1] * v[0]))
+                .atan2(away[0] * v[0] + away[1] * v[1])
+                .rem_euclid(std::f64::consts::TAU);
+            if turn > 1.0e-6 && next.is_none_or(|(least, _)| turn < least) {
+                let side = if sense * way > 0.0 { o_low } else { o_high };
+                next = Some((
+                    turn,
+                    [corner(other.start, u, side), corner(other.end, u, side)],
+                ));
+            }
+        }
+    }
+    let face = [plain, [plain[0] + t[0], plain[1] + t[1]]];
+    // A sharp angle would put the corner far away; there the joint is cut off.
+    next.and_then(|(_, line)| line_cross(face, line))
+        .filter(|q| (q[0] - plain[0]).hypot(q[1] - plain[1]) <= 4.0 * wall.thickness)
+        .unwrap_or(plain)
+}
+
 fn wall_of(snapshot: &Snapshot, id: ObjectId) -> Option<(Arc<Object>, Wall)> {
     let object = spatial::get(snapshot, id)?;
     if spatial::type_of(snapshot, id).as_deref() != Some(WALL) {
@@ -666,21 +733,16 @@ pub fn resolve(snapshot: &Snapshot, anchor: &Anchor) -> Option<[f64; 2]> {
         | Role::FaceRightStart
         | Role::FaceLeftEnd
         | Role::FaceRightEnd => {
-            let (_, wall) = wall_of(snapshot, id)?;
+            let (object, wall) = wall_of(snapshot, id)?;
             let at_end = matches!(
                 anchor.role,
                 Role::End | Role::FaceLeftEnd | Role::FaceRightEnd
             );
-            let length = wall.length();
-            let d = if at_end { length } else { 0.0 };
-            let p = wall.point_at(d);
-            let (low, high) = wall.extent();
-            let side = match anchor.role {
-                Role::FaceLeftStart | Role::FaceLeftEnd => high,
-                Role::FaceRightStart | Role::FaceRightEnd => low,
-                _ => 0.0,
-            };
-            Some(corner(p, wall.tangent_at(d), side))
+            let left = matches!(anchor.role, Role::FaceLeftStart | Role::FaceLeftEnd);
+            Some(match anchor.role {
+                Role::Start | Role::End => wall.point_at(if at_end { wall.length() } else { 0.0 }),
+                _ => joined_corner(snapshot, &object, &wall, at_end, left),
+            })
         }
         Role::Insertion => {
             if !matches!(
@@ -1921,6 +1983,10 @@ impl Pen<'_> {
                 .filter_map(|o| element_type::type_of(self.snapshot, kind, &o.values))
                 .map(|t| (t.id, t))
                 .collect();
+        if kind != TypeKind::Wall {
+            self.pictures(id, kind, at);
+            return;
+        }
         let mut rows: Vec<(String, _)> = used
             .into_values()
             .map(|t| {
@@ -1985,6 +2051,124 @@ impl Pen<'_> {
             [left, at.y - height],
             [left, at.y],
         ]);
+        self.add(id, drawn, false);
+    }
+
+    /// The doors or windows of the model at the scale of the view, right and below `at`: for each
+    /// type and size the elevation from the side it faces with the way each pane opens, the clear
+    /// widths of its panes, its type, its size with the height of the sill, and how many there are.
+    #[allow(clippy::too_many_lines, reason = "one table, tile by tile")]
+    fn pictures(&mut self, id: ObjectId, kind: TypeKind, at: Point2) {
+        let mm = |v: f64| format!("{:.0}", v * 1000.0);
+        let mut found: std::collections::BTreeMap<(String, String, String), (Insert, usize)> =
+            std::collections::BTreeMap::new();
+        for object in spatial::objects(self.snapshot, kind.instance_key()) {
+            let Some(item) = Insert::of(self.snapshot, &object) else {
+                continue;
+            };
+            let name = element_type::type_of(self.snapshot, kind, &object.values)
+                .map(|t| {
+                    crate::types::text(&t.values, 0)
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+                .unwrap_or_default();
+            let size = format!("{} x {}", mm(item.width), mm(item.height));
+            let sill = if item.sill.abs() < 0.0005 {
+                String::new()
+            } else {
+                format!("  h={}", mm(item.sill))
+            };
+            found.entry((name, size, sill)).or_insert((item, 0)).1 += 1;
+        }
+        let h = self.height;
+        let items: Vec<_> = found.into_iter().take(MAX_LEGEND_ROWS).collect();
+        let mut drawn = Drawn::default();
+        let mut text = |text: String, x: f64, y: f64| {
+            self.out.texts.push(Text {
+                annotation: id,
+                text,
+                at: [x, y],
+                align: Align::Center,
+                rotation: 0.0,
+                height: h,
+                overridden: false,
+                orphaned: false,
+            });
+        };
+        let mut top = at.y;
+        let mut right = at.x;
+        for line in items.chunks(PICTURES_IN_A_ROW) {
+            let high = line.iter().map(|(_, (i, _))| i.height).fold(0.0, f64::max);
+            let base = top - h * 2.0 - high;
+            let mut x = at.x;
+            for ((name, size, sill), (item, count)) in line {
+                let words = format!("{size}{sill}");
+                let longest = name.chars().count().max(words.chars().count());
+                #[allow(clippy::cast_precision_loss, reason = "a short name's length")]
+                let wide = item.width.max(h * 0.6 * longest as f64) + h * 3.0;
+                let middle = x + wide / 2.0;
+                // On a straight wall of its own, seen from the side it faces.
+                let item = Insert {
+                    distance: 0.0,
+                    ..*item
+                };
+                let wall = Wall {
+                    start: [0.0, 0.0],
+                    end: [1.0, 0.0],
+                    thickness: 0.2,
+                    core: [0.0, 0.2],
+                    height: 3.0,
+                    base_offset: 0.0,
+                    location: LocationLine::default(),
+                    start_join: JoinStyle::default(),
+                    end_join: JoinStyle::default(),
+                    bulge: 0.0,
+                    lean: [0.0, 0.0],
+                };
+                let way = if item.facing == Facing::Exterior {
+                    -1.0
+                } else {
+                    1.0
+                };
+                for shape in
+                    insert::elevation_symbol(&wall, 0.0, &item, Detail::Medium).unwrap_or_default()
+                {
+                    let points: Vec<Point2> = shape
+                        .iter()
+                        .map(|p| Point2::new(middle + way * p[0], base + p[2] - item.sill))
+                        .collect();
+                    let _ = drawn.polyline(Part::Frame, &points);
+                }
+                let columns = crate::sash::parts(&item);
+                let mut below = base - h;
+                if columns.len() > 1 {
+                    for column in
+                        columns.chunk_by(|a, b| (a.0.distance - b.0.distance).abs() < 1e-9)
+                    {
+                        let pane = &column[0].0;
+                        text(mm(pane.width), middle + way * pane.distance, below);
+                    }
+                    below -= h * 1.6;
+                }
+                text(name.clone(), middle, below);
+                text(words, middle, below - h * 1.6);
+                text(format!("\u{d7} {count}"), middle, below - h * 3.2);
+                x += wide;
+            }
+            right = right.max(x);
+            top = base - h * 8.0;
+        }
+        // The frame also gives a sheet the extent of the texts.
+        let (right, low) = (right.max(at.x + h * 10.0), top.min(at.y - h * 3.0));
+        let corners = [
+            at,
+            Point2::new(right, at.y),
+            Point2::new(right, low),
+            Point2::new(at.x, low),
+            at,
+        ];
+        let _ = drawn.polyline(Part::Frame, &corners);
         self.add(id, drawn, false);
     }
 

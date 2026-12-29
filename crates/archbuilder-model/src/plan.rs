@@ -56,6 +56,8 @@ pub const AREA_KEY: u32 = 0xFFFF_0000;
 const MAX_SITE_LINES: usize = 20_000;
 /// The sub-key of the first tread line of a stair arriving from below.
 pub const TREAD_KEY: u32 = 1100;
+/// The first part key of the railings of a stair.
+const RAIL_KEY: u32 = 100_000;
 /// The first sub-key of the painted regions of a wall's faces in a section or elevation.
 pub const FACE_KEY: u32 = 2000;
 const CHORD: f64 = 0.01;
@@ -1104,16 +1106,8 @@ impl PlanSource<'_> {
         let layout = placed.layout.ok()?;
         let mut out = SourceObject::new(Category::Stair.key(), styles(self.scale, self.tone));
         let arrives = object.header.owner != Some(self.storey);
-        // A stair arriving from below lies under this view's cut: its treads are drawn as lines
-        // beyond the cut (its solids would mostly lie below the view depth).
-        if !arrives {
-            for (k, solid) in layout.solids(placed.base).ok()?.into_iter().enumerate() {
-                out = out.with_part(
-                    Part::new(u32::try_from(k).unwrap_or(0), Geometry::Solid(solid))
-                        .with_fill(Some(CutFill::solid(gray(0.55)))),
-                );
-            }
-        }
+        // Drawn as lines only: cut bodies would fill a strip of the run at the break line. A stair
+        // arriving from below lies under this view's cut, so its treads are lighter.
         let rel = self.cut - placed.base;
         let plan = if arrives {
             layout.plan_above(rel)
@@ -1128,13 +1122,18 @@ impl PlanSource<'_> {
         };
         add(&plan.walk, false, 1001, VisibilityClass::Visible);
         add(&plan.arrow, false, 1002, VisibilityClass::Visible);
-        if arrives {
-            for (k, (pair, _)) in plan.treads.iter().enumerate() {
+        let class = if arrives {
+            VisibilityClass::Beyond
+        } else {
+            VisibilityClass::Visible
+        };
+        for (k, (pair, above)) in plan.treads.iter().enumerate() {
+            if arrives || !above {
                 add(
                     pair,
                     false,
                     TREAD_KEY + u32::try_from(k).unwrap_or(0),
-                    VisibilityClass::Beyond,
+                    class,
                 );
             }
         }
@@ -2770,6 +2769,25 @@ impl ViewSource for VerticalSource<'_> {
             .and_then(|mut o| {
                 o.symbols.clear();
                 o.styles = vertical_styles(self.scale);
+                // A stair is only its lines in plan; a section cuts its steps.
+                if spatial::type_of(self.snapshot, id).as_deref() == Some(STAIR)
+                    && let Some(placed) = spatial::get(self.snapshot, id)
+                        .and_then(|s| crate::stair::Placed::of(self.snapshot, &s))
+                    && let Ok(layout) = placed.layout
+                    && let Ok(steps) = layout.solids(placed.base)
+                {
+                    let rails = layout.railing_solids(placed.base).unwrap_or_default();
+                    let fill = Some(CutFill::solid(gray(0.55)));
+                    o.parts = (0..)
+                        .zip(steps)
+                        .map(|(k, s)| Part::new(k, Geometry::Solid(s)).with_fill(fill.clone()))
+                        .chain(
+                            (RAIL_KEY..)
+                                .zip(rails)
+                                .map(|(k, s)| Part::new(k, Geometry::Solid(s))),
+                        )
+                        .collect();
+                }
                 // A railing is only a line in plan; seen from the side it is its solids.
                 if spatial::type_of(self.snapshot, id).as_deref() == Some(RAILING)
                     && let Some(solids) = spatial::get(self.snapshot, id)

@@ -100,6 +100,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-no-wind",
     };
+    /// The project has no work items to write a measurement book of.
+    pub const REGISTER_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.io.register_empty",
+        category: Category::InvalidInput,
+        message_id: "ab-io-register-empty",
+    };
     /// The month or the day is none of the year.
     pub const NO_SUCH_DAY: ErrorCode = ErrorCode {
         code: "ab.io.no_such_day",
@@ -165,6 +171,12 @@ pub mod codes {
         code: "ab.io.picture_invalid",
         category: Category::InvalidInput,
         message_id: "ab-io-picture-invalid",
+    };
+    /// Neither the project nor its address tells the climate zone of the heat insulation report.
+    pub const CLIMATE_ZONE_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.io.climate_zone_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-io-climate-zone-unknown",
     };
     /// A video would be larger than its file format allows (2 GB).
     pub const VIDEO_TOO_LONG: ErrorCode = ErrorCode {

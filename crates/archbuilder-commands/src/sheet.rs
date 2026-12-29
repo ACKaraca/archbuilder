@@ -550,7 +550,9 @@ pub(crate) fn place_view(ctx: &mut Context<'_>, p: PlaceView) -> Result<ViewPlac
         title: p.title.unwrap_or_default().trim().to_owned(),
         order: sheet::next_order(ctx.snapshot(), p.sheet.0),
         rotation: 0.0,
-        colored: false,
+        // A view with people and trees is there to be seen in color.
+        colored: archbuilder_model::view_look::of(ctx.snapshot(), view.id)
+            .is_some_and(|(_, look)| look.entourage),
     };
     let id = create(ctx, SHEET_VIEWPORT, Some(p.sheet.0), viewport.values())?;
     ensure_valid(ctx)?;

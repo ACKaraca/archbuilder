@@ -1024,5 +1024,55 @@ fn a_3d_view_on_a_sheet_can_have_its_colors() {
         "{solid} of {}",
         pixels.len()
     );
+    // People and trees need more room than the building.
+    let small = (picture.pixels.width(), picture.pixels.height());
+    env.run(
+        "archbuilder.view.set_display",
+        json!({"view": made["view"], "entourage": true}),
+    );
+    let shown = pictures();
+    assert_ne!(small, (shown[0].pixels.width(), shown[0].pixels.height()));
     publish(&env, "en");
+}
+
+#[test]
+fn a_second_language_stands_beside_the_first_or_in_its_place() {
+    let (mut env, _) = plan_set();
+    archbuilder_io::register(&mut env.registry).unwrap();
+    let texts = |env: &Env| {
+        let id = sheet::sheets(&env.document.snapshot())[0].id;
+        archbuilder_io::publish::preview(&env.document.snapshot(), id, "tr")
+            .unwrap()
+            .texts
+            .into_iter()
+            .map(|t| t.text)
+            .collect::<Vec<_>>()
+    };
+    let has = |texts: &[String], wanted: &str| texts.iter().any(|t| t == wanted);
+    let before = texts(&env);
+    assert!(has(&before, "Pafta") && has(&before, "Zemin Kat Planı"));
+
+    env.run(
+        "archbuilder.sheet.second_language",
+        json!({"language": "en"}),
+    );
+    let both = texts(&env);
+    assert!(has(&both, "Pafta / Sheet"), "{both:?}");
+    assert!(
+        has(&both, "Zemin Kat Planı / Ground floor plan"),
+        "{both:?}"
+    );
+    // An own translation comes first, and no text without one is lost.
+    let args = json!({"alone": true, "words": {"Zemin Kat Planı": "Plan 0"}});
+    env.run("archbuilder.sheet.second_language", args);
+    let alone = texts(&env);
+    assert!(has(&alone, "Sheet") && has(&alone, "Plan 0"), "{alone:?}");
+    assert_eq!(alone.len(), before.len());
+    let read = env.run("archbuilder.sheet.texts", json!({"language": "tr"}));
+    let row = read["texts"].as_array().unwrap().iter();
+    let mut row = row.filter(|t| t["text"] == "Zemin Kat Planı");
+    assert_eq!(row.next().unwrap()["second"], "Plan 0");
+
+    env.run("archbuilder.sheet.second_language", json!({"language": ""}));
+    assert_eq!(texts(&env), before);
 }

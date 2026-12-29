@@ -123,6 +123,10 @@ pub mod ui {
     pub const DRAINAGE: &str = "archbuilder.system.drainage_window";
     /// Opens or closes the window of the water against fire.
     pub const FIRE_WATER: &str = "archbuilder.system.fire_water_window";
+    /// Opens or closes the window of the second language of the sheets.
+    pub const BILINGUAL: &str = "archbuilder.sheet.bilingual_window";
+    /// Opens or closes the window of the kitchen.
+    pub const KITCHEN: &str = "archbuilder.room.kitchen_window";
     /// Opens or closes the window of the precast panels.
     pub const PRECAST: &str = "archbuilder.structure.precast_window";
     /// Opens or closes the window of the cables and trays.

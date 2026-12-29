@@ -43,8 +43,10 @@ pub const WHITE: &str = "display.white";
 pub const HAND: &str = "display.hand";
 /// The key of the distances the building is taken apart by.
 pub const EXPLODE: &str = "display.explode";
+/// The key of the people and trees.
+pub const ENTOURAGE: &str = "display.entourage";
 /// Every key.
-pub const KEYS: [&str; 14] = [
+pub const KEYS: [&str; 15] = [
     STYLE,
     EDGES,
     SMOOTH,
@@ -59,6 +61,7 @@ pub const KEYS: [&str; 14] = [
     WHITE,
     HAND,
     EXPLODE,
+    ENTOURAGE,
 ];
 
 /// The range of the line weight of silhouettes, in millimeters.
@@ -162,6 +165,8 @@ pub struct Look {
     pub hand: u8,
     /// How far the building is taken apart.
     pub explode: Explode,
+    /// Whether people and trees stand in its pictures and on sheets.
+    pub entourage: bool,
 }
 
 impl Default for Look {
@@ -184,6 +189,7 @@ impl Default for Look {
             white: false,
             hand: 0,
             explode: Explode::default(),
+            entourage: false,
         }
     }
 }
@@ -239,12 +245,13 @@ impl Look {
             explode: setting(EXPLODE)
                 .and_then(explode::parse)
                 .unwrap_or(default.explode),
+            entourage: flag(ENTOURAGE, default.entourage),
         }
     }
 
     /// Every choice with its key, as text.
     #[must_use]
-    pub fn settings(&self) -> [(&'static str, String); 13] {
+    pub fn settings(&self) -> [(&'static str, String); 14] {
         [
             (EDGES, on(self.edges).to_owned()),
             (SMOOTH, on(self.smooth).to_owned()),
@@ -278,12 +285,13 @@ impl Look {
                 EXPLODE,
                 format!("{},{}", self.explode.storeys, self.explode.tops),
             ),
+            (ENTOURAGE, on(self.entourage).to_owned()),
         ]
     }
 
     /// Every key with the value a view stores: none for a default.
     #[must_use]
-    pub fn changes(&self) -> [(&'static str, Option<String>); 13] {
+    pub fn changes(&self) -> [(&'static str, Option<String>); 14] {
         let default = Self::default().settings();
         let mut at = default.into_iter();
         self.settings().map(|(key, value)| {
@@ -444,6 +452,7 @@ mod tests {
                 ..Setting::default()
             },
             white: true,
+            entourage: true,
             hand: 50,
             explode: Explode {
                 storeys: 3.0,
@@ -462,7 +471,7 @@ mod tests {
         assert_eq!(read(&look), look);
         assert_eq!(
             look.changes().iter().filter(|(_, v)| v.is_some()).count(),
-            13
+            14
         );
         assert!(Look::default().changes().iter().all(|(_, v)| v.is_none()));
     }

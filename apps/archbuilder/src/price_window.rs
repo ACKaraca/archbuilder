@@ -32,6 +32,9 @@ const COMPARE: Message = Message {
 const ANALYSIS: Message = Message {
     message_id: "ab-analysis-tab",
 };
+const REGISTER: Message = Message {
+    message_id: "ab-register-tab",
+};
 const PAYMENTS: Message = Message {
     message_id: "ab-payment-tab",
 };
@@ -113,6 +116,7 @@ enum Page {
     Prices,
     Compared,
     Analysis,
+    Register,
     Payments,
 }
 
@@ -121,6 +125,7 @@ struct Window {
     open: bool,
     page: Page,
     pages: Pages,
+    register: crate::register_window::Register,
     /// The place of the list whose works are shown.
     list: usize,
     /// The names of the lists that are left out of the comparison.
@@ -186,6 +191,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                         (Page::Prices, &PRICES),
                         (Page::Compared, &COMPARE),
                         (Page::Analysis, &ANALYSIS),
+                        (Page::Register, &REGISTER),
                         (Page::Payments, &PAYMENTS),
                     ] {
                         ui.selectable_value(&mut w.page, page, say.text(name));
@@ -199,6 +205,9 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                         let list = read.lists.get(w.list).map(|l| l.name.as_str());
                         let of = (&read.of, list);
                         payment_window::analysis(ui, &mut w.pages, of, cx.language, out);
+                    }
+                    Page::Register => {
+                        crate::register_window::show(ui, &mut w.register, &read.of, out);
                     }
                     Page::Payments => {
                         payment_window::payments(ui, &mut w.pages, &read.of, out);

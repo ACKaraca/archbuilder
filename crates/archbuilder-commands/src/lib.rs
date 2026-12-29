@@ -86,6 +86,7 @@ pub mod in_place;
 pub mod insert;
 pub mod key_table;
 pub mod keynote;
+pub mod kitchen;
 pub mod lateral;
 pub mod linework;
 pub mod loads;
@@ -303,6 +304,7 @@ pub fn registry() -> Result<Registry> {
     cable::register(&mut registry)?;
     bvbs::register(&mut registry)?;
     precast::register(&mut registry)?;
+    kitchen::register(&mut registry)?;
     targets::register(&mut registry)?;
     programme::register(&mut registry)?;
     setout::register(&mut registry)?;

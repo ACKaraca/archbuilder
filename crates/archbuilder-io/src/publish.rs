@@ -16,6 +16,7 @@
 //!
 //! One bookmark per sheet is written through `WriteOptions::outline`.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use arc_base::math::{Matrix3, Point2, Transform2, Vector2};
@@ -34,6 +35,7 @@ use arc_draft::text_layout::{
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
 use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf, write_svg};
 use archbuilder_model::annotation;
+use archbuilder_model::bilingual::{Second, Words};
 use archbuilder_model::color_scheme;
 use archbuilder_model::drawing::{ViewDrawing, view_drawing};
 use archbuilder_model::ground_map;
@@ -104,7 +106,7 @@ pub(crate) struct Labels {
     /// The words that stand for the area of a room whose walls do not enclose it.
     unenclosed: &'static str,
     redundant: &'static str,
-    total: &'static str,
+    pub total: &'static str,
     language: &'static str,
     /// The most pixels of the colors of a 3D view.
     pixels: u32,
@@ -114,6 +116,25 @@ pub(crate) struct Labels {
 const FILE_PIXELS: u32 = 6_000_000;
 /// The most in the sheet window, which draws the sheet again after every change.
 const WINDOW_PIXELS: u32 = 600_000;
+
+impl Labels {
+    /// The words that are written on sheets.
+    fn texts(&self) -> [&'static str; 11] {
+        [
+            self.project,
+            self.project_number,
+            self.client,
+            self.sheet,
+            self.sheet_number,
+            self.date,
+            self.scale,
+            self.issued_by,
+            self.unenclosed,
+            self.redundant,
+            self.total,
+        ]
+    }
+}
 
 pub(crate) fn labels(language: &str) -> Labels {
     if language.to_ascii_lowercase().starts_with("tr") {
@@ -249,9 +270,82 @@ fn turn_of(t: &Transform2) -> f64 {
     t.matrix()[(1, 0)].atan2(t.matrix()[(0, 0)])
 }
 
+/// How high each of two lines is that stand in the place of one.
+const STACKED: f64 = 0.62;
+
+/// The fonts of a sheet and the words of its second language.
+#[derive(Default)]
+pub(crate) struct Letters {
+    pub fonts: Fonts,
+    pub words: Option<Words>,
+    /// Whether the texts stand in the rows of a table.
+    pub tight: bool,
+}
+
+impl Letters {
+    /// The letters of the sheets of `snapshot` whose labels are `l`.
+    pub fn of(snapshot: &Snapshot, l: &Labels) -> Self {
+        let mut words = Words::of(snapshot, l.language);
+        if let Some(words) = &mut words {
+            let second = Second::of(snapshot).language;
+            if second.starts_with("tr") || second.starts_with("en") {
+                for (from, to) in l.texts().into_iter().zip(labels(&second).texts()) {
+                    words.add(from, to);
+                }
+            }
+        }
+        Self {
+            words,
+            ..Self::default()
+        }
+    }
+
+    /// `text` and its second language in one line; `text` itself without one.
+    pub fn joined(&self, text: &str) -> String {
+        match self.words.as_ref().and_then(|w| Some((w, w.get(text)?))) {
+            Some((words, second)) if words.alone => second,
+            Some((_, second)) => format!("{text} / {second}"),
+            None => text.to_owned(),
+        }
+    }
+
+    /// What is written for `text` when a second language has it, and whether that is two lines in
+    /// the place of one.
+    fn both(&self, text: &str, valign: VAlign) -> Option<(String, bool)> {
+        let words = self.words.as_ref()?;
+        let whole = if text.contains('\n') {
+            words.written(text)
+        } else {
+            words.get(text)
+        };
+        if let Some(second) = whole {
+            if words.alone {
+                return Some((second, false));
+            }
+            let one = !text.contains('\n') && !second.contains('\n');
+            let stacked = one && (self.tight || valign == VAlign::Baseline);
+            return Some((format!("{text}\n{second}"), stacked));
+        }
+        if !text.contains('\n') {
+            return None;
+        }
+        let mut found = false;
+        let mut lines = Vec::new();
+        for line in text.lines() {
+            let second = words.get(line);
+            found |= second.is_some();
+            if second.is_none() || !words.alone {
+                lines.push(line.to_owned());
+            }
+            lines.extend(second);
+        }
+        found.then(|| (lines.join("\n"), false))
+    }
+}
+
 /// The outline glyph items of `text` with its baseline start at `(x, y)` millimeters.
 pub(crate) fn text_items(
-    fonts: &Fonts,
+    fonts: &Letters,
     source: ObjectId,
     text: &str,
     height: f64,
@@ -273,7 +367,7 @@ pub(crate) fn text_items(
 /// The outline glyph items of `text` (one paragraph per line) placed by `placement` in sheet
 /// millimeters and anchored by its alignment.
 pub(crate) fn text_block(
-    fonts: &Fonts,
+    fonts: &Letters,
     source: ObjectId,
     text: &str,
     height: f64,
@@ -281,6 +375,26 @@ pub(crate) fn text_block(
     pen: Pen,
     notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
+    let (text, height, placement, valign) = match fonts.both(text, valign) {
+        None => (Cow::Borrowed(text), height, placement, valign),
+        Some((both, false)) => (Cow::Owned(both), height, placement, valign),
+        Some((both, true)) => {
+            // Two small lines take the place of the one, about its middle.
+            let up = match valign {
+                VAlign::Baseline => 0.35,
+                VAlign::Bottom => 0.5,
+                VAlign::Top => -0.5,
+                VAlign::Middle => 0.0,
+            };
+            let placement = placement * shift(0.0, up * height);
+            (
+                Cow::Owned(both),
+                STACKED * height,
+                placement,
+                VAlign::Middle,
+            )
+        }
+    };
     let paragraphs: Vec<Paragraph> = text
         .lines()
         .map(|line| Paragraph {
@@ -329,7 +443,7 @@ pub(crate) fn text_block(
     let laid = layout(
         &input,
         &Substitutions::default(),
-        fonts,
+        &fonts.fonts,
         &LayoutOptions {
             tolerance: Tolerance::DEFAULT,
             max_items: 100_000,
@@ -395,7 +509,7 @@ fn wrapped(text: &str, lines: usize) -> Vec<String> {
 }
 
 /// The width of one line of `text` for a text height of 1, as it is laid out.
-fn unit_width(fonts: &Fonts, text: &str) -> Result<f64> {
+fn unit_width(fonts: &Letters, text: &str) -> Result<f64> {
     let paragraphs = [Paragraph {
         runs: vec![Run {
             text: text.chars().filter(|c| !c.is_control()).collect(),
@@ -418,7 +532,7 @@ fn unit_width(fonts: &Fonts, text: &str) -> Result<f64> {
             style: &style,
         },
         &Substitutions::default(),
-        fonts,
+        &fonts.fonts,
         &LayoutOptions {
             tolerance: Tolerance::DEFAULT,
             max_items: 100_000,
@@ -429,7 +543,7 @@ fn unit_width(fonts: &Fonts, text: &str) -> Result<f64> {
 
 /// All of `text` in a cell `width` wide: at `height` when it fits, else smaller and on up to three
 /// lines. Nothing is cut off.
-fn fitted(fonts: &Fonts, text: &str, height: f64, width: f64) -> Result<(String, f64)> {
+fn fitted(fonts: &Letters, text: &str, height: f64, width: f64) -> Result<(String, f64)> {
     let mut best = (text.to_owned(), 0.0);
     for count in 1..=3_u8 {
         let lines = wrapped(text, usize::from(count));
@@ -487,7 +601,7 @@ fn scales(snapshot: &Snapshot, sheet: ObjectId) -> String {
 /// The revisions with a cloud on this sheet, the latest on top, above the title block.
 fn revisions(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     id: ObjectId,
     paper: &Sheet,
     (left, right, mut foot): (f64, f64, f64),
@@ -506,7 +620,7 @@ fn revisions(
             (r.date, left + 16.0, 24.0),
             (r.description, left + 40.0, width - 40.0),
         ] {
-            let (value, height) = fitted(fonts, &value, 3.0, wide - 3.0)?;
+            let (value, height) = fitted(fonts, &fonts.joined(&value), 3.0, wide - 3.0)?;
             items.extend(text_block(
                 fonts,
                 id,
@@ -524,7 +638,7 @@ fn revisions(
 
 /// A label and a value in the rectangle `area`: above each other, or in a low one side by side.
 fn title_cell(
-    fonts: &Fonts,
+    fonts: &Letters,
     id: ObjectId,
     (label, value, height): (&str, &str, f64),
     area: Area,
@@ -532,6 +646,7 @@ fn title_cell(
 ) -> Result<Vec<Item>> {
     let [x0, y0, x1, y1] = area;
     let high = y1 - y0;
+    let (label, value) = (&*fonts.joined(label), &*fonts.joined(value));
     let (label_pen, value_pen) = (ink(0.35, 0.1), ink(0.0, 0.1));
     let mut items = Vec::new();
     let beside = high < 9.0;
@@ -693,7 +808,7 @@ fn standard_cells<'a>(
 
 fn title_block(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     id: ObjectId,
     paper: &Sheet,
     l: &Labels,
@@ -877,7 +992,7 @@ fn placed_item(p: &Primitive, to_sheet: &Transform2) -> Result<Option<Item>> {
 /// view meter): its primitives and, for a plan view, its dimensions, notes and tags.
 pub(crate) fn view_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     l: &Labels,
     (view, drawing): (&Object, &ViewDrawing),
     (to_sheet, k): (&Transform2, f64),
@@ -953,7 +1068,7 @@ pub(crate) fn view_items(
 /// has a place for it: a swatch and a value per line. Its items name the view as their source.
 fn legend_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     (view, separator): (&Object, char),
     at: (f64, f64),
     notes: &mut Vec<Note>,
@@ -1021,7 +1136,7 @@ fn legend_items(
 #[allow(clippy::too_many_lines, reason = "the steps share the viewport")]
 fn viewport_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     l: &Labels,
     placed: &Placed,
     cancel: &Cancel,
@@ -1115,7 +1230,7 @@ fn viewport_items(
     items.extend(text_items(
         fonts,
         source,
-        &format!("{}  {}", placed.detail, cut(&title)),
+        &format!("{}  {}", placed.detail, fonts.joined(&cut(&title))),
         4.5,
         (left, base),
         ink(0.0, 0.1),
@@ -1167,7 +1282,7 @@ fn annotation_bounds(
 /// black like the annotation texts; `k` sheet millimeters per view meter.
 fn room_label_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     l: &Labels,
     (view, unit): (ObjectId, &UnitSettings),
     k: f64,
@@ -1206,7 +1321,7 @@ fn room_label_items(
 /// millimeters per view meter). Orphaned annotations print in gray.
 fn annotation_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     separator: char,
     view: ObjectId,
     to_sheet: &Transform2,
@@ -1252,10 +1367,47 @@ pub(crate) struct Built {
     pub frames: Vec<(ObjectId, [f64; 4])>,
 }
 
+/// The texts of all sheets of `snapshot` in `language`, each once with the sheet it is met on
+/// first and what the second language has for it.
+pub(crate) fn sheet_texts(
+    snapshot: &Snapshot,
+    language: &str,
+) -> Result<Vec<(String, String, Option<String>)>> {
+    let l = Labels {
+        pixels: WINDOW_PIXELS,
+        ..labels(language)
+    };
+    let letters = Letters::of(snapshot, &l);
+    // The texts are read as they stand without the second language.
+    let plain = Letters::default();
+    let mut met = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for object in sheet::sheets(snapshot) {
+        let Some(paper) = Sheet::from_values(&object.values) else {
+            continue;
+        };
+        let cancel = Cancel::new();
+        let built = sheet_stream(snapshot, &plain, object.id, &paper, &l, &cancel, &mut 0)?;
+        for note in built.notes {
+            for line in note.text.lines().map(str::trim) {
+                // The number of a drawing stands before its title.
+                let line = line.split_once("  ").map_or(line, |(_, title)| title);
+                if line.chars().filter(|c| c.is_alphabetic()).count() > 1
+                    && met.insert(line.to_owned())
+                {
+                    let second = letters.words.as_ref().and_then(|w| w.get(line));
+                    out.push((line.to_owned(), paper.label(), second));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The plot stream of one sheet: border, title block and viewports.
 pub(crate) fn sheet_stream(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     id: ObjectId,
     paper: &Sheet,
     l: &Labels,
@@ -1505,15 +1657,16 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
     let paper =
         Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::PUBLISH_FAILED))?;
     let mut skipped = 0;
+    let l = Labels {
+        pixels: WINDOW_PIXELS,
+        ..labels(language)
+    };
     let built = sheet_stream(
         snapshot,
-        &Fonts::default(),
+        &Letters::of(snapshot, &l),
         sheet,
         &paper,
-        &Labels {
-            pixels: WINDOW_PIXELS,
-            ..labels(language)
-        },
+        &l,
         &Cancel::new(),
         &mut skipped,
     )?;
@@ -1636,8 +1789,8 @@ pub fn publish_pdf(snapshot: &Snapshot, options: &PublishOptions) -> Result<Publ
     if chosen.is_empty() {
         return Err(Error::new(codes::PUBLISH_NO_SHEETS));
     }
-    let fonts = Fonts::default();
     let l = labels(&options.language);
+    let fonts = Letters::of(snapshot, &l);
     let cancel = Cancel::new();
     let mut views: Vec<ObjectId> = chosen
         .iter()
@@ -1708,12 +1861,13 @@ pub fn publish_svg(
         .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?;
     let paper =
         Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::PUBLISH_FAILED))?;
+    let l = labels(language);
     let stream = sheet_stream(
         snapshot,
-        &Fonts::default(),
+        &Letters::of(snapshot, &l),
         object.id,
         &paper,
-        &labels(language),
+        &l,
         &Cancel::new(),
         &mut 0,
     )?

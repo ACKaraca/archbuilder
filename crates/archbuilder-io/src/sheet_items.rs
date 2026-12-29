@@ -9,9 +9,9 @@
 use arc_base::math::{Point2, Transform2, Vector2};
 use arc_base::{Color, ObjectId, Result, Tolerance};
 use arc_doc::Snapshot;
-use arc_draft::fonts::Fonts;
 use arc_draft::plot::{Item, ItemKind};
 use arc_draft::text_layout::{HAlign, VAlign};
+use archbuilder_model::bilingual::Second;
 use archbuilder_model::plan::legend;
 use archbuilder_model::schedule::Cell;
 use archbuilder_model::schedule::{self, Schedule};
@@ -21,14 +21,14 @@ pub use archbuilder_model::sheet_layout::{Grid, grid, rows_per_block};
 use archbuilder_model::{drawing, sheet_layout, spatial};
 
 use crate::publish::{
-    Note, ink, line, polyline, printed, rectangle, shift, text_block, text_items,
+    Letters, Note, ink, labels, line, polyline, printed, rectangle, shift, text_block, text_items,
 };
 
 /// The items of the schedule `item` placed on a sheet: its name, then each column of the table
 /// with the repeated header.
 pub(crate) fn schedule_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     source: ObjectId,
     item: &sheet::Item,
     separator: char,
@@ -219,7 +219,7 @@ fn turned(center: (f64, f64), angle: f64, p: (f64, f64)) -> (f64, f64) {
 /// A north arrow centered at `item.x, item.y` that points to true north.
 pub(crate) fn north_arrow_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     source: ObjectId,
     item: &sheet::Item,
     notes: &mut Vec<Note>,
@@ -281,7 +281,7 @@ pub(crate) fn north_arrow_items(
 /// The single-line diagram with its top left corner at `item.x, item.y`.
 fn single_line_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     source: ObjectId,
     item: &sheet::Item,
     notes: &mut Vec<Note>,
@@ -320,7 +320,7 @@ fn single_line_items(
 /// The keynotes of the sheet with their top left corner at `item.x, item.y`.
 fn keynote_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     source: ObjectId,
     item: &sheet::Item,
     language: &str,
@@ -348,7 +348,7 @@ fn keynote_items(
 /// The figures of the project or the last payment with their top left corner at `item.x, item.y`.
 fn figure_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     source: ObjectId,
     item: &sheet::Item,
     language: &str,
@@ -382,7 +382,7 @@ fn figure_items(
 /// The setting out of the columns with its top left corner at `item.x, item.y`.
 fn column_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     source: ObjectId,
     item: &sheet::Item,
     language: &str,
@@ -432,7 +432,7 @@ fn column_items(
 /// The legend with its top left corner at `item.x, item.y`.
 fn legend_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     source: ObjectId,
     item: &sheet::Item,
     language: &str,
@@ -479,7 +479,7 @@ fn legend_items(
 /// viewport it names: `length` meters of the model are `length * 1000 / scale` millimeters.
 pub(crate) fn scale_bar_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     source: ObjectId,
     item: &sheet::Item,
     separator: char,
@@ -564,7 +564,7 @@ const LABEL_GAP: f64 = 5.0;
 /// marker whose view is placed on a sheet.
 pub(crate) fn marker_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     view: ObjectId,
     to_sheet: &Transform2,
     notes: &mut Vec<Note>,
@@ -601,33 +601,79 @@ pub(crate) fn marker_items(
     Ok(items)
 }
 
+/// The items of one sheet item.
+fn items_of(
+    snapshot: &Snapshot,
+    fonts: &Letters,
+    (id, item): (ObjectId, &sheet::Item),
+    separator: char,
+    texts: (&str, &str),
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    match item.kind {
+        Kind::Schedule => schedule_items(snapshot, fonts, id, item, separator, texts, notes),
+        Kind::NorthArrow => north_arrow_items(snapshot, fonts, id, item, notes),
+        Kind::ScaleBar => scale_bar_items(snapshot, fonts, id, item, separator, notes),
+        Kind::SingleLine => single_line_items(snapshot, fonts, id, item, notes),
+        Kind::Keynotes => keynote_items(snapshot, fonts, id, item, texts.0, notes),
+        Kind::Legend => legend_items(snapshot, fonts, id, item, texts.0, notes),
+        Kind::Columns | Kind::Road => column_items(snapshot, fonts, id, item, texts.0, notes),
+        Kind::Figures | Kind::Payment => figure_items(snapshot, fonts, id, item, texts.0, notes),
+    }
+}
+
 /// The items of every sheet item of `sheet`.
 pub(crate) fn sheet_item_items(
     snapshot: &Snapshot,
-    fonts: &Fonts,
+    fonts: &Letters,
     sheet_id: ObjectId,
     separator: char,
     texts: (&str, &str),
     notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     let mut out = Vec::new();
+    let second = fonts
+        .words
+        .as_ref()
+        .map(|_| Second::of(snapshot).language)
+        .filter(|l| l.starts_with("tr") || l.starts_with("en"));
     for (object, item) in sheet::items(snapshot, sheet_id) {
-        out.extend(match item.kind {
-            Kind::Schedule => {
-                schedule_items(snapshot, fonts, object.id, &item, separator, texts, notes)?
+        let mut letters = Letters {
+            words: fonts.words.clone(),
+            tight: true,
+            ..Letters::default()
+        };
+        // The tables know their own words in both languages: they are drawn once in each and the
+        // texts in the same place belong together.
+        if let (Some(words), Some(second)) = (&mut letters.words, &second) {
+            let plain = Letters::default();
+            let read = |texts: (&str, &str)| -> Result<Vec<Note>> {
+                let mut read = Vec::new();
+                items_of(
+                    snapshot,
+                    &plain,
+                    (object.id, &item),
+                    separator,
+                    texts,
+                    &mut read,
+                )?;
+                Ok(read)
+            };
+            let (first, second) = (read(texts)?, read((second, labels(second).total))?);
+            if first.len() == second.len() {
+                for (a, b) in first.iter().zip(&second) {
+                    words.add(&a.text, &b.text);
+                }
             }
-            Kind::NorthArrow => north_arrow_items(snapshot, fonts, object.id, &item, notes)?,
-            Kind::ScaleBar => scale_bar_items(snapshot, fonts, object.id, &item, separator, notes)?,
-            Kind::SingleLine => single_line_items(snapshot, fonts, object.id, &item, notes)?,
-            Kind::Keynotes => keynote_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
-            Kind::Legend => legend_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
-            Kind::Columns | Kind::Road => {
-                column_items(snapshot, fonts, object.id, &item, texts.0, notes)?
-            }
-            Kind::Figures | Kind::Payment => {
-                figure_items(snapshot, fonts, object.id, &item, texts.0, notes)?
-            }
-        });
+        }
+        out.extend(items_of(
+            snapshot,
+            &letters,
+            (object.id, &item),
+            separator,
+            texts,
+            notes,
+        )?);
     }
     Ok(out)
 }

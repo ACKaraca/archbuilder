@@ -14,6 +14,7 @@ use archbuilder_model::material::Library;
 use archbuilder_model::plan::pictorial::{self, Seen};
 use archbuilder_model::types;
 
+use crate::entourage::{self, Figure};
 use crate::mesh::Look;
 use crate::photo::{Cover, Scene, Shading, Skin, shaded};
 
@@ -26,6 +27,8 @@ const AWAY: f64 = 10_000.0;
 const NEAR: f64 = 0.04;
 /// How far the ground is drawn below its place, in meters.
 const SUNK: f64 = 0.003;
+/// How much of what is behind people is seen through them.
+const PEOPLE_CLEAR: f64 = 0.35;
 /// The most pictures kept.
 const KEPT: usize = 8;
 
@@ -34,6 +37,7 @@ struct Made {
     view: ObjectId,
     drawing: Arc<arc_view::ViewResult>,
     most: u32,
+    figures: Vec<Figure>,
     picture: Arc<Bitmap>,
 }
 
@@ -113,6 +117,31 @@ fn pixels(count: f64) -> u32 {
     whole
 }
 
+/// The part of the drawing from `lo` to `hi`, wide enough for `figures` too.
+fn around(
+    seen: &Seen,
+    figures: &[Figure],
+    (mut lo, mut hi): ([f64; 2], [f64; 2]),
+) -> ([f64; 2], [f64; 2]) {
+    for corner in figures.iter().flat_map(Figure::corners) {
+        let d = [0, 1, 2].map(|k: usize| corner[k] - seen.origin[k]);
+        let [x, y, z] = seen
+            .axes
+            .map(|a| a.iter().zip(&d).map(|(a, d)| a * d).sum::<f64>());
+        let zoom = match seen.eye {
+            // What stands at the side of the eye or behind it widens nothing.
+            Some(eye) if z > eye * 0.5 => continue,
+            Some(eye) => eye / (eye - z),
+            None => 1.0,
+        };
+        for (k, v) in [x * zoom, y * zoom].into_iter().enumerate() {
+            lo[k] = lo[k].min(v);
+            hi[k] = hi[k].max(v);
+        }
+    }
+    (lo, hi)
+}
+
 /// The picture of the 3D view record `view` over the part of its drawing from `lo` to `hi`, in
 /// the coordinates of the drawing, with at most `most` pixels; `scale` is that of the view.
 /// `None` for another view and for one that shows nothing.
@@ -123,21 +152,35 @@ pub(crate) fn of_view(
     scale: f64,
     most: u32,
 ) -> Option<(Placed, Arc<Bitmap>)> {
-    let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+    let sized = |lo: [f64; 2], hi: [f64; 2]| (hi[0] - lo[0], hi[1] - lo[1]);
+    let (w, h) = sized(lo, hi);
     if !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) {
         return None;
     }
     // The drawing is made anew only when what it reads changed, and so is the picture.
     let drawing = pictorial::build_pictorial(snapshot, view, &arc_base::Cancel::new())?;
+    let seen = pictorial::seen(snapshot, view, |_| false)?;
+    let figures = if seen.look.entourage {
+        entourage::figures(snapshot, seen.axes[0], seen.section)
+    } else {
+        Vec::new()
+    };
+    let (lo, hi) = around(&seen, &figures, (lo, hi));
+    let (w, h) = sized(lo, hi);
     let known = MADE.lock().ok().and_then(|all| {
         all.iter()
-            .find(|m| m.view == view.id && m.most == most && Arc::ptr_eq(&m.drawing, &drawing))
+            .find(|m| {
+                m.view == view.id
+                    && m.most == most
+                    && m.figures == figures
+                    && Arc::ptr_eq(&m.drawing, &drawing)
+            })
             .map(|m| m.picture.clone())
     });
     let picture = match known {
         Some(picture) => picture,
         None => {
-            let picture = Arc::new(draw(snapshot, view, (lo, [w, h]), scale, most)?);
+            let picture = Arc::new(draw(snapshot, view, (lo, [w, h]), scale, most, &figures)?);
             if let Ok(mut all) = MADE.lock() {
                 all.retain(|m| !(m.view == view.id && m.most == most));
                 if all.len() >= KEPT {
@@ -147,6 +190,7 @@ pub(crate) fn of_view(
                     view: view.id,
                     drawing,
                     most,
+                    figures,
                     picture: picture.clone(),
                 });
             }
@@ -178,6 +222,7 @@ fn draw(
     (lo, [w, h]): ([f64; 2], [f64; 2]),
     scale: f64,
     most: u32,
+    figures: &[Figure],
 ) -> Option<Bitmap> {
     let seen = pictorial::seen(snapshot, view, |key| {
         matches!(
@@ -185,7 +230,11 @@ fn draw(
             types::FAMILY_INSERT | types::FOREIGN_ELEMENT | types::LINK
         )
     })?;
-    let scene = scene(snapshot, &seen)?;
+    let mut scene = scene(snapshot, &seen)?;
+    if !figures.is_empty() {
+        let look = (seen.look.white, PEOPLE_CLEAR);
+        entourage::add(&mut scene, figures, seen.axes[0], look);
+    }
     let fine = PIXELS_PER_MM * 1000.0 / scale;
     let per_meter = fine.min((f64::from(most) / (w * h)).sqrt());
     let size = (pixels(w * per_meter), pixels(h * per_meter));

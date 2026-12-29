@@ -519,3 +519,80 @@ fn inserts_change_host_in_one_undoable_command_and_a_bad_target_changes_nothing(
     assert_eq!(back.header.owner, Some(first));
     assert!((Insert::of(&env.snapshot(), &back).unwrap().distance - 7.0).abs() < 1e-9);
 }
+
+#[test]
+fn a_window_type_divided_into_panes_makes_a_solid_and_a_symbol_for_each() {
+    use archbuilder_model::insert::{Insert, Role, elevation_symbol, pieces, symbol};
+    use archbuilder_model::view::Detail;
+    use archbuilder_model::{element_type, spatial, types, wall::Wall};
+    let env = Env::new();
+    let wall = env
+        .run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 0.0], "end": [6.0, 0.0]}),
+            &[],
+        )
+        .unwrap()
+        .value["wall"]
+        .clone();
+    env.run(
+        "archbuilder.window.place",
+        json!({"wall": wall, "distance": 3.0, "width": 2.4, "height": 1.5, "sill": 0.9}),
+        &[],
+    )
+    .unwrap();
+    let read = || {
+        let snapshot = env.document.snapshot();
+        let object = spatial::objects(&snapshot, types::WINDOW).remove(0);
+        let host = spatial::get(&snapshot, object.header.owner.unwrap()).unwrap();
+        (
+            Insert::of(&snapshot, &object).unwrap(),
+            Wall::of(&snapshot, &host).unwrap(),
+            element_type::type_of(&snapshot, element_type::TypeKind::Window, &object.values)
+                .unwrap()
+                .id,
+        )
+    };
+    let (_, _, of) = read();
+    let set = |sashes: &str| {
+        env.run(
+            "archbuilder.type.set",
+            json!({"type": of.to_string(), "width": 2.4, "height": 1.5, "sashes": sashes}),
+            &[],
+        )
+    };
+    set("1=1:turn_left|1=0.4m:tilt/1:fixed|1=1:slide_right").unwrap();
+    let (item, wall, _) = read();
+    let made = pieces(&wall, 0.0, &item).unwrap();
+    let count = |role: Role| made.iter().filter(|(r, _)| *r == role).count();
+    assert_eq!(count(Role::Glass), 4);
+    // The frame, two posts and a bar, and the four bars of every pane.
+    assert_eq!(count(Role::Frame), 4 + 3 + 4 * 4);
+    // Seen from the exterior the first column is on the left: toward the end of the baseline.
+    let parts = archbuilder_model::sash::parts(&item);
+    assert!(parts[0].0.distance > parts[3].0.distance);
+    assert!(symbol(&wall, 0.0, &item).unwrap().len() > 4);
+    let up = elevation_symbol(&wall, 0.0, &item, Detail::Medium).unwrap();
+    // The outline, four panes, the triangles of two of them and the arrow of the one that slides.
+    assert_eq!(up.len(), 1 + 4 + 2 + 1);
+
+    // The legend draws it with the widths of its three columns, its size and its number.
+    let view = spatial::objects(&env.document.snapshot(), types::PLAN_VIEW)[0].id;
+    env.run(
+        "archbuilder.detail.window_legend",
+        json!({"view": view.to_string(), "points": [[0.0, -2.0]]}),
+        &[],
+    )
+    .unwrap();
+    let drawn = archbuilder_model::annotation::drawing(&env.document.snapshot(), view, '.');
+    let texts: Vec<&str> = drawn.texts.iter().map(|t| t.text.as_str()).collect();
+    assert!(texts.contains(&"2400 x 1500  h=900"), "{texts:?}");
+    assert!(texts.contains(&"\u{d7} 1"), "{texts:?}");
+    assert_eq!(texts.len(), 3 + 3, "{texts:?}");
+
+    // A pane of two meters has no room beside another, and nonsense is refused.
+    assert!(set("2.3m=1:fixed|1=1:fixed").is_err());
+    assert!(set("castle").is_err());
+    set("").unwrap();
+    assert!(read().0.sashes.is_none());
+}

@@ -57,6 +57,7 @@ macro_rules! coded {
 pub mod analytical;
 pub mod annotation;
 pub mod area;
+pub mod bilingual;
 pub mod bodies;
 pub mod building_code;
 pub mod cable;
@@ -121,9 +122,11 @@ pub mod health;
 pub mod hold;
 pub mod hourly;
 pub mod insert;
+pub mod insulation;
 pub mod join;
 pub mod key_table;
 pub mod keynote;
+pub mod kitchen;
 pub mod lateral;
 pub mod layered;
 pub mod leaves;
@@ -165,6 +168,7 @@ pub mod ramp;
 pub mod rebar;
 pub mod rebar_check;
 pub mod recognize;
+pub mod register;
 pub mod requirement;
 pub mod revision;
 pub mod road;
@@ -175,6 +179,7 @@ pub mod roof_extrusion;
 pub mod room;
 pub mod room_labels;
 pub mod run;
+pub mod sash;
 pub mod scan_build;
 pub mod schedule;
 mod schedule_docs;
@@ -505,7 +510,7 @@ pub mod defaults {
             ("room", false) => "Room",
             ("finishes", true) => "Bitişler",
             ("finishes", false) => "Finishes",
-            ("equipment", true) => "Donatı",
+            ("equipment", true) => "Donanım",
             ("equipment", false) => "Equipment",
             ("parts", true) => "Parça Listesi",
             ("parts", false) => "Parts List",

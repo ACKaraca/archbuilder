@@ -5,7 +5,8 @@
 //!
 //! In the walls mode (the start) a click on a wall picks it and Enter makes the floor; a click
 //! inside a closed loop of joined walls, with nothing picked yet, picks the whole loop and makes
-//! the floor at once. The keyword `sketch` switches to the sketch mode, where points are clicked
+//! the floor at once (a roof, or a floor on the exterior face, takes the walls around the whole
+//! building instead: [`FloorTool::whole`]). The keyword `sketch` switches to the sketch mode, where points are clicked
 //! or typed and Enter (or `close`) closes the boundary; `walls` switches back. After a floor is
 //! made the tool asks for the next one, in the same mode. Escape steps out one level at a time:
 //! the first one cancels only the segment that follows the pointer and keeps the points placed
@@ -474,6 +475,22 @@ impl FloorTool {
         self.drive(env, run, LineStep::Answer(input))
     }
 
+    /// Whether a click inside takes the whole building instead of the room: roofs, and floors on
+    /// the exterior face.
+    #[must_use]
+    pub fn whole(&self) -> bool {
+        let command = self.state.as_ref().map(|s| s.command);
+        command == Some(ROOF_CREATE)
+            || command == Some(FLOOR_CREATE)
+                && self.line.active().is_some_and(|session| {
+                    let face = session.answers().iter().rev().find_map(|a| match &a.input {
+                        PromptInput::Keyword(k) if k == "interior" || k == "exterior" => Some(k),
+                        _ => None,
+                    });
+                    face.is_some_and(|k| k == "exterior")
+                })
+    }
+
     /// A click at `at` (project coordinates, on the storey's level plane). In the walls mode it
     /// picks the wall under it, or the loop of walls around it when nothing is picked yet; in the
     /// sketch mode it is the next point.
@@ -526,6 +543,20 @@ impl FloorTool {
         };
         if floor::wall_at(&walls, at).is_some() {
             return self.answer(env, run, point);
+        }
+        if points.is_empty()
+            && self.whole()
+            && let Some(picks) = floor::outline_picks(&walls, at)
+        {
+            for q in picks {
+                let on = Point {
+                    x: q[0],
+                    y: q[1],
+                    z: None,
+                };
+                self.answer(env, run, PromptInput::Point(on))?;
+            }
+            return self.answer(env, run, PromptInput::Keyword("done".into()));
         }
         if points.is_empty() && floor::loop_around(&walls, at).is_some() {
             self.answer(env, run, point)?;

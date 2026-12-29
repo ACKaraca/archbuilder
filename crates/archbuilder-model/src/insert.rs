@@ -25,6 +25,7 @@ use arc_geom::{
 };
 
 use crate::error::codes;
+use crate::sash::{self, Sash, Sashes};
 use crate::spatial;
 use crate::types::{self, DOOR, WALL, WALL_OPENING, WINDOW, insert};
 use crate::view::Detail;
@@ -286,6 +287,8 @@ pub struct Insert {
     pub rise: f64,
     /// The sketched outline of a bare opening; when present it replaces the rectangle and the arch.
     pub profile: Option<Profile>,
+    /// The division into panes, which its type has; it goes before the operation.
+    pub sashes: Option<Sashes>,
 }
 
 /// The profile stored at `at` in a wall opening's values; `None` when it is absent or has no
@@ -336,6 +339,7 @@ impl Insert {
                 // The arch cannot rise above the opening.
                 rise: m(o::RISE).unwrap_or(0.0).clamp(0.0, m(o::HEIGHT)?),
                 profile: profile_of(values, o::PROFILE),
+                sashes: None,
             });
         }
         Some(Self {
@@ -351,6 +355,7 @@ impl Insert {
             facing: Facing::of_field(values, insert::FACING),
             rise: 0.0,
             profile: None,
+            sashes: types::text(values, insert::SASHES).and_then(Sashes::parse),
         })
     }
 
@@ -968,6 +973,9 @@ pub fn gross_solid(
     wall.solid_in(footprint, level)
 }
 
+/// The height above the base of a wall at which a plan cuts its doors and windows.
+const PLAN_CUT: f64 = 1.0;
+
 /// The part of an insert a solid belongs to, which decides its color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -1031,7 +1039,24 @@ pub fn pieces(wall: &Wall, level: f64, item: &Insert) -> Result<Vec<(Role, Polyh
         ((x0 + fw, x1 - fw), (z1 - fw, z1)),
         ((x0 + fw, x1 - fw), (z0, z0 + fw)),
     ] {
-        out.push((Role::Frame, boxed(x, depth, z)?));
+        // A door leaf among panes has no frame of its own.
+        if fw > 0.0 {
+            out.push((Role::Frame, boxed(x, depth, z)?));
+        }
+    }
+    let parts = sash::parts(item);
+    if !parts.is_empty() {
+        for (x, z) in sash::bars(item) {
+            out.push((Role::Frame, boxed(x, depth, z)?));
+        }
+        for (part, sash) in &parts {
+            let made = pieces(wall, level, part)?;
+            out.extend(made.into_iter().map(|(role, solid)| match role {
+                Role::Glass if *sash == Sash::Panel => (Role::Panel, solid),
+                role => (role, solid),
+            }));
+        }
+        return Ok(out);
     }
     let clear = ((x0 + fw, x1 - fw), (z0 + fw, z1 - fw));
     let (role, thick) = match item.kind {
@@ -1194,6 +1219,22 @@ pub fn symbol_at(
         at(x0, axes.high),
         at(x0, axes.low),
     ]];
+    let parts = sash::parts(item);
+    if !parts.is_empty() {
+        for (part, sash) in sash::cut(&parts, PLAN_CUT) {
+            if detail == Detail::Coarse && part.kind != Kind::Door {
+                continue;
+            }
+            // Without the lines across the wall: the panes stand in one opening.
+            lines.extend(symbol_at(wall, level, part, detail)?.into_iter().skip(1));
+            if let Some(way) = sash::slides(*sash, item.facing) {
+                let (y, reach) = ((axes.low + axes.high) / 2.0 + 0.06, part.width / 4.0);
+                let from = part.distance - way * reach;
+                lines.push(arrow(&at, from, part.distance + way * reach, y));
+            }
+        }
+        return Ok(lines);
+    }
     let fw = item.frame_width;
     let middle = (axes.low + axes.high) / 2.0;
     let swinging = item.kind == Kind::Door
@@ -1345,6 +1386,7 @@ pub fn symbol_at(
 ///
 /// # Errors
 /// `ab.model.wall_too_short` for a wall without a length.
+#[allow(clippy::too_many_lines, reason = "one sign for each way of opening")]
 pub fn elevation_symbol(
     wall: &Wall,
     level: f64,
@@ -1366,6 +1408,22 @@ pub fn elevation_symbol(
         at(x0, z0),
     ]];
     if detail == Detail::Coarse || item.kind == Kind::Opening {
+        return Ok(lines);
+    }
+    for (part, sash) in sash::parts(item) {
+        lines.extend(elevation_symbol(wall, level, &part, detail)?);
+        if matches!(sash, Sash::TiltTurnLeft | Sash::TiltTurnRight) {
+            let (a, b) = part.extent();
+            let (low, high) = (part.sill, part.top());
+            lines.push(vec![at(a, high), at(part.distance, low), at(b, high)]);
+        }
+        if let Some(way) = sash::slides(sash, item.facing) {
+            let (z, reach) = (part.sill + part.height / 2.0, part.width / 4.0);
+            let from = part.distance - way * reach;
+            lines.push(arrow(&at, from, part.distance + way * reach, z));
+        }
+    }
+    if item.sashes.is_some() && lines.len() > 1 {
         return Ok(lines);
     }
     let fw = item.frame_width;

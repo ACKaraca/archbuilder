@@ -19,7 +19,7 @@ use arc_base::{Cancel, Color, Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry};
 use arc_doc::{Header, Snapshot};
 use arc_draft::clip::Piece;
-use arc_draft::fonts::{BUNDLED_OUTLINE_FAMILY, Fonts};
+use arc_draft::fonts::BUNDLED_OUTLINE_FAMILY;
 use arc_draft::plot::{Item, ItemKind};
 use arc_draft::plot_style::Pen;
 use arc_draft::text_layout::{HAlign, VAlign};
@@ -42,7 +42,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{codes, reasons};
-use crate::publish::{Labels, Note, labels, sheet_stream, view_items};
+use crate::publish::{Labels, Letters, Note, labels, sheet_stream, view_items};
 use crate::publish_dxf_pictures::{Pictures, picture_objects};
 use crate::time::iso8601;
 
@@ -939,7 +939,7 @@ fn layout_name(sheet: &Sheet, taken: &[Page]) -> String {
 fn sheet_pages(
     sink: &mut Sink<'_>,
     ids: &[ObjectId],
-    (fonts, l): (&Fonts, &Labels),
+    (fonts, l): (&Letters, &Labels),
     (viewports, skipped): (&mut usize, &mut usize),
 ) -> Result<(Vec<Page>, Vec<String>)> {
     let snapshot = sink.snapshot;
@@ -961,7 +961,7 @@ fn sheet_pages(
 }
 
 /// The plan, section or elevation `id` in the model space.
-fn view_page(sink: &mut Sink<'_>, id: ObjectId, (fonts, l): (&Fonts, &Labels)) -> Result<Page> {
+fn view_page(sink: &mut Sink<'_>, id: ObjectId, (fonts, l): (&Letters, &Labels)) -> Result<Page> {
     let snapshot = sink.snapshot;
     let unknown = || Error::new(codes::PUBLISH_VIEW_UNKNOWN);
     let view = spatial::get(snapshot, id)
@@ -987,10 +987,14 @@ fn view_page(sink: &mut Sink<'_>, id: ObjectId, (fonts, l): (&Fonts, &Labels)) -
 }
 
 fn publish_as(snapshot: &Snapshot, options: &DxfOptions, format: Format) -> Result<PublishedDxf> {
-    let fonts = Fonts::default();
     let l = labels(&options.language);
     let (mut viewports, mut skipped) = (0, 0);
     let paper = !matches!(options.target, Target::Plan(_));
+    let fonts = if paper {
+        Letters::of(snapshot, &l)
+    } else {
+        Letters::default()
+    };
     let layers = Layers::of(snapshot);
     let mut sink = Sink {
         snapshot,

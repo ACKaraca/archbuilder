@@ -445,6 +445,18 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-precast-no-host",
     };
+    /// No wall of the room has a place for a sink and a hob.
+    pub const KITCHEN_NO_ROOM: ErrorCode = ErrorCode {
+        code: "ab.cmd.kitchen_no_room",
+        category: Category::Conflict,
+        message_id: "ab-cmd-kitchen-no-room",
+    };
+    /// A section that runs askew is to be cut open in 3D.
+    pub const VIEW_SKEWED: ErrorCode = ErrorCode {
+        code: "ab.cmd.view_skewed",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-view-skewed",
+    };
     /// The project has no bars a bending machine could make.
     pub const BVBS_NONE: ErrorCode = ErrorCode {
         code: "ab.cmd.bvbs_none",

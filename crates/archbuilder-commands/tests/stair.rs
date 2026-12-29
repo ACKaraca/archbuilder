@@ -493,3 +493,36 @@ fn a_storey_that_a_stair_rises_to_is_not_deleted() {
     env.run("archbuilder.storey.delete", json!({"storey": floor1}))
         .unwrap();
 }
+
+/// In plan a stair is lines; a section has its steps, cut or behind the cut, and so has a 3D
+/// view on a sheet.
+#[test]
+fn a_section_and_a_3d_view_draw_the_steps_of_a_stair() {
+    let env = Env::new();
+    env.house();
+    let made = env
+        .stair(json!({"start": [1.0, 1.0], "to": [5.0, 1.0]}))
+        .unwrap();
+    let stair: ObjectId = made.value["stair"].as_str().unwrap().parse().unwrap();
+    for y in [1.2, 0.3] {
+        let section = env
+            .run(
+                "archbuilder.view.create_section",
+                json!({"start": [-1.0, y], "end": [11.0, y]}),
+            )
+            .unwrap();
+        let view = section.value["view"].clone();
+        let cut = env
+            .run("archbuilder.view.present", json!({"view": view}))
+            .unwrap();
+        let s = env.snapshot();
+        for view in [&section.value["view"], &cut.value["view"]] {
+            let view = spatial::get(&s, view.as_str().unwrap().parse().unwrap()).unwrap();
+            let drawing =
+                archbuilder_model::drawing::view_drawing(&s, &view, &arc_base::Cancel::new())
+                    .unwrap();
+            let lines = drawing.primitives.iter().filter(|p| p.source == stair);
+            assert!(lines.count() > 10, "at {y}");
+        }
+    }
+}

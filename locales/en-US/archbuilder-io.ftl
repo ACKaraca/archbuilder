@@ -135,6 +135,9 @@ ab-io-command-save-video-label = Save Video
 ab-io-command-save-video-description = Saves the walk of the open 3D view as an AVI video
 ab-io-command-save-presentation-label = Save Page
 ab-io-command-save-presentation-description = Saves a turn around the open 3D view and its walk as a page for the browser
+ab-io-command-insulation-report-label = Save Heat Insulation Report
+ab-io-command-insulation-report-description = Writes the TS 825 check with the section, the layers and the damp of every build-up as a page to print
+ab-io-climate-zone-unknown = Choose the climate zone in the Damp and Noise window, or enter the address of the project with its province.
 ab-io-picture-needs-window = Pictures and videos of a view are drawn by the application window: use View > Picture and video there.
 ab-io-picture-invalid = The picture cannot be saved like this: a side has 16 to 8192 pixels, a picture is a .png or .jpg file and a video an .avi file.
 ab-io-video-too-long = The video would be larger than 2 GB. Choose a smaller size or a shorter walk.
@@ -260,3 +263,14 @@ ab-cmd-export-labels-label = Labels with QR codes
 ab-cmd-export-labels-description = Writes a page to print with a label for each component: a QR code, its mark, type, room and serial number. The code holds the same text, or an address with the identifier of the component.
 ab-cmd-scan-find-label = Find a building in a scan
 ab-cmd-scan-find-description = Looks for storeys, walls, columns and floors in the points of a linked scan and gives them as the parameters of the command that makes them.
+
+# The second language of the sheets.
+ab-cmd-sheet-second-language-label = Second language of the sheets
+ab-cmd-sheet-second-language-description = Writes the sheets in a second language as well, or in its place, with own translations where the words are not known.
+ab-cmd-sheet-texts-label = Texts of the sheets
+ab-cmd-sheet-texts-description = Lists every text of the sheets with what the second language has for it.
+
+# The measurement book.
+ab-cmd-bill-export-register-label = Export measurement book
+ab-cmd-bill-export-register-description = Writes how the quantity of every work comes out of the elements as a spreadsheet workbook.
+ab-io-register-empty = The project has no works. Make the bill of quantities first.

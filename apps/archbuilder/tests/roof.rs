@@ -124,6 +124,39 @@ fn a_click_inside_the_walls_makes_a_roof_in_one_undo_step() {
     assert!(spatial::objects(&rig.document.snapshot(), ROOF).is_empty());
 }
 
+#[test]
+fn a_click_in_a_room_roofs_the_whole_building_and_so_does_an_exterior_floor() {
+    let mut rig = Rig::new();
+    // A partition, drawn between the faces of the walls, makes two rooms.
+    rig.run(
+        "archbuilder.wall.create",
+        json!({"start": [4.0, 0.1], "end": [4.0, 5.9]}),
+    );
+    rig.step(|t, env, run| t.begin_roof(env, run));
+    rig.step(|t, env, run| t.click(env, run, [7.0, 3.0]));
+    let snapshot = rig.document.snapshot();
+    let roofs = spatial::objects(&snapshot, ROOF);
+    assert_eq!(roofs.len(), 1);
+    let d = archbuilder_model::roof::Derived::of(&snapshot, &roofs[0]).unwrap();
+    assert_eq!(d.roof.walls().len(), 4);
+    rig.step(|t, env, run| t.escape(env, run));
+    let area = |rig: &Rig| {
+        let snapshot = rig.document.snapshot();
+        let floors = spatial::objects(&snapshot, archbuilder_model::types::FLOOR);
+        let last = floors.last().unwrap();
+        archbuilder_model::floor::Derived::of(&snapshot, last)
+            .unwrap()
+            .area()
+    };
+    rig.step(|t, env, run| t.begin(env, run, None));
+    rig.step(|t, env, run| t.click(env, run, [7.0, 3.0]));
+    assert!((area(&rig) - 5.8 * 5.8).abs() < 1e-6, "{}", area(&rig));
+    rig.document.undo().wait().unwrap();
+    rig.step(|t, env, run| t.text(env, run, "exterior"));
+    rig.step(|t, env, run| t.click(env, run, [7.0, 3.0]));
+    assert!((area(&rig) - 10.2 * 6.2).abs() < 1e-6, "{}", area(&rig));
+}
+
 fn app(dir: &std::path::Path) -> Application {
     let owner = LockOwner {
         user: "test".into(),

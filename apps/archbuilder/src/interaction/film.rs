@@ -454,7 +454,11 @@ impl WallInteraction {
             ..photo::view(cx.camera())
         };
         Ok(move |_: &Receiver<Drawn>, progress: &Progress| {
-            let scene = photo::scene(&snapshot, &shown, &progress.stop)?;
+            let mut scene = photo::scene(&snapshot, &shown, &progress.stop)?;
+            if look.entourage {
+                let [_, right, _] = camera.axes;
+                archbuilder_io::entourage::people(&snapshot, &mut scene, right);
+            }
             let size = (p.width, p.height);
             let mut rgba = traced::render(&scene, &camera, size, paths, progress)?;
             if p.background == Background::White {

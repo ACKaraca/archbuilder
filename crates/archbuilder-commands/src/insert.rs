@@ -331,6 +331,11 @@ fn place(ctx: &mut Context<'_>, kind: Kind, p: PlaceInsert) -> Result<InsertPlac
         if same(width, base.width) && same(height, base.height) && operation == base.operation {
             chosen
         } else {
+            // A typed operation is that of a single pane.
+            let sashes = spatial::get(ctx.snapshot(), chosen)
+                .filter(|_| p.operation.is_none())
+                .and_then(|t| types::text(&t.values, types::insert_type::SASHES).map(str::to_owned))
+                .unwrap_or_default();
             crate::element_type::ensure(
                 ctx,
                 type_kind,
@@ -340,6 +345,7 @@ fn place(ctx: &mut Context<'_>, kind: Kind, p: PlaceInsert) -> Result<InsertPlac
                     (types::insert::FRAME_WIDTH, types::length(base.frame_width)),
                     (types::insert::FRAME_DEPTH, types::length(base.frame_depth)),
                     (types::insert::OPERATION, Value::Enum(operation.code())),
+                    (types::insert::SASHES, Value::String(sashes)),
                 ],
             )?
         };

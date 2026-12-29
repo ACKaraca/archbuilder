@@ -42,6 +42,7 @@ use archbuilder_model::types::{DOOR, FLOOR, LEVEL, ROOF, STAIR, WALL, WINDOW};
 pub mod annotation_tool;
 pub mod annotation_view;
 pub mod assist;
+mod bilingual_window;
 mod cable_window;
 pub mod ceiling_view;
 pub mod chrome;
@@ -101,6 +102,7 @@ pub mod issue_panel;
 pub mod kept;
 mod key_table_window;
 mod keynote_window;
+mod kitchen_window;
 pub mod labels;
 mod lateral_window;
 mod library_window;
@@ -132,10 +134,12 @@ pub mod properties;
 mod publish_window;
 pub mod ramp_view;
 mod rebar_window;
+mod register_window;
 mod results_window;
 pub mod roof_view;
 pub mod room_tool;
 pub mod room_view;
+mod sash_panel;
 mod scan_window;
 pub mod schedule_panel;
 mod schedule_settings;
@@ -765,6 +769,18 @@ fn terrain_dialog() -> PathDialog {
     }
 }
 
+/// The save dialog of the heat insulation report.
+fn insulation_dialog() -> PathDialog {
+    PathDialog {
+        title: Message {
+            message_id: "ab-insulation-file-title",
+        }
+        .message_id
+        .into(),
+        ..save_presentation_dialog()
+    }
+}
+
 fn cables_dialog() -> PathDialog {
     PathDialog {
         mode: PathMode::Save,
@@ -906,7 +922,7 @@ fn programme_dialog() -> PathDialog {
 }
 
 /// The dialogs of the schedules, the keynotes, the prices, the weather and the lamps.
-fn table_dialogs() -> [(&'static str, PathDialog); 8] {
+fn table_dialogs() -> [(&'static str, PathDialog); 9] {
     use archbuilder_io::keynote::{KEYNOTE_EXPORT, KEYNOTE_IMPORT};
     use archbuilder_io::xlsx::{SCHEDULE_EXPORT_XLSX, SCHEDULE_IMPORT_XLSX};
     [
@@ -916,6 +932,10 @@ fn table_dialogs() -> [(&'static str, PathDialog); 8] {
         ),
         (SCHEDULE_EXPORT_XLSX, xlsx_dialog(PathMode::Save)),
         (SCHEDULE_IMPORT_XLSX, xlsx_dialog(PathMode::Open)),
+        (
+            archbuilder_io::register_book::REGISTER_EXPORT,
+            xlsx_dialog(PathMode::Save),
+        ),
         (KEYNOTE_EXPORT, keynote_dialog(PathMode::Save)),
         (KEYNOTE_IMPORT, keynote_dialog(PathMode::Open)),
         (
@@ -980,6 +1000,10 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(
         archbuilder_io::picture::SAVE_PRESENTATION,
         save_presentation_dialog(),
+    );
+    add(
+        archbuilder_io::insulation_page::SAVE_REPORT,
+        insulation_dialog(),
     );
     add(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
     add(

@@ -351,6 +351,9 @@ as a void.
 
 ### 5.8 Floors
 
+**T-5.8.0 Whole building.** In a house with inner walls, **Roof**: click inside a room. **Expect:** one roof over
+the whole building, not over the room. **Floor**, `exterior`, click inside a room: one slab to the outside faces.
+
 **T-5.8.1 By walls.** Architecture > Floors and roofs > **Floor**: click a wall or click inside
 the closed loop of walls. **Expect:** a floor whose edges follow the wall faces (Associated walls
 in Properties). Move a wall: the floor follows.
@@ -1041,6 +1044,10 @@ and on the name of a level. **Expect:** the door, the wall and the storey are se
 **T-5.40.3 Level names in 3D.** Click the name of a level in 3D. **Expect:** its frame lights up and Properties shows the storey.
 Delete takes it away; Ctrl+Z brings it back.
 
+**T-5.40.3a View onto a sheet.** Open an empty sheet and drag a view from the project browser onto the paper, or
+right-click the paper and choose a view. **Expect:** the drawing stands where it was dropped; a view that is on a sheet
+is no longer offered.
+
 **T-5.40.4 3D view on a sheet.** Right click a saved 3D view in the project browser, **Place on sheet**. **Expect:** the sheet
 shows it as a line drawing; a perspective view keeps its perspective.
 
@@ -1705,6 +1712,52 @@ dashed where one side only was seen. Leave some out and make the rest. **Expect:
 1. Draw a closed property line, open **Compare Designs**, choose **Volumes for the Site** and **Find the Best**. **Expect:** ten volumes; the one
    under the pointer shows in the view.
 2. Make three of them. **Expect:** a set of options; **Design Options** lists them with area and storeys, and a click shows another one.
+
+### 5.107 Windows and doors made of panes
+
+1. Select a window, open the type panel and go to **Panes**. Choose **Three, the middle one fixed**, make the type 2400 mm wide and
+   apply. **Expect:** every window of the type shows three sashes in 3D and in the plan, and the leaves of the outer two.
+2. Click the middle pane in the picture, give its column two rows and a row height of 400, and choose **Tilts in at the top**.
+   **Expect:** the picture shows the triangle; apply and look in 3D. Undo takes it back in one step.
+3. In a plan choose **Window legend** and click a free place. **Expect:** each window type to scale with its opening signs, pane widths,
+   size, sill height and number. Do the same with **Door legend**.
+
+### 5.108 Heat insulation by TS 825
+
+1. Click **Damp and Noise** and go to the heat insulation part. Give the project an address with a province, or choose a zone.
+   **Expect:** the zone, the U-value of each part beside its limit, and the yearly energy beside the limit of the use.
+2. Press **Save report** and open the page in a browser. **Expect:** the same values in Turkish and English, ready to print.
+
+### 5.109 Laying out a kitchen
+
+1. Select a room with a door and a window and click **Kitchen**. **Expect:** the units stand in a small plan of the room with the sink
+   under the window, away from the hob, and the refrigerator at an end. Change the shape and the appliances and watch it follow.
+2. Press **Lay Out**. **Expect:** base units, wall units, worktop and appliances stand along the walls in the plan and in 3D, none before
+   the door and no wall unit before the window. Lay out again: the old units are replaced. Undo takes each back in one step.
+3. Press **Plan and Elevations**. **Expect:** a sheet with the plan, the elevations and the list of units.
+
+### 5.110 Sheets in two languages
+
+1. Click **Two Languages** beside publishing, choose English beside Turkish and save. **Expect:** titles, table headers and notes show both
+   languages, such as "Pafta / Sheet"; what has no translation stays as it is.
+2. Type an own translation for a view title. **Expect:** the sheet uses it. Choose **In its place**. **Expect:** the sheet is in one
+   language again. Publish the set as PDF and look at the same texts.
+
+### 5.111 Presentation views
+
+1. Open a section that runs along x or y, open **View graphics** and press **Presentation view**. **Expect:** a new 3D view opens, cut open
+   where the section runs and in perspective. A section that runs askew is refused with a message.
+2. Do the same on an elevation. **Expect:** a 3D view that looks straight at that side, with sun and shadows.
+3. Place both views on a sheet. **Expect:** they are in color, with a person in the larger rooms, a few before the building and trees beside
+   and behind it. The viewport of the 3D view itself does not show them.
+4. Save a photoreal picture of one of the views. **Expect:** people and trees are in it. Switch **People and trees** off in the display
+   settings. **Expect:** they are gone from the sheet and the picture.
+
+### 5.112 The measurement book
+
+1. Open the unit price window with a few work items, choose the page **Measurements** and pick a work. **Expect:** the elements with their
+   storey, count and sizes, and doors and windows taken off as negative entries; the sum times the factor is the quantity of the work.
+2. Press **Save Measurement Book**. **Expect:** a spreadsheet with a sheet of all entries and a summary, with the same sums.
 
 ## 6. The CLI
 

@@ -182,3 +182,71 @@ fn a_bill_takes_prices_from_a_list_and_is_set_beside_the_kept_one() {
             .is_err()
     );
 }
+
+/// The entries of the measurement book add up to the quantity of the bill, and say which door was
+/// taken off which wall.
+#[test]
+fn the_book_shows_how_every_quantity_was_measured() {
+    use archbuilder_model::register::{self, Kind};
+
+    let env = Env::new();
+    let c = [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]];
+    let mut walls = Vec::new();
+    for (a, b) in [(0, 1), (1, 2), (2, 3), (3, 0)] {
+        let made = env
+            .run(
+                "archbuilder.wall.create",
+                json!({"start": c[a], "end": c[b]}),
+            )
+            .unwrap();
+        walls.push(made.value["wall"].clone());
+    }
+    for distance in [2.0, 5.0] {
+        env.run(
+            "archbuilder.door.place",
+            json!({"wall": walls[0], "distance": distance}),
+        )
+        .unwrap();
+    }
+    for (code, source, measure) in [
+        ("1", "Duvarlar", "side_area"),
+        ("2", "Duvarlar", "volume"),
+        ("3", "Malzemeler", "volume"),
+        ("4", "Kapılar", "count"),
+    ] {
+        env.run(
+            "archbuilder.work_item.save",
+            json!({"code": code, "description": code, "unit": "m", "price": 1.0,
+                   "source": source, "measure": measure}),
+        )
+        .unwrap();
+    }
+    let pages = register::pages(&env.snapshot());
+    assert_eq!(pages.len(), 4);
+    for page in &pages {
+        let quantity = page.line.quantity.unwrap();
+        assert!(quantity > 0.0, "{}", page.line.item.code);
+        assert!(
+            (page.sum() - quantity).abs() < 0.01,
+            "{}: {} is not {quantity}",
+            page.line.item.code,
+            page.sum()
+        );
+    }
+    let [_, volume, material, doors] = &pages[..] else {
+        panic!("{pages:?}");
+    };
+    // The side area of a wall has its openings in; its volume and its layers do not.
+    for page in [volume, material] {
+        let taken: Vec<_> = page
+            .entries
+            .iter()
+            .filter(|e| e.kind == Kind::Opening)
+            .collect();
+        assert!(!taken.is_empty() && taken.iter().all(|e| e.amount < 0.0));
+        assert!((taken.iter().map(|e| e.count).sum::<f64>() - 2.0).abs() < 1e-9);
+    }
+    // Two doors alike are one entry.
+    assert_eq!(doors.entries.len(), 1);
+    assert_eq!(doors.entries[0].elements.len(), 2);
+}

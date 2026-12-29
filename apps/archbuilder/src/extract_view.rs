@@ -199,6 +199,10 @@ fn ground_key(snapshot: &Snapshot, view: ObjectId) -> usize {
 ///
 /// # Errors
 /// The errors of the drafting extraction for a list it cannot draw.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one layer of the drawing after the other, in the order they cover each other"
+)]
 pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Result<Extraction> {
     let Some(shared) = spatial::get(snapshot, object.id) else {
         return Ok(Extraction::default());
@@ -266,10 +270,20 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
             placed.adjust.transparent = true;
         }
     }
-    let mut rest = Vec::new();
+    // The fill of a cut wall comes before that of the floor that runs under the wall.
+    let (mut cut, mut rest) = (Vec::new(), Vec::new());
     for result in &held {
+        let first = rest.len();
         collect(&mut rest, &mut primitives, result, built.scale);
+        if Arc::ptr_eq(result, &built.geometry) {
+            let (lines, fills): (Vec<_>, Vec<_>) = rest
+                .drain(first..)
+                .partition(|p| !matches!(p.shape, Shape::Fill(_) | Shape::Region(_)));
+            rest.extend(lines);
+            cut.extend(fills);
+        }
     }
+    primitives.append(&mut cut);
     primitives.append(&mut rest);
     // The map of the ground shows where nothing else is filled.
     primitives.extend(ground_map::fills(snapshot, object, |c| {

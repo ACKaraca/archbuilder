@@ -31,6 +31,8 @@ pub const VIEW_CREATE_STEPPED: &str = "archbuilder.view.create_stepped_section";
 pub const VIEW_SET_LINE: &str = "archbuilder.view.set_line";
 /// The identifier of the command that makes the four elevations of a building.
 pub const VIEW_CREATE_ELEVATIONS: &str = "archbuilder.view.create_elevations";
+/// The identifier of the command that makes a presentation view of a section or elevation.
+pub const VIEW_PRESENT: &str = "archbuilder.view.present";
 /// The identifier of the command that sets the camera of a 3D view.
 pub const VIEW_SET_CAMERA: &str = "archbuilder.view.set_camera";
 /// The identifier of the command that sets or clears the section box of a 3D view.
@@ -423,6 +425,127 @@ fn create_elevations(ctx: &mut Context<'_>, p: CreateElevations) -> Result<Eleva
     Ok(ElevationsMade { views })
 }
 
+/// How far the ground is seen under the lowest level of a cut building, in meters.
+const UNDER: f64 = 1.5;
+/// How far a cut view reaches over the top of the walls, for the roof, in meters.
+const OVER: f64 = 30.0;
+
+/// Parameters of `archbuilder.view.present`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Present {
+    /// The section or elevation.
+    pub view: IdParam,
+    /// The name of the new view; else a free one from the name of the section or elevation.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub name: Option<String>,
+    /// Whether the building is seen in perspective; a section is by default, an elevation is not.
+    #[serde(default)]
+    pub perspective: Option<bool>,
+    /// Whether people and trees stand in it; they do by default.
+    #[serde(default)]
+    pub entourage: Option<bool>,
+}
+
+/// The time of the longest day at which the sun comes nearest to the upper left of a view that
+/// looks along `looking`, and the setting with it.
+fn light(true_north: f64, looking: [f64; 2]) -> archbuilder_model::sun::Setting {
+    let base = archbuilder_model::sun::Setting::default();
+    let right = [looking[1], -looking[0]];
+    let want = [-looking[0] - right[0], -looking[1] - right[1], 1.0];
+    let score = |s: &archbuilder_model::sun::Setting| {
+        let d = archbuilder_model::sun::toward(true_north, s);
+        d.iter().zip(&want).map(|(a, b)| a * b).sum::<f64>()
+    };
+    (5..=20)
+        .flat_map(|hour| [0, 30].map(|minute| (hour, minute)))
+        .map(|time| archbuilder_model::sun::Setting { time, ..base })
+        .filter(|s| s.position().altitude > 0.1)
+        .max_by(|a, b| score(a).total_cmp(&score(b)))
+        .unwrap_or(base)
+}
+
+/// A camera before the line of the section or elevation `drawn`, with the building
+/// from `lo` to `hi` high in it.
+fn before(drawn: &ModelView, [lo, hi]: [f64; 2], perspective: bool) -> Option<Camera> {
+    let ((a, b), width, look) = (drawn.line?, drawn.width(), drawn.looking());
+    let high = (hi - lo).max(1.0);
+    let away = (0.9 * width).max(1.3 * high);
+    // The line is seen whole in a window that is wider than high.
+    let height = (1.3 * high).max(width / 1.6);
+    let middle = f64::midpoint(lo, hi);
+    let target = [f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1]), middle];
+    Some(Camera {
+        eye: [
+            target[0] - look[0] * away,
+            target[1] - look[1] * away,
+            middle,
+        ],
+        target,
+        perspective,
+        fov: (2.0 * (height / 2.0 / away).atan()).clamp(FOV_RANGE.0, FOV_RANGE.1),
+    })
+}
+
+fn present(ctx: &mut Context<'_>, p: Present) -> Result<ViewMade> {
+    let object = expect(ctx.snapshot(), p.view.0, MODEL_VIEW)?;
+    let mismatch = || Error::new(codes::KIND_MISMATCH);
+    let drawn = ModelView::from_values(&object.values)
+        .filter(ModelView::is_drawing)
+        .ok_or_else(mismatch)?;
+    let project = spatial::project(ctx.snapshot()).ok_or_else(mismatch)?;
+    let cut = drawn.kind == ViewKind::Section;
+    let (a, b) = drawn.line.ok_or_else(mismatch)?;
+    let look = drawn.looking();
+    // The box that cuts a 3D view lies along x and y.
+    if cut && look[0].abs().min(look[1].abs()) > 1.0e-6 {
+        return Err(Error::new(codes::VIEW_SKEWED));
+    }
+    let owner = object.header.owner;
+    let (lo, hi) = mv::bounds(ctx.snapshot(), owner)
+        .or_else(|| mv::bounds(ctx.snapshot(), None))
+        .unwrap_or(([0.0; 3], [10.0, 10.0, 3.0]));
+    let mut view = ModelView::new(
+        &name_or(p.name, || {
+            let used = spatial::children(ctx.snapshot(), MODEL_VIEW, project.id);
+            free_name(&used, 2, |n| format!("{} {n}", drawn.name))
+        }),
+        ViewKind::ThreeD,
+    );
+    view.scale = drawn.scale;
+    view.style = mv::VisualStyle::ShadedEdges;
+    view.camera = before(&drawn, [lo[2], hi[2]], p.perspective.unwrap_or(cut));
+    if cut {
+        // shortcut: a stepped section is cut along its first stretch, until a view has more than
+        // one box.
+        let far = [0, 1].map(|k: usize| look[k] * drawn.depth);
+        let of = |k: usize, pick: fn(f64, f64) -> f64| {
+            pick(pick(a[k], b[k]), pick(a[k] + far[k], b[k] + far[k]))
+        };
+        view.section_box = true;
+        view.corners = Some((
+            [of(0, f64::min), of(1, f64::min), lo[2] - UNDER],
+            [of(0, f64::max), of(1, f64::max), hi[2] + OVER],
+        ));
+    }
+    let north = archbuilder_model::coordinates::Coordinates::of(ctx.snapshot()).true_north;
+    let look = archbuilder_model::view_look::Look {
+        shadows: true,
+        sunlight: true,
+        corners: true,
+        sun: light(north, look),
+        entourage: p.entourage.unwrap_or(true),
+        ..archbuilder_model::view_look::Look::default()
+    };
+    let made = made(ctx, project.id, &view)?;
+    for (key, value) in look.changes() {
+        crate::view::set_setting(ctx, made.view.0, key, value.as_deref())?;
+    }
+    ensure_valid(ctx)?;
+    Ok(made)
+}
+
 /// Parameters of `archbuilder.view.set_camera`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -620,6 +743,18 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             }
             .message_id,
             create_elevations,
+        ),
+        CommandSpec::new(
+            VIEW_PRESENT,
+            Message {
+                message_id: "ab-cmd-view-present-label",
+            }
+            .message_id,
+            Message {
+                message_id: "ab-cmd-view-present-description",
+            }
+            .message_id,
+            present,
         ),
         CommandSpec::new(
             VIEW_SET_CAMERA,

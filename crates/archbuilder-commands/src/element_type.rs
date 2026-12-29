@@ -19,6 +19,7 @@ use archbuilder_model::element_type::{
 };
 use archbuilder_model::insert::Operation;
 use archbuilder_model::roof::RafterCut;
+use archbuilder_model::sash::Sashes;
 use archbuilder_model::{names, spatial, types};
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
 use schemars::JsonSchema;
@@ -696,6 +697,7 @@ pub fn generic(kind: TypeKind) -> Vec<(usize, Value)> {
                 (types::insert::FRAME_WIDTH, types::length(0.05)),
                 (types::insert::FRAME_DEPTH, types::length(0.1)),
                 (types::insert::OPERATION, Value::Enum(operation.code())),
+                (types::insert::SASHES, Value::String(String::new())),
             ]
         }
     }
@@ -955,7 +957,11 @@ pub fn assign(
     }
     let txn = ctx.txn()?;
     for (field, value) in fields {
-        txn.modify(id, FieldPath::new(field), Some(value))?;
+        txn.modify(
+            id,
+            FieldPath::new(field),
+            Some(value).filter(|v| !et::is_blank(v)),
+        )?;
     }
     Ok(())
 }
@@ -978,12 +984,16 @@ fn wanted(kind: TypeKind, values: &[Option<Value>]) -> Vec<(usize, Value)> {
             types::insert::FRAME_WIDTH,
             types::insert::FRAME_DEPTH,
             types::insert::OPERATION,
+            types::insert::SASHES,
         ],
     };
     fields
         .iter()
         .map(|&at| {
             let value = values.get(at).cloned().flatten().unwrap_or_else(|| {
+                if kind.insert().is_some() && at == types::insert::SASHES {
+                    return Value::String(String::new());
+                }
                 // A missing core thickness is a wall that is all core.
                 types::length(0.0)
             });
@@ -1112,7 +1122,14 @@ pub fn ensure(
             t.values(&free_name(&snapshot, kind, &name, &n))
         }
     };
-    create_type(ctx, kind, values)
+    let id = create_type(ctx, kind, values)?;
+    if kind.insert().is_some()
+        && let Some(sashes) = get(types::insert::SASHES).filter(|v| !et::is_blank(v))
+    {
+        ctx.txn()?
+            .modify(id, FieldPath::new("sashes"), Some(sashes))?;
+    }
+    Ok(id)
 }
 
 /// Makes the type reference in `values` (an instance of `kind` about to be created, such as a
@@ -1149,7 +1166,7 @@ pub fn rebind(ctx: &mut Context<'_>, key: &str, values: &mut Vec<Option<Value>>)
         .unwrap_or_default()
     {
         if let Some(slot) = values.get_mut(at) {
-            *slot = Some(value);
+            *slot = Some(value).filter(|v| !et::is_blank(v));
         }
     }
     Ok(())
@@ -1360,6 +1377,15 @@ pub struct SetType {
     /// Doors and windows: the sill height new instances get.
     #[serde(default)]
     pub sill: Option<QuantityParam>,
+    /// Doors and windows: the division into panes; empty text for a single one. Columns from
+    /// left to right joined with `|`, each its width, `=` and its rows from the bottom up joined
+    /// with `/`; a row is its height, `:` and `fixed`, `turn_left`, `turn_right`, `tilt`,
+    /// `tilt_turn_left`, `tilt_turn_right`, `awning`, `slide_left`, `slide_right`, `panel`,
+    /// `door_left` or `door_right`. A size is a share, or meters with an `m`:
+    /// `1=1:turn_left|0.8m=0.4m:tilt/1:fixed`.
+    #[serde(default)]
+    #[schemars(length(max = 512))]
+    pub sashes: Option<String>,
     /// Roofs: how the eave ends of every roof of the type are cut.
     #[serde(default)]
     pub rafter_cut: Option<RafterCutParam>,
@@ -1493,6 +1519,15 @@ pub(crate) fn set_type(ctx: &mut Context<'_>, p: SetType) -> Result<TypeChanged>
         if let Some(o) = p.operation {
             fields.push(("operation", Some(Value::Enum(Operation::from(o).code()))));
         }
+        if let Some(text) = p.sashes.as_deref().map(str::trim) {
+            let sashes = (!text.is_empty())
+                .then(|| {
+                    Sashes::parse(text)
+                        .ok_or_else(|| Error::new(arc_command::error::codes::PARAMS_INVALID))
+                })
+                .transpose()?;
+            fields.push(("sashes", sashes.map(|s| Value::String(s.to_text()))));
+        }
     }
     if fields.is_empty() {
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
@@ -1536,10 +1571,13 @@ pub(crate) fn propagate(ctx: &mut Context<'_>, kind: TypeKind, id: ObjectId) -> 
                 .values
                 .get(*at)
                 .and_then(Option::as_ref)
-                .is_none_or(|have| !same(have, value));
+                .map_or(!et::is_blank(value), |have| !same(have, value));
             if differs {
-                ctx.txn()?
-                    .modify(instance.id, FieldPath::new(*name), Some(value.clone()))?;
+                ctx.txn()?.modify(
+                    instance.id,
+                    FieldPath::new(*name),
+                    Some(value.clone()).filter(|v| !et::is_blank(v)),
+                )?;
                 touched = true;
             }
         }

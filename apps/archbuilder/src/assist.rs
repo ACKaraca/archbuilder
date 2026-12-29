@@ -508,6 +508,8 @@ struct Talk {
     reading: Option<Reading>,
     /// Whether the window of a designed building was closed without a decision.
     hidden: bool,
+    /// Whether the design being made goes into the document without being asked about: the sample.
+    sample: bool,
     /// Scroll to the newest line.
     scroll: bool,
 }
@@ -671,6 +673,17 @@ fn counted(texts: impl Iterator<Item = String>) -> Vec<String> {
             n => format!("{text} (×{n})"),
         })
         .collect()
+}
+
+/// The house of the start screen: two storeys with every part, the same each time.
+fn sample_house() -> Brief {
+    Brief {
+        storeys: Some(2),
+        gross_area: Some(180.0),
+        bedrooms: Some(3),
+        seed: Some(7),
+        ..Brief::default()
+    }
 }
 
 /// The job that makes a building without a model.
@@ -938,7 +951,7 @@ impl Talk {
             }
         };
         let made = outcome.answer.is_empty() || outcome.trace.turns == 0;
-        let answer = if outcome.design.is_some() && made {
+        let answer = if outcome.design.is_some() && made && !self.sample {
             let designed = say(localize, &DESIGNED, &[]);
             format!("{designed}\n\n{}", outcome.answer)
                 .trim_end()
@@ -1668,6 +1681,16 @@ impl Panel for AssistPanel {
             let Ok(open) = cx.app.tab(*tab) else { continue };
             talk.keep(&data, open.path(), localize);
             talk.listen(localize, registry, open.document());
+            if talk.sample
+                && talk.job.is_none()
+                && let Some(review) = talk.review.as_mut()
+            {
+                talk.sample = false;
+                talk.hidden = true;
+                if let Some(verdict) = review.apply_all(cx, *tab) {
+                    talk.settle(&verdict, cx, *tab);
+                }
+            }
             let review = talk.review.as_mut();
             if let Some(verdict) = review.and_then(|r| r.advance(ui, cx, *tab)) {
                 talk.settle(&verdict, cx, *tab);
@@ -1677,6 +1700,12 @@ impl Panel for AssistPanel {
         if let Some(tab) = cx.tab {
             self.window(ui, cx, tab);
             self.designing |= crate::chrome::take_design_request();
+            if let Some(label) = crate::chrome::take_sample_request() {
+                let text = localize.message(label, &[]).unwrap_or_default();
+                let reading = read("", cx.language);
+                self.start_design(tab, cx, text, reading, sample_house());
+                self.talk(tab).sample = true;
+            }
             self.design_form(ui, cx, tab);
             self.trace_form(ui, cx, tab);
         }

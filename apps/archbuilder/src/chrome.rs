@@ -93,6 +93,8 @@ pub const TYPED_WORDS: &[&str] = &[
     "firewater",
     "lowvoltage",
     "cables",
+    "kitchen",
+    "bilingual",
     "precast",
     "envelope",
     "solar",
@@ -110,6 +112,9 @@ pub const TYPED_WORDS: &[&str] = &[
     "macros",
     "graphs",
     "library",
+    "copyclip",
+    "paste",
+    "pastestorey",
     "hide",
     "isolate",
     "unhide",
@@ -467,6 +472,50 @@ fn group(label: Message, items: Vec<ToolItem>) -> CommandGroup {
         label: label.message_id.to_owned(),
         items,
     }
+}
+
+/// Copying between storeys and documents, on the Modify tab.
+fn clipboard_group() -> CommandGroup {
+    let button = |label: Message, hint: Option<Message>, word, icon| {
+        icon_button(label, hint, word, icon, ButtonSize::Small)
+    };
+    group(
+        Message {
+            message_id: "ab-group-clipboard",
+        },
+        vec![
+            button(
+                Message {
+                    message_id: "ab-menu-copy-clipboard",
+                },
+                Some(Message {
+                    message_id: "ab-tool-copy-clipboard-hint",
+                }),
+                "copyclip",
+                "clip-copy",
+            ),
+            button(
+                Message {
+                    message_id: "ab-menu-paste",
+                },
+                Some(Message {
+                    message_id: "ab-tool-paste-hint",
+                }),
+                "paste",
+                "clip-paste",
+            ),
+            button(
+                Message {
+                    message_id: "ab-menu-paste-storey",
+                },
+                Some(Message {
+                    message_id: "ab-tool-paste-storey-hint",
+                }),
+                "pastestorey",
+                "clip-storey",
+            ),
+        ],
+    )
 }
 
 /// The Services tab: ducts, pipes, trays, conduits and their systems.
@@ -1536,6 +1585,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-kitchen",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-kitchen-hint",
+                            }),
+                            "kitchen",
+                            "kitchen",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-body-draw",
                             },
                             Some(Message {
@@ -2257,6 +2317,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                     ],
                 ),
+                clipboard_group(),
                 group(
                     Message {
                         message_id: "ab-group-edit",
@@ -2339,14 +2400,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "merge",
                             ButtonSize::Small,
                         ),
-                    ],
-                ),
-                bodies_group(),
-                group(
-                    Message {
-                        message_id: "ab-group-arrays",
-                    },
-                    vec![
                         icon_button(
                             Message {
                                 message_id: "ab-tool-array",
@@ -2371,6 +2424,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                     ],
                 ),
+                bodies_group(),
                 group(
                     Message {
                         message_id: "ab-group-element",
@@ -3943,6 +3997,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-bilingual",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-bilingual-hint",
+                            }),
+                            "bilingual",
+                            "bilingual",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-publish-window",
                             },
                             Some(Message {
@@ -4362,6 +4427,8 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "bilingual",
+        "kitchen",
         "designs",
         "scan-build",
         "maintenance",
@@ -4525,6 +4592,9 @@ pub fn icons() -> Vec<(String, String)> {
         "storey-add",
         "storey-delete",
         "select",
+        "clip-copy",
+        "clip-paste",
+        "clip-storey",
         "move",
         "copy",
         "rotate",
@@ -4662,6 +4732,12 @@ const START_DESIGN: Message = Message {
 const START_DESIGN_HINT: Message = Message {
     message_id: "ab-start-design-hint",
 };
+const START_SAMPLE: Message = Message {
+    message_id: "ab-start-sample",
+};
+const START_SAMPLE_HINT: Message = Message {
+    message_id: "ab-start-sample-hint",
+};
 const STATUS_STOREY: Message = Message {
     message_id: "ab-status-storey",
 };
@@ -4679,6 +4755,8 @@ const STATUS_SCALE_HINT: Message = Message {
 thread_local! {
     /// Set when a new project was started to design a building, until the assistant opens its window.
     static DESIGN: Cell<bool> = const { Cell::new(false) };
+    /// Set when a new project was started to hold the sample house, until the assistant makes it.
+    static SAMPLE: Cell<bool> = const { Cell::new(false) };
     /// Set when a person asks for elements from an underlay, until the assistant opens its window.
     static TRACE: Cell<bool> = const { Cell::new(false) };
 }
@@ -4693,6 +4771,16 @@ pub fn take_design_request() -> bool {
     DESIGN.take()
 }
 
+/// Asks the assistant to make the sample house in the next frame.
+pub fn request_sample() {
+    SAMPLE.set(true);
+}
+
+/// The request of the sample house as it stands in the conversation, once after it was asked for.
+pub(crate) fn take_sample_request() -> Option<&'static str> {
+    SAMPLE.take().then_some(START_SAMPLE.message_id)
+}
+
 /// Asks the assistant to open its window for underlays in the next frame.
 pub fn request_trace() {
     TRACE.set(true);
@@ -4703,15 +4791,20 @@ pub fn take_trace_request() -> bool {
     TRACE.take()
 }
 
-/// The entries of the start screen besides New and Open: a new project with the assistant.
+/// The entries of the start screen besides New and Open: a new project with the assistant, and a
+/// finished house to look around in.
 #[must_use]
 pub fn start_items() -> Vec<StartItem> {
-    vec![StartItem {
-        label: START_DESIGN.message_id.to_owned(),
-        description: START_DESIGN_HINT.message_id.to_owned(),
-        icon: "mass-build".to_owned(),
-        intent: Intent::new(crate::shortcuts::ui::ASSIST).with("design", true),
-    }]
+    let item = |label: Message, hint: Message, icon: &str, what: &str| StartItem {
+        label: label.message_id.to_owned(),
+        description: hint.message_id.to_owned(),
+        icon: icon.to_owned(),
+        intent: Intent::new(crate::shortcuts::ui::ASSIST).with(what, true),
+    };
+    vec![
+        item(START_DESIGN, START_DESIGN_HINT, "mass-build", "design"),
+        item(START_SAMPLE, START_SAMPLE_HINT, "storey-add", "sample"),
+    ]
 }
 
 /// The storeys of the project, the highest first as in a section, each with what makes it the working storey of

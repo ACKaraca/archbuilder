@@ -5,6 +5,7 @@
 //!
 //! No function in this crate panics.
 
+pub mod bilingual;
 pub mod cad_layers;
 pub mod clash;
 pub mod cloud;
@@ -20,6 +21,7 @@ pub mod gbxml;
 pub mod ids;
 pub mod ifc;
 pub mod import;
+pub mod insulation_page;
 pub mod issue;
 pub mod keynote;
 pub mod labels;
@@ -40,6 +42,7 @@ pub mod price_list;
 pub mod publish;
 pub mod publish_dxf;
 mod publish_dxf_pictures;
+pub mod register_book;
 pub mod scan_build;
 pub mod scan_terrain;
 pub mod sheet_items;
@@ -50,6 +53,7 @@ pub mod title_block;
 mod trace;
 pub mod underlay;
 pub use archbuilder_model::time;
+pub mod entourage;
 mod validate;
 mod view_picture;
 pub mod weather;

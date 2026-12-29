@@ -2280,6 +2280,7 @@ fn leaf(
         facing: Facing::default(),
         rise: 0.0,
         profile: None,
+        sashes: None,
     })
 }
 
@@ -2334,6 +2335,7 @@ fn opening_of(host: &Wall, curtain: &Wall) -> Option<Insert> {
         facing: Facing::default(),
         rise: 0.0,
         profile: None,
+        sashes: None,
     })
 }
 

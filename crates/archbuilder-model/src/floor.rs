@@ -2155,14 +2155,50 @@ pub fn region_around(walls: &[(ObjectId, Wall)], p: [f64; 2]) -> Option<WallRegi
     all.get(smallest_around(&all, p)?).cloned()
 }
 
+/// The walls around the whole building at `p`, in order: the outer loop of the joined walls that
+/// hold the point, without the partitions inside. `None` when no closed loop holds it.
+#[must_use]
+pub fn outline_around(walls: &[(ObjectId, Wall)], p: [f64; 2]) -> Option<Vec<ObjectId>> {
+    let outer = faces(walls)?.1;
+    let around = outer.into_iter().filter(|r| r.contains(p));
+    let widest = around.max_by(|a, b| a.area.total_cmp(&b.area))?;
+    widest.walls.map(|chain| ids(&chain))
+}
+
+/// Points that [`wall_at`] reads as the walls around the whole building at `p`. `None` where those
+/// are the walls of the smallest loop around it, or a wall has no point of its own.
+#[must_use]
+pub fn outline_picks(walls: &[(ObjectId, Wall)], p: [f64; 2]) -> Option<Vec<[f64; 2]>> {
+    let outline = outline_around(walls, p)?;
+    let room = loop_around(walls, p).unwrap_or_default();
+    if room.len() == outline.len() && room.iter().all(|id| outline.contains(id)) {
+        return None;
+    }
+    outline
+        .into_iter()
+        .map(|id| {
+            let (_, w) = walls.iter().find(|(k, w)| *k == id && w.length() > 0.0)?;
+            [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9]
+                .into_iter()
+                .map(|t| [0, 1].map(|k| w.start[k] + (w.end[k] - w.start[k]) * t))
+                .find(|q| wall_at(walls, *q) == Some(id))
+        })
+        .collect()
+}
+
 /// Every closed region of the plan the walls make, found once: walls are joined where their ends
 /// meet or an end lies on another wall (a T). `None` when the search exceeds its bounds.
 #[must_use]
+pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
+    faces(walls).map(|(inner, _)| inner)
+}
+
+/// The closed regions of the walls, and the outer loop of each group of joined walls.
 #[allow(
     clippy::too_many_lines,
     reason = "one search: nodes, pieces, face walk, spur removal"
 )]
-pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
+fn faces(walls: &[(ObjectId, Wall)]) -> Option<(Vec<WallRegion>, Vec<WallRegion>)> {
     if walls.is_empty() || walls.len() > MAX_PICKED {
         return None;
     }
@@ -2273,6 +2309,7 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
     };
     let mut seen = vec![false; pieces.len()];
     let mut found: Vec<WallRegion> = Vec::new();
+    let mut outer: Vec<WallRegion> = Vec::new();
     let mut sides: Vec<Vec<usize>> = Vec::new();
     for start in 0..pieces.len() {
         if seen[start] {
@@ -2295,6 +2332,16 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
         let polygon: Vec<[f64; 2]> = stack.iter().map(|&k| nodes[pieces[k].from]).collect();
         let area = signed_area(&polygon);
         if area <= 0.0 {
+            // The walk around the outside of joined walls runs clockwise.
+            outer.push(WallRegion {
+                area: -area,
+                polygon: polygon.into_iter().rev().collect(),
+                walls: chain_of(&stack, &pieces, given)
+                    .map(|chain| chain.into_iter().rev().collect()),
+                holes: Vec::new(),
+                center_area: -area,
+                arcs: arcs.clone(),
+            });
             continue;
         }
         found.push(WallRegion {
@@ -2308,7 +2355,7 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
         sides.push(stack);
     }
     nest(&mut found, &sides, &pieces, given);
-    Some(found)
+    Some((found, outer))
 }
 
 /// The walls along `sides` (indices of `pieces`, a closed walk), each once; `None` for fewer than

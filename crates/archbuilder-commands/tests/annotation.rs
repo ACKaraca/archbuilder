@@ -223,6 +223,29 @@ fn a_dimension_between_two_anchors_is_aligned_or_linear() {
         .unwrap()
         .value;
     assert!(close(p.measured(id(&faces, "annotation"))[0], 0.2));
+    // At a corner of two walls the faces meet: 5 m to the center line and half the other wall. A
+    // partition's face ends at the face of the wall it stands on.
+    let corner = id(
+        &p.env
+            .run(
+                "archbuilder.wall.create",
+                json!({"start": [10.0, 0.0], "end": [10.0, 5.0]}),
+            )
+            .unwrap()
+            .value,
+        "wall",
+    );
+    let snapshot = p.env.snapshot();
+    let at = |role, wall| {
+        let q = model::resolve(&snapshot, &model::Anchor::on(role, wall, [0.0; 2])).unwrap();
+        q.map(|v| (v * 1.0e6).round() / 1.0e6)
+    };
+    assert_eq!(at(model::Role::FaceRightEnd, p.wall), [10.1, -0.1]);
+    assert_eq!(at(model::Role::FaceRightStart, corner), [10.1, -0.1]);
+    assert_eq!(at(model::Role::FaceLeftEnd, p.wall), [9.9, 0.1]);
+    assert_eq!(at(model::Role::FaceLeftStart, corner), [9.9, 0.1]);
+    assert_eq!(at(model::Role::FaceLeftStart, p.cross), [3.9, 0.1]);
+    assert_eq!(at(model::Role::FaceRightStart, p.cross), [4.1, 0.1]);
     // The two ends of the same wall, and a crossing.
     let crossing = p
         .env
