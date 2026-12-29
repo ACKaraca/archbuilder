@@ -62,16 +62,17 @@ impl Build {
     /// The usual sizes of `carriage` in timber.
     #[must_use]
     pub const fn usual(carriage: Carriage) -> Self {
-        let (beam_width, beam_depth) = match carriage {
-            Carriage::Slab | Carriage::TwoBeams => (0.08, 0.16),
-            Carriage::MiddleBeam => (0.16, 0.24),
-            Carriage::Cheeks => (0.05, 0.28),
+        let (beam_width, beam_depth, plate) = match carriage {
+            Carriage::Slab | Carriage::TwoBeams => (0.08, 0.16, 0.04),
+            // The treads stand out on both sides of the beam.
+            Carriage::MiddleBeam => (0.16, 0.24, 0.05),
+            Carriage::Cheeks => (0.05, 0.28, 0.04),
         };
         Self {
             carriage,
             beam_width,
             beam_depth,
-            plate: 0.04,
+            plate,
             open: false,
         }
     }

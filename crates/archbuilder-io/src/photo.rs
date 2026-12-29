@@ -1015,10 +1015,13 @@ fn trace_row(
                 } else {
                     (add(view.eye, aside), forward)
                 };
-                // Without perspective the sky runs over the picture from the horizon up.
-                let rise = f64::midpoint(down, 1.0).clamp(0.0, 1.0);
-                let behind = (!view.perspective && !view.around)
-                    .then(|| [0.0, (1.0 - rise * rise).sqrt(), rise]);
+                // Without perspective the sky runs over the picture from the horizon up, as wide
+                // as an eye would see it.
+                let rise = 0.35 * (down + 1.0).clamp(0.0, 2.0);
+                let behind = (!view.perspective && !view.around).then(|| {
+                    let ahead = [-right[1], right[0], 0.0];
+                    unit(add(add(ahead, mul(right, 0.7 * across)), [0.0, 0.0, rise]))
+                });
                 let (light, first) = tracer.path(from, d, behind, &mut dice);
                 // Without the color of the face the filter keeps its texture sharp.
                 let bare = [0, 1, 2].map(|k: usize| light[k] / first.color[k].max(0.02));

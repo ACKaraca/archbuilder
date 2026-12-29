@@ -355,3 +355,8 @@ archbuilder.floor 10 precast
 archbuilder.project 17 air
 archbuilder.component 7 upkeep
 archbuilder.mass 3 option
+archbuilder.project 18 second_language
+archbuilder.door 8 sashes
+archbuilder.window 8 sashes
+archbuilder.door_type 2 sashes
+archbuilder.window_type 2 sashes
