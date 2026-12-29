@@ -135,6 +135,12 @@ coded! {
         Finishes = 29, "finishes";
         /// The hangers of ducts, pipes and trays with their rods and loads ([`crate::hanger`]).
         Hangers = 30, "hangers";
+        /// What the unit prices are made of ([`crate::price_analysis`]).
+        PriceAnalysis = 31, "price_analysis";
+        /// The labor, the materials and the machines the whole bill needs.
+        Resources = 32, "resources";
+        /// The interim payments work by work ([`crate::payment`]).
+        Payments = 33, "payments";
     }
 }
 
@@ -169,7 +175,7 @@ impl Category {
             Self::Members => types::SELECTION_SET,
             Self::BarList => crate::types::REBAR,
             Self::Connections => crate::types::CONNECTION,
-            Self::Bill => types::WORK_ITEM,
+            Self::Bill | Self::PriceAnalysis | Self::Resources | Self::Payments => types::WORK_ITEM,
             Self::RunParts | Self::CutList | Self::Hangers => crate::types::RUN,
             Self::Finishes => ROOM,
         }
@@ -185,6 +191,9 @@ impl Category {
                 | Self::CutList
                 | Self::Finishes
                 | Self::Hangers
+                | Self::PriceAnalysis
+                | Self::Resources
+                | Self::Payments
         )
     }
 
@@ -229,11 +238,15 @@ impl Category {
             Self::CutList => &CUT_LIST_COLUMNS,
             Self::Finishes => &FINISH_COLUMNS,
             Self::Hangers => &HANGER_COLUMNS,
+            Self::PriceAnalysis => &ANALYSIS_COLUMNS,
+            Self::Resources => &RESOURCE_COLUMNS,
+            Self::Payments => &PAYMENT_COLUMNS,
         }
     }
 
     /// The fields a new schedule of the category shows.
     #[must_use]
+    #[allow(clippy::too_many_lines, reason = "one step after the other")]
     pub const fn default_fields(self) -> &'static [&'static str] {
         match self {
             Self::Doors | Self::Windows => &["mark", "type", "width", "height"],
@@ -303,6 +316,39 @@ impl Category {
             ],
             Self::CutList => &["position", "section", "stock", "pieces", "rest"],
             Self::Finishes => &["kind", "name", "area", "length", "rooms"],
+            Self::PriceAnalysis => &[
+                "work",
+                "kind",
+                "code",
+                "description",
+                "unit",
+                "quantity",
+                "unit_price",
+                "amount",
+            ],
+            Self::Resources => &[
+                "kind",
+                "code",
+                "description",
+                "unit",
+                "quantity",
+                "unit_price",
+                "amount",
+            ],
+            Self::Payments => &[
+                "payment",
+                "code",
+                "description",
+                "unit",
+                "unit_price",
+                "quantity",
+                "done_before",
+                "done_now",
+                "done",
+                "done_share",
+                "amount_now",
+                "amount",
+            ],
             Self::Hangers => &[
                 "mark",
                 "kind",
@@ -730,6 +776,46 @@ const FINISH_COLUMNS: [Column; 6] = [
     read("length", Measure::Length, true),
     read("rooms", Measure::Text, false),
     read(COUNT, Measure::Count, true),
+];
+
+/// The columns of the analyses of unit prices.
+const ANALYSIS_COLUMNS: [Column; 8] = [
+    read("work", Measure::Text, false),
+    read("kind", Measure::Text, false),
+    read("code", Measure::Text, false),
+    read("description", Measure::Text, false),
+    read("unit", Measure::Text, false),
+    read("quantity", Measure::Number, false),
+    read("unit_price", Measure::Number, false),
+    read("amount", Measure::Number, true),
+];
+
+/// The columns of what the bill needs.
+const RESOURCE_COLUMNS: [Column; 7] = [
+    read("kind", Measure::Text, false),
+    read("code", Measure::Text, false),
+    read("description", Measure::Text, false),
+    read("unit", Measure::Text, false),
+    read("quantity", Measure::Number, false),
+    read("unit_price", Measure::Number, false),
+    read("amount", Measure::Number, true),
+];
+
+/// The columns of the interim payments.
+const PAYMENT_COLUMNS: [Column; 13] = [
+    read("payment", Measure::Number, false),
+    read("date", Measure::Text, false),
+    read("code", Measure::Text, false),
+    read("description", Measure::Text, false),
+    read("unit", Measure::Text, false),
+    read("unit_price", Measure::Number, false),
+    read("quantity", Measure::Number, false),
+    read("done_before", Measure::Number, false),
+    read("done_now", Measure::Number, false),
+    read("done", Measure::Number, false),
+    read("done_share", Measure::Number, false),
+    read("amount_now", Measure::Number, true),
+    read("amount", Measure::Number, true),
 ];
 
 /// The columns of the hangers. Their cells are made by [`hanger_values`].
@@ -2131,8 +2217,8 @@ pub(crate) fn source_rows(
     category: Category,
     set: Option<ObjectId>,
 ) -> Vec<(ObjectId, BTreeMap<&'static str, Cell>, Vec<ObjectId>)> {
+    let language = spatial::language(snapshot).unwrap_or("en");
     if category == Category::Bill {
-        let language = spatial::language(snapshot).unwrap_or("en");
         return crate::work_item::lines(snapshot)
             .into_iter()
             .map(|l| (l.id, crate::work_item::cells(&l, language), vec![l.id]))
@@ -2155,6 +2241,9 @@ pub(crate) fn source_rows(
                 .take(MAX_ROWS)
                 .map(|p| (hanger_values(snapshot, &p), p.runs))
                 .collect(),
+            Category::PriceAnalysis => crate::price_analysis::rows(snapshot, language),
+            Category::Resources => crate::price_analysis::need_rows(snapshot, language),
+            Category::Payments => crate::payment::cells(snapshot),
             Category::Finishes => crate::finish::totals(snapshot)
                 .into_iter()
                 .map(|t| (finish_values(snapshot, &t), t.rooms))
@@ -2606,7 +2695,8 @@ fn compare(a: Option<&Cell>, b: Option<&Cell>) -> std::cmp::Ordering {
 }
 
 /// Orders two texts so that runs of digits compare by value: `door 2` before `door 10`.
-pub(crate) fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+#[must_use]
+pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
     loop {
         match (a.peek().copied(), b.peek().copied()) {

@@ -329,7 +329,7 @@ fn beam_systems_and_trusses_regenerate_their_members() {
         json!({"start": [0.0, 8.0], "end": [12.0, 8.0], "height": 1.5}),
     )["member"]);
     assert_eq!(body(&env, truss).solids.len(), 21);
-    // Both sections travel with a paste into another document.
+    // Their three sections travel with a paste into another document.
     let content = archbuilder_commands::clip::capture(&env.snapshot(), &[truss, system]).unwrap();
     let other = Env::new();
     let storey = spatial::lowest_storey(&other.snapshot()).unwrap().id;
@@ -338,7 +338,13 @@ fn beam_systems_and_trusses_regenerate_their_members() {
         "archbuilder.clipboard.paste_to_storey",
         json!({"content": content, "storey": storey.to_string()}),
     );
-    assert_eq!(spatial::objects(&other.snapshot(), SECTION_TYPE).len(), 2);
+    let names = |e: &Env| -> std::collections::BTreeSet<String> {
+        let all = spatial::objects(&e.snapshot(), SECTION_TYPE);
+        all.iter()
+            .filter_map(|o| types::text(&o.values, 0).map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(names(&other), names(&env));
     for bad in [
         json!({"start": [0.0, 0.0], "end": [0.0, 0.0]}),
         json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "panels": 1}),

@@ -15,13 +15,14 @@ use arc_doc::{FieldPath, Header, Object, Snapshot, Value};
 use archbuilder_model::names;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{
-    self, BUILDING, CEILING_TYPE, DOOR_TYPE, FAMILY_TYPE, FLOOR_TYPE, LEVEL, MATERIAL,
-    OBJECT_STYLE, PLAN_VIEW, PROJECT, RAILING_TYPE, RAMP_TYPE, ROOF_TYPE, SITE, STOREY,
-    VIEW_FILTER, VIEW_TEMPLATE, WALL_TYPE, WINDOW_TYPE, project,
+    self, BUILDING, CEILING_TYPE, DOOR_TYPE, FAMILY, FAMILY_TYPE, FLOOR_TYPE, LEVEL, MATERIAL,
+    OBJECT_STYLE, PLAN_VIEW, PROJECT, RAILING_TYPE, RAMP_TYPE, ROOF_TYPE, RUN_TYPE, SECTION_TYPE,
+    SITE, STOREY, SYSTEM, VIEW_FILTER, VIEW_TEMPLATE, WALL_TYPE, WINDOW_TYPE, project,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::bring::{bring, needed};
 use crate::error::codes;
 
 /// The kinds of element type a project keeps its standards in.
@@ -34,6 +35,23 @@ pub const TYPE_KINDS: [&str; 8] = [
     CEILING_TYPE,
     RAILING_TYPE,
     RAMP_TYPE,
+];
+
+/// The kinds a transfer takes from another document.
+pub const TRANSFERRED: [&str; 13] = [
+    WALL_TYPE,
+    FLOOR_TYPE,
+    DOOR_TYPE,
+    WINDOW_TYPE,
+    ROOF_TYPE,
+    CEILING_TYPE,
+    RAILING_TYPE,
+    RAMP_TYPE,
+    SECTION_TYPE,
+    RUN_TYPE,
+    SYSTEM,
+    MATERIAL,
+    FAMILY,
 ];
 
 /// The fields of the project record that are settings: the display units, decimals and rounding.
@@ -97,17 +115,6 @@ pub(crate) fn remap(value: &Value, map: &BTreeMap<ObjectId, ObjectId>) -> Option
                 .collect(),
         )),
         other => Some(other.clone()),
-    }
-}
-
-/// Whether `value` holds a reference to another object.
-pub(crate) fn has_reference(value: &Value) -> bool {
-    match value {
-        Value::Reference(_) | Value::ExternalReference(_) => true,
-        Value::List(items) => items.iter().any(has_reference),
-        Value::Map(entries) => entries.values().any(has_reference),
-        Value::Record(fields) => fields.iter().flatten().any(has_reference),
-        _ => false,
     }
 }
 
@@ -291,7 +298,7 @@ pub struct TransferItem {
     pub name: String,
     /// `copied`, `overwritten`, `renamed`, `kept` or `skipped`.
     pub action: String,
-    /// Why a type was kept or skipped: `exists`, `in_use` or `references`.
+    /// Why a type was kept or skipped: `exists` or `in_use`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// The type in this document, when one was made or changed.
@@ -302,7 +309,7 @@ pub struct TransferItem {
 /// What `archbuilder.file.transfer_standards` reports.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Transferred {
-    /// Each type of the other document that was considered.
+    /// Each type, family and material of the other document that was considered.
     pub items: Vec<TransferItem>,
     /// How many were copied as new types (also the renamed).
     pub copied: usize,
@@ -351,36 +358,67 @@ pub(crate) fn referrers(
     out
 }
 
-fn free_name(taken: &[String], name: &str) -> String {
+pub(crate) fn free_name(taken: &[String], name: &str) -> String {
     (2..)
         .map(|n| format!("{name} ({n})"))
         .find(|candidate| !taken.iter().any(|t| names::same(t, candidate)))
         .unwrap_or_else(|| name.to_owned())
 }
 
-/// The family types of `source` a standards transfer reports as skipped: a family type belongs to
-/// the loaded family it refers to, which the transfer does not bring; Load family does.
-fn skipped_family_types(source: &Snapshot, options: &TransferOptions) -> Vec<TransferItem> {
-    let short = FAMILY_TYPE
-        .strip_prefix("archbuilder.")
-        .unwrap_or(FAMILY_TYPE);
-    if !options.kinds.is_empty() && !options.kinds.iter().any(|k| k == short) {
-        return Vec::new();
+/// Brings the families of `source` that `options` ask for, each with its types. A family this
+/// document has gets the types it does not have.
+fn transfer_families(
+    ctx: &mut Context<'_>,
+    source: &Snapshot,
+    options: &TransferOptions,
+) -> Result<Vec<TransferItem>> {
+    if !options.kinds.is_empty() && !options.kinds.iter().any(|k| k == "family") {
+        return Ok(Vec::new());
     }
-    spatial::objects(source, FAMILY_TYPE)
-        .iter()
-        .map(|o| (o, name_of(o)))
-        .filter(|(_, name)| {
-            options.names.is_empty() || options.names.iter().any(|n| names::same(n, name))
-        })
-        .map(|(_, name)| TransferItem {
-            kind: FAMILY_TYPE.to_owned(),
+    let types = spatial::objects(source, FAMILY_TYPE);
+    let mut items = Vec::new();
+    for family in spatial::objects(source, FAMILY) {
+        let name = name_of(&family);
+        if !options.names.is_empty() && !options.names.iter().any(|n| names::same(n, &name)) {
+            continue;
+        }
+        let own: Vec<&[Option<Value>]> = types
+            .iter()
+            .filter(|t| {
+                t.values.get(types::family_type::FAMILY) == Some(&Some(Value::Reference(family.id)))
+            })
+            .map(|t| t.values.as_slice())
+            .collect();
+        let mut things = needed(source, own.into_iter().chain([family.values.as_slice()]));
+        if !things.iter().any(|t| t.1 == family.id) {
+            things.push((FAMILY.to_owned(), family.id, family.values.clone()));
+        }
+        things.extend(
+            types
+                .iter()
+                .filter(|t| {
+                    t.values.get(types::family_type::FAMILY)
+                        == Some(&Some(Value::Reference(family.id)))
+                })
+                .map(|t| (FAMILY_TYPE.to_owned(), t.id, t.values.clone())),
+        );
+        let before: BTreeSet<ObjectId> = [FAMILY, FAMILY_TYPE]
+            .iter()
+            .flat_map(|k| spatial::objects(ctx.snapshot(), k))
+            .map(|o| o.id)
+            .collect();
+        let map = bring(ctx, things)?;
+        let id = map.get(&family.id).copied();
+        let new = map.values().any(|v| !before.contains(v));
+        items.push(TransferItem {
+            kind: FAMILY.to_owned(),
             name,
-            action: "skipped".to_owned(),
-            reason: Some("references".to_owned()),
-            element_type: None,
-        })
-        .collect()
+            action: if new { "copied" } else { "kept" }.to_owned(),
+            reason: (!new).then(|| "exists".to_owned()),
+            element_type: id.filter(|_| new).map(IdParam),
+        });
+    }
+    Ok(items)
 }
 
 /// Copies the element types of `source` into the open document, and with them the display unit
@@ -388,6 +426,7 @@ fn skipped_family_types(source: &Snapshot, options: &TransferOptions) -> Vec<Tra
 ///
 /// # Errors
 /// The errors of the transaction and of the model's rules.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 pub fn transfer(
     ctx: &mut Context<'_>,
     source: &Snapshot,
@@ -395,10 +434,17 @@ pub fn transfer(
 ) -> Result<Transferred> {
     let mut items: Vec<TransferItem> = Vec::new();
     let (mut copied, mut overwritten) = (0, 0);
-    let family_types = skipped_family_types(source, options);
-    let mut skipped = family_types.len();
-    items.extend(family_types);
-    for key in TYPE_KINDS.into_iter().chain([MATERIAL]) {
+    let families = transfer_families(ctx, source, options)?;
+    let mut skipped = 0;
+    for family in families {
+        if family.reason.is_some() {
+            skipped += 1;
+        } else {
+            copied += 1;
+        }
+        items.push(family);
+    }
+    for key in TRANSFERRED.into_iter().filter(|k| *k != FAMILY) {
         let short = key.strip_prefix("archbuilder.").unwrap_or(key);
         if !options.kinds.is_empty() && !options.kinds.iter().any(|k| k == short) {
             continue;
@@ -419,11 +465,6 @@ pub fn transfer(
                 reason: reason.map(str::to_owned),
                 element_type: id.map(IdParam),
             };
-            if object.values.iter().flatten().any(has_reference) {
-                skipped += 1;
-                items.push(item("skipped", Some("references"), None));
-                continue;
-            }
             let existing = spatial::objects(ctx.snapshot(), key)
                 .into_iter()
                 .find(|o| names::same(&name_of(o), &name));
@@ -432,9 +473,14 @@ pub fn transfer(
                 .iter()
                 .find(|(n, _)| names::same(n, &name))
                 .map_or(options.conflict, |(_, c)| *c);
+            let values = if existing.is_some() && conflict == Conflict::Keep {
+                Vec::new()
+            } else {
+                with_needs(ctx, source, &object.values)?
+            };
             match (existing, conflict) {
                 (None, _) => {
-                    let id = create_type(ctx, key, &object.values, &name)?;
+                    let id = create_type(ctx, key, &values, &name)?;
                     taken.push(name.clone());
                     copied += 1;
                     items.push(item("copied", None, Some(id)));
@@ -445,7 +491,7 @@ pub fn transfer(
                 }
                 (Some(_), Conflict::Rename) => {
                     let renamed = free_name(&taken, &name);
-                    let id = create_type(ctx, key, &object.values, &renamed)?;
+                    let id = create_type(ctx, key, &values, &renamed)?;
                     taken.push(renamed);
                     copied += 1;
                     items.push(item("renamed", None, Some(id)));
@@ -465,7 +511,7 @@ pub fn transfer(
                         .unwrap_or_default();
                     let txn = ctx.txn()?;
                     for (at, field) in fields.iter().enumerate().skip(1) {
-                        let value = object.values.get(at).cloned().flatten();
+                        let value = values.get(at).cloned().flatten();
                         txn.modify(found.id, FieldPath::new(field.as_str()), value)?;
                     }
                     overwritten += 1;
@@ -492,6 +538,19 @@ pub fn transfer(
         skipped,
         settings_copied,
     })
+}
+
+/// `values` of an object of `source` with what they need brought and referred to.
+fn with_needs(
+    ctx: &mut Context<'_>,
+    source: &Snapshot,
+    values: &[Option<Value>],
+) -> Result<Vec<Option<Value>>> {
+    let map = bring(ctx, needed(source, [values]))?;
+    Ok(values
+        .iter()
+        .map(|v| v.as_ref().and_then(|v| remap(v, &map)))
+        .collect())
 }
 
 /// Copies the display unit settings of the project of `source` to the open document's project;

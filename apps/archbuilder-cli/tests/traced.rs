@@ -1,6 +1,11 @@
 //! A published plan, laid under an empty storey, becomes the building it was drawn from.
 
-#![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::cast_precision_loss,
+    reason = "test code"
+)]
 
 #[path = "../../../crates/archbuilder-assist/tests/common/mod.rs"]
 mod common;
@@ -15,7 +20,7 @@ use archbuilder_assist::agent::traced::{Tracing, from_underlay};
 use archbuilder_io::publish_dxf::{DxfOptions, Target, publish_dxf};
 use archbuilder_model::insert::Insert;
 use archbuilder_model::recognize::Meaning;
-use archbuilder_model::types::{DOOR, FLOOR, WALL, WINDOW};
+use archbuilder_model::types::{COMPONENT, DOOR, FLOOR, STAIR, WALL, WINDOW};
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{room, spatial, view};
 use serde_json::json;
@@ -53,6 +58,7 @@ fn traced(name: &str, dxf: &[u8], meanings: &[(&str, Meaning)]) -> arc_base::Res
             .iter()
             .map(|(l, m)| ((*l).to_owned(), *m))
             .collect(),
+        storeys: true,
     };
     let registry = archbuilder_commands::registry().unwrap();
     from_underlay(&registry, &snapshot, &ask, "en", 1, &Cancel::new(), None)
@@ -206,4 +212,134 @@ fn the_rooms_of_a_school_stay_apart() {
         let at = areas.iter().position(|a| *a == area(room));
         areas.swap_remove(at.unwrap_or_else(|| panic!("{room}: {:?}", got.rooms)));
     }
+}
+
+/// A drawing file written by hand: its blocks and its entities as group codes.
+#[derive(Default)]
+struct Dxf(String);
+
+impl Dxf {
+    fn put(&mut self, codes: &[(u32, &str)]) {
+        for (code, value) in codes {
+            self.0 += &format!("{code}\n{value}\n");
+        }
+    }
+
+    fn line(&mut self, layer: &str, a: [f64; 2], b: [f64; 2]) {
+        let v = [a[0], a[1], b[0], b[1]].map(|v| format!("{v:.6}"));
+        self.put(&[(0, "LINE"), (8, layer)]);
+        self.put(&[(10, &v[0]), (20, &v[1]), (30, "0.0")]);
+        self.put(&[(11, &v[2]), (21, &v[3]), (31, "0.0")]);
+    }
+
+    fn arc(&mut self, layer: &str, at: [f64; 2], r: f64, from: f64, to: f64) {
+        let v = [at[0], at[1], r, from, to].map(|v| format!("{v:.6}"));
+        self.put(&[(0, "ARC"), (8, layer), (10, &v[0]), (20, &v[1])]);
+        self.put(&[(30, "0.0"), (40, &v[2]), (50, &v[3]), (51, &v[4])]);
+    }
+
+    fn insert(&mut self, block: &str, at: [f64; 2], turn: f64) {
+        let v = [at[0], at[1], turn].map(|v| format!("{v:.6}"));
+        self.put(&[(0, "INSERT"), (8, "0"), (2, block)]);
+        self.put(&[(10, &v[0]), (20, &v[1]), (30, "0.0"), (50, &v[2])]);
+    }
+
+    fn text(&mut self, at: [f64; 2], text: &str) {
+        let v = at.map(|v| format!("{v:.6}"));
+        self.put(&[(0, "TEXT"), (8, "YAZI"), (10, &v[0]), (20, &v[1])]);
+        self.put(&[(30, "0.0"), (40, "0.2"), (1, text)]);
+    }
+
+    /// A house of 8 m by 6 m whose east side is a half circle, with a stair along the north wall,
+    /// its corner at `o`.
+    fn plan(&mut self, o: [f64; 2]) {
+        let p = |x: f64, y: f64| [o[0] + x, o[1] + y];
+        for (a, b) in [
+            (p(8.0, 0.0), p(0.0, 0.0)),
+            (p(0.0, 0.0), p(0.0, 6.0)),
+            (p(0.0, 6.0), p(8.0, 6.0)),
+            (p(8.0, 0.2), p(0.2, 0.2)),
+            (p(0.2, 0.2), p(0.2, 5.8)),
+            (p(0.2, 5.8), p(8.0, 5.8)),
+        ] {
+            self.line("DUVAR", a, b);
+        }
+        for r in [3.0, 2.8] {
+            self.arc("DUVAR", p(8.0, 3.0), r, 270.0, 90.0);
+        }
+        for k in 0..17 {
+            let x = 1.0 + 0.28 * f64::from(k);
+            self.line("MERDIVEN", p(x, 4.7), p(x, 5.8));
+        }
+        self.line("MERDIVEN", p(0.9, 5.25), p(5.6, 5.25));
+        self.line("MERDIVEN", p(5.6, 5.25), p(5.4, 5.15));
+        self.line("MERDIVEN", p(5.6, 5.25), p(5.4, 5.35));
+        self.insert("YATAK_CIFT", p(2.0, 0.2), 180.0);
+    }
+
+    fn file(self) -> String {
+        let mut out = Self::default();
+        out.put(&[
+            (0, "SECTION"),
+            (2, "HEADER"),
+            (9, "$ACADVER"),
+            (1, "AC1009"),
+        ]);
+        out.put(&[(9, "$INSUNITS"), (70, "6"), (0, "ENDSEC")]);
+        out.put(&[(0, "SECTION"), (2, "BLOCKS"), (0, "BLOCK"), (8, "0")]);
+        out.put(&[(2, "YATAK_CIFT"), (70, "0"), (10, "0.0"), (20, "0.0")]);
+        // Its back is at the insertion point, up the block.
+        let c = [[-0.8, 0.0], [0.8, 0.0], [0.8, -2.0], [-0.8, -2.0]];
+        for k in 0..4 {
+            out.line("0", c[k], c[(k + 1) % 4]);
+        }
+        out.put(&[(0, "ENDBLK"), (8, "0"), (0, "ENDSEC")]);
+        out.put(&[(0, "SECTION"), (2, "ENTITIES")]);
+        out.0 += &self.0;
+        out.put(&[(0, "ENDSEC"), (0, "EOF")]);
+        out.0
+    }
+}
+
+/// Three plans beside each other become three storeys over each other.
+#[test]
+fn the_plans_of_a_drawing_become_storeys() {
+    let mut dxf = Dxf::default();
+    for (k, (title, level)) in [
+        ("BODRUM KAT PLANI", "-2.80"),
+        ("ZEMIN KAT PLANI", "+0.00"),
+        ("1. KAT PLANI", "+3.20"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = [100.0 + 25.0 * k as f64, 50.0];
+        dxf.plan(at);
+        dxf.text([at[0] + 2.0, at[1] - 2.0], title);
+        dxf.text([at[0] + 6.0, at[1] + 2.0], level);
+    }
+    let outcome = traced("traced-storeys", dxf.file().as_bytes(), &[]).unwrap();
+    let after = outcome.preview.as_ref().unwrap();
+    let all = spatial::storeys(after, spatial::buildings(after)[0].id);
+    let heights: Vec<f64> = all.iter().take(3).map(|s| s.elevation()).collect();
+    assert_eq!(heights, [-2.8, 0.0, 3.2], "{}", outcome.answer);
+    for s in all.iter().take(3) {
+        let walls = spatial::children(after, WALL, s.storey.id);
+        let walls: Vec<Wall> = walls.iter().filter_map(|w| Wall::of(after, w)).collect();
+        assert_eq!(walls.len(), 5, "{}", outcome.answer);
+        assert_eq!(walls.iter().filter(|w| w.bulge != 0.0).count(), 2);
+        // All stand over the ground floor, where that is drawn.
+        let west = walls.iter().map(|w| w.start[0].min(w.end[0]));
+        assert!((west.fold(f64::INFINITY, f64::min) - 125.1).abs() < 0.11);
+        assert_eq!(spatial::children(after, COMPONENT, s.storey.id).len(), 1);
+        assert_eq!(room::of_storey(after, s.storey.id).len(), 1);
+    }
+    // No stair goes up from the highest plan.
+    assert_eq!(
+        spatial::objects(after, STAIR).len(),
+        2,
+        "{}",
+        outcome.answer
+    );
+    assert_eq!(spatial::objects(after, FLOOR).len(), 3);
 }

@@ -1,5 +1,6 @@
-//! The window of what the IFC file says beyond the model: the codes of classification systems for
-//! categories, types and elements, and the rules the file has to meet with their check and file.
+//! The window of what the IFC file and the handover say beyond the model: the codes of
+//! classification systems for categories, types and elements, the rules the file has to meet with
+//! their check and file, and the people of the project.
 
 use std::cell::RefCell;
 
@@ -11,9 +12,12 @@ use arc_ui::egui::{self, Ui, Vec2};
 use archbuilder_commands::classification::{
     CLASSIFICATION_SET, REQUIREMENT_DELETE, REQUIREMENT_SET,
 };
+use archbuilder_commands::contact::{CONTACT_DELETE, CONTACT_SET};
+use archbuilder_io::cobie::EXPORT_COBIE;
 use archbuilder_io::ids::EXPORT_IDS;
 use archbuilder_io::issue::ISSUE_FROM_REQUIREMENTS;
 use archbuilder_model::classification::{self, Code};
+use archbuilder_model::contact::{self, Contact};
 use archbuilder_model::requirement::{self, Kind, Rule};
 use archbuilder_model::view::Category;
 use archbuilder_model::{spatial, types, units};
@@ -30,6 +34,39 @@ const CODES: Message = Message {
 };
 const RULES: Message = Message {
     message_id: "ab-ifcdata-rules",
+};
+const PEOPLE: Message = Message {
+    message_id: "ab-ifcdata-people",
+};
+const EMAIL: Message = Message {
+    message_id: "ab-ifcdata-email",
+};
+const GIVEN: Message = Message {
+    message_id: "ab-ifcdata-given",
+};
+const FAMILY: Message = Message {
+    message_id: "ab-ifcdata-family",
+};
+const COMPANY: Message = Message {
+    message_id: "ab-ifcdata-company",
+};
+const ROLE: Message = Message {
+    message_id: "ab-ifcdata-role",
+};
+const PHONE: Message = Message {
+    message_id: "ab-ifcdata-phone",
+};
+const NO_PEOPLE: Message = Message {
+    message_id: "ab-ifcdata-no-people",
+};
+const ADD_PERSON: Message = Message {
+    message_id: "ab-ifcdata-add-person",
+};
+const COBIE: Message = Message {
+    message_id: "ab-ifcdata-cobie",
+};
+const PEOPLE_NOTE: Message = Message {
+    message_id: "ab-ifcdata-people-note",
 };
 const SYSTEM: Message = Message {
     message_id: "ab-ifcdata-system",
@@ -147,11 +184,22 @@ enum Holder {
     Category(Category),
 }
 
+/// What the window shows.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Page {
+    #[default]
+    Codes,
+    Rules,
+    People,
+}
+
 #[derive(Default)]
 struct Window {
     open: bool,
-    /// Whether the rules are shown instead of the codes.
-    rules: bool,
+    page: Page,
+    person: Contact,
+    /// The address of the person in the form; none for a new one.
+    known: Option<String>,
     code: Code,
     holder: Holder,
     rule: Rule,
@@ -204,13 +252,18 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut w.rules, false, say.text(&CODES));
-                    ui.selectable_value(&mut w.rules, true, say.text(&RULES));
+                    for (page, name) in [
+                        (Page::Codes, &CODES),
+                        (Page::Rules, &RULES),
+                        (Page::People, &PEOPLE),
+                    ] {
+                        ui.selectable_value(&mut w.page, page, say.text(name));
+                    }
                 });
-                if w.rules {
-                    rules(ui, w, &snapshot, (&say, &mut started));
-                } else {
-                    codes(ui, w, (&snapshot, &selected), (&say, &mut started));
+                match w.page {
+                    Page::Codes => codes(ui, w, (&snapshot, &selected), (&say, &mut started)),
+                    Page::Rules => rules(ui, w, &snapshot, (&say, &mut started)),
+                    Page::People => people(ui, w, &snapshot, (&say, &mut started)),
                 }
             });
         w.open = stays;
@@ -444,6 +497,93 @@ fn rules(
         }
     });
     kit::note(ui, &say.text(&RULES_NOTE));
+}
+
+fn people(
+    ui: &mut Ui,
+    w: &mut Window,
+    snapshot: &Snapshot,
+    (say, started): (&Say<'_>, &mut Vec<Intent>),
+) {
+    let kept = contact::all(snapshot);
+    if w.known
+        .as_ref()
+        .is_some_and(|k| !kept.iter().any(|c| c.email == *k))
+    {
+        w.known = None;
+    }
+    if kept.is_empty() {
+        kit::note(ui, &say.text(&NO_PEOPLE));
+    }
+    let row = arc_ui::theme::tokens(ui).metrics.row_height;
+    egui::ScrollArea::vertical()
+        .id_salt("ab-ifcdata-people")
+        .max_height(row * 8.0)
+        .show(ui, |ui| {
+            for person in &kept {
+                let label = format!("{}  {}  {}", person.name(), person.company, person.email);
+                let line = kit::Row {
+                    label: label.trim(),
+                    selected: w.known.as_ref() == Some(&person.email),
+                    ..kit::Row::default()
+                };
+                if kit::row(ui, &line, |_| {}).clicked() {
+                    w.known = Some(person.email.clone());
+                    w.person = person.clone();
+                }
+            }
+        });
+    ui.separator();
+    let p = &mut w.person;
+    for (label, value) in [
+        (&EMAIL, &mut p.email),
+        (&GIVEN, &mut p.given),
+        (&FAMILY, &mut p.family),
+        (&COMPANY, &mut p.company),
+        (&ROLE, &mut p.role),
+        (&PHONE, &mut p.phone),
+    ] {
+        text(ui, say.text(label), value);
+    }
+    let person = Contact {
+        email: w.person.email.trim().to_owned(),
+        ..w.person.clone()
+    };
+    let taken = |but: Option<&str>| {
+        kept.iter().any(|c| {
+            but != Some(c.email.as_str()) && archbuilder_model::names::same(&c.email, &person.email)
+        })
+    };
+    let intent = Intent::new(CONTACT_SET)
+        .with("email", person.email.clone())
+        .with("given", person.given.trim())
+        .with("family", person.family.trim())
+        .with("company", person.company.trim())
+        .with("role", person.role.trim())
+        .with("phone", person.phone.trim());
+    ui.horizontal(|ui| {
+        let new = person.sound() && !taken(None);
+        if kit::primary(ui, &say.text(&ADD_PERSON), new).clicked() {
+            started.push(intent.clone());
+        }
+        if let Some(known) = w.known.clone() {
+            let changed = person.sound() && !taken(Some(&known)) && !kept.contains(&person);
+            let change = egui::Button::new(say.text(&CHANGE));
+            if ui.add_enabled(changed, change).clicked() {
+                started.push(intent.with("replaces", known.clone()));
+                w.known = Some(person.email.clone());
+            }
+            if kit::danger(ui, &say.text(&DELETE)).clicked() {
+                started.push(Intent::new(CONTACT_DELETE).with("email", known));
+                w.known = None;
+            }
+        }
+    });
+    ui.separator();
+    if ui.button(say.text(&COBIE)).clicked() {
+        started.push(Intent::new(EXPORT_COBIE));
+    }
+    kit::note(ui, &say.text(&PEOPLE_NOTE));
 }
 
 fn rule_form(ui: &mut Ui, rule: &mut Rule, say: &Say<'_>) {

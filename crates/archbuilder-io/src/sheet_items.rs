@@ -345,7 +345,7 @@ fn keynote_items(
     Ok(items)
 }
 
-/// The figures of the project with their top left corner at `item.x, item.y`.
+/// The figures of the project or the last payment with their top left corner at `item.x, item.y`.
 fn figure_items(
     snapshot: &Snapshot,
     fonts: &Fonts,
@@ -354,7 +354,11 @@ fn figure_items(
     language: &str,
     notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
-    let drawn = archbuilder_model::figures::table(snapshot, item.size, language);
+    let drawn = if item.kind == Kind::Payment {
+        archbuilder_model::payment::table(snapshot, item.size, language)
+    } else {
+        archbuilder_model::figures::table(snapshot, item.size, language)
+    };
     let mut items = Vec::new();
     for [a, b] in drawn.lines {
         let at = |p: [f64; 2]| (item.x + p[0], item.y + p[1]);
@@ -620,7 +624,9 @@ pub(crate) fn sheet_item_items(
             Kind::Columns | Kind::Road => {
                 column_items(snapshot, fonts, object.id, &item, texts.0, notes)?
             }
-            Kind::Figures => figure_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
+            Kind::Figures | Kind::Payment => {
+                figure_items(snapshot, fonts, object.id, &item, texts.0, notes)?
+            }
         });
     }
     Ok(out)
@@ -655,7 +661,7 @@ pub fn default_position(
             width - BORDER - 15.0,
             BORDER + BLOCK_HEIGHT + sheet::DEFAULT_ARROW_HEIGHT,
         ),
-        Kind::SingleLine | Kind::Figures | Kind::Columns | Kind::Road => {
+        Kind::SingleLine | Kind::Figures | Kind::Columns | Kind::Road | Kind::Payment => {
             (BORDER + 5.0, height - BORDER - 5.0)
         }
         Kind::Keynotes => (

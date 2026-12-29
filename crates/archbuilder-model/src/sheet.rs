@@ -344,6 +344,8 @@ pub enum ItemKind {
     Columns,
     /// The long section and the cross sections of a road.
     Road,
+    /// The certificate of the last interim payment ([`crate::payment`]).
+    Payment,
 }
 
 impl ItemKind {
@@ -360,6 +362,7 @@ impl ItemKind {
             Self::Figures => "figures",
             Self::Columns => "columns",
             Self::Road => "road",
+            Self::Payment => "payment",
         }
     }
 
@@ -376,6 +379,7 @@ impl ItemKind {
             Self::Figures,
             Self::Columns,
             Self::Road,
+            Self::Payment,
         ]
         .into_iter()
         .find(|k| k.name() == name)
@@ -485,7 +489,11 @@ pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error
                 .and_then(|id| spatial::type_of(snapshot, id))
                 .is_some_and(|key| key == wanted)
         }
-        ItemKind::NorthArrow | ItemKind::SingleLine | ItemKind::Figures | ItemKind::Columns => true,
+        ItemKind::NorthArrow
+        | ItemKind::SingleLine
+        | ItemKind::Figures
+        | ItemKind::Payment
+        | ItemKind::Columns => true,
         ItemKind::ScaleBar | ItemKind::Legend | ItemKind::Keynotes => item
             .viewport
             .and_then(|v| spatial::get(snapshot, v))

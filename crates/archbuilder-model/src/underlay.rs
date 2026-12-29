@@ -35,6 +35,8 @@ pub const MAX_LAYERS: usize = 4096;
 
 /// Starts the texts of a stored drawing. A picture starts with its width, which is not negative.
 const TEXTS: f64 = -1.0;
+/// Starts the blocks of a stored drawing.
+const BLOCKS: f64 = -2.0;
 
 /// A line or the boundary of a fill, in meters from the origin of the drawing.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +71,24 @@ pub struct Text {
     pub text: String,
 }
 
+/// A block of the file that its name tells to be a piece of furniture, drawn by some of the paths.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    /// The first of its paths and how many there are; they follow each other.
+    pub paths: (u32, u32),
+    /// Its turn in radians.
+    pub angle: f32,
+    /// Its name.
+    pub name: String,
+}
+
+/// The positions of the paths `(first, many)` names.
+#[must_use]
+pub fn range((first, many): (u32, u32)) -> Option<std::ops::Range<usize>> {
+    let from = usize::try_from(first).ok()?;
+    Some(from..from.checked_add(usize::try_from(many).ok()?)?)
+}
+
 /// What is read from a drawing file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Drawing {
@@ -81,6 +101,8 @@ pub struct Drawing {
     pub paths: Vec<Path>,
     /// What the texts among the paths say.
     pub texts: Vec<Text>,
+    /// The blocks among the paths that are furniture.
+    pub blocks: Vec<Block>,
     /// The picture, whose lower left corner is the origin. Its outline is the only path.
     pub picture: Option<Picture>,
 }
@@ -129,6 +151,7 @@ impl Drawing {
                 points: vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h], [0.0, 0.0]],
             }],
             texts: Vec::new(),
+            blocks: Vec::new(),
             picture: Some(picture),
         }
     }
@@ -168,6 +191,17 @@ impl Drawing {
                 out.extend(text.text.as_bytes());
             }
         }
+        if !self.blocks.is_empty() {
+            out.extend(BLOCKS.to_le_bytes());
+            out.extend(count(self.blocks.len()));
+            for block in &self.blocks {
+                out.extend(block.paths.0.to_le_bytes());
+                out.extend(block.paths.1.to_le_bytes());
+                out.extend(block.angle.to_le_bytes());
+                out.extend(count(block.name.len()));
+                out.extend(block.name.as_bytes());
+            }
+        }
         if let Some(picture) = &self.picture {
             for v in picture.size {
                 out.extend(v.to_le_bytes());
@@ -179,6 +213,7 @@ impl Drawing {
 
     /// The drawing `bytes` hold; `None` when they are damaged or beyond a limit.
     #[must_use]
+    #[allow(clippy::cognitive_complexity, reason = "one step after the other")]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader(bytes);
         let mut out = Self {
@@ -233,6 +268,24 @@ impl Drawing {
                 out.texts.push(Text {
                     paths: (first, many),
                     text: std::str::from_utf8(text).ok()?.to_owned(),
+                });
+            }
+        }
+        if let Some(rest) = r.0.strip_prefix(&BLOCKS.to_le_bytes()) {
+            r.0 = rest;
+            for _ in 0..r.count(MAX_PATHS, 16)? {
+                let paths = (u32::from_le_bytes(r.take()?), u32::from_le_bytes(r.take()?));
+                let angle = f32::from_le_bytes(r.take()?);
+                let n = r.count(usize::MAX, 1)?;
+                let (name, rest) = r.0.split_at_checked(n)?;
+                r.0 = rest;
+                if range(paths)?.end > out.paths.len() || !angle.is_finite() {
+                    return None;
+                }
+                out.blocks.push(Block {
+                    paths,
+                    angle,
+                    name: std::str::from_utf8(name).ok()?.to_owned(),
                 });
             }
         }
@@ -778,6 +831,11 @@ mod tests {
                 paths: (1, 1),
                 text: "Çocuk odası".into(),
             }],
+            blocks: vec![Block {
+                paths: (0, 1),
+                angle: 0.5,
+                name: "YATAK".into(),
+            }],
             picture: None,
         }
     }
@@ -793,11 +851,16 @@ mod tests {
         assert_eq!(drawing.bounds(), Some(([0.0, 0.0], [4.0, 3.0])));
         let without = Drawing {
             texts: Vec::new(),
+            blocks: Vec::new(),
             ..drawing.clone()
         };
         let whole = without.encode();
         assert_eq!(Drawing::decode(&whole), Some(without));
-        for cut in (0..bytes.len()).filter(|c| *c != whole.len()) {
+        // Each part that can be missing starts where the one before it ends.
+        let mut plain = drawing.clone();
+        plain.blocks.clear();
+        let ends = [whole.len(), plain.encode().len()];
+        for cut in (0..bytes.len()).filter(|c| !ends.contains(c)) {
             assert_eq!(Drawing::decode(&bytes[..cut]), None, "{cut}");
         }
         let mut huge = bytes.clone();

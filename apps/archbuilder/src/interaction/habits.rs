@@ -267,6 +267,7 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("groundmap" | "arazimap" | "araziharitasi", []) => Intent::new(ui::GROUND_MAP),
         ("renumber" | "numarala", []) => Intent::new(ui::NUMBERING),
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
+        ("library" | "kitaplik", []) => Intent::new(ui::LIBRARY),
         ("graphs" | "grafikler", []) => Intent::new(ui::GRAPHS),
         ("graph" | "grafik", name) if !name.is_empty() => {
             Intent::new(ui::GRAPH_RUN).with("name", name.join(" "))
@@ -1548,6 +1549,10 @@ impl WallInteraction {
             }
             ui::MACROS => {
                 crate::macro_window::toggle();
+                Ok(())
+            }
+            ui::LIBRARY => {
+                crate::library_window::toggle();
                 Ok(())
             }
             ui::MACRO_RUN => self.run_macro(cx, intent),

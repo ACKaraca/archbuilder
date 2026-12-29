@@ -270,11 +270,10 @@ fn holes(
         .collect()
 }
 
-/// The U-value of the wall record `object`: the surfaces and each layer's thickness over its
-/// material's conductivity; `None` without layers or when a material is unknown.
-fn u_value(snapshot: &Snapshot, library: &Library, object: &Object) -> Option<f64> {
-    let layers = type_of(snapshot, TypeKind::Wall, &object.values)
-        .and_then(|t| Layers::from_values(&t.values))?;
+/// The U-value of `layers` in W/(m²K): the surfaces and each layer's thickness over its
+/// material's conductivity; `None` when a material is unknown.
+#[must_use]
+pub fn conductance(library: &Library, layers: &Layers) -> Option<f64> {
     let mut resistance = SURFACES;
     for layer in layers.layers.iter().filter(|l| l.thickness > 0.0) {
         let conductivity = library.get(&layer.material)?.conductivity;
@@ -284,6 +283,13 @@ fn u_value(snapshot: &Snapshot, library: &Library, object: &Object) -> Option<f6
         resistance += layer.thickness / conductivity;
     }
     (resistance > SURFACES).then(|| 1.0 / resistance)
+}
+
+/// The U-value of the wall record `object`; `None` without layers or when a material is unknown.
+fn u_value(snapshot: &Snapshot, library: &Library, object: &Object) -> Option<f64> {
+    let layers = type_of(snapshot, TypeKind::Wall, &object.values)
+        .and_then(|t| Layers::from_values(&t.values))?;
+    conductance(library, &layers)
 }
 
 /// The quarter a wall faces: 0 north, 1 east, 2 south, 3 west.
@@ -305,6 +311,32 @@ struct Side {
     normal: [f64; 2],
     /// A point just past the wall.
     beyond: [f64; 2],
+}
+
+/// The wall of `walls` that the stretch `a` to `b` of a room's boundary lies on.
+fn along_wall(a: [f64; 2], b: [f64; 2], walls: &[(ObjectId, Wall)]) -> Option<&(ObjectId, Wall)> {
+    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+    if length <= 0.0 {
+        return None;
+    }
+    let along = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+    let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    walls.iter().find(|(_, w)| {
+        let d = [w.end[0] - w.start[0], w.end[1] - w.start[1]];
+        let n = d[0].hypot(d[1]);
+        if n <= 0.0 || (along[0] * d[1] - along[1] * d[0]).abs() / n > 0.02 {
+            return false;
+        }
+        let t = ((mid[0] - w.start[0]) * d[0] + (mid[1] - w.start[1]) * d[1]) / (n * n);
+        let gap = ((mid[0] - w.start[0]) * d[1] - (mid[1] - w.start[1]) * d[0]).abs() / n;
+        (-0.05..=1.05).contains(&t) && gap <= w.thickness + 0.02
+    })
+}
+
+/// The identifier of the wall of `walls` that the stretch `a` to `b` of a room's boundary lies on.
+#[must_use]
+pub fn wall_along(a: [f64; 2], b: [f64; 2], walls: &[(ObjectId, Wall)]) -> Option<ObjectId> {
+    along_wall(a, b, walls).map(|(id, _)| *id)
 }
 
 /// The boundary of `loops` (outer first) against `walls`.
@@ -330,16 +362,7 @@ fn sides(loops: &[&Vec<[f64; 2]>], walls: &[(ObjectId, Wall)]) -> Vec<Side> {
             if within([mid[0] + normal[0] * 0.02, mid[1] + normal[1] * 0.02]) {
                 normal = [-normal[0], -normal[1]];
             }
-            let wall = walls.iter().find(|(_, w)| {
-                let d = [w.end[0] - w.start[0], w.end[1] - w.start[1]];
-                let n = d[0].hypot(d[1]);
-                if n <= 0.0 || (along[0] * d[1] - along[1] * d[0]).abs() / n > 0.02 {
-                    return false;
-                }
-                let t = ((mid[0] - w.start[0]) * d[0] + (mid[1] - w.start[1]) * d[1]) / (n * n);
-                let gap = ((mid[0] - w.start[0]) * d[1] - (mid[1] - w.start[1]) * d[0]).abs() / n;
-                (-0.05..=1.05).contains(&t) && gap <= w.thickness + 0.02
-            });
+            let wall = along_wall(a, b, walls);
             if let Some((id, w)) = wall {
                 let past = w.thickness + 0.1;
                 out.push(Side {

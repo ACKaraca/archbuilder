@@ -1556,6 +1556,34 @@ does not show the inner layers.
 3. Choose **Add 30 mA where needed**, then **Fit the conductors**. **Expect:** the list gets shorter; Undo takes each back in one step.
 4. Under the settings, make the service cable longer. **Expect:** the short-circuit currents fall.
 
+### 5.81 Price analysis and payments
+
+1. Make a bill of quantities, open **Price Library** and choose **Unit price analysis**. Click a work, add labor and material with amounts and
+   prices, set **Overhead and profit** and choose **Save**. **Expect:** the price of the work in the bill is the one of the analysis.
+2. Set a new price for a resource under **What the whole bill needs**. **Expect:** every work that uses it has a new price.
+3. Choose **Payments**, then **New Payment**, type what is done, add a deduction and save; make a second one. **Expect:** the second one counts
+   what the first had as done before. A sheet item **Interim payment** shows the last one.
+
+### 5.82 People and the handover file
+
+1. Open **IFC and Handover Data**, choose **People**, add two and choose **Save as COBie…**. **Expect:** the spreadsheet has both on its first
+   sheet, and sheets for zones, systems and drawings.
+
+### 5.83 A drawing with several plans
+
+1. Load a DXF or DWG with the plans of several storeys beside each other, each with a title such as "Ground floor plan". Choose the underlay
+   and **Model from an underlay** in the assistance panel. **Expect:** **Every plan on its own storey** is offered with the storeys it found.
+2. Apply the proposal. **Expect:** each plan stands on its storey, one above the other, with stairs and furniture.
+
+### 5.84 The shared library
+
+1. Choose **Shared Library** and give a folder. Select a few elements, type a name and choose **Keep the selection in the library**.
+   **Expect:** the set is in the list.
+2. Open another project, click the set and choose **Place the elements**. **Expect:** they come with their types, families and materials, and
+   placing them twice makes no second copy of a type.
+3. Put a project file in the folder, choose **Read again** and click it. Choose a family and a wall type, then **Bring the chosen ones**.
+   **Expect:** both are in the project, the wall type with the materials of its layers.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

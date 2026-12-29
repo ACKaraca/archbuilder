@@ -92,6 +92,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "layers",
     "macros",
     "graphs",
+    "library",
     "hide",
     "isolate",
     "unhide",
@@ -3369,6 +3370,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-shared-library",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-shared-library-hint",
+                            }),
+                            "library",
+                            "shared-library",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-transfer-standards",
                             },
                             Some(Message {
@@ -4327,6 +4339,7 @@ pub fn icons() -> Vec<(String, String)> {
         "units",
         "purge",
         "transfer-standards",
+        "shared-library",
         "export-mesh",
         "publish-pdf",
         "print",

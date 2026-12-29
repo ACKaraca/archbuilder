@@ -10,14 +10,16 @@
 //! floor edge or vertical opening its host, a hosted railing its stair or ramp. Grids and reference
 //! planes go to the building of the storey pasted into, a grid with the label after its
 //! original's; a curtain wall keeps its grid edits and panel overrides (they are keyed per wall).
-//! A type, level or host that the document does not have is dropped (the default type, the
+//! The types, families, sections, systems and materials of the elements are in the content and come
+//! along ([`crate::bring`]); a level or host that the document does not have is dropped (the
 //! storey's own levels).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::Context;
-use arc_doc::{Snapshot, Value};
+use arc_doc::{Object, Snapshot, Value};
 use archbuilder_model::floor::Floor;
 use archbuilder_model::insert::{self, Kind};
 use archbuilder_model::spatial;
@@ -29,6 +31,7 @@ use archbuilder_model::types::{
 use archbuilder_model::wall::Wall;
 use serde_json::{Value as Json, json};
 
+use crate::bring::{bring, needed};
 use crate::error::codes;
 use crate::modify::{Modified, ensure_valid_lenient, floor_vertices, moved_wall};
 use crate::structure::{create, language};
@@ -74,6 +77,13 @@ fn encode(value: &Option<Value>) -> Json {
         Value::Record(fields) => json!({ "c": fields.iter().map(encode).collect::<Vec<_>>() }),
         // A foreign element's mesh: without it the paste has no shape to move.
         Value::Geometry(bytes) => json!({ "g": hex(&bytes.0) }),
+        Value::Map(entries) => {
+            let entries = entries
+                .iter()
+                .map(|(k, v)| (k.clone(), encode(&Some(v.clone()))));
+            json!({ "m": entries.collect::<serde_json::Map<_, _>>() })
+        }
+        Value::Color(color) => json!({ "k": color.rgba }),
         _ => Json::Null,
     }
 }
@@ -91,6 +101,16 @@ fn decode(json: &Json) -> Option<Value> {
         "r" => Value::Reference(v.as_str()?.parse().ok()?),
         "l" => Value::List(v.as_array()?.iter().filter_map(decode).collect()),
         "c" => Value::Record(v.as_array()?.iter().map(decode).collect()),
+        "m" => Value::Map(
+            v.as_object()?
+                .iter()
+                .filter_map(|(k, v)| Some((k.clone(), decode(v)?)))
+                .collect(),
+        ),
+        "k" => Value::Color(Box::new(arc_doc::ColorValue {
+            rgba: serde_json::from_value(v.clone()).ok()?,
+            source: None,
+        })),
         "g" => Value::Geometry(arc_doc::GeometryBytes(unhex(v.as_str()?)?)),
         _ => return None,
     })
@@ -436,14 +456,62 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             }));
         }
     }
+    let captured: Vec<Arc<Object>> = items
+        .iter()
+        .filter_map(|i| spatial::get(snapshot, i.get("id")?.as_str()?.parse().ok()?))
+        .collect();
+    let needs: Vec<Json> = needed(snapshot, captured.iter().map(|o| o.values.as_slice()))
+        .iter()
+        .map(|(key, id, values)| {
+            json!({
+                "key": key, "id": id.to_string(),
+                "values": values.iter().map(encode).collect::<Vec<_>>()
+            })
+        })
+        .collect();
     let mut content = json!({ "format": "archbuilder-clip", "version": 1, "items": items });
-    for (name, mut list) in [("bonds", bonds), ("regions", regions)] {
+    for (name, mut list) in [("bonds", bonds), ("regions", regions), ("needs", needs)] {
         if let (false, Some(map)) = (list.is_empty(), content.as_object_mut()) {
             list.truncate(MAX_ITEMS);
             map.insert(name.into(), Json::Array(list));
         }
     }
     Ok(content)
+}
+
+/// Makes what the elements of `content` need part of the document; what each became, without
+/// what the document has already.
+fn bring_needs(ctx: &mut Context<'_>, content: &Json) -> Result<BTreeMap<ObjectId, ObjectId>> {
+    let Some(needs) = content.get("needs").and_then(Json::as_array) else {
+        return Ok(BTreeMap::new());
+    };
+    if needs.len() > crate::bring::MAX_BROUGHT {
+        return Err(invalid());
+    }
+    let things = needs
+        .iter()
+        .map(|n| {
+            let key = n.get("key")?.as_str()?.to_owned();
+            let id = n.get("id")?.as_str()?.parse().ok()?;
+            let values = n.get("values")?.as_array()?.iter().map(decode).collect();
+            Some((key, id, values))
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(invalid)?;
+    let mut map = bring(ctx, things)?;
+    map.retain(|old, new| old != new);
+    Ok(map)
+}
+
+/// Turns the references in `value` to what `map` says; the others stay.
+fn renamed(value: &mut Value, map: &BTreeMap<ObjectId, ObjectId>) {
+    match value {
+        Value::Reference(id) => *id = map.get(id).copied().unwrap_or(*id),
+        Value::List(items) => items.iter_mut().for_each(|v| renamed(v, map)),
+        Value::Map(entries) => entries.values_mut().for_each(|v| renamed(v, map)),
+        Value::Record(fields) => fields.iter_mut().flatten().for_each(|v| renamed(v, map)),
+        _ => {}
+    }
 }
 
 fn invalid() -> Error {
@@ -477,6 +545,7 @@ pub(crate) fn paste_content(
     if !xf.is_finite() {
         return Err(invalid());
     }
+    let brought = bring_needs(ctx, content)?;
     let tongue = language(ctx);
     let parts = |item: &Json| -> Option<Decoded> {
         let key = item.get("key")?.as_str()?.to_owned();
@@ -485,7 +554,11 @@ pub(crate) fn paste_content(
             .get("host")
             .and_then(Json::as_str)
             .and_then(|h| h.parse().ok());
-        let values = item.get("values")?.as_array()?.iter().map(decode).collect();
+        let mut values: Vec<Option<Value>> =
+            item.get("values")?.as_array()?.iter().map(decode).collect();
+        for value in values.iter_mut().flatten() {
+            renamed(value, &brought);
+        }
         Some((key, id, host, values))
     };
     let decoded: Vec<_> = items.iter().filter_map(parts).collect();
@@ -524,7 +597,11 @@ pub(crate) fn paste_content(
         ] {
             put(at, types::length(v));
         }
-        if let Some((original, type_values)) = wall_types.get(&old).cloned() {
+        if let Some((original, type_values)) = wall_types
+            .get(&old)
+            .filter(|(id, _)| !brought.contains_key(id))
+            .cloned()
+        {
             let kind = archbuilder_model::element_type::TypeKind::Wall;
             let ty = crate::element_type::adopt(ctx, kind, original, type_values)?;
             put(kind.field(), Value::Reference(ty));
@@ -727,7 +804,13 @@ pub(crate) fn paste_content(
         }
         let decode_all = |json: Option<&Json>| -> Vec<Option<Value>> {
             json.and_then(Json::as_array)
-                .map(|v| v.iter().map(decode).collect())
+                .map(|v| {
+                    let mut values: Vec<_> = v.iter().map(decode).collect();
+                    for value in values.iter_mut().flatten() {
+                        renamed(value, &brought);
+                    }
+                    values
+                })
                 .unwrap_or_default()
         };
         let sections: Vec<_> = item

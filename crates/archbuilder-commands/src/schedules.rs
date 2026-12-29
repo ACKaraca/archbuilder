@@ -112,6 +112,12 @@ pub enum CategoryParam {
     Finishes,
     /// The hangers of ducts, pipes and trays with their rods and loads.
     Hangers,
+    /// What the unit prices are made of.
+    PriceAnalysis,
+    /// The labor, the materials and the machines the bill needs.
+    Resources,
+    /// The interim payments work by work.
+    Payments,
 }
 
 impl From<CategoryParam> for Category {
@@ -148,6 +154,9 @@ impl From<CategoryParam> for Category {
             CategoryParam::CutList => Self::CutList,
             CategoryParam::Finishes => Self::Finishes,
             CategoryParam::Hangers => Self::Hangers,
+            CategoryParam::PriceAnalysis => Self::PriceAnalysis,
+            CategoryParam::Resources => Self::Resources,
+            CategoryParam::Payments => Self::Payments,
         }
     }
 }

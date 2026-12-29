@@ -802,6 +802,10 @@ pub mod project {
     pub const REQUIREMENTS: usize = 53;
     /// The lists of prices and the kept bills ([`crate::price_list`]), as JSON.
     pub const PRICE_LISTS: usize = 54;
+    /// The interim payments ([`crate::payment`]), as JSON.
+    pub const PAYMENTS: usize = 55;
+    /// The people of the project ([`crate::contact`]), as JSON.
+    pub const CONTACTS: usize = 56;
 }
 
 /// The longest project information text, in bytes.
@@ -2148,6 +2152,8 @@ pub mod work_item {
     pub const FACTOR: usize = 8;
     /// The quantity typed by hand.
     pub const QUANTITY: usize = 9;
+    /// What its price is made of ([`crate::price_analysis`]), as JSON.
+    pub const ANALYSIS: usize = 10;
 }
 
 /// Field positions of a terrain.
@@ -5121,6 +5127,8 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 text_field("classification", crate::classification::MAX_BYTES),
                 text_field("requirements", crate::requirement::MAX_BYTES),
                 text_field("price_lists", crate::price_list::MAX_BYTES),
+                text_field("payments", crate::payment::MAX_BYTES),
+                text_field("contacts", crate::contact::MAX_BYTES),
             ],
         ],
         PAD => {
@@ -5844,6 +5852,7 @@ mod tests {
                     ("filter", work_item::FILTER),
                     ("factor", work_item::FACTOR),
                     ("quantity", work_item::QUANTITY),
+                    ("analysis", work_item::ANALYSIS),
                 ],
             ),
             (
@@ -6186,6 +6195,8 @@ mod tests {
                     ("classification", project::CLASSIFICATION),
                     ("requirements", project::REQUIREMENTS),
                     ("price_lists", project::PRICE_LISTS),
+                    ("payments", project::PAYMENTS),
+                    ("contacts", project::CONTACTS),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

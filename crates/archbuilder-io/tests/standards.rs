@@ -302,3 +302,116 @@ fn standards_are_copied_with_conflicts_settled_per_type_and_undone_in_one_step()
     assert!(reasons.contains(&"in_use"), "{used}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Elements pasted into another project and what a transfer copies bring what they are made of.
+#[test]
+fn elements_and_standards_bring_their_types_families_and_materials() {
+    use archbuilder_model::types::{COMPONENT, FAMILY, FAMILY_TYPE, MATERIAL, STOREY, WALL};
+    let dir = std::env::temp_dir().join(format!("archbuilder-bring-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = Env::new(&dir);
+    source.ok(
+        "archbuilder.material.create",
+        json!({"name": "Oak board", "color": "#8a5a2b"}),
+    );
+    let plain = spatial::objects(&source.document.snapshot(), WALL_TYPE)[0].id;
+    let made = source.ok(
+        "archbuilder.type.duplicate",
+        json!({"type": plain.to_string(), "name": "Board wall"}),
+    );
+    source.ok(
+        "archbuilder.type.set",
+        json!({"type": made["type"], "layers": [
+            {"function": "finish", "material": "Oak board", "thickness": 0.02},
+            {"function": "structure", "material": "Brick", "thickness": 0.18}
+        ], "core": [1, 2]}),
+    );
+    let wall = source.ok(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [4.0, 0.0], "type": made["type"]}),
+    );
+    let loaded = source.ok(
+        "archbuilder.family.load_library",
+        json!({"families": ["bed_double"]}),
+    );
+    let bed = source.ok(
+        "archbuilder.component.place",
+        json!({"type": loaded["families"][0]["types"][0]["id"], "point": [1.0, 1.0]}),
+    );
+    let from = source.document.snapshot();
+    let ids: Vec<_> = [&wall["wall"], &bed["component"]]
+        .iter()
+        .map(|v| v.as_str().unwrap().parse().unwrap())
+        .collect();
+    let content = archbuilder_commands::clip::capture(&from, &ids).unwrap();
+    // It goes through a file of the library.
+    let content: Json = serde_json::from_str(&content.to_string()).unwrap();
+
+    let target = Env::new(&dir);
+    let before = target.type_names();
+    let storey = spatial::objects(&target.document.snapshot(), STOREY)[0]
+        .id
+        .to_string();
+    for round in 1..=2 {
+        target.ok(
+            "archbuilder.clipboard.paste",
+            json!({"content": content, "displacement": [10.0, 0.0], "storey": storey}),
+        );
+        let now = target.document.snapshot();
+        let named = |key: &str, name: &str| {
+            let all = spatial::objects(&now, key);
+            all.iter()
+                .filter(|o| text(&o.values, 0) == Some(name))
+                .count()
+        };
+        // The second paste finds what the first one brought.
+        assert_eq!(named(WALL_TYPE, "Board wall"), 1);
+        assert_eq!(named(MATERIAL, "Oak board"), 1);
+        assert_eq!(spatial::objects(&now, FAMILY).len(), 1);
+        let types = spatial::objects(&now, FAMILY_TYPE).len();
+        assert_eq!(types, spatial::objects(&from, FAMILY_TYPE).len().min(1));
+        assert_eq!(spatial::objects(&now, WALL).len(), round);
+        let beds = spatial::objects(&now, COMPONENT);
+        assert_eq!(beds.len(), round);
+        assert_eq!(
+            beds[0].values.get(1),
+            Some(&Some(arc_doc::Value::Reference(
+                spatial::objects(&now, FAMILY_TYPE)[0].id
+            )))
+        );
+    }
+    for _ in 0..2 {
+        target.document.undo().wait().unwrap();
+    }
+    assert_eq!(target.type_names(), before);
+
+    let file = dir.join("library.archb");
+    source.save(&file);
+    let registry = Arc::clone(target.document.snapshot().registry());
+    let inside = archbuilder_io::standards::contents(&file, &registry).unwrap();
+    let has = |kind: &str, name: &str| inside.iter().any(|(k, n)| k == kind && n == name);
+    assert!(has("wall_type", "Board wall") && has("material", "Oak board"));
+    let family = inside
+        .iter()
+        .find(|(k, _)| k == "family")
+        .unwrap()
+        .1
+        .clone();
+    let done = target.ok(
+        "archbuilder.file.transfer_standards",
+        json!({"path": file.to_str().unwrap(), "kinds": ["family", "wall_type"],
+               "names": [family, "Board wall"], "settings": false}),
+    );
+    assert_eq!(done["copied"], 2, "{done}");
+    let now = target.document.snapshot();
+    assert_eq!(
+        spatial::objects(&now, FAMILY_TYPE).len(),
+        spatial::objects(&from, FAMILY_TYPE).len()
+    );
+    assert!(
+        spatial::objects(&now, MATERIAL)
+            .iter()
+            .any(|o| text(&o.values, 0) == Some("Oak board"))
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

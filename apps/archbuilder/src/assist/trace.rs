@@ -9,7 +9,7 @@ use arc_ui::Localize;
 use arc_ui::egui::{self, ScrollArea, Ui};
 use arc_ui::theme::tokens;
 use archbuilder_assist::agent::traced::Tracing;
-use archbuilder_model::recognize::{Meaning, meaning_of};
+use archbuilder_model::recognize::{Meaning, Sheet, meaning_of};
 use archbuilder_model::{spatial, types, underlay};
 
 use super::{Message, say};
@@ -39,7 +39,13 @@ const START: Message = Message {
 const UNKNOWN: Message = Message {
     message_id: "ab-assist-trace-unknown",
 };
-const MEANINGS: [(Meaning, Message); 6] = [
+const SEVERAL: Message = Message {
+    message_id: "ab-assist-trace-several",
+};
+const SEVERAL_HINT: Message = Message {
+    message_id: "ab-assist-trace-several-hint",
+};
+const MEANINGS: [(Meaning, Message); 8] = [
     (
         Meaning::Wall,
         Message {
@@ -71,6 +77,18 @@ const MEANINGS: [(Meaning, Message); 6] = [
         },
     ),
     (
+        Meaning::Stair,
+        Message {
+            message_id: "ab-assist-trace-stair",
+        },
+    ),
+    (
+        Meaning::Furniture,
+        Message {
+            message_id: "ab-assist-trace-furniture",
+        },
+    ),
+    (
         Meaning::Ignored,
         Message {
             message_id: "ab-assist-trace-ignored",
@@ -94,6 +112,10 @@ pub struct TraceForm {
     /// The underlay the layers were read from, with the hash of its drawing, and those drawn:
     /// a large drawing takes too long to read in every frame.
     layers: Option<(ObjectId, String, Vec<String>)>,
+    /// The titles of the plans that name storeys, once there are two.
+    plans: Vec<String>,
+    /// Whether each of them becomes its own storey.
+    several: bool,
 }
 
 impl TraceForm {
@@ -139,6 +161,10 @@ impl TraceForm {
         let layers = drawing.layers.iter().enumerate();
         let layers = layers.filter(|(k, _)| drawn(*k)).map(|(_, l)| l.clone());
         self.layers = Some((object.id, hash, layers.collect()));
+        let sheet = Sheet::of_underlay(&object.values).unwrap_or_default();
+        let plans = sheet.plans(&self.meanings);
+        self.plans = plans.into_iter().map(|p| p.title).collect();
+        self.several = self.plans.len() > 1;
     }
 
     /// Shows the window; what to trace, with the name of the underlay, once a person starts it.
@@ -175,6 +201,14 @@ impl TraceForm {
                 choice(ui, &say(localize, &UNDERLAY, &[]), &mut self.underlay, &all);
                 let storeys = storeys(snapshot);
                 choice(ui, &say(localize, &STOREY, &[]), &mut self.storey, &storeys);
+                if self.plans.len() > 1 {
+                    ui.checkbox(&mut self.several, say(localize, &SEVERAL, &[]));
+                    let list = self.plans.join(", ");
+                    kit::note(
+                        ui,
+                        &say(localize, &SEVERAL_HINT, &[("list", list.as_str().into())]),
+                    );
+                }
                 ui.add_space(gap);
                 ui.label(arc_ui::fonts::title(say(localize, &LAYERS, &[])));
                 let room = (screen.height() * 0.5).max(120.0);
@@ -197,6 +231,7 @@ impl TraceForm {
                 underlay,
                 storey,
                 meanings,
+                storeys: self.several,
             };
             (ask, name)
         })

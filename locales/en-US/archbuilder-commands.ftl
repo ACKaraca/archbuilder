@@ -1528,3 +1528,16 @@ ab-cmd-panel-protection-label = Check of the Breakers
 ab-cmd-panel-protection-description = Works out the current of a short circuit at every panel and circuit and checks the breakers and conductors with it.
 ab-cmd-panel-protect-label = Protect Circuits
 ab-cmd-panel-protect-description = Gives circuits the devices for residual current and the conductors that the check of the breakers asks for.
+
+ab-cmd-work-item-analyze-label = Analyze Unit Price
+ab-cmd-work-item-analyze-description = Keeps the labor, the materials and the machines one unit of a work takes, with overhead and profit, and gives the work the price they make.
+ab-cmd-reprice-label = Change Prices in Analyses
+ab-cmd-reprice-description = Changes the price of labor, materials or machines in every unit price analysis, typed or from a price list.
+ab-cmd-payment-save-label = Save Payment
+ab-cmd-payment-save-description = Makes an interim payment that goes on from the last one, or changes how far the works of one are done, its tax and its deductions.
+ab-cmd-payment-delete-label = Delete Last Payment
+ab-cmd-payment-delete-description = Deletes the last interim payment.
+ab-cmd-contact-set-label = Set Person
+ab-cmd-contact-set-description = Adds a person to the project or changes one, by the e-mail address.
+ab-cmd-contact-delete-label = Delete Person
+ab-cmd-contact-delete-description = Takes a person out of the project.
