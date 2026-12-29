@@ -835,6 +835,21 @@ impl Surface {
         Some(Plane3::new(corner, normal))
     }
 
+    /// The slopes of the underside over the outline: each in plan with its plane.
+    #[must_use]
+    pub fn slopes(&self) -> Vec<(Vec<[f64; 2]>, Plane)> {
+        cells(&self.skeleton, self.base - self.drop)
+            .into_iter()
+            .map(|(_, points, plane)| (points, plane))
+            .collect()
+    }
+
+    /// The slopes as [`Self::slopes`] gives them, each with the number of its eave edge.
+    #[must_use]
+    pub fn falls(&self) -> Vec<(usize, Vec<[f64; 2]>, Plane)> {
+        cells(&self.skeleton, self.base - self.drop)
+    }
+
     /// The ridges, hips and valleys in plan, inside the outline.
     #[must_use]
     pub fn lines(&self) -> Vec<PlanLine> {

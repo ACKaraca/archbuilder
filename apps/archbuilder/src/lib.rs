@@ -56,8 +56,10 @@ pub mod detail_picker;
 mod detail_window;
 pub mod direct;
 mod display_dialog;
+mod drainage_window;
 mod egress_window;
 mod electric_window;
+mod envelope_window;
 pub mod extract_ceiling;
 pub mod extract_circulation;
 pub mod extract_component;
@@ -83,6 +85,7 @@ mod film_window;
 mod filter_editor;
 pub mod floor_sketch;
 pub mod floor_tool;
+mod frame_window;
 pub mod geometry_tools;
 mod graph_window;
 pub mod graphics_panel;
@@ -94,6 +97,7 @@ pub mod kept;
 mod key_table_window;
 mod keynote_window;
 pub mod labels;
+mod lateral_window;
 mod library_window;
 pub mod line_tool;
 mod macro_window;
@@ -115,6 +119,7 @@ mod presentation_panel;
 mod pressure_window;
 mod price_window;
 mod printer;
+mod programme_window;
 pub mod properties;
 mod publish_window;
 pub mod ramp_view;
@@ -132,14 +137,17 @@ pub mod sheet_edit;
 pub mod sheet_panel;
 pub mod shortcuts;
 pub mod snap;
+mod solar_window;
 pub mod stair_tool;
 pub mod stair_view;
 mod style_menu;
 mod sun_path;
 mod targets_window;
+mod tiling_window;
 pub mod title_block_panel;
 pub mod tool_type;
 pub mod type_panel;
+mod typical_window;
 pub mod versions;
 pub mod view_tint;
 pub mod viewport_panel;
@@ -700,11 +708,35 @@ fn price_dialog() -> PathDialog {
     }
 }
 
+fn programme_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-programme-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-programme-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["csv".into()],
+        }],
+        default_name: Some("{document}.csv".into()),
+    }
+}
+
 /// The dialogs of the schedules, the keynotes, the prices, the weather and the lamps.
-fn table_dialogs() -> [(&'static str, PathDialog); 7] {
+fn table_dialogs() -> [(&'static str, PathDialog); 8] {
     use archbuilder_io::keynote::{KEYNOTE_EXPORT, KEYNOTE_IMPORT};
     use archbuilder_io::xlsx::{SCHEDULE_EXPORT_XLSX, SCHEDULE_IMPORT_XLSX};
     [
+        (
+            archbuilder_commands::programme::PROGRAMME_EXPORT,
+            programme_dialog(),
+        ),
         (SCHEDULE_EXPORT_XLSX, xlsx_dialog(PathMode::Save)),
         (SCHEDULE_IMPORT_XLSX, xlsx_dialog(PathMode::Open)),
         (KEYNOTE_EXPORT, keynote_dialog(PathMode::Save)),

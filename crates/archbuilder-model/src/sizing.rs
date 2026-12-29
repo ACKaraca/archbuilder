@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
 
+use crate::drainage::{self, Rules};
 use crate::family::def::Category;
 use crate::family::loaded::{self, Component};
 use crate::mep_calc::{self, AIR, GAS, WATER};
@@ -143,6 +144,8 @@ pub(crate) struct Set {
 /// The services network with the ratings of its components.
 pub(crate) struct Services {
     pub net: Network,
+    /// The rain each rain pipe takes in at its upper end, in litres per second.
+    rain: BTreeMap<ObjectId, f64>,
     items: BTreeMap<ObjectId, Item>,
     edges: BTreeMap<(&'static str, ObjectId), Vec<Edge>>,
 }
@@ -150,6 +153,12 @@ pub(crate) struct Services {
 impl Services {
     pub fn of(snapshot: &Snapshot) -> Self {
         let net = Network::of(snapshot);
+        let raining = |d: &Derived| d.system.as_ref().is_some_and(|s| s.class == Class::Rain);
+        let rain = if net.runs.iter().any(raining) {
+            crate::drainage::rain(snapshot).1
+        } else {
+            BTreeMap::new()
+        };
         let mut edges: BTreeMap<(&'static str, ObjectId), Vec<Edge>> = BTreeMap::new();
         let mut touch = |a: &network::Port, to: ObjectId, theirs: Option<Class>| {
             for (from, to, mine, theirs) in [
@@ -176,6 +185,7 @@ impl Services {
         }
         Self {
             items: items(snapshot),
+            rain,
             net,
             edges,
         }
@@ -253,15 +263,24 @@ impl Services {
                 .filter_map(|id| self.run(*id))
                 .find_map(|d| d.system.as_ref().map(|s| s.class))
                 .or_else(|| joined.values().find_map(|c| *c));
-            let Some(key) = rating(domain, class) else {
+            let raining = domain == "pipe" && class == Some(Class::Rain);
+            let key = rating(domain, class);
+            if key.is_none() && !raining {
                 continue;
-            };
+            }
             let terminals: BTreeMap<ObjectId, f64> = joined
                 .keys()
                 .filter_map(|id| {
+                    if raining {
+                        return self.rain.get(id).map(|flow| (*id, *flow));
+                    }
                     let item = self.items.get(id)?;
                     let air = domain != "duct" || item.category == Category::AirTerminal;
-                    let value = item.numbers.get(key).copied().filter(|v| air && *v > 0.0)?;
+                    let value = item
+                        .numbers
+                        .get(key?)
+                        .copied()
+                        .filter(|v| air && *v > 0.0)?;
                     Some((*id, value))
                 })
                 .collect();
@@ -336,7 +355,7 @@ impl Services {
     }
 
     /// Per run of `set`: the summed rating, the largest one and the largest terminal connector.
-    fn accumulate(&self, set: &Set) -> BTreeMap<ObjectId, (f64, f64, f64)> {
+    pub fn accumulate(&self, set: &Set) -> BTreeMap<ObjectId, (f64, f64, f64)> {
         let mut load: BTreeMap<ObjectId, (f64, f64, f64)> = BTreeMap::new();
         for (terminal, value) in &set.terminals {
             let connector = self
@@ -349,6 +368,12 @@ impl Services {
                 .map(|p| p.size)
                 .fold(0.0, f64::max);
             let mut at = *terminal;
+            // A rain pipe takes its water in itself.
+            if set.class == Some(Class::Rain) {
+                let own = load.entry(at).or_default();
+                own.0 += value;
+                own.1 = own.1.max(*value);
+            }
             while let Some((up, _)) = set.parent.get(&at) {
                 let sum = load.entry(*up).or_default();
                 sum.0 += value;
@@ -366,7 +391,7 @@ impl Services {
 pub(crate) fn litres(class: Option<Class>, sum: f64, largest: f64) -> f64 {
     match class {
         Some(Class::ColdWater | Class::HotWater | Class::Circulation) => mep_calc::supply_flow(sum),
-        Some(Class::Soil) => mep_calc::drainage_flow(sum, 0.5 * largest.sqrt()),
+        Some(Class::Soil) => drainage::waste_flow(0.5, sum, largest),
         // Cubic meters per hour.
         Some(Class::Gas) => sum / 3.6,
         _ => sum,
@@ -377,6 +402,7 @@ pub(crate) fn litres(class: Option<Class>, sum: f64, largest: f64) -> f64 {
 #[must_use]
 pub fn size(snapshot: &Snapshot, only: Option<ObjectId>, method: Method) -> Vec<Row> {
     let services = Services::of(snapshot);
+    let rules = crate::drainage::of(snapshot);
     let mut out = Vec::new();
     for set in services.sets() {
         let gas = if set.class == Some(Class::Gas) {
@@ -392,7 +418,7 @@ pub fn size(snapshot: &Snapshot, only: Option<ObjectId>, method: Method) -> Vec<
             if only.is_some() && d.system.as_ref().map(|s| s.id) != only {
                 continue;
             }
-            if let Some(row) = choose(d, set.class, load, gas, method) {
+            if let Some(row) = choose(d, set.class, load, gas, method, &rules) {
                 out.push(row);
             }
         }
@@ -435,8 +461,12 @@ fn choose(
     (sum, largest, connector): (f64, f64, f64),
     gas: Option<f64>,
     method: Method,
+    rules: &Rules,
 ) -> Option<Row> {
-    let litres = litres(class, sum, largest);
+    let litres = match class {
+        Some(Class::Soil) => drainage::waste_flow(rules.usage, sum, largest),
+        _ => litres(class, sum, largest),
+    };
     let (fluid, friction, speed) = match (d.run.domain, gas) {
         (Domain::Duct, _) => (AIR, 1.0, 5.0),
         (Domain::Pipe, Some(gradient)) => (GAS, gradient, GAS_SPEED),
@@ -451,14 +481,14 @@ fn choose(
         (d.run.width, "width")
     };
     let roughness = roughness(d.run.domain);
-    let (new_size, velocity) = if class == Some(Class::Soil) && d.run.domain == Domain::Pipe {
-        let fitting = next_of(&PIPES, connector);
+    let drain = matches!(class, Some(Class::Soil | Class::Rain)) && d.run.domain == Domain::Pipe;
+    let (new_size, velocity) = if drain {
+        let rain = class == Some(Class::Rain);
+        let fitting = next_of(&PIPES, connector.max(if rain { 0.05 } else { 0.0 }));
+        let fall = (!drainage::upright(d)).then(|| fall(d).max(rules.fall));
         let diameter = PIPES
             .into_iter()
-            .find(|n| {
-                *n >= fitting
-                    && mep_calc::drain_capacity(*n, fall(d), 0.5, mep_calc::DRAIN_ROUGHNESS) >= flow
-            })
+            .find(|n| *n >= fitting && drainage::capacity(*n, fall, rain) >= litres)
             .unwrap_or(0.3);
         (diameter, 0.0)
     } else {

@@ -197,14 +197,14 @@ impl Form {
                     .labelled_by(label);
             });
         };
-        let storeys = DragValue::new(&mut self.storeys);
+        let storeys = kit::number(&mut self.storeys);
         number(&STOREYS, storeys.range(0..=40).speed(0.1));
-        let area = DragValue::new(&mut self.area);
+        let area = kit::number(&mut self.area);
         number(&AREA, area.range(0.0..=100_000.0).speed(5.0));
         if self.kind.is_some_and(BuildingType::residential)
             && self.kind != Some(BuildingType::House)
         {
-            let units = DragValue::new(&mut self.units);
+            let units = kit::number(&mut self.units);
             number(&DWELLINGS, units.range(0..=400).speed(0.2));
         }
     }

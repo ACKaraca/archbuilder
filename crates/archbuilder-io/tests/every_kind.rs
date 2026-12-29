@@ -213,6 +213,12 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         "archbuilder.beam_system.create",
         json!({"points": [[60.0, 20.0], [66.0, 20.0], [66.0, 24.0], [60.0, 24.0]]}),
     );
+    let framed = r(
+        "archbuilder.wall.create",
+        json!({"start": [60.0, 40.0], "end": [64.0, 40.0], "height": 3.0}),
+    )["wall"]
+        .clone();
+    r("archbuilder.frame.set", json!({"hosts": [framed]}));
     r(
         "archbuilder.beam.create",
         json!({"start": [30.0, 3.0], "end": [34.0, 3.0]}),
@@ -648,8 +654,10 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     assert!(text.contains("IFCRECTANGLEPROFILEDEF("));
     assert_eq!(count("IFCFOOTING"), 1);
     assert_eq!(count("IFCPILE"), 4);
-    // The truss, the stiffeners on both sides of the column and a joint of two plates.
-    assert_eq!(count("IFCELEMENTASSEMBLY"), 3);
+    // The truss, the frame of a wall, the stiffeners on both sides of the column and a joint of
+    // two plates.
+    assert_eq!(count("IFCELEMENTASSEMBLY"), 4);
+    assert!(text.contains(".STUD.") && text.contains(".PLATE."));
     // Masses and the hangers of a pipe say what they are; a family asked to be a proxy.
     assert_eq!(count("IFCBUILDINGELEMENTPROXY"), 3);
     assert!(text.contains("'MASS'") && text.contains("'HANGER'"));

@@ -15,10 +15,13 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use serde::{Deserialize, Serialize};
 
-use crate::floor::signed_area;
+use crate::floor::{self, signed_area};
 use crate::names::{fold, same};
 use crate::room::{self, Entry, State};
-use crate::types::{self, PROJECT, PROPERTY_LINE, ROOM, SITE_REGION, STOREY, project};
+use crate::types::{
+    self, ELEVATOR, FLOOR, PROJECT, PROPERTY_LINE, ROOM, SITE_REGION, STAIR, STOREY, WALL, project,
+};
+use crate::wall::Wall;
 use crate::{area, cleanup, loads, quantity, site_region, spatial, topo};
 
 /// The longest text the project keeps, in bytes.
@@ -239,10 +242,70 @@ fn plot(snapshot: &Snapshot) -> f64 {
         .sum()
 }
 
-/// The ratios of the model with `targets`.
-///
-/// shortcut: a courtyard inside a storey is built over; count with an area scheme where there is
-/// one.
+/// The least area of a courtyard, in square meters: what is smaller is a shaft.
+const LEAST_COURT: f64 = 4.0;
+
+/// The area of the courtyards of `storey`: what walls enclose with no floor, no room, no stair and
+/// no elevator in it. A storey without any floor has none, as nothing tells them from rooms.
+fn courts(snapshot: &Snapshot, storey: ObjectId) -> f64 {
+    let floors: Vec<floor::Boundary> = spatial::children(snapshot, FLOOR, storey)
+        .iter()
+        .filter_map(|o| floor::Derived::of(snapshot, o))
+        .map(|d| d.boundary)
+        .collect();
+    if floors.is_empty() {
+        return 0.0;
+    }
+    let walls: Vec<_> = spatial::children(snapshot, WALL, storey)
+        .iter()
+        .filter_map(|o| Some((o.id, Wall::of(snapshot, o)?)))
+        .collect();
+    let mut inside: Vec<[f64; 2]> = spatial::children(snapshot, ROOM, storey)
+        .iter()
+        .filter_map(|o| room::Room::from_values(&o.values))
+        .map(|r| r.point)
+        .collect();
+    // A stair starts on one storey and passes the next.
+    for key in [STAIR, ELEVATOR] {
+        for object in spatial::objects(snapshot, key) {
+            let rings = crate::pick::outline(snapshot, &[], object.id);
+            inside.extend(rings.iter().flatten().map(|p| [p[0], p[1]]));
+        }
+    }
+    room::enclosed_regions(&walls)
+        .regions
+        .into_iter()
+        .filter(|(at, _)| !floors.iter().any(|f| f.contains(*at)))
+        .map(|(_, loops)| floor::Boundary::polygons(loops))
+        .filter(|region| !inside.iter().any(|p| region.contains(*p)))
+        .map(|region| region.area())
+        .filter(|area| *area >= LEAST_COURT)
+        .sum()
+}
+
+/// The area `storey` covers. Walls that stand free inside a ring of others are under it already.
+fn built_area(snapshot: &Snapshot, storey: ObjectId) -> f64 {
+    let rings = cleanup::storey_footprint(snapshot, storey);
+    let bounds: Vec<_> = rings
+        .iter()
+        .map(|r| floor::Boundary::polygons(vec![r.clone()]))
+        .collect();
+    let within = |k: usize| {
+        rings[k].first().is_some_and(|p| {
+            bounds
+                .iter()
+                .enumerate()
+                .any(|(other, b)| other != k && b.contains(*p))
+        })
+    };
+    let covered: f64 = (0..rings.len())
+        .filter(|k| !within(*k))
+        .map(|k| signed_area(&rings[k]).abs())
+        .sum();
+    covered - courts(snapshot, storey)
+}
+
+/// The ratios of the model with `targets`. A courtyard is not built over.
 #[must_use]
 pub fn ratios(snapshot: &Snapshot, targets: &Targets) -> Ratios {
     let scheme = area::schemes(snapshot)
@@ -267,10 +330,7 @@ pub fn ratios(snapshot: &Snapshot, targets: &Targets) -> Ratios {
         let mut above = 0;
         for level in spatial::storeys(snapshot, building.id) {
             let storey = level.storey.id;
-            let built: f64 = cleanup::storey_footprint(snapshot, storey)
-                .iter()
-                .map(|ring| signed_area(ring).abs())
-                .sum();
+            let built = built_area(snapshot, storey);
             if built <= 0.0 {
                 continue;
             }

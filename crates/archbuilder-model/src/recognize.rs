@@ -20,7 +20,7 @@ mod stairs;
 
 pub use notes::level;
 pub use pieces::{Piece, family_of};
-pub use plans::{Plan, floor_of, over};
+pub use plans::{Plan, floor_of, floors_of, over};
 pub use stairs::Stair;
 
 /// What the lines of a layer stand for.

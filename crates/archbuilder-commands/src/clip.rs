@@ -264,6 +264,8 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
                 Json::Array(object.values.iter().map(encode).collect()),
                 &key,
             ),
+            // A frame belongs to its roof or wall and does not go anywhere without it.
+            types::BEAM_SYSTEM if archbuilder_model::timber::of(&object.values).is_some() => {}
             types::COLUMN | types::BEAM | types::FOUNDATION | types::BEAM_SYSTEM | types::TRUSS => {
                 let mut values = if key == types::FOUNDATION {
                     archbuilder_model::foundation::detached(snapshot, &object)

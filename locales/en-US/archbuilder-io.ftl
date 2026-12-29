@@ -235,3 +235,5 @@ ab-cmd-price-list-import-label = Import Prices…
 ab-cmd-price-list-import-description = Reads a list of unit prices from a workbook or text table into the price library, or brings a list up to date.
 ab-cmd-issue-from-code-label = Building code check
 ab-cmd-issue-from-code-description = Records an issue for each room, height, hall, stair, door, railing and elevator that is not as the zoning regulation of Türkiye asks. A help for the design, not a certificate of compliance.
+ab-cmd-solar-report-label = Report Solar Electricity
+ab-cmd-solar-report-description = Works out what the solar panels make in a year, less the shade of the model, against what the building uses.

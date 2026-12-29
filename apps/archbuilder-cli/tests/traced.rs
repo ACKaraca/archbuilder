@@ -343,3 +343,29 @@ fn the_plans_of_a_drawing_become_storeys() {
     );
     assert_eq!(spatial::objects(after, FLOOR).len(), 3);
 }
+
+/// A plan of several storeys becomes a typical storey and the ones that follow it.
+#[test]
+fn a_plan_of_several_storeys_becomes_all_of_them() {
+    let mut dxf = Dxf::default();
+    for (k, title) in ["ZEMIN KAT PLANI", "1-3. KAT PLANI"]
+        .into_iter()
+        .enumerate()
+    {
+        let at = [100.0 + 25.0 * k as f64, 50.0];
+        dxf.plan(at);
+        dxf.text([at[0] + 2.0, at[1] - 2.0], title);
+    }
+    let outcome = traced("traced-typical", dxf.file().as_bytes(), &[]).unwrap();
+    let after = outcome.preview.as_ref().unwrap();
+    let all = spatial::storeys(after, spatial::buildings(after)[0].id);
+    assert!(all.len() >= 4, "{}", outcome.answer);
+    let first = all[1].storey.id;
+    for (k, s) in all.iter().take(4).enumerate() {
+        let of = archbuilder_model::types::storey::typical_of(&s.storey.values);
+        assert_eq!(of, (k > 1).then_some(first));
+        assert_eq!(spatial::children(after, WALL, s.storey.id).len(), 5);
+        assert_eq!(spatial::children(after, FLOOR, s.storey.id).len(), 1);
+        assert_eq!(room::of_storey(after, s.storey.id).len(), 1);
+    }
+}

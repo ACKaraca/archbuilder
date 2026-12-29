@@ -225,7 +225,7 @@ fn draw(ui: &mut Ui, shape: &Look) {
 fn length(ui: &mut Ui, name: &str, value: &mut f64, range: (f64, f64)) {
     kit::field(ui, name, |ui, label| {
         ui.add(
-            egui::DragValue::new(value)
+            kit::number(value)
                 .range(range.0 * 1000.0..=range.1 * 1000.0)
                 .speed(1.0)
                 .max_decimals(1),

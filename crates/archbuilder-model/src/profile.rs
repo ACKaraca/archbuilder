@@ -20,6 +20,8 @@ pub const PLATE_RANGE: (f64, f64) = (0.001, 2.0);
 pub const RADIUS_RANGE: (f64, f64) = (0.0, 0.5);
 /// The longest material name, in bytes.
 pub const MAX_MATERIAL: usize = 128;
+/// The thickness of a profiled sheet, in meters.
+pub const SHEET_RANGE: (f64, f64) = (0.000_4, 0.01);
 /// Segments of a full circle in a round or circular hollow section.
 const CIRCLE: u32 = 32;
 /// Segments of a root fillet.
@@ -45,6 +47,10 @@ coded! {
         Rhs = 6, "rhs";
         /// A circular hollow section.
         Chs = 7, "chs";
+        /// A profiled sheet of the web's thickness with ribs the flange apart.
+        Deck = 8, "deck";
+        /// A slab unit with round holes along it, the web between them and the flange over them.
+        Cored = 9, "cored";
     }
 }
 
@@ -226,6 +232,21 @@ impl Section {
                 Shape::Rhs => {
                     plate(self.web) && 2.0 * self.web < self.width.min(self.depth) - 1.0e-4
                 }
+                Shape::Deck => {
+                    within(self.web, SHEET_RANGE)
+                        && self.flange >= 2.0 * self.depth.min(0.02)
+                        && self.flange <= self.width
+                        && self.web * 4.0 < self.depth
+                        && self.width / self.flange < 40.0
+                }
+                Shape::Cored => {
+                    let hole = self.depth - 2.0 * self.flange;
+                    plate(self.web)
+                        && plate(self.flange)
+                        && hole > 0.01
+                        && self.width > hole + 2.0 * self.web
+                        && self.width / hole < 60.0
+                }
                 Shape::Chs => {
                     plate(self.web)
                         && (self.width - self.depth).abs() < 1.0e-9
@@ -284,6 +305,28 @@ impl Section {
                 hole.reverse();
                 vec![circle(h), hole]
             }
+            Shape::Deck => vec![deck_outline(self.width, h, tw, tf)],
+            Shape::Cored => {
+                let hole = self.depth - 2.0 * tf;
+                let n = ((self.width - tw) / (hole + tw) + 1.0e-6).floor().max(1.0);
+                let step = (self.width - tw) / n;
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "at most sixty holes"
+                )]
+                let holes = (0..n as u32).map(|k| {
+                    let x = -b + tw / 2.0 + step * (f64::from(k) + 0.5);
+                    circle(hole / 2.0)
+                        .iter()
+                        .rev()
+                        .map(|p| [p[0] + x, p[1]])
+                        .collect()
+                });
+                std::iter::once(rect(self.width, self.depth))
+                    .chain(holes)
+                    .collect()
+            }
         }
     }
 
@@ -323,14 +366,14 @@ impl Section {
         let (b, h, tw, tf) = (self.width, self.depth, self.web, self.flange);
         match self.shape {
             Shape::Round | Shape::Chs => iy + iz,
-            Shape::Rect => {
+            Shape::Rect | Shape::Cored => {
                 let (long, short) = (b.max(h), b.min(h));
                 let k = short / long;
                 long * short.powi(3) * (1.0 / 3.0 - 0.21 * k * (1.0 - k.powi(4) / 12.0))
             }
             Shape::I | Shape::Channel => (2.0 * b * tf.powi(3) + (h - 2.0 * tf) * tw.powi(3)) / 3.0,
             Shape::Tee => (b * tf.powi(3) + (h - tf) * tw.powi(3)) / 3.0,
-            Shape::Angle => area * tw * tw / 3.0,
+            Shape::Angle | Shape::Deck => area * tw * tw / 3.0,
             Shape::Rhs => {
                 let (bm, hm) = (b - tw, h - tw);
                 2.0 * tw * bm * bm * hm * hm / (bm + hm)
@@ -343,6 +386,33 @@ impl Section {
     pub fn mass_per_meter(&self) -> f64 {
         self.properties().area * self.class.density()
     }
+}
+
+/// The outline of a profiled sheet `width` wide between the heights `-h` and `h`, `t` thick, with
+/// ribs `pitch` apart, counterclockwise.
+fn deck_outline(width: f64, h: f64, t: f64, pitch: f64) -> Vec<[f64; 2]> {
+    let n = (width / pitch).round().max(1.0);
+    let step = width / n;
+    let mut line = Vec::new();
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "at most forty ribs"
+    )]
+    for k in 0..n as u32 {
+        let x = -width / 2.0 + step * f64::from(k);
+        // The flat on top, down the side, the rib and up again.
+        for (along, z) in [(0.0, h), (0.45, h), (0.55, -h), (0.9, -h)] {
+            line.push([x + step * along, z]);
+        }
+    }
+    line.push([width / 2.0, h]);
+    // The sheet is as thick measured straight up; its top and underside keep to the depth.
+    let side =
+        |up: f64| move |p: &[f64; 2]| [p[0], if p[1] > 0.0 { p[1] - t + up } else { p[1] + up }];
+    let mut out: Vec<[f64; 2]> = line.iter().map(side(0.0)).collect();
+    out.extend(line.iter().rev().map(side(t)));
+    out
 }
 
 /// The outline of an I section with half width `b`, half depth `h`, half web `s`, flange `tf` and
@@ -535,7 +605,10 @@ const HEB: [Row; 15] = [
 /// - `IPE300`, `HEA200`, `HEB160`: the European rolled series, steel;
 /// - `30x50`, `300x500`: a concrete rectangle, width by depth (both below 100 are centimeters,
 ///   else millimeters); `D40`, `D400`: a concrete circle of that diameter;
-/// - `RHS100x50x5`, `SHS100x5`, `CHS114x5`, `L100x10`: steel, in millimeters.
+/// - `RHS100x50x5`, `SHS100x5`, `CHS114x5`, `L100x10`, `C100x50x1.5`: steel, in millimeters;
+/// - `T50x150`: a timber rectangle, width by depth in millimeters;
+/// - `TR55x915x0.8x183`: a profiled steel sheet, depth by width by thickness by distance of ribs;
+/// - `HC200x1200`: a concrete slab unit with holes, depth by width.
 #[must_use]
 pub fn designation(text: &str) -> Option<Section> {
     let name: String = text
@@ -587,6 +660,39 @@ pub fn designation(text: &str) -> Option<Section> {
         let n = numbers(rest)?;
         let [d, t] = n.as_slice() else { return None };
         steel(Shape::Angle, *d, *d, *t, *t, 0.0)
+    } else if let Some(rest) = name.strip_prefix('C') {
+        let n = numbers(rest)?;
+        let [d, b, t] = n.as_slice() else {
+            return None;
+        };
+        steel(Shape::Channel, *d, *b, *t, *t, 0.0)
+    } else if let Some(rest) = name.strip_prefix("TR") {
+        let n = numbers(rest)?;
+        let [d, b, t, pitch] = n.as_slice() else {
+            return None;
+        };
+        Section {
+            material: "S320GD".to_owned(),
+            ..steel(Shape::Deck, *d, *b, *t, *pitch, 0.0)
+        }
+    } else if let Some(rest) = name.strip_prefix("HC") {
+        let n = numbers(rest)?;
+        let [d, b] = n.as_slice() else { return None };
+        Section {
+            shape: Shape::Cored,
+            web: 0.04,
+            flange: 0.03,
+            material: "C40/50".to_owned(),
+            ..Section::rectangle(&name.replace('X', "x"), b / 1000.0, d / 1000.0)
+        }
+    } else if let Some(rest) = name.strip_prefix('T') {
+        let n = numbers(rest)?;
+        let [b, d] = n.as_slice() else { return None };
+        Section {
+            material: "C24".to_owned(),
+            class: Material::Timber,
+            ..Section::rectangle(&name.replace('X', "x"), b / 1000.0, d / 1000.0)
+        }
     } else if let Some(rest) = name.strip_prefix('D') {
         let n = numbers(rest)?;
         let [d] = n.as_slice() else { return None };

@@ -964,7 +964,8 @@ fn pieces_in(
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Part {
     class: PieceClass,
-    layer: usize,
+    /// The layer of the type, from the exterior.
+    pub(crate) layer: usize,
     segment: usize,
     band: usize,
     /// The polygon of the band the part is of.

@@ -910,7 +910,7 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 /// One mesh of `meshes`, which share a material.
-fn join(meshes: &[&TriMesh], limits: &Limits) -> Result<TriMesh> {
+pub(crate) fn join(meshes: &[&TriMesh], limits: &Limits) -> Result<TriMesh> {
     let mut positions = Vec::new();
     let mut triangles = Vec::new();
     for mesh in meshes {

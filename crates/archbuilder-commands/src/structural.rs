@@ -1035,7 +1035,9 @@ pub(crate) fn set_property(
     let refused = || Error::new(crate::error::codes::VALUE_INVALID);
     let key = spatial::type_of(ctx.snapshot(), id);
     let value = match (key.as_deref(), field) {
-        (Some(COLUMN | BEAM | BEAM_SYSTEM | TRUSS), "section") | (Some(TRUSS), "web_section") => {
+        (Some(COLUMN | BEAM | BEAM_SYSTEM | TRUSS), "section")
+        | (Some(TRUSS), "web_section")
+        | (Some(BEAM_SYSTEM), "second_section" | "third_section") => {
             let text = value.as_str().ok_or_else(refused)?;
             Some(ensure_section(ctx, text)?)
         }

@@ -447,7 +447,7 @@ fn view_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot, placed
             .data(|d| d.get_temp::<f64>(kept))
             .unwrap_or(rotation.to_degrees());
         let field = ui.add(
-            egui::DragValue::new(&mut degrees)
+            kit::number(&mut degrees)
                 .range(-180.0..=180.0)
                 .max_decimals(2)
                 .suffix("°"),

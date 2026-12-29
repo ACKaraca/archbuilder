@@ -44,6 +44,8 @@ pub struct Visibility {
     hidden: BTreeSet<ObjectId>,
     hidden_kinds: BTreeSet<&'static str>,
     keep: Option<Keep>,
+    /// What the construction programme has not built yet.
+    waiting: BTreeSet<ObjectId>,
     generation: u64,
     cache: Option<(Snapshot, u64, Lists)>,
 }
@@ -77,7 +79,10 @@ impl Visibility {
     /// Whether anything is hidden or isolated.
     #[must_use]
     pub fn active(&self) -> bool {
-        !self.hidden.is_empty() || !self.hidden_kinds.is_empty() || self.keep.is_some()
+        !self.hidden.is_empty()
+            || !self.hidden_kinds.is_empty()
+            || self.keep.is_some()
+            || !self.waiting.is_empty()
     }
 
     /// The number of objects hidden by identifier, and whether an isolation is on.
@@ -92,6 +97,14 @@ impl Visibility {
     fn changed(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.cache = None;
+    }
+
+    /// Leaves out `ids`, which the construction programme builds later, instead of those before.
+    pub fn wait(&mut self, ids: BTreeSet<ObjectId>) {
+        if self.waiting != ids {
+            self.waiting = ids;
+            self.changed();
+        }
     }
 
     /// Hides `ids` and what the walls among them host.
@@ -130,7 +143,7 @@ impl Visibility {
         if !self.active() {
             return true;
         }
-        if self.hidden.contains(&id) {
+        if self.hidden.contains(&id) || self.waiting.contains(&id) {
             return false;
         }
         let kind = kind_of(snapshot, id);
@@ -170,7 +183,7 @@ impl Visibility {
         if !self.active() {
             return Lists::default();
         }
-        let mut hidden: BTreeSet<ObjectId> = self.hidden.clone();
+        let mut hidden: BTreeSet<ObjectId> = self.hidden.union(&self.waiting).copied().collect();
         for kind in &self.hidden_kinds {
             hidden.extend(spatial::objects(snapshot, kind).iter().map(|o| o.id));
         }

@@ -507,13 +507,9 @@ fn loads(ui: &mut Ui, w: &mut Window, say: Say<'_>, started: &mut Vec<Intent>) {
             .labelled_by(label);
     });
     kit::field(ui, &say(DOWN.message_id, &[]), |ui, label| {
-        ui.add(
-            egui::DragValue::new(&mut w.down)
-                .speed(0.1)
-                .range(-1.0e5..=1.0e5),
-        )
-        .labelled_by(label)
-        .on_hover_text(say(DOWN_HINT.message_id, &[]));
+        ui.add(kit::number(&mut w.down).speed(0.1).range(-1.0e5..=1.0e5))
+            .labelled_by(label)
+            .on_hover_text(say(DOWN_HINT.message_id, &[]));
     });
     if kit::primary(ui, &say(APPLY.message_id, &[]), w.down != 0.0).clicked() {
         started.push(
@@ -527,7 +523,7 @@ fn loads(ui: &mut Ui, w: &mut Window, say: Say<'_>, started: &mut Vec<Intent>) {
 fn combination(ui: &mut Ui, w: &mut Window, say: Say<'_>, started: &mut Vec<Intent>) {
     for (c, factor) in CaseCategory::ALL.into_iter().zip(&mut w.factors) {
         kit::field(ui, &say(category_name(c), &[]), |ui, label| {
-            ui.add(egui::DragValue::new(factor).speed(0.05).range(-10.0..=10.0))
+            ui.add(kit::number(factor).speed(0.05).range(-10.0..=10.0))
                 .labelled_by(label);
         });
     }

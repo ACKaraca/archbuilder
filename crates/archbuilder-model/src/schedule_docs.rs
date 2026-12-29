@@ -10,7 +10,7 @@ use crate::types::{self, PLAN_VIEW};
 use crate::{drawing, revision, spatial};
 
 /// The word of a list in the language of the project.
-fn word(snapshot: &Snapshot, english: &str, turkish: &str) -> String {
+pub(crate) fn word(snapshot: &Snapshot, english: &str, turkish: &str) -> String {
     let in_turkish = spatial::language(snapshot) == Some("tr");
     if in_turkish { turkish } else { english }.to_owned()
 }

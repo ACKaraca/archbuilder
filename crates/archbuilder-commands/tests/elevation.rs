@@ -192,3 +192,66 @@ fn a_section_takes_dimensions_notes_tags_and_spot_elevations_that_follow_the_mod
         {"role": "free", "at": [0.0, 0.0]}]});
     assert!(env.run("archbuilder.annotation.dimension", params).is_err());
 }
+
+#[test]
+fn a_section_takes_detail_items_and_a_move_goes_up() {
+    let env = Env::new();
+    let run = |id: &str, p: Json| env.run(id, p).unwrap().value;
+    let c = [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]];
+    let wall = run(
+        "archbuilder.wall.create",
+        json!({"start": c[0], "end": c[1], "height": 3.0}),
+    )["wall"]
+        .clone();
+    let floor = run("archbuilder.floor.create", json!({"points": c}))["floor"].clone();
+    run(
+        "archbuilder.modify.move",
+        json!({"objects": [floor, wall], "displacement": [0.0, 0.0], "up": 0.4}),
+    );
+    let snapshot = env.document.snapshot();
+    let object = |id: &Json| spatial::get(&snapshot, id.as_str().unwrap().parse().unwrap());
+    let top = archbuilder_model::floor::Derived::of(&snapshot, &object(&floor).unwrap()).unwrap();
+    assert!((top.top - 0.4).abs() < 1e-9);
+    let raised = archbuilder_model::wall::Wall::of(&snapshot, &object(&wall).unwrap()).unwrap();
+    assert!((raised.base_offset - 0.4).abs() < 1e-9 && (raised.height - 3.0).abs() < 1e-9);
+    // A copy has its own place and cannot be asked to go up.
+    assert!(
+        env.run(
+            "archbuilder.modify.copy",
+            json!({"objects": [floor], "displacement": [1.0, 0.0], "up": 0.4}),
+        )
+        .is_err()
+    );
+
+    let section = run(
+        "archbuilder.view.create_section",
+        json!({"start": [3.0, -1.0], "end": [3.0, 5.0]}),
+    )["view"]
+        .clone();
+    let lines = || {
+        let id = section.as_str().unwrap().parse().unwrap();
+        let drawing = archbuilder_model::annotation::drawing(&env.document.snapshot(), id, '.');
+        archbuilder_model::annotation::primitives(&drawing).len()
+    };
+    let before = lines();
+    let shapes = [
+        ("archbuilder.detail.line", json!([[1.0, 1.0], [2.0, 2.0]])),
+        (
+            "archbuilder.detail.region",
+            json!([[1.0, 0.0], [2.0, 0.0], [2.0, 1.0]]),
+        ),
+        ("archbuilder.detail.component", json!([[1.5, 0.5]])),
+    ];
+    for (command, points) in shapes {
+        run(command, json!({"view": section, "points": points}));
+    }
+    assert!(lines() >= before + 3);
+    // Only a plan has regions of its own.
+    assert!(
+        env.run(
+            "archbuilder.view.plan_region",
+            json!({"view": section, "points": [[1.0, 0.0], [2.0, 0.0], [2.0, 1.0]]}),
+        )
+        .is_err()
+    );
+}

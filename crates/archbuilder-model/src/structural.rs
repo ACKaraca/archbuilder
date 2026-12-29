@@ -1131,7 +1131,9 @@ pub fn member(
     let shift = v0 * dz + u0 * dy;
     let (a, b) = (p0 + shift, p1 + shift);
     let solid = profile::sweep(&s.loops(), a, b, u, v).ok()?;
-    let half = u0 * (s.width / 2.0);
+    // Turned about its axis, a section covers more of the plan than its width.
+    let (sn, cs) = sin_cos(roll);
+    let half = u0 * ((s.width * cs.abs() + s.depth * sn.abs()) / 2.0);
     let plan = |p: Point3| [p.x, p.y];
     let bounds = solid.bounding_box();
     let outline = if w.z.abs() > 0.999 {
@@ -1561,6 +1563,10 @@ pub fn valid(snapshot: &Snapshot, key: &str, object: &Object) -> bool {
                     })
                 })
         }),
+        // A frame whose roof or wall takes no members for now stays, to be laid out again.
+        BEAM_SYSTEM if crate::timber::of(&object.values).is_some() => {
+            crate::framing::pieces(snapshot, object).len() < crate::framing::MAX_CROSS
+        }
         // A beam system at its cap would be missing members.
         BEAM_SYSTEM => {
             let both = matches!(

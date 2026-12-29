@@ -1,5 +1,5 @@
 //! What is under a point of a plan view, as one ordered list: doors and windows first, then
-//! walls, roofs near their outline or a ridge, hip or valley line, stairs, rooms, floors, roofs
+//! columns, walls, beams and foundations, roofs near their outline or a ridge, hip or valley line, stairs, rooms, floors, roofs
 //! anywhere over their outline, and levels. The application hovers the first one and a click selects it
 //! (a repeated click steps down the list), so the highlighted object is the one picked.
 //!
@@ -15,7 +15,7 @@ use arc_doc::{Object, Snapshot};
 use crate::floor::Derived;
 use crate::room::{self, Entry};
 use crate::spatial;
-use crate::types::{FLOOR, LEVEL, WALL, level};
+use crate::types::{BEAM, BEAM_SYSTEM, FLOOR, FOUNDATION, LEVEL, TRUSS, WALL, level};
 use crate::wall::Wall;
 
 /// Half the width and depth of the level outline, in meters (the viewport draws it).
@@ -198,7 +198,9 @@ pub fn stack_of(
             out.push(instance.id);
         }
     }
-    // Structural elements are small and lie inside walls and floors: picked before them.
+    // Structural elements are small and lie inside walls and floors: picked before them. What lies
+    // over or under a wall, out of sight in a plan, comes after it.
+    let mut hidden: Vec<ObjectId> = Vec::new();
     for key in crate::structural::KINDS {
         for object in objects(key).iter().take(MAX_PER_KIND) {
             // Cheap rejection before the body is derived.
@@ -226,7 +228,10 @@ pub fn stack_of(
                         .any(|o| crate::floor::Boundary::polygons(vec![o]).contains(at))
             });
             if hit {
-                out.push(object.id);
+                match key {
+                    BEAM | BEAM_SYSTEM | TRUSS | FOUNDATION => hidden.push(object.id),
+                    _ => out.push(object.id),
+                }
             }
         }
     }
@@ -241,6 +246,7 @@ pub fn stack_of(
         .collect();
     walls.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
     out.extend(walls.into_iter().map(|(_, _, id)| id));
+    out.extend(hidden);
     // A roof's lines come next; anywhere else over it, it comes after the floors.
     let mut on_lines: Vec<(f64, ObjectId)> = Vec::new();
     let mut over: Vec<(f64, ObjectId)> = Vec::new();

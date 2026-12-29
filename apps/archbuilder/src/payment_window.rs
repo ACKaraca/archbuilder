@@ -194,14 +194,14 @@ impl Pages {
 type Out<'a, 'b> = (&'a Say<'b>, &'a mut Vec<Intent>);
 
 fn money(value: &mut f64) -> egui::DragValue<'_> {
-    egui::DragValue::new(value)
+    kit::number(value)
         .speed(1.0)
         .range(AMOUNT_RANGE.0..=AMOUNT_RANGE.1)
         .max_decimals(2)
 }
 
 fn quantity(value: &mut f64) -> egui::DragValue<'_> {
-    egui::DragValue::new(value)
+    kit::number(value)
         .speed(0.1)
         .range(AMOUNT_RANGE.0..=AMOUNT_RANGE.1)
         .max_decimals(4)
@@ -340,7 +340,7 @@ fn parts(
     });
     kit::field(ui, &say.text(&PROFIT), |ui, label| {
         ui.add(
-            egui::DragValue::new(&mut draft.profit)
+            kit::number(&mut draft.profit)
                 .range(0.0..=MOST_PROFIT)
                 .max_decimals(2)
                 .suffix(" %"),
@@ -531,9 +531,7 @@ fn works(ui: &mut Ui, pages: &mut Pages, shown: usize, say: &Say<'_>) {
                         } else {
                             0.0
                         };
-                        let part = egui::DragValue::new(&mut share)
-                            .range(0.0..=1000.0)
-                            .max_decimals(1);
+                        let part = kit::number(&mut share).range(0.0..=1000.0).max_decimals(1);
                         if ui.add_enabled(work.bill > 0.0, part).changed() {
                             work.quantity = work.bill * share / 100.0;
                         }
@@ -548,7 +546,7 @@ fn works(ui: &mut Ui, pages: &mut Pages, shown: usize, say: &Say<'_>) {
 /// The day, the tax and what is held back.
 fn terms(ui: &mut Ui, typed: &mut Payment, say: &Say<'_>) {
     let percent = |value| {
-        egui::DragValue::new(value)
+        kit::number(value)
             .range(0.0..=100.0)
             .max_decimals(3)
             .suffix(" %")

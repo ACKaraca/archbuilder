@@ -38,7 +38,7 @@ pub fn building(
     let Some(weather) = Weather::of(snapshot) else {
         return Ok(None);
     };
-    crate::daylight::among(snapshot, |hidden| {
+    crate::daylight::among(snapshot, &[], |hidden| {
         hourly::building(snapshot, settings, &weather, hidden, go_on)
     })
 }

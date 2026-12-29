@@ -7,6 +7,7 @@
 //! revolves) can replace them later without changing a family identifier.
 
 mod devices;
+pub mod solar;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,7 +42,7 @@ pub const GROUPS: [&str; 9] = [
 ];
 
 /// The families: key, group, English name, Turkish name.
-pub const FAMILIES: [(&str, &str, &str, &str); 105] = [
+pub const FAMILIES: [(&str, &str, &str, &str); 106] = [
     ("bed_single", "furniture", "Single bed", "Tek kişilik yatak"),
     (
         "bed_double",
@@ -302,6 +303,7 @@ pub const FAMILIES: [(&str, &str, &str, &str); 105] = [
         "Heating manifold",
         "Isıtma kolektörü",
     ),
+    (solar::KEY, "services", "Solar panel", "Güneş paneli"),
 ];
 
 /// Whether the family is a library family that stands outside a building: planting, parking
@@ -1889,7 +1891,11 @@ fn connector_defs(key: &str) -> Result<Vec<ConnectorDef>> {
 ///
 /// # Errors
 /// A formula of the table that does not parse (the library's test evaluates every family).
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
+    if key == solar::KEY {
+        return solar::definition(turkish).map(Some);
+    }
     let (Some((_, group, en, tr)), Some(spec)) = (
         FAMILIES.into_iter().find(|f| f.0 == key),
         of(key)

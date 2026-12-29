@@ -282,12 +282,8 @@ fn record(
             w.recording = Some((tab, macros::mark(document)));
         }
         kit::field(ui, &say(&LAST, &[]), |ui, label| {
-            ui.add(
-                egui::DragValue::new(&mut w.last)
-                    .range(1..=MAX_STEPS)
-                    .speed(0.1),
-            )
-            .labelled_by(label);
+            ui.add(kit::number(&mut w.last).range(1..=MAX_STEPS).speed(0.1))
+                .labelled_by(label);
             if ui.button(say(&TAKE, &[])).clicked() {
                 taken = Some(Taken::Last(w.last));
             }
@@ -365,7 +361,7 @@ fn one(
     kit::field(ui, &say(&OFFSET, &[]), |ui, _| {
         for v in &mut w.offset {
             ui.add(
-                egui::DragValue::new(v)
+                kit::number(v)
                     .speed(0.1)
                     .range(-10_000.0..=10_000.0)
                     .suffix(" m"),
@@ -373,12 +369,8 @@ fn one(
         }
     });
     kit::field(ui, &say(&TIMES, &[]), |ui, label| {
-        ui.add(
-            egui::DragValue::new(&mut w.times)
-                .range(1..=MAX_TIMES)
-                .speed(0.1),
-        )
-        .labelled_by(label);
+        ui.add(kit::number(&mut w.times).range(1..=MAX_TIMES).speed(0.1))
+            .labelled_by(label);
     });
     let mut keeps = true;
     ui.horizontal(|ui| {
@@ -526,15 +518,12 @@ fn field<R>(
 /// A number field; a whole number stays one, since a count is no length.
 fn number(ui: &mut Ui, value: &mut Json) {
     if let Some(mut whole) = value.as_i64() {
-        if ui
-            .add(egui::DragValue::new(&mut whole).speed(0.1))
-            .changed()
-        {
+        if ui.add(kit::number(&mut whole).speed(0.1)).changed() {
             *value = whole.into();
         }
     } else if let Some(mut v) = value.as_f64()
         && ui
-            .add(egui::DragValue::new(&mut v).speed(0.01).max_decimals(4))
+            .add(kit::number(&mut v).speed(0.01).max_decimals(4))
             .changed()
     {
         // A length stays a number with a fraction, so the field does not turn whole while typing.

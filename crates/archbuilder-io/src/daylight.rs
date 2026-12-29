@@ -4,7 +4,7 @@
 use arc_base::{Limits, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use arc_doc::Snapshot;
-use arc_mesh::{MeshBvh, Ray};
+use arc_mesh::{MeshBvh, Ray, TriMesh};
 use archbuilder_commands::loads::quoted;
 use archbuilder_commands::performance::ReportParams;
 use archbuilder_model::performance::{self, Daylight, Hidden, Settings};
@@ -15,13 +15,19 @@ use serde::Serialize;
 pub const ANALYSIS_DAYLIGHT: &str = "archbuilder.analysis.daylight";
 
 /// Runs `work` with what says whether anything of the model stands in the way from a point in a
-/// direction.
+/// direction; `around` is in the way too.
 ///
 /// # Errors
 /// The limits of the mesh of the model.
-pub(crate) fn among<T>(snapshot: &Snapshot, work: impl FnOnce(Hidden<'_>) -> T) -> Result<T> {
+pub(crate) fn among<T>(
+    snapshot: &Snapshot,
+    around: &[TriMesh],
+    work: impl FnOnce(Hidden<'_>) -> T,
+) -> Result<T> {
     let limits = Limits::DEFAULT;
-    let mesh = crate::mesh::model_mesh(snapshot, &limits)?;
+    let model = crate::mesh::model_mesh(snapshot, &limits)?;
+    let meshes: Vec<&TriMesh> = std::iter::once(&model).chain(around).collect();
+    let mesh = crate::mesh::join(&meshes, &limits)?;
     let tree = if mesh.triangle_count() > 0 {
         Some(MeshBvh::build(&mesh, &limits)?)
     } else {
@@ -46,7 +52,7 @@ pub fn daylight(
     settings: &Settings,
     go_on: &dyn Fn() -> bool,
 ) -> Result<Vec<Daylight>> {
-    among(snapshot, |hidden| {
+    among(snapshot, &[], |hidden| {
         performance::daylight(snapshot, settings, hidden, go_on)
     })
 }

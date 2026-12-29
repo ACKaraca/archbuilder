@@ -52,12 +52,14 @@ pub mod datum;
 pub mod detail;
 pub mod detail_part;
 pub mod detail_set;
+pub mod drainage;
 pub mod earth;
 pub mod edit;
 pub mod egress;
 pub mod electric;
 pub mod element_type;
 pub mod elevator;
+pub mod envelope;
 pub mod error;
 pub mod export_file;
 pub mod face;
@@ -78,6 +80,7 @@ pub mod in_place;
 pub mod insert;
 pub mod key_table;
 pub mod keynote;
+pub mod lateral;
 pub mod linework;
 pub mod loads;
 pub mod macros;
@@ -99,6 +102,7 @@ pub mod phase;
 pub mod planting;
 pub mod points;
 pub mod price_list;
+pub mod programme;
 pub mod project;
 pub mod project_parameter;
 pub mod rebar;
@@ -121,6 +125,7 @@ pub mod shoring;
 pub mod site;
 pub mod sizing;
 pub mod skin;
+pub mod solar;
 pub mod spaces;
 pub mod split_layers;
 pub mod stair;
@@ -129,9 +134,12 @@ pub mod structural;
 pub mod structure;
 pub mod sun;
 pub mod targets;
+pub mod tiling;
+pub mod timber;
 pub mod title_block;
 pub mod transfer;
 pub mod travel;
+pub mod typical;
 pub mod vault;
 pub mod view;
 pub mod walk;
@@ -236,9 +244,13 @@ pub fn types() -> Result<TypeRegistry> {
 ///
 /// # Errors
 /// `cmd.duplicate` when a command is registered twice; it is not for this set.
+#[allow(clippy::too_many_lines, reason = "one line for each module")]
 pub fn registry() -> Result<Registry> {
     let mut registry = Registry::new();
     structure::register(&mut registry)?;
+    tiling::register(&mut registry)?;
+    timber::register(&mut registry)?;
+    typical::register(&mut registry)?;
     structural::register(&mut registry)?;
     bodies::register(&mut registry)?;
     corner::register(&mut registry)?;
@@ -276,6 +288,11 @@ pub fn registry() -> Result<Registry> {
     performance::register(&mut registry)?;
     electric::register(&mut registry)?;
     targets::register(&mut registry)?;
+    programme::register(&mut registry)?;
+    drainage::register(&mut registry)?;
+    lateral::register(&mut registry)?;
+    solar::register(&mut registry)?;
+    envelope::register(&mut registry)?;
     key_table::register(&mut registry)?;
     detail_part::register(&mut registry)?;
     keynote::register(&mut registry)?;

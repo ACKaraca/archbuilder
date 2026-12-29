@@ -570,7 +570,7 @@ fn layers(
                 }
                 let mut picked = color;
                 ui.add(
-                    egui::DragValue::new(&mut picked)
+                    kit::number(&mut picked)
                         .range(1..=255)
                         .speed(0.0)
                         .update_while_editing(false),
@@ -631,7 +631,7 @@ fn print(ui: &mut Ui, w: &mut Window, (snapshot, language): (&Snapshot, String),
             .labelled_by(label);
     });
     kit::field(ui, &say.text(&COPIES), |ui, label| {
-        ui.add(egui::DragValue::new(&mut w.copies).range(1..=99))
+        ui.add(kit::number(&mut w.copies).range(1..=99))
             .labelled_by(label);
     });
     ui.checkbox(&mut w.fit, say.text(&FIT))

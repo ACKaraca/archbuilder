@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use arc_app::shell::{Action, PanelContext};
 use arc_base::ObjectId;
 use arc_ui::Intent;
-use arc_ui::egui::{self, DragValue, Ui, Vec2};
+use arc_ui::egui::{self, Ui, Vec2};
 use archbuilder_commands::numbering::{Numbered, RENUMBER, RENUMBER_ALONG, sound};
 use archbuilder_model::{spatial, types, units};
 
@@ -213,15 +213,15 @@ fn form(ui: &mut Ui, w: &mut Window, storeys: &[(ObjectId, String)], say: &Say<'
     });
     kit::note(ui, &say.text(&PLACES));
     kit::field(ui, &say.text(&START), |ui, label| {
-        ui.add(DragValue::new(&mut w.start).range(0..=1_000_000).speed(0.1))
+        ui.add(kit::number(&mut w.start).range(0..=1_000_000).speed(0.1))
             .labelled_by(label);
     });
     kit::field(ui, &say.text(&STEP), |ui, label| {
-        ui.add(DragValue::new(&mut w.step).range(1..=1000).speed(0.1))
+        ui.add(kit::number(&mut w.step).range(1..=1000).speed(0.1))
             .labelled_by(label);
     });
     kit::field(ui, &say.text(&DIGITS), |ui, label| {
-        ui.add(DragValue::new(&mut w.digits).range(1..=9).speed(0.05))
+        ui.add(kit::number(&mut w.digits).range(1..=9).speed(0.05))
             .labelled_by(label);
     });
     kit::field(ui, &say.text(&ORDER), |ui, _| {

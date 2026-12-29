@@ -458,7 +458,7 @@ pub fn circuits(snapshot: &Snapshot, only: Option<ObjectId>, options: &Options) 
                 .run(*id)
                 .is_some_and(|d| d.system.as_ref().map(|s| s.id) == only)
         };
-        if set.class == Some(Class::Soil)
+        if matches!(set.class, Some(Class::Soil | Class::Rain))
             || (only.is_some() && !of_system(&set.root) && !set.parent.keys().any(of_system))
         {
             continue;

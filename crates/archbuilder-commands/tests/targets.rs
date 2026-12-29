@@ -86,6 +86,32 @@ fn the_ratios_follow_the_plot_and_the_limits() {
     assert_eq!(env.dump(), before);
 }
 
+/// A yard that walls enclose is not built over, once the storey has floors that leave it out.
+#[test]
+fn a_courtyard_is_not_built_over() {
+    let env = Env::new();
+    let run = |id: &str, p: Value| env.run(id, p).unwrap().value;
+    let rectangle = |lo: [f64; 2], hi: [f64; 2]| {
+        let c = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        for k in 0..4 {
+            run(
+                "archbuilder.wall.create",
+                json!({"start": c[k], "end": c[(k + 1) % 4], "thickness": 0.2}),
+            );
+        }
+    };
+    rectangle([0.0, 0.0], [12.0, 12.0]);
+    rectangle([4.0, 4.0], [8.0, 8.0]);
+    let built = || run("archbuilder.model.ratios", json!({}))["footprint"].clone();
+    near(&built(), 12.2 * 12.2);
+    run(
+        "archbuilder.floor.create",
+        json!({"points": [[0.0, 0.0], [12.0, 0.0], [12.0, 12.0], [0.0, 12.0]],
+               "holes": [[[4.0, 4.0], [8.0, 4.0], [8.0, 8.0], [4.0, 8.0]]]}),
+    );
+    near(&built(), 12.2 * 12.2 - 3.8 * 3.8);
+}
+
 #[test]
 fn the_program_says_what_is_missing_small_or_apart() {
     let (env, ..) = house();

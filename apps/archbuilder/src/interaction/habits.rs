@@ -266,6 +266,14 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("colors" | "renkler", []) => Intent::new(ui::COLOR_ROOMS),
         ("groundmap" | "arazimap" | "araziharitasi", []) => Intent::new(ui::GROUND_MAP),
         ("renumber" | "numarala", []) => Intent::new(ui::NUMBERING),
+        ("programme" | "yapimprogrami" | "yapımprogramı", []) => Intent::new(ui::PROGRAMME),
+        ("tiling" | "karolaj", []) => Intent::new(ui::TILING),
+        ("frame" | "karkas", []) => Intent::new(ui::FRAME),
+        ("lateral" | "deprem" | "yatayyuk" | "yatayyük", []) => Intent::new(ui::LATERAL),
+        ("solar" | "gunespaneli" | "güneşpaneli", []) => Intent::new(ui::SOLAR),
+        ("envelope" | "yogusma" | "yoğuşma" | "sesyalitimi", []) => Intent::new(ui::ENVELOPE),
+        ("drainage" | "yagmursuyu" | "yağmursuyu" | "pissu", []) => Intent::new(ui::DRAINAGE),
+        ("typical" | "tipikkat", []) => Intent::new(ui::TYPICAL),
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
         ("library" | "kitaplik", []) => Intent::new(ui::LIBRARY),
         ("graphs" | "grafikler", []) => Intent::new(ui::GRAPHS),
@@ -496,6 +504,7 @@ impl WallInteraction {
 
     /// The step of every frame: the selection memory, the settings the habits read, and the lists
     /// of what is hidden.
+    #[allow(clippy::too_many_lines, reason = "one step after the other")]
     pub(super) fn habit_frame(&mut self, cx: &InteractionContext<'_>) {
         self.habits.memory.observe(cx.selection());
         self.habits.snap_on = !matches!(cx.setting(SNAP_SETTING), Some(SettingValue::Bool(false)));
@@ -506,6 +515,9 @@ impl WallInteraction {
         let Ok(snapshot) = cx.document().map(|d| d.snapshot()) else {
             return;
         };
+        if let Some(ids) = crate::programme_window::take_waiting() {
+            self.habits.vis.wait(ids);
+        }
         self.habits.temporary = self.habits.vis.lists(&snapshot).clone();
         self.habits.lists = if self.habits.reveal {
             Lists::default() // shortcut: the 3D view does not tint what is hidden here.
@@ -1545,6 +1557,38 @@ impl WallInteraction {
             ui::GROUND_MAP => self.map_ground(cx),
             ui::NUMBERING => {
                 crate::numbering_window::toggle();
+                Ok(())
+            }
+            ui::PROGRAMME => {
+                crate::programme_window::toggle();
+                Ok(())
+            }
+            ui::TILING => {
+                crate::tiling_window::toggle();
+                Ok(())
+            }
+            ui::DRAINAGE => {
+                crate::drainage_window::toggle();
+                Ok(())
+            }
+            ui::LATERAL => {
+                crate::lateral_window::toggle();
+                Ok(())
+            }
+            ui::SOLAR => {
+                crate::solar_window::toggle();
+                Ok(())
+            }
+            ui::ENVELOPE => {
+                crate::envelope_window::toggle();
+                Ok(())
+            }
+            ui::FRAME => {
+                crate::frame_window::toggle();
+                Ok(())
+            }
+            ui::TYPICAL => {
+                crate::typical_window::toggle();
                 Ok(())
             }
             ui::MACROS => {

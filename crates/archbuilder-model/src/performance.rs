@@ -207,12 +207,26 @@ impl Settings {
     /// fifth back.
     #[must_use]
     pub fn sun_on_wall(&self, month: u32, azimuth: f64) -> f64 {
+        let light = self.sunlight(month);
+        let straight: f64 = light
+            .beams
+            .iter()
+            .map(|([height, around], energy)| {
+                energy * (height.cos() * (around - azimuth).cos()).max(0.0)
+            })
+            .sum();
+        straight + light.sky / 2.0 + light.level * GROUND / 2.0
+    }
+
+    /// The sunlight of `month` (from 0), as [`Self::sun_on_wall`] says.
+    pub(crate) fn sunlight(&self, month: u32) -> Sunlight {
         const STEPS: u32 = 96;
         let day = 30.4 * f64::from(month) + 15.0;
         let declination = 23.45_f64.to_radians() * (TAU * (284.0 + day) / 365.0).sin();
         let far = 1.0 + 0.033 * (TAU * day / 365.0).cos();
         let phi = self.latitude.to_radians();
-        let (mut level, mut wall) = (0.0, 0.0);
+        let mut level = 0.0;
+        let mut ways = Vec::new();
         for step in 0..STEPS {
             let hour = TAU * (f64::from(step) + 0.5) / f64::from(STEPS) - PI;
             let up = phi.sin() * declination.sin() + phi.cos() * declination.cos() * hour.cos();
@@ -223,10 +237,10 @@ impl Settings {
             let east = -declination.cos() * hour.sin();
             let north = declination.sin() * phi.cos() - declination.cos() * hour.cos() * phi.sin();
             level += up;
-            wall += (east * azimuth.sin() + north * azimuth.cos()).max(0.0);
+            ways.push([up.clamp(-1.0, 1.0).asin(), east.atan2(north)]);
         }
         if level <= 0.0 {
-            return 0.0;
+            return Sunlight::default();
         }
         let hours = 24.0 / f64::from(STEPS);
         let k = Self::wave(self.winter_sun, self.summer_sun, month);
@@ -238,10 +252,25 @@ impl Settings {
             1.0 + 0.2832 * k - 2.5557 * k.powi(2) + 0.8448 * k.powi(3)
         }
         .clamp(0.14, 1.0);
-        let on_wall =
-            total * (1.0 - diffuse) * wall / level + total * diffuse / 2.0 + total * GROUND / 2.0;
-        on_wall * DAYS.get(month as usize).copied().unwrap_or(30.4)
+        let whole = total * DAYS.get(month as usize).copied().unwrap_or(30.4);
+        let each = whole * (1.0 - diffuse) / level;
+        Sunlight {
+            beams: ways.into_iter().map(|way| (way, each)).collect(),
+            sky: whole * diffuse,
+            level: whole,
+        }
     }
+}
+
+/// The sunlight of a month, in kilowatt hours per square meter.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Sunlight {
+    /// The sun straight on, by the way to it: its height and its azimuth from true north.
+    pub beams: Vec<([f64; 2], f64)>,
+    /// The light of the sky on level ground.
+    pub sky: f64,
+    /// All the light on level ground.
+    pub level: f64,
 }
 
 /// The azimuth from true north, clockwise, of the direction `normal` in the project.

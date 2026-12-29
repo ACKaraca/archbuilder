@@ -35,6 +35,7 @@ pub mod publish_dxf;
 mod publish_dxf_pictures;
 pub mod scan_terrain;
 pub mod sheet_items;
+pub mod solar;
 pub mod standards;
 pub mod title_block;
 pub mod underlay;

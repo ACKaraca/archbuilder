@@ -16,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
-use crate::annotation::{make, view_of};
+use crate::annotation::{any_view_of, make, view_of};
 use crate::error::codes;
 use crate::structure::language;
 
@@ -160,11 +160,15 @@ fn detail(ctx: &mut Context<'_>, kind: Kind, mut p: MakeDetail) -> Result<Detail
     {
         return Err(invalid());
     }
-    let view = view_of(ctx, p.view)?;
+    // Only a plan is cut or divided; the rest is drawn in sections and elevations too.
+    let plan = matches!(kind, Kind::PlanRegion | Kind::Matchline);
+    let view = if plan {
+        view_of(ctx, p.view)?
+    } else {
+        any_view_of(ctx, p.view)?
+    };
     // A drafting view has no model to cut or to divide.
-    if matches!(kind, Kind::PlanRegion | Kind::Matchline)
-        && archbuilder_model::crop::is_drafting(ctx.snapshot(), view)
-    {
+    if plan && archbuilder_model::crop::is_drafting(ctx.snapshot(), view) {
         return Err(Error::new(codes::KIND_MISMATCH));
     }
     let a = Annotation {
@@ -290,7 +294,7 @@ fn component(ctx: &mut Context<'_>, p: MakeComponent) -> Result<DetailMade> {
     {
         return Err(Error::new(codes::DETAIL_POINTS_COINCIDE));
     }
-    let view = view_of(ctx, p.view)?;
+    let view = any_view_of(ctx, p.view)?;
     let repeats = p.points.len() > 1;
     let a = Annotation {
         kind: Kind::Component,

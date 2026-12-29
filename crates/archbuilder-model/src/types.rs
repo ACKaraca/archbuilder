@@ -806,6 +806,14 @@ pub mod project {
     pub const PAYMENTS: usize = 55;
     /// The people of the project ([`crate::contact`]), as JSON.
     pub const CONTACTS: usize = 56;
+    /// The construction programme ([`crate::programme`]), as JSON.
+    pub const PROGRAMME: usize = 57;
+    /// What the rain and waste water go by ([`crate::drainage::Rules`]), as JSON.
+    pub const DRAINAGE: usize = 58;
+    /// What the figures of the envelope are held against ([`crate::envelope::Rules`]), as JSON.
+    pub const ENVELOPE: usize = 59;
+    /// What the check for earthquake and wind goes by ([`crate::lateral::Rules`]), as JSON.
+    pub const LATERAL: usize = 60;
 }
 
 /// The longest project information text, in bytes.
@@ -835,6 +843,17 @@ pub mod storey {
     pub const NAME: usize = 0;
     /// The reference to the storey's level.
     pub const LEVEL: usize = 1;
+    /// The typical storey this one is as; absent, it stands on its own.
+    pub const TYPICAL_OF: usize = 2;
+
+    /// The typical storey the storey with `values` is as.
+    #[must_use]
+    pub fn typical_of(values: &[Option<arc_doc::Value>]) -> Option<arc_base::ObjectId> {
+        match values.get(TYPICAL_OF) {
+            Some(Some(arc_doc::Value::Reference(id))) => Some(*id),
+            _ => None,
+        }
+    }
 }
 
 /// Field positions of `archbuilder.level`.
@@ -1094,6 +1113,8 @@ pub mod room {
     pub const LABEL_Y: usize = 18;
     /// The name of the fire zone the room is in.
     pub const FIRE_ZONE: usize = 19;
+    /// The tiles of the floor and the walls ([`crate::tiling`]), as JSON.
+    pub const TILING: usize = 20;
 }
 
 /// Field positions of `archbuilder.roof`.
@@ -1527,6 +1548,14 @@ pub mod beam_system {
     pub const PINNED: usize = 8;
     /// Whether members run across the first ones as well.
     pub const BOTH_WAYS: usize = 13;
+    /// The roof, wall or floor the members carry; then they follow it.
+    pub const HOST: usize = 14;
+    /// How they are laid out, as text ([`crate::timber::Rules`]).
+    pub const FRAME: usize = 15;
+    /// The section of the beams of a roof or the plates of a wall.
+    pub const SECOND_SECTION: usize = 16;
+    /// The section of the posts of a roof or the headers of a wall.
+    pub const THIRD_SECTION: usize = 17;
 }
 
 /// Field positions of `archbuilder.truss`.
@@ -5080,6 +5109,32 @@ pub const MATERIAL_KEYS: [&str; 9] = [
     COMPONENT,
 ];
 
+/// What makes a beam system the frame of a roof, a wall or a floor.
+fn frame_fields() -> Vec<FieldDecl> {
+    let mut host = reference_to(ROOF);
+    host.targets = [ROOF, WALL, FLOOR]
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    host.rule.cardinality = Cardinality::Optional;
+    host.rule.on_delete = OnDelete::Cascade;
+    let section = |name: &str| {
+        let mut of = reference_to(SECTION_TYPE);
+        of.rule.cardinality = Cardinality::Optional;
+        FieldDecl::new(name, ValueType::Reference(of))
+            .optional()
+            .in_aspect("identity")
+    };
+    vec![
+        FieldDecl::new("host", ValueType::Reference(host))
+            .optional()
+            .in_aspect("geometry"),
+        text_field("frame", crate::timber::MAX_BYTES).in_aspect("geometry"),
+        section("second_section"),
+        section("third_section"),
+    ]
+}
+
 /// The fields a type got after the fields every element has, in the order they were added:
 /// each batch is appended behind everything the type had, with the next minor version, so that
 /// no field a document already holds changes its place or its version. A new field of an
@@ -5095,7 +5150,16 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 optional_length("label_y", COORDINATE_RANGE),
             ],
             vec![text_field("fire_zone", NAME_BYTES)],
+            vec![text_field("tiling", crate::tiling::MAX_BYTES)],
         ],
+        STOREY => vec![vec![{
+            let mut of = reference_to(STOREY);
+            of.rule.on_delete = OnDelete::Clear;
+            of.rule.cardinality = Cardinality::Optional;
+            FieldDecl::new("typical_of", ValueType::Reference(of))
+                .optional()
+                .in_aspect("data")
+        }]],
         ELEVATOR => vec![vec![
             FieldDecl::new("incline", ValueType::Quantity(Dimension::ANGLE))
                 .optional()
@@ -5130,6 +5194,10 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 text_field("payments", crate::payment::MAX_BYTES),
                 text_field("contacts", crate::contact::MAX_BYTES),
             ],
+            vec![text_field("programme", crate::programme::MAX_BYTES)],
+            vec![text_field("drainage", crate::drainage::MAX_BYTES)],
+            vec![text_field("envelope", crate::envelope::MAX_BYTES)],
+            vec![text_field("lateral", crate::lateral::MAX_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5179,7 +5247,10 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             ]
         }
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
-        MATERIAL => vec![crate::material::texture_fields()],
+        MATERIAL => vec![
+            crate::material::texture_fields(),
+            vec![crate::material::vapor_field()],
+        ],
         SCHEDULE => vec![
             crate::schedule::rule_fields(),
             crate::schedule::set_fields(),
@@ -5240,11 +5311,14 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         ]],
         RUN => vec![vec![text_field("hanger_group", NAME_BYTES)]],
         ANNOTATION => vec![crate::annotation::late_fields()],
-        BEAM_SYSTEM => vec![vec![
-            FieldDecl::new("both_ways", ValueType::Bool)
-                .optional()
-                .in_aspect("geometry"),
-        ]],
+        BEAM_SYSTEM => vec![
+            vec![
+                FieldDecl::new("both_ways", ValueType::Bool)
+                    .optional()
+                    .in_aspect("geometry"),
+            ],
+            frame_fields(),
+        ],
         REBAR => vec![crate::rebar::late_fields()],
         CONNECTION => vec![crate::connection::late_fields()],
         ROOF_EXTRUSION => vec![
@@ -5746,7 +5820,7 @@ mod tests {
                 (crate::design_option::FIELD, 5),
             ]
         );
-        assert_eq!(fields.len(), room::FIRE_ZONE + 1);
+        assert_eq!(fields.len(), room::TILING + 1);
         for (at, name) in [(room::LABEL_X, "label_x"), (room::LABEL_Y, "label_y")] {
             assert_eq!(
                 (fields[at].name.as_str(), fields[at].since_minor),
@@ -6115,6 +6189,7 @@ mod tests {
                     ("label_x", room::LABEL_X),
                     ("label_y", room::LABEL_Y),
                     ("fire_zone", room::FIRE_ZONE),
+                    ("tiling", room::TILING),
                 ],
             ),
             (
@@ -6197,6 +6272,10 @@ mod tests {
                     ("price_lists", project::PRICE_LISTS),
                     ("payments", project::PAYMENTS),
                     ("contacts", project::CONTACTS),
+                    ("programme", project::PROGRAMME),
+                    ("drainage", project::DRAINAGE),
+                    ("envelope", project::ENVELOPE),
+                    ("lateral", project::LATERAL),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),
@@ -6208,7 +6287,14 @@ mod tests {
                     ("address", building::ADDRESS),
                 ],
             ),
-            (STOREY, &[("name", storey::NAME), ("level", storey::LEVEL)]),
+            (
+                STOREY,
+                &[
+                    ("name", storey::NAME),
+                    ("level", storey::LEVEL),
+                    ("typical_of", storey::TYPICAL_OF),
+                ],
+            ),
             (
                 LEVEL,
                 &[

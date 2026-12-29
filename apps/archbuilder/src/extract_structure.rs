@@ -12,7 +12,10 @@ use archbuilder_model::material::{Library, element_material};
 use archbuilder_model::profile::Material;
 use archbuilder_model::spatial;
 use archbuilder_model::structural::{self, KINDS};
-use archbuilder_model::types::{BEAM, COLUMN, FLOOR, LEVEL, SECTION_TYPE, STOREY, WALL};
+use archbuilder_model::types::{
+    BEAM, BEAM_SYSTEM, COLUMN, DOOR, DORMER, FAMILY_INSERT, FLOOR, LEVEL, ROOF, SECTION_TYPE,
+    SHAFT, STOREY, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
+};
 
 const fn color(material: Material) -> Color {
     let (r, g, b) = match material {
@@ -82,7 +85,26 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
             || !group.deleted.is_empty())
     });
     if !any {
-        return Vec::new();
+        // The frame of a roof or a wall follows its openings and the frames beside it too.
+        let reads = [
+            ROOF,
+            DOOR,
+            WINDOW,
+            WALL_OPENING,
+            FAMILY_INSERT,
+            VERTICAL_OPENING,
+            SHAFT,
+            DORMER,
+            BEAM_SYSTEM,
+        ];
+        if !by_type.keys().any(|key| reads.contains(&key.as_str())) {
+            return Vec::new();
+        }
+        return spatial::objects(snapshot, BEAM_SYSTEM)
+            .into_iter()
+            .filter(|o| archbuilder_model::timber::of(&o.values).is_some())
+            .map(|o| o.id)
+            .collect();
     }
     KINDS
         .into_iter()

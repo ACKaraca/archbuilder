@@ -55,6 +55,8 @@ pub mod field {
     pub const TEXTURE_ANGLE: usize = 16;
     /// The file of its picture.
     pub const PICTURE: usize = 17;
+    /// How many times more it holds vapor back than still air; zero is the usual value.
+    pub const VAPOR_RESISTANCE: usize = 18;
 }
 
 coded! {
@@ -219,6 +221,8 @@ pub struct Material {
     pub texture_size: f64,
     /// The turn of the texture, in radians counterclockwise.
     pub texture_angle: f64,
+    /// How many times more it holds vapor back than still air; zero is the usual value.
+    pub vapor_resistance: f64,
 }
 
 /// The ranges of the numbers of a material: transparency and roughness, density, conductivity,
@@ -232,6 +236,8 @@ pub const CONDUCTIVITY_RANGE: (f64, f64) = (0.0, 500.0);
 pub const HEAT_CAPACITY_RANGE: (f64, f64) = (0.0, 10_000.0);
 /// The range of a carbon factor, in kg of CO2 equivalent per kg.
 pub const CARBON_RANGE: (f64, f64) = (-100.0, 1000.0);
+/// The range of the resistance to vapor, as a multiple of that of still air.
+pub const VAPOR_RANGE: (f64, f64) = (0.0, 1.0e7);
 /// The range of the cost of a cubic meter.
 pub const COST_RANGE: (f64, f64) = (0.0, 1.0e9);
 
@@ -305,6 +311,7 @@ impl Material {
             texture: Texture::None,
             texture_size: 0.0,
             texture_angle: 0.0,
+            vapor_resistance: 0.0,
         }
     }
 
@@ -450,11 +457,12 @@ impl Material {
             texture: Texture::of_field(v, field::TEXTURE),
             texture_size: number(field::TEXTURE_SIZE),
             texture_angle: number(field::TEXTURE_ANGLE),
+            vapor_resistance: number(field::VAPOR_RESISTANCE),
         }
         .layered()
     }
 
-    /// The values of the record, but for its picture.
+    /// The values of the record, but for its picture and what holds vapor back.
     #[must_use]
     pub fn values(&self) -> Vec<Option<Value>> {
         let color = |c: Color| {
@@ -533,6 +541,16 @@ impl Library {
                 })
                 .collect(),
         )
+    }
+
+    /// A library of `materials` outside any document.
+    #[cfg(test)]
+    pub(crate) fn with(materials: impl IntoIterator<Item = Material>) -> Self {
+        let id = <ObjectId as arc_base::id::Identifier>::from_u128(1);
+        let named = materials
+            .into_iter()
+            .map(|m| (names::fold(&m.name), (id, m)));
+        Self(named.collect())
     }
 
     /// The material named `name`.
@@ -762,6 +780,17 @@ pub(crate) fn texture_fields() -> Vec<FieldDecl> {
         .optional()
         .in_aspect("data"),
     ]
+}
+
+/// The field of what holds vapor back, later still.
+pub(crate) fn vapor_field() -> FieldDecl {
+    FieldDecl::new("vapor_resistance", ValueType::F64)
+        .optional()
+        .with_bound(Bound::Real {
+            min: VAPOR_RANGE.0,
+            max: VAPOR_RANGE.1,
+        })
+        .in_aspect("data")
 }
 
 #[cfg(test)]

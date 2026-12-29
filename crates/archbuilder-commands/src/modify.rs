@@ -95,6 +95,10 @@ pub struct Displace {
     /// when absent or false they follow along their own lines.
     #[serde(default)]
     pub leave_neighbors: Option<bool>,
+    /// A move only: how far the objects go up, in meters. Levels, floors, ceilings, roofs, walls,
+    /// columns, beams, components, and doors, windows and openings (their sill) can.
+    #[serde(default)]
+    pub up: Option<f64>,
 }
 
 /// Parameters of `archbuilder.clipboard.paste` and `archbuilder.clipboard.paste_to_storey`.
@@ -308,6 +312,72 @@ pub fn takes(kind: &str) -> bool {
             | types::WALL_OPENING
             | types::FAMILY_INSERT
     ) || archbuilder_model::structural::KINDS.contains(&kind)
+}
+
+/// The fields that hold how high an element of `kind` stands; none when it cannot be raised.
+#[must_use]
+pub fn heights(kind: &str) -> &'static [&'static str] {
+    match kind {
+        types::LEVEL => &["elevation"],
+        FLOOR => &["top_offset"],
+        types::CEILING => &["height_offset"],
+        types::ROOF => &["base_offset"],
+        // A top that is tied to a level goes along.
+        WALL | types::COLUMN => &["base_offset", "top_offset"],
+        types::BEAM => &["start_z", "end_z"],
+        types::COMPONENT | types::FAMILY_INSERT => &["offset"],
+        DOOR | WINDOW | types::WALL_OPENING => &["sill"],
+        _ => &[],
+    }
+}
+
+/// Raises the named objects, or else the selection, by `up`; gives their number.
+fn raise(ctx: &mut Context<'_>, objects: Option<&[IdParam]>, up: f64) -> Result<usize> {
+    if !up.is_finite() {
+        return Err(invalid());
+    }
+    let ids: Vec<ObjectId> = match objects {
+        Some(ids) => ids.iter().map(|IdParam(id)| *id).collect(),
+        None => ctx.selection().to_vec(),
+    };
+    if ids.is_empty() {
+        return Err(Error::new(codes::NOTHING_SELECTED));
+    }
+    if ids.len() > MAX_OBJECTS {
+        return Err(invalid());
+    }
+    for id in &ids {
+        let object = spatial::get(ctx.snapshot(), *id);
+        let kind = spatial::type_of(ctx.snapshot(), *id).unwrap_or_default();
+        let fields = heights(&kind);
+        let tied = object.is_some_and(|o| match kind.as_str() {
+            WALL => matches!(o.values.get(types::wall::TOP_LEVEL), Some(Some(_))),
+            types::COLUMN => matches!(o.values.get(types::column::TOP_LEVEL), Some(Some(_))),
+            _ => true,
+        });
+        if fields.is_empty() {
+            return Err(Error::new(codes::NOT_MOVABLE));
+        }
+        let taken = if tied { fields } else { &fields[..1] };
+        // The leading end first, so that nothing gets shorter than it may be.
+        let order: Vec<&&str> = if up > 0.0 {
+            taken.iter().rev().collect()
+        } else {
+            taken.iter().collect()
+        };
+        for field in order {
+            crate::structure::set_property(
+                ctx,
+                crate::structure::SetProperty {
+                    objects: vec![IdParam(*id)],
+                    field: (*field).to_owned(),
+                    value: Json::Null,
+                    change: Some(up),
+                },
+            )?;
+        }
+    }
+    Ok(ids.len())
 }
 
 /// The objects a command works on: `given`, else the selection; each once, sorted into kinds.
@@ -663,6 +733,7 @@ pub(crate) fn shifted_inserts(
 pub(crate) fn ensure_valid_lenient(ctx: &mut Context<'_>) -> Result<Vec<[String; 2]>> {
     crate::room::keep(ctx)?;
     crate::followers::follow(ctx)?;
+    crate::typical::follow(ctx)?;
     crate::annotation::refresh_anchors(ctx)?;
     rules_of(ctx.txn()?)
 }
@@ -1298,6 +1369,15 @@ fn run(
 
 fn move_objects(ctx: &mut Context<'_>, p: Displace) -> Result<Modified> {
     let leave = p.leave_neighbors.unwrap_or(false);
+    if let Some(up) = p.up.filter(|up| *up != 0.0) {
+        let objects = raise(ctx, p.objects.as_deref(), up)?;
+        if p.displacement == [0.0, 0.0] {
+            return Ok(Modified {
+                objects,
+                ..Modified::default()
+            });
+        }
+    }
     run(
         ctx,
         p.objects,
@@ -1308,6 +1388,9 @@ fn move_objects(ctx: &mut Context<'_>, p: Displace) -> Result<Modified> {
 }
 
 fn copy_objects(ctx: &mut Context<'_>, p: Displace) -> Result<Modified> {
+    if p.up.is_some_and(|up| up != 0.0) {
+        return Err(invalid());
+    }
     run(
         ctx,
         p.objects,

@@ -174,13 +174,6 @@ pub fn supply_flow(units: f64) -> f64 {
     gpm * 0.063_090_2
 }
 
-/// The waste water flow of `units` drainage units in a dwelling, `0.5 sqrt(units)` litres per
-/// second, never less than the largest fixture alone.
-#[must_use]
-pub fn drainage_flow(units: f64, largest: f64) -> f64 {
-    (0.5 * units.max(0.0).sqrt()).max(largest)
-}
-
 /// The flow in cubic meters per second that a sloped drain carries when filled to `filling`
 /// of its diameter.
 #[must_use]
@@ -294,7 +287,6 @@ mod tests {
         );
         // Hunter's curve: 10 units are 14.6 gpm, 0.92 l/s.
         near(supply_flow(10.0), 0.921);
-        near(drainage_flow(16.0, 0.0), 2.0);
         // Equal friction and its inverse.
         let d = diameter_for_gradient(1.0, 1.0, 9.0e-5, AIR);
         near(pressure_gradient(1.0, d, 9.0e-5, AIR), 1.0);

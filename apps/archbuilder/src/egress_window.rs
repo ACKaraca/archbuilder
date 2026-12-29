@@ -320,7 +320,7 @@ fn limits(ui: &mut Ui, tab: Tab, rules: &mut Rules, say: &Say<'_>) {
         let mut shown = *value * scale;
         ui.horizontal(|ui| {
             let label = ui.label(say.text(label));
-            let field = egui::DragValue::new(&mut shown)
+            let field = kit::number(&mut shown)
                 .range(range)
                 .max_decimals(1)
                 .suffix(suffix);
@@ -360,7 +360,7 @@ fn limits(ui: &mut Ui, tab: Tab, rules: &mut Rules, say: &Say<'_>) {
                 ui.horizontal(|ui| {
                     let label = ui.label(say.text(label));
                     let (low, high) = egress::RATING_RANGE;
-                    let field = egui::DragValue::new(value).range(low..=high).suffix(" min");
+                    let field = kit::number(value).range(low..=high).suffix(" min");
                     ui.add(field).labelled_by(label.id);
                 });
             }

@@ -74,7 +74,7 @@ fn insert(ctx: &mut Context<'_>, p: InsertDetail) -> Result<DetailInserted> {
                 .ok_or_else(invalid)
         })
         .collect::<Result<Vec<Annotation>>>()?;
-    let view = view_of(ctx, p.view)?;
+    let view = any_view_of(ctx, p.view)?;
     let mut made = Vec::with_capacity(annotations.len());
     for a in annotations {
         made.push(create(ctx, ANNOTATION, Some(view), a.values())?);

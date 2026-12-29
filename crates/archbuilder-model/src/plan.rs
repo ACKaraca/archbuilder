@@ -1514,13 +1514,21 @@ impl PlanSource<'_> {
             .find(|e| e.id == id)?;
         let mut out = SourceObject::new(
             Category::Room.key(),
-            ClassStyles::default().with(
-                VisibilityClass::Visible,
-                Some(
-                    LineStyle::solid(gray(0.45 * self.tone))
-                        .with_lineweight(Some(weight(0.1, self.scale))),
+            ClassStyles::default()
+                .with(
+                    VisibilityClass::Visible,
+                    Some(
+                        LineStyle::solid(gray(0.45 * self.tone))
+                            .with_lineweight(Some(weight(0.1, self.scale))),
+                    ),
+                )
+                .with(
+                    VisibilityClass::Beyond,
+                    Some(
+                        LineStyle::solid(gray(0.72))
+                            .with_lineweight(Some(weight(0.09, self.scale))),
+                    ),
                 ),
-            ),
         );
         for (k, l) in entry.footprint.loops().iter().enumerate() {
             if let Some(c) = curve(l, true) {
@@ -1531,7 +1539,25 @@ impl PlanSource<'_> {
                 ));
             }
         }
-        Some(out)
+        Some(self.with_tiles(entry, out))
+    }
+
+    /// `out` with the joints of the tiles on the floor of `entry`, left out where they would lie
+    /// closer than a millimeter on paper.
+    fn with_tiles(&self, entry: &crate::room::Entry, mut out: SourceObject) -> SourceObject {
+        const FIRST: u32 = 1000;
+        let tiling = spatial::get(self.snapshot, entry.id)
+            .and_then(|o| crate::tiling::of(&o).floor)
+            .filter(|t| t.size[0].min(t.size[1]) >= 0.001 * self.scale);
+        let Some((tiling, sheet)) = tiling.zip(crate::tiling::floor_sheet(entry)) else {
+            return out;
+        };
+        for (k, l) in (FIRST..60_000).zip(crate::tiling::joints(&sheet, &tiling)) {
+            if let Some(c) = curve(&l, false) {
+                out = out.with_symbol(Symbol::new(c, VisibilityClass::Beyond, AREA_KEY + k));
+            }
+        }
+        out
     }
 }
 
@@ -1819,10 +1845,17 @@ impl PlanSource<'_> {
     fn marker_object(&self, object: &Object) -> Option<SourceObject> {
         use crate::model_view::{ModelView, ViewKind};
         let view = ModelView::from_values(&object.values)?;
-        let path = view.path();
-        let (a, b) = (*path.first()?, *path.last()?);
+        let mut path = view.path();
         let look = view.looking();
         let size = 0.004 * self.scale;
+        // The heads of a line that leaves the crop stand at its border.
+        let own = self.view.and_then(|v| spatial::get(self.snapshot, v));
+        if view.kind == ViewKind::Section
+            && let Some(crop) = own.and_then(|v| crate::crop::of(&v.values))
+        {
+            path = kept_inside(&path, &crop.corners(), size * 1.7);
+        }
+        let (a, b) = (*path.first()?, *path.last()?);
         let mut out = SourceObject::new(MARKER_CATEGORY, styles(self.scale, self.tone));
         let triangle = |at: [f64; 2]| {
             let side = [look[1] * size * 0.6, -look[0] * size * 0.6];
@@ -1864,6 +1897,43 @@ impl PlanSource<'_> {
         }
         Some(out)
     }
+}
+
+/// The part of `path` inside the box around `corners`, `margin` away from its border.
+fn kept_inside(path: &[[f64; 2]], corners: &[[f64; 2]], margin: f64) -> Vec<[f64; 2]> {
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for p in corners {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k] + margin);
+            hi[k] = hi[k].max(p[k] - margin);
+        }
+    }
+    let mut out: Vec<[f64; 2]> = Vec::new();
+    for ends in path.windows(2) {
+        let (a, d) = (ends[0], [ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]]);
+        let (mut from, mut to) = (0.0_f64, 1.0_f64);
+        for k in 0..2 {
+            if d[k].abs() <= f64::EPSILON {
+                if a[k] < lo[k] || a[k] > hi[k] {
+                    to = -1.0;
+                }
+                continue;
+            }
+            let (s, t) = ((lo[k] - a[k]) / d[k], (hi[k] - a[k]) / d[k]);
+            from = from.max(s.min(t));
+            to = to.min(s.max(t));
+        }
+        if from >= to {
+            continue;
+        }
+        let at = |t: f64| [a[0] + d[0] * t, a[1] + d[1] * t];
+        if out.last() != Some(&at(from)) {
+            out.push(at(from));
+        }
+        out.push(at(to));
+    }
+    out
 }
 
 /// `object` with its cut regions kept apart from those of elements drawn differently because of
@@ -2019,6 +2089,14 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
         deps.extend(spatial::objects(snapshot, key));
     }
     deps.extend(crate::graphics::dependencies(snapshot));
+    if pass == Pass::Geometry {
+        // The tiles on the walls show in sections and elevations.
+        deps.extend(
+            spatial::objects(snapshot, ROOM)
+                .into_iter()
+                .filter(|r| crate::tiling::of(r).walls.is_some()),
+        );
+    }
     if !matches!(pass, Pass::Notes | Pass::Sheets) {
         deps.extend(
             crate::annotation::plan_regions(snapshot, view.id)
@@ -2556,6 +2634,8 @@ struct Faced<'a> {
     source: &'a VerticalSource<'a>,
     /// `None` at the coarse level of detail.
     surfaces: Option<surface::Surfaces>,
+    /// The joints of the tiles on each wall; none at the coarse level of detail.
+    tiles: BTreeMap<ObjectId, Vec<crate::tiling::WallJoint>>,
 }
 
 impl ViewSource for Faced<'_> {
@@ -2568,6 +2648,9 @@ impl ViewSource for Faced<'_> {
         if let (Some(object), Some(surfaces)) = (&mut object, &self.surfaces) {
             let cover = self.source.cover(id);
             surfaces.add(&mut object.parts, cover.as_deref(), Some(def.direction));
+        }
+        if let (Some(object), Some(tiles)) = (&mut object, self.tiles.get(&id)) {
+            object.parts.extend(surface::tiles(tiles, def.direction));
         }
         Ok(object)
     }
@@ -2819,6 +2902,11 @@ pub fn build_vertical(
             let faced = Faced {
                 source: &source,
                 surfaces: (settings.detail != Detail::Coarse).then(|| source.surfaces()),
+                tiles: if settings.detail == Detail::Coarse {
+                    BTreeMap::new()
+                } else {
+                    crate::tiling::wall_joints(snapshot, &source.buildings)
+                },
             };
             let tinted = Tinted {
                 source: &faced,
@@ -3267,6 +3355,28 @@ pub fn in_band(
         .into_iter()
         .filter_map(|(id, taken)| taken.then_some(id))
         .collect()
+}
+
+/// The end or corner of a line of the drawing `result` nearest to `at`, within `reach`.
+#[must_use]
+pub fn corner_near(result: &ViewResult, at: [f64; 2], reach: f64) -> Option<[f64; 2]> {
+    use arc_draft::display::Shape;
+    let far = |p: &[f64; 2]| (p[0] - at[0]).hypot(p[1] - at[1]);
+    result
+        .list
+        .primitives
+        .iter()
+        .flat_map(|p| match &p.shape {
+            Shape::Stroke { curve, .. } => flatten(curve),
+            Shape::Region(region) => cleanup::flatten_parts(region)
+                .into_iter()
+                .flat_map(|(outer, holes)| std::iter::once(outer).chain(holes))
+                .flatten()
+                .collect(),
+            _ => Vec::new(),
+        })
+        .filter(|p| far(p) <= reach)
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
 }
 
 /// Whether a band from `lo` to `hi` takes a polyline: touches it when `crossing`, else holds it.

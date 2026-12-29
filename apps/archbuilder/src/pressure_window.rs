@@ -176,7 +176,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                     let name = say.text(label);
                     ui.horizontal(|ui| {
                         let label = ui.label(name);
-                        let field = egui::DragValue::new(&mut percent)
+                        let field = kit::number(&mut percent)
                             .range(range)
                             .max_decimals(0)
                             .suffix(" %");

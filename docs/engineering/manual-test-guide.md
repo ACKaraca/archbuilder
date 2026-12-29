@@ -1584,6 +1584,52 @@ does not show the inner layers.
 3. Put a project file in the folder, choose **Read again** and click it. Choose a family and a wall type, then **Bring the chosen ones**.
    **Expect:** both are in the project, the wall type with the materials of its layers.
 
+### 5.85 Typical storeys
+
+1. With two storeys, open **Typical Storeys** and make the upper one as the lower one. **Expect:** it asks before it replaces what stands there.
+2. Move a wall on the lower storey. **Expect:** the wall above moves too, and Undo takes back both in one step.
+
+### 5.86 The construction programme
+
+1. Open **Construction Programme** and choose **Draft from the model**. **Expect:** tasks storey by storey with their days.
+2. Drag the day or choose **Play** with a 3D view open. **Expect:** the building grows; **Show all** brings everything back.
+
+### 5.87 Tiles
+
+1. Open **Tiles**, choose a room, give the size and the joint and choose **Apply**. **Expect:** the plan shows the tiles, and the window counts
+   whole and cut ones. **Even cuts at the walls** changes both.
+
+### 5.88 Frames of roofs, walls and floors
+
+1. Select a roof and choose **Frame**, then **Frame** in the window. **Expect:** rafters, purlins and posts stand under it in 3D. Make the roof
+   steeper: they follow.
+2. Do it with a wall that has a window. **Expect:** studs beside the window, a header over it. **Cut List** adds a schedule of the pieces.
+
+### 5.89 Rain and waste
+
+1. Open **Rain and Waste** with a roof that has gutters and choose **Make Downpipes**. **Expect:** pipes from the gutters to the ground.
+2. Raise the rain and choose **Apply**. **Expect:** more downpipes are needed.
+
+### 5.90 Damp and noise
+
+1. Open **Damp and Noise** and choose the outer wall. **Expect:** U-value, sound reduction, and whether water condenses in it.
+
+### 5.91 Solar panels
+
+1. Open **Solar panels** and choose **On every roof**. **Expect:** panels on the sunny slopes and the electricity of the year.
+2. Create a tall mass to the south. **Expect:** the shade in percent rises and the electricity falls.
+
+### 5.92 Earthquake and wind
+
+1. With columns, slabs and concrete walls, open **Earthquake and Wind**. **Expect:** the forces and movement of each floor.
+2. Put a concrete wall at one edge only. **Expect:** the floor turns, said in words, with **Select What Hangs** where something begins in the air.
+
+### 5.93 Editing in sections and elevations
+
+1. Open a section, select a window and drag it up and to the side. **Expect:** it moves both ways in steps of 5 cm; one Undo takes both back.
+2. Drag a level line up. **Expect:** the storey goes along.
+3. Choose **Detail line** and click two corners of the drawing. **Expect:** the line snaps to them and stays in this view only.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

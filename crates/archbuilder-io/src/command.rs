@@ -317,6 +317,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     crate::picture::register(registry)?;
     crate::clash::register(registry)?;
     crate::daylight::register(registry)?;
+    crate::solar::register(registry)?;
     crate::weather::register(registry)?;
     crate::price_list::register(registry)?;
     crate::light::register(registry)?;
