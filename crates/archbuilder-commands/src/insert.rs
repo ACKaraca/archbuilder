@@ -295,7 +295,7 @@ pub(crate) fn next_name(snapshot: &Snapshot, kind: Kind, wall: ObjectId, languag
     clippy::too_many_lines,
     reason = "the options of one placement, in order"
 )]
-fn place(ctx: &mut Context<'_>, kind: Kind, p: PlaceInsert) -> Result<InsertPlaced> {
+pub(crate) fn place(ctx: &mut Context<'_>, kind: Kind, p: PlaceInsert) -> Result<InsertPlaced> {
     if kind == Kind::Opening {
         return place_opening(ctx, p);
     }

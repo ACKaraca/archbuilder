@@ -755,7 +755,11 @@ fn beam_of(ctx: &mut Context<'_>, s: &BeamParams, brace: bool) -> Result<(Object
     Ok((storey.id, beam))
 }
 
-fn create_beam(ctx: &mut Context<'_>, p: BeamParams, brace: bool) -> Result<MemberCreated> {
+pub(crate) fn create_beam(
+    ctx: &mut Context<'_>,
+    p: BeamParams,
+    brace: bool,
+) -> Result<MemberCreated> {
     let (Some(start), Some(end), None) = (p.start, p.end, &p.grids) else {
         return Err(invalid());
     };

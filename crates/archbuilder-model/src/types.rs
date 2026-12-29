@@ -1131,6 +1131,8 @@ pub mod room {
     pub const FIRE_ZONE: usize = 19;
     /// The tiles of the floor and the walls ([`crate::tiling`]), as JSON.
     pub const TILING: usize = 20;
+    /// How its floor is heated ([`crate::floor_heating::Heating`]), as JSON.
+    pub const HEATING: usize = 21;
 }
 
 /// Field positions of `archbuilder.roof`.
@@ -5213,6 +5215,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             ],
             vec![text_field("fire_zone", NAME_BYTES)],
             vec![text_field("tiling", crate::tiling::MAX_BYTES)],
+            vec![text_field("heating", crate::floor_heating::MAX_BYTES)],
         ],
         STOREY => vec![vec![{
             let mut of = reference_to(STOREY);
@@ -5905,7 +5908,7 @@ mod tests {
                 (crate::design_option::FIELD, 5),
             ]
         );
-        assert_eq!(fields.len(), room::TILING + 1);
+        assert_eq!(fields.len(), room::HEATING + 1);
         for (at, name) in [(room::LABEL_X, "label_x"), (room::LABEL_Y, "label_y")] {
             assert_eq!(
                 (fields[at].name.as_str(), fields[at].since_minor),
@@ -6287,6 +6290,7 @@ mod tests {
                     ("label_y", room::LABEL_Y),
                     ("fire_zone", room::FIRE_ZONE),
                     ("tiling", room::TILING),
+                    ("heating", room::HEATING),
                 ],
             ),
             (

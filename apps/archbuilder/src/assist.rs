@@ -1134,7 +1134,7 @@ fn selected(cx: &PanelContext<'_>) -> Vec<ObjectId> {
 }
 
 /// The storey of the plan view the tab shows.
-fn active_storey(tab: TabId, snapshot: &Snapshot) -> Option<ObjectId> {
+pub(crate) fn active_storey(tab: TabId, snapshot: &Snapshot) -> Option<ObjectId> {
     let view = crate::plan_state::current_in(tab, snapshot)?;
     crate::plan_state::storey_of(snapshot, view).map(|(storey, _)| storey)
 }

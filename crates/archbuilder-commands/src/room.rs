@@ -185,7 +185,7 @@ fn finish(ctx: &mut Context<'_>, storey: ObjectId, ids: Vec<ObjectId>) -> Result
     })
 }
 
-fn place(ctx: &mut Context<'_>, p: PlaceRoom) -> Result<RoomsPlaced> {
+pub(crate) fn place(ctx: &mut Context<'_>, p: PlaceRoom) -> Result<RoomsPlaced> {
     let storey = crate::wall::storey_for(ctx, p.storey)?.id;
     if p.points.is_empty() || p.points.len() > MAX_PLACED {
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));

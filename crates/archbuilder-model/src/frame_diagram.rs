@@ -126,7 +126,9 @@ fn upright(value: f64, plane: &Vector3) -> f64 {
 
 impl Solved {
     /// The members with their ends and what is along them.
-    fn members(&self) -> impl Iterator<Item = (&analytical::Element, [Point3; 2], &Along)> {
+    pub(crate) fn members(
+        &self,
+    ) -> impl Iterator<Item = (&analytical::Element, [Point3; 2], &Along)> {
         let node = |n: usize| self.model.nodes.get(n).copied();
         self.model
             .members

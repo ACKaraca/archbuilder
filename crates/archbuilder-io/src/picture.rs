@@ -118,6 +118,29 @@ pub struct SaveImage {
     /// How far that picture is turned to the left from there, in degrees.
     #[serde(default)]
     pub sky_turn: f64,
+    /// A photograph (`.png` or `.jpg`) the model is put in: the picture takes its shape, and the
+    /// ground in it the shadow of the model.
+    #[serde(default)]
+    pub photo: Option<String>,
+    /// The elevation of the ground in that photograph, in meters.
+    #[serde(default)]
+    pub ground: f64,
+    /// The camera in place of that of the viewport: the eye, the point it looks at and the
+    /// vertical field of view in radians.
+    #[serde(default)]
+    pub camera: Option<TakenFrom>,
+}
+
+/// The camera of a photograph.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TakenFrom {
+    /// The eye, in meters.
+    pub eye: [f64; 3],
+    /// The point it looks at.
+    pub target: [f64; 3],
+    /// The vertical field of view in radians.
+    pub fov: f64,
 }
 
 /// Parameters of `archbuilder.view.save_presentation`.
@@ -211,9 +234,10 @@ impl SaveImage {
             && time.is_none_or(|t| sun::parse_time(t).is_some())
             && date.is_none_or(|d| sun::parse_date(d).is_some())
             && (0.0..=1.0).contains(&self.clouds)
-            && (-360.0..=360.0).contains(&self.sky_turn))
-        .then_some(())
-        .ok_or_else(invalid)
+            && (-360.0..=360.0).contains(&self.sky_turn)
+            && self.ground.abs() < 1.0e4)
+            .then_some(())
+            .ok_or_else(invalid)
     }
 }
 

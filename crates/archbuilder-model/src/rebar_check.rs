@@ -20,7 +20,7 @@ use crate::{material, spatial, structural};
 /// The partial factors of concrete and steel, and the elastic modulus of steel in MPa.
 const CONCRETE_FACTOR: f64 = 1.5;
 const STEEL_FACTOR: f64 = 1.15;
-const STEEL_MODULUS: f64 = 200_000.0;
+pub(crate) const STEEL_MODULUS: f64 = 200_000.0;
 /// The strain of concrete at its edge when it fails.
 const CRUSHED: f64 = 0.0035;
 /// The largest moment of a section without bars in compression, as a part of `b d² fcd`.
@@ -28,7 +28,7 @@ const MOST_MOMENT: f64 = 0.295;
 /// The most steel in a section, as a part of its area.
 const MOST: f64 = 0.04;
 /// The weight of a cubic meter of reinforced concrete, in newtons.
-const CONCRETE_WEIGHT: f64 = 25_000.0;
+pub(crate) const CONCRETE_WEIGHT: f64 = 25_000.0;
 
 /// What is checked.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -212,15 +212,15 @@ fn bar_area(diameter: f64) -> f64 {
 
 /// The design strengths of the concrete and of the steel of a set, in Pa.
 #[derive(Clone, Copy)]
-struct Strengths {
-    concrete: f64,
-    characteristic: f64,
-    steel: f64,
+pub(crate) struct Strengths {
+    pub(crate) concrete: f64,
+    pub(crate) characteristic: f64,
+    pub(crate) steel: f64,
     yields: f64,
 }
 
 impl Strengths {
-    fn of(snapshot: &Snapshot, host: &Object, set: Option<&Rebar>) -> Self {
+    pub(crate) fn of(snapshot: &Snapshot, host: &Object, set: Option<&Rebar>) -> Self {
         let characteristic = rebar::strength_of(snapshot, host);
         let yields = set
             .map_or(rebar::Grade::default(), |s| s.grade)
@@ -251,18 +251,24 @@ impl Strengths {
     }
 }
 
-type Sets = Vec<(Rebar, Arc<Object>)>;
+pub(crate) type Sets = Vec<(Rebar, Arc<Object>)>;
 
-/// Checks the bars of every concrete column and beam and of every element that holds a set.
-/// `frame` gives the forces.
-#[must_use]
-pub fn check(snapshot: &Snapshot, frame: Option<&Solved>, options: &Options) -> Vec<Row> {
+/// The sets of bars of every element that holds some.
+pub(crate) fn sets_of(snapshot: &Snapshot) -> BTreeMap<ObjectId, Sets> {
     let mut sets: BTreeMap<ObjectId, Sets> = BTreeMap::new();
     for object in spatial::objects(snapshot, REBAR) {
         if let Some(set) = Rebar::from_values(&object.values) {
             sets.entry(set.host).or_default().push((set, object));
         }
     }
+    sets
+}
+
+/// Checks the bars of every concrete column and beam and of every element that holds a set.
+/// `frame` gives the forces.
+#[must_use]
+pub fn check(snapshot: &Snapshot, frame: Option<&Solved>, options: &Options) -> Vec<Row> {
+    let sets = sets_of(snapshot);
     let mut out = Vec::new();
     for key in [COLUMN, BEAM, FLOOR, WALL, FOUNDATION, STAIR] {
         for host in spatial::objects(snapshot, key) {
@@ -288,6 +294,24 @@ fn is_retaining(object: &Object) -> bool {
     Foundation::from_values(&object.values).is_some_and(|f| f.kind == FoundationKind::RetainingWall)
 }
 
+/// The section of the column or beam `host` when it is a rectangle or a circle of concrete.
+pub(crate) fn concrete_section(snapshot: &Snapshot, key: &str, host: &Object) -> Option<Section> {
+    let id = host.values.get(if key == COLUMN {
+        types::column::SECTION
+    } else {
+        types::beam::SECTION
+    });
+    let Some(Some(arc_doc::Value::Reference(id))) = id else {
+        return None;
+    };
+    let section = structural::section(snapshot, *id).filter(|s| {
+        s.class == Material::Concrete && matches!(s.shape, Shape::Rect | Shape::Round)
+    })?;
+    // A member of another material than its section says is not concrete.
+    let made_of = material::element_material(snapshot, key, host);
+    (made_of == section.material || rebar::concrete_strength(&made_of).is_some()).then_some(section)
+}
+
 /// The rows of the column or beam `host`.
 fn member(
     snapshot: &Snapshot,
@@ -297,24 +321,9 @@ fn member(
     frame: Option<&Solved>,
     options: &Options,
 ) -> Vec<Row> {
-    let id = host.0.values.get(if key == COLUMN {
-        types::column::SECTION
-    } else {
-        types::beam::SECTION
-    });
-    let Some(Some(arc_doc::Value::Reference(id))) = id else {
+    let Some(section) = concrete_section(snapshot, key, host.0) else {
         return Vec::new();
     };
-    let Some(section) = structural::section(snapshot, *id)
-        .filter(|s| s.class == Material::Concrete && matches!(s.shape, Shape::Rect | Shape::Round))
-    else {
-        return Vec::new();
-    };
-    // A member of another material than its section says is not concrete.
-    let made_of = material::element_material(snapshot, key, host.0);
-    if made_of != section.material && rebar::concrete_strength(&made_of).is_none() {
-        return Vec::new();
-    }
     let long: Vec<&Rebar> = sets
         .iter()
         .map(|(s, _)| s)
@@ -381,6 +390,11 @@ fn spots(section: &Section, set: &Rebar) -> Vec<([f64; 2], f64)> {
     .collect()
 }
 
+/// The spots of all bars along a column, each with its area.
+pub(crate) fn column_bars(section: &Section, sets: &[&Rebar]) -> Vec<([f64; 2], f64)> {
+    sets.iter().flat_map(|s| spots(section, s)).collect()
+}
+
 fn column(
     host: (&Object, &str),
     section: &Section,
@@ -390,7 +404,7 @@ fn column(
     options: &Options,
 ) -> Row {
     let area = section.properties().area;
-    let bars: Vec<([f64; 2], f64)> = sets.iter().flat_map(|s| spots(section, s)).collect();
+    let bars = column_bars(section, sets);
     let given: f64 = bars.iter().map(|b| b.1).sum();
     let press = forces.iter().map(|(s, _)| -s.axial).fold(0.0, f64::max);
     let least = (options.column_least * area)
@@ -420,7 +434,7 @@ fn column(
 
 /// The moment a column takes in the plane of its width (`axis` 0) or its depth (1) while the force
 /// `axial` presses on it; 0 when that alone is too much.
-fn moment_with(
+pub(crate) fn moment_with(
     section: &Section,
     bars: &[([f64; 2], f64)],
     axis: usize,
@@ -467,14 +481,8 @@ fn moment_with(
     at(high).1.max(0.0)
 }
 
-fn beam(
-    host: (&Object, &str),
-    section: &Section,
-    sets: &[&Rebar],
-    strengths: Strengths,
-    forces: &[(&crate::frame::Station, f64)],
-) -> [Row; 2] {
-    let area = section.properties().area;
+/// The steel at the underside and at the top of a beam, and the depth of its bars.
+pub(crate) fn halves(section: &Section, sets: &[&Rebar]) -> ([f64; 2], f64) {
     // The bars of the lower and of the upper half count as those of the underside and the top.
     let mut given = [0.0_f64; 2];
     let mut d = section.depth * 0.9;
@@ -488,6 +496,18 @@ fn beam(
             }
         }
     }
+    (given, d)
+}
+
+fn beam(
+    host: (&Object, &str),
+    section: &Section,
+    sets: &[&Rebar],
+    strengths: Strengths,
+    forces: &[(&crate::frame::Station, f64)],
+) -> [Row; 2] {
+    let area = section.properties().area;
+    let (given, d) = halves(section, sets);
     let least = strengths.least_in_tension(section.width, d);
     // A moment that sags pulls at the underside.
     let mut largest = [0.0_f64; 2];
@@ -514,7 +534,7 @@ fn beam(
 }
 
 /// The steel of the meshes among `sets` for a meter, at `faces`.
-fn mesh(sets: &[(Rebar, Arc<Object>)], faces: &[MeshFace]) -> f64 {
+pub(crate) fn mesh(sets: &[(Rebar, Arc<Object>)], faces: &[MeshFace]) -> f64 {
     sets.iter()
         .filter(|(s, _)| s.layout == BarLayout::Mesh && faces.contains(&s.face))
         .map(|(s, _)| bar_area(s.diameter) / s.spacing)

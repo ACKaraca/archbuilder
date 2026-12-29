@@ -124,7 +124,7 @@ pub struct Finding {
 
 /// The use of a room as far as the regulation tells rooms apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Use {
+pub(crate) enum Use {
     Living,
     Bedroom,
     Kitchen,
@@ -145,7 +145,7 @@ const DWELLING: [(Use, &str, f64, f64); 5] = [
     (Use::Wc, "wc", 1.0, 1.2),
 ];
 
-fn use_of(name: &str) -> Use {
+pub(crate) fn use_of(name: &str) -> Use {
     let name = fold(name);
     let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
     let word = |words: &[&str]| {

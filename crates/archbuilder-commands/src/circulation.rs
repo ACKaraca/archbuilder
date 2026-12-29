@@ -91,7 +91,7 @@ fn meters(ctx: &Context<'_>, param: Option<&QuantityParam>) -> Result<Option<f64
 }
 
 /// The object `text` names (an identifier, else a name) among the records of kind `key`.
-fn named(snapshot: &Snapshot, key: &str, text: &str) -> Result<ObjectId> {
+pub(crate) fn named(snapshot: &Snapshot, key: &str, text: &str) -> Result<ObjectId> {
     let found = spatial::objects(snapshot, key).into_iter().find(|o| {
         o.id.to_string() == text.trim()
             || types::text(&o.values, 0).is_some_and(|n| names::same(n, text))
@@ -275,7 +275,7 @@ fn ramp_type_values(name: &str, max_slope: f64, thickness: f64) -> Vec<Option<Va
     values
 }
 
-fn define_ramp_type(ctx: &mut Context<'_>, p: DefineRampType) -> Result<TypeDefined> {
+pub(crate) fn define_ramp_type(ctx: &mut Context<'_>, p: DefineRampType) -> Result<TypeDefined> {
     let existing = p
         .type_ref
         .as_deref()
@@ -964,7 +964,7 @@ pub struct RampEdited {
 }
 
 /// Changes the ramp `id` as `change` says and reports what its runs are now.
-fn edit_ramp(
+pub(crate) fn edit_ramp(
     ctx: &mut Context<'_>,
     id: ObjectId,
     change: impl FnOnce(&Context<'_>, &mut Ramp) -> Result<()>,

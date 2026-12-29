@@ -72,12 +72,19 @@ pub(crate) fn running_prompt() -> &'static str {
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
     "stairframe",
+    "roomsurvey",
+    "floorheating",
+    "photomatch",
+    "vehicle",
+    "elevatortraffic",
     "electric",
     "pressure",
     "firesafety",
     "publish",
     "results",
     "rebarcheck",
+    "acoustics",
+    "masonry",
     "performance",
     "comfort",
     "maintenance",
@@ -617,6 +624,50 @@ fn services_tab() -> CommandTab {
                         archbuilder_commands::sizing::SYSTEM_SIZE,
                         "system-size",
                         ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-vehicle",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-vehicle-hint",
+                        }),
+                        "vehicle",
+                        "vehicle-way",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-elevator-traffic",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-elevator-traffic-hint",
+                        }),
+                        "elevatortraffic",
+                        "elevator-traffic",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-acoustics",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-acoustics-hint",
+                        }),
+                        "acoustics",
+                        "room-acoustics",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-floor-heating",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-floor-heating-hint",
+                        }),
+                        "floorheating",
+                        "floor-heating",
+                        ButtonSize::Small,
                     ),
                     icon_button(
                         Message {
@@ -1526,6 +1577,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "scan-build",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-room-survey",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-room-survey-hint",
+                            }),
+                            "roomsurvey",
+                            "room-survey",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -2149,6 +2211,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "rebar-check",
                             ButtonSize::Large,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-masonry",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-masonry-hint",
+                            }),
+                            "masonry",
+                            "masonry",
+                            ButtonSize::Large,
+                        ),
                     ],
                 ),
                 group(
@@ -2636,6 +2709,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         message_id: "ab-group-presentation",
                     },
                     vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-photo-match",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-photo-match-hint",
+                            }),
+                            "photomatch",
+                            "photo-match",
+                            ButtonSize::Small,
+                        ),
                         icon_button(
                             Message {
                                 message_id: "ab-tool-picture",
@@ -4440,6 +4524,8 @@ pub fn icons() -> Vec<(String, String)> {
     }
     icons![
         "stair-build",
+        "room-survey",
+        "floor-heating",
         "bilingual",
         "kitchen",
         "designs",
@@ -4690,6 +4776,11 @@ pub fn icons() -> Vec<(String, String)> {
         "analytical-solve",
         "results",
         "rebar-check",
+        "room-acoustics",
+        "masonry",
+        "elevator-traffic",
+        "vehicle-way",
+        "photo-match",
         "performance",
         "electric",
         "ratios",

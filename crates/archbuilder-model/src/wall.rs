@@ -1295,7 +1295,7 @@ pub(crate) fn simple(l: &[[f64; 2]]) -> bool {
     true
 }
 
-fn segments_meet(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+pub(crate) fn segments_meet(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     let (o1, o2, o3, o4) = (
         orient(a, b, c),
         orient(a, b, d),

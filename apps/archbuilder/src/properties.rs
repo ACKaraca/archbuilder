@@ -4422,6 +4422,7 @@ const KEPT: &[(&str, &str)] = &[
     (types::PROJECT, "lateral"),
     (types::PROJECT, "fire_water"),
     (types::ROOM, "tiling"),
+    (types::ROOM, "heating"),
     (types::BEAM_SYSTEM, "frame"),
     (types::MASS, "pulls"),
     (types::MASS, "panels"),

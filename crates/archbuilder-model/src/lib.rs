@@ -54,6 +54,7 @@ macro_rules! coded {
     (@count $head:ident $($tail:ident)*) => { 1 + coded!(@count $($tail)*) };
 }
 
+pub mod acoustics;
 pub mod analytical;
 pub mod annotation;
 pub mod area;
@@ -90,6 +91,7 @@ pub mod egress;
 pub mod electric;
 pub mod element_type;
 pub mod elevator;
+pub mod elevator_traffic;
 pub mod envelope;
 pub mod error;
 pub mod explode;
@@ -104,6 +106,7 @@ pub mod fire_water;
 pub mod fitting;
 pub mod floor;
 pub mod floor_edge;
+pub mod floor_heating;
 pub mod foreign;
 pub mod formwork;
 pub mod foundation;
@@ -128,6 +131,7 @@ pub mod join;
 pub mod key_table;
 pub mod keynote;
 pub mod kitchen;
+pub mod land_shares;
 pub mod lateral;
 pub mod layered;
 pub mod leaves;
@@ -137,6 +141,7 @@ pub mod loads;
 pub mod low_voltage;
 mod made;
 pub mod maintenance;
+pub mod masonry;
 pub mod mass;
 pub mod massing;
 pub mod material;
@@ -152,6 +157,7 @@ pub mod payment;
 pub mod penetrations;
 pub mod performance;
 pub mod phase;
+pub mod photo_match;
 pub mod photometry;
 pub mod pick;
 pub mod plan;
@@ -168,6 +174,7 @@ pub mod railing;
 pub mod ramp;
 pub mod rebar;
 pub mod rebar_check;
+pub mod rebar_proof;
 pub mod recognize;
 pub mod register;
 pub mod requirement;
@@ -179,6 +186,7 @@ pub mod roof_edge;
 pub mod roof_extrusion;
 pub mod room;
 pub mod room_labels;
+pub mod room_survey;
 pub mod run;
 pub mod sash;
 pub mod scan_build;
@@ -222,6 +230,7 @@ pub mod underlay;
 pub mod units;
 pub mod validate;
 pub mod variable;
+pub mod vehicle;
 pub mod view;
 pub mod view_look;
 pub mod view_settings;
@@ -638,6 +647,16 @@ pub mod defaults {
             "Korkuluk 900"
         } else {
             "Railing 900"
+        }
+    }
+
+    /// The name of the type of ramps for vehicles in `language`.
+    #[must_use]
+    pub fn vehicle_ramp_type(language: &str) -> &'static str {
+        if turkish(language) {
+            "Araç rampası"
+        } else {
+            "Vehicle ramp"
         }
     }
 

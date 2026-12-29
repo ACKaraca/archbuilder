@@ -1,10 +1,12 @@
 //! `archbuilder.rebar.check`: the bars of the concrete elements beside what the code and the
-//! forces of the frame ask for, and the safety of the retaining walls
-//! ([`archbuilder_model::rebar_check`]).
+//! forces of the frame ask for, the safety of the retaining walls
+//! ([`archbuilder_model::rebar_check`]), and the proofs of slabs, columns and joints
+//! ([`archbuilder_model::rebar_proof`]).
 
 use arc_base::{Error, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use archbuilder_model::rebar_check::{Options, Soil, check, stands};
+use archbuilder_model::rebar_proof;
 use archbuilder_model::types::{LOAD_CASE, LOAD_COMBINATION};
 use archbuilder_model::{frame_diagram, spatial};
 use schemars::JsonSchema;
@@ -45,6 +47,19 @@ pub struct CheckRebar {
     /// The safety asked for against tipping over and sliding; 1.5.
     #[serde(default)]
     pub safety: Option<f64>,
+    /// The load on slabs beside their own weight, multiplied for the design, in kN/m²; 6.
+    #[serde(default)]
+    pub slab_load: Option<f64>,
+    /// The length a column buckles over as a part of its free length; 1.
+    #[serde(default)]
+    pub buckling: Option<f64>,
+    /// How much stronger the columns of a joint are to be than its beams; 1.2.
+    #[serde(default)]
+    pub joint: Option<f64>,
+    /// The minutes the concrete is to stand in a fire: 30, 60, 90, 120 or 180, or 0 for no proof;
+    /// 60.
+    #[serde(default)]
+    pub fire: Option<u16>,
 }
 
 /// The bars at one place of an element. Areas in cm²; for a meter for `ties`, `mesh`, `upright`,
@@ -86,6 +101,26 @@ pub struct WallStand {
     pub stands: bool,
 }
 
+/// One proof of an element.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProofRow {
+    /// The element.
+    pub element: IdParam,
+    /// Its name.
+    pub name: String,
+    /// `punching` (the stress in the slab around a column in MPa), `slender` (the slenderness of a
+    /// column), `buckling` (the part of its strength that is used), `joint` (the strength of the
+    /// columns as a part of that of the beams), `fire_size` or `fire_depth` (the size and the
+    /// depth of the bars in mm).
+    pub kind: String,
+    /// What there is.
+    pub value: f64,
+    /// What it is held against: the least for `joint`, `fire_size` and `fire_depth`, else the most.
+    pub limit: f64,
+    /// Whether it holds.
+    pub holds: bool,
+}
+
 /// What `archbuilder.rebar.check` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RebarReport {
@@ -95,14 +130,33 @@ pub struct RebarReport {
     pub rows: Vec<RebarRow>,
     /// The retaining walls, those that do not hold first.
     pub walls: Vec<WallStand>,
+    /// The proofs, those that do not hold first.
+    pub proofs: Vec<ProofRow>,
 }
 
-fn options(p: &CheckRebar) -> Result<Options> {
-    let number = |v: Option<f64>, usual: f64, factor: f64, (low, high): (f64, f64)| match v {
+fn number(v: Option<f64>, usual: f64, factor: f64, (low, high): (f64, f64)) -> Result<f64> {
+    match v {
         None => Ok(usual),
         Some(v) if (low..=high).contains(&v) => Ok(v * factor),
         Some(_) => Err(Error::new(arc_command::error::codes::PARAMS_INVALID)),
-    };
+    }
+}
+
+fn proof_options(p: &CheckRebar) -> Result<rebar_proof::Options> {
+    let d = rebar_proof::Options::default();
+    let fire = p.fire.unwrap_or(d.fire);
+    if fire != 0 && !rebar_proof::FIRE.contains(&fire) {
+        return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+    }
+    Ok(rebar_proof::Options {
+        slab_load: number(p.slab_load, d.slab_load, 1.0e3, (0.0, 1000.0))?,
+        buckling: number(p.buckling, d.buckling, 1.0, (0.5, 5.0))?,
+        joint: number(p.joint, d.joint, 1.0, (0.5, 5.0))?,
+        fire,
+    })
+}
+
+fn options(p: &CheckRebar) -> Result<Options> {
     let d = Options::default();
     let s = d.soil;
     Ok(Options {
@@ -126,6 +180,7 @@ fn options(p: &CheckRebar) -> Result<Options> {
 fn report(ctx: &Context<'_>, p: &CheckRebar) -> Result<RebarReport> {
     let snapshot = ctx.snapshot();
     let options = options(p)?;
+    let proofs = proof_options(p)?;
     if p.case.is_some() && p.combination.is_some() {
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
     }
@@ -165,6 +220,24 @@ fn report(ctx: &Context<'_>, p: &CheckRebar) -> Result<RebarReport> {
                 sliding: s.sliding,
                 pressure: s.pressure.is_finite().then_some(s.pressure / 1.0e3),
                 stands: s.stands,
+            })
+            .collect(),
+        proofs: rebar_proof::check(snapshot, solved.as_ref(), &proofs)
+            .into_iter()
+            .map(|r| {
+                let unit = match r.kind {
+                    rebar_proof::Kind::Punching => 1.0e-6,
+                    rebar_proof::Kind::FireSize | rebar_proof::Kind::FireDepth => 1.0e3,
+                    _ => 1.0,
+                };
+                ProofRow {
+                    element: IdParam(r.host),
+                    name: r.name,
+                    kind: r.kind.name().to_owned(),
+                    value: r.value * unit,
+                    limit: r.limit * unit,
+                    holds: r.holds,
+                }
             })
             .collect(),
     })

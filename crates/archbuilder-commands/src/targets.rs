@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use arc_base::{Error, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use arc_doc::{FieldPath, Value};
+use archbuilder_model::land_shares::{self, Entry};
 use archbuilder_model::targets::{self, Line, Targets};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,8 @@ pub const SET_TARGETS: &str = "archbuilder.project.set_targets";
 pub const RATIOS: &str = "archbuilder.model.ratios";
 /// The identifier of the report of the room program.
 pub const PROGRAM: &str = "archbuilder.model.program";
+/// The identifier of the report of the shares of the plot.
+pub const LAND_SHARES: &str = "archbuilder.model.land_shares";
 
 /// One line of the room program.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -85,6 +88,35 @@ pub struct SetTargets {
     /// Its parcel.
     #[serde(default)]
     pub parcel: Option<String>,
+    /// The whole the shares of the plot are out of; zero for 1000.
+    #[serde(default)]
+    pub land_whole: Option<u32>,
+    /// What is written down for the separately owned units, in place of what was before.
+    #[serde(default)]
+    pub land_units: Option<Vec<LandUnit>>,
+}
+
+/// A separately owned unit: the rooms of one department.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LandUnit {
+    /// The department its rooms are in.
+    pub department: String,
+    /// Its number; its place in the list when empty.
+    #[serde(default)]
+    pub number: String,
+    /// What it is, such as a dwelling or a shop.
+    #[serde(default)]
+    pub kind: String,
+    /// What a square meter of it is worth beside the others, 0.01 to 100; 1 when absent.
+    #[serde(default)]
+    pub factor: Option<f64>,
+    /// What belongs to it elsewhere, such as a cellar.
+    #[serde(default)]
+    pub extras: String,
+    /// Whether it belongs to all owners together and has no share.
+    #[serde(default)]
+    pub common: bool,
 }
 
 /// What `archbuilder.project.set_targets` returns.
@@ -132,6 +164,18 @@ fn set(ctx: &mut Context<'_>, p: SetTargets) -> Result<TargetsSet> {
         if let Some(given) = given {
             given.trim().clone_into(field);
         }
+    }
+    new.land.whole = p.land_whole.unwrap_or(new.land.whole);
+    if let Some(units) = p.land_units {
+        let of = |u: LandUnit| Entry {
+            department: u.department.trim().to_owned(),
+            number: u.number.trim().to_owned(),
+            kind: u.kind.trim().to_owned(),
+            factor: u.factor.unwrap_or(1.0),
+            extras: u.extras.trim().to_owned(),
+            common: u.common,
+        };
+        new.land.units = units.into_iter().map(of).collect();
     }
     let text = new
         .to_text()
@@ -244,6 +288,61 @@ fn ratios(ctx: &Context<'_>) -> RatioReport {
     }
 }
 
+/// A unit with its share of the plot; areas in square meters.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ShareRow {
+    /// Its number.
+    pub number: String,
+    /// The department its rooms are in.
+    pub department: String,
+    /// What it is.
+    pub kind: String,
+    /// Its storeys.
+    pub storeys: String,
+    /// Its area inside its walls.
+    pub net: f64,
+    /// Its area to the center lines of its walls.
+    pub gross: f64,
+    /// What a square meter of it is worth beside the others.
+    pub factor: f64,
+    /// What belongs to it elsewhere.
+    pub extras: String,
+    /// Whether it belongs to all owners together.
+    pub common: bool,
+    /// Its share out of the whole.
+    pub share: u32,
+}
+
+/// What `archbuilder.model.land_shares` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ShareReport {
+    /// The whole the shares are out of.
+    pub whole: u32,
+    /// The units.
+    pub units: Vec<ShareRow>,
+}
+
+fn shares(ctx: &Context<'_>) -> ShareReport {
+    let snapshot = ctx.snapshot();
+    let (units, whole) = land_shares::shares(snapshot, &Targets::of(snapshot).land);
+    let row = |s: land_shares::Share| ShareRow {
+        number: s.entry.number,
+        department: s.entry.department,
+        kind: s.entry.kind,
+        storeys: s.storeys,
+        net: s.net,
+        gross: s.gross,
+        factor: s.entry.factor,
+        extras: s.entry.extras,
+        common: s.entry.common,
+        share: s.part,
+    };
+    ShareReport {
+        whole,
+        units: units.into_iter().map(row).collect(),
+    }
+}
+
 /// A line of the program with what the model has of it.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ProgramRow {
@@ -345,6 +444,22 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             }
             .message_id,
             |ctx: &mut Context<'_>, _: ReportParams| Ok(program(ctx)),
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read]),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            LAND_SHARES,
+            Msg {
+                message_id: "ab-cmd-model-land-shares-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-model-land-shares-description",
+            }
+            .message_id,
+            |ctx: &mut Context<'_>, _: ReportParams| Ok(shares(ctx)),
         )
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read]),

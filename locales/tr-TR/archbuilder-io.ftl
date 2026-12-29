@@ -275,3 +275,4 @@ ab-cmd-bill-export-register-label = Metraj cetvelini yaz
 ab-cmd-bill-export-register-description = Her iş kaleminin miktarının elemanlardan nasıl çıktığını bir elektronik tablo dosyasına yazar.
 ab-io-register-empty = Projede iş kalemi yok. Önce keşif listesini oluşturun.
 ab-io-sky-invalid = Gökyüzü kullanılamıyor: çepeçevre bir görüntü olmalı; genişliği yüksekliğinin iki katı, en çok 8192 piksel geniş bir .hdr, .png veya .jpg dosyası.
+ab-io-photo-invalid = Fotoğraf okunamıyor. En çok 100 MB’lık bir .jpg ya da .png dosyası kullanın.

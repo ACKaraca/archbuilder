@@ -309,7 +309,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
 }
 
 /// A length typed in a unit of `per` to the meter.
-fn length(ui: &mut Ui, label: &str, value: &mut f64, range: (f64, f64), per: f64) {
+pub(crate) fn length(ui: &mut Ui, label: &str, value: &mut f64, range: (f64, f64), per: f64) {
     kit::field(ui, label, |ui, label| {
         let mut shown = *value * per;
         let typed = ui

@@ -208,7 +208,7 @@ pub(super) fn cloud(d: V, thick: f64, around: V, (sun, shine): (V, V)) -> V {
     // Thin clouds let the sun through, most beside it; thick ones are gray below.
     let lit = (0.10 + 0.15 * near.powi(24)) * (1.0 - 0.6 * thick);
     let gray = bright(around) * (0.95 - 0.35 * thick);
-    add(mul(shine, lit), [gray, gray, gray * 1.03])
+    add(mul(shine, lit), [gray * 0.96, gray, gray * 1.08])
 }
 
 /// The part of the light of the sun that clouds over the part `cover` of the sky leave.

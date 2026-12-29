@@ -80,6 +80,12 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::permit_window::show(ui, cx);
     crate::numbering_window::show(ui, cx);
     crate::tiling_window::show(ui, cx);
+    crate::heating_window::show(ui, cx);
+    crate::match_window::show(ui, cx);
+    crate::vehicle_window::show(ui, cx);
+    crate::traffic_window::show(ui, cx);
+    crate::acoustics_window::show(ui, cx);
+    crate::masonry_window::show(ui, cx);
     crate::frame_window::show(ui, cx);
     crate::envelope_window::show(ui, cx);
     crate::solar_window::show(ui, cx);
@@ -91,6 +97,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::cable_window::show(ui, cx);
     crate::precast_window::show(ui, cx);
     crate::stair_window::show(ui, cx);
+    crate::survey_window::show(ui, cx);
     crate::kitchen_window::show(ui, cx);
     crate::bilingual_window::show(ui, cx);
     crate::typical_window::show(ui, cx);

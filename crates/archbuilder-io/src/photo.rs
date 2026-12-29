@@ -15,9 +15,11 @@ use arc_mesh::TriMesh;
 use archbuilder_model::photometry::Spread;
 
 use crate::error::codes;
+pub use over::Photograph;
 pub use sky::Backdrop;
 use tree::Tree;
 
+mod over;
 mod sky;
 mod tree;
 
@@ -1199,6 +1201,15 @@ fn smoothed(mut pixels: Vec<Pixel>, width: usize) -> Vec<Pixel> {
     pixels
 }
 
+/// The light `v` as sRGB writes it, from 0 to 1.
+fn curved(v: f64) -> f64 {
+    if v <= 0.003_130_8 {
+        12.92 * v
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
+}
+
 fn byte(v: f64) -> u8 {
     #[allow(
         clippy::cast_possible_truncation,
@@ -1215,11 +1226,12 @@ fn developed(pixels: &[Pixel]) -> Vec<u8> {
         .iter()
         .map(|p| mul(by(p.light, p.first.color), 1.0 / p.first.cover.max(1.0e-3)))
         .collect();
-    #[allow(clippy::cast_precision_loss, reason = "a few million pixels")]
-    let count = colors.len().max(1) as f64;
+    let count = pixels.iter().map(|p| p.first.cover).sum::<f64>().max(1.0);
+    // What shows nothing of the model does not count.
     let mean = (colors
         .iter()
-        .map(|c| (bright(*c) + 1.0e-6).ln())
+        .zip(pixels)
+        .map(|(c, p)| p.first.cover * (bright(*c) + 1.0e-6).ln())
         .sum::<f64>()
         / count)
         .exp();
@@ -1234,12 +1246,7 @@ fn developed(pixels: &[Pixel]) -> Vec<u8> {
                 // A curve with a short toe and a long shoulder.
                 let v = (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14);
                 let v = v.clamp(0.0, 1.0);
-                let v = if v <= 0.003_130_8 {
-                    12.92 * v
-                } else {
-                    1.055 * v.powf(1.0 / 2.4) - 0.055
-                };
-                byte(v)
+                byte(curved(v))
             });
             [out[0], out[1], out[2], byte(p.first.cover)]
         })

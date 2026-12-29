@@ -144,6 +144,47 @@ fn the_program_says_what_is_missing_small_or_apart() {
 }
 
 #[test]
+fn each_unit_gets_its_share_of_the_plot() {
+    let (env, rooms, _) = house();
+    for (room, unit) in rooms.iter().zip(["Shop", "Flat 1"]) {
+        env.run(
+            "archbuilder.property.set",
+            json!({"objects": [room], "field": "department", "value": unit}),
+        )
+        .unwrap();
+    }
+    let shares = || {
+        let query = env.run("archbuilder.model.land_shares", json!({}));
+        query.unwrap().value
+    };
+    let before = shares();
+    assert_eq!(before["whole"], 1000);
+    assert_eq!(before["units"][0]["share"], 500, "{before}");
+    let drawn = || {
+        let table = archbuilder_model::figures::table(&env.document.snapshot(), 0.0, "tr");
+        table.texts.into_iter().any(|t| t.2.contains("2400"))
+    };
+    assert!(!drawn());
+    env.run(
+        "archbuilder.project.set_targets",
+        json!({"land_whole": 2400, "land_units": [
+            {"department": "Shop", "number": "Z1", "kind": "Shop", "factor": 2.0},
+        ]}),
+    )
+    .unwrap();
+    let after = shares();
+    let units = after["units"].as_array().unwrap();
+    let share = |name: &str| {
+        let unit = units.iter().find(|u| u["department"] == name).unwrap();
+        unit["share"].as_u64().unwrap()
+    };
+    assert_eq!((share("Shop"), share("Flat 1")), (1600, 800));
+    assert!(drawn());
+    let refused = json!({"land_units": [{"department": "Shop", "factor": 0.0}]});
+    assert!(env.run("archbuilder.project.set_targets", refused).is_err());
+}
+
+#[test]
 fn finishes_are_measured_by_room_without_doors() {
     let (env, rooms, _) = house();
     for (field, value) in [("floor_finish", "Parquet"), ("wall_finish", "Paint")] {

@@ -259,6 +259,10 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
             Intent::new(ui::PUBLISH)
         }
         ("electric" | "elektrik", []) => Intent::new(ui::ELECTRIC),
+        ("masonry" | "yigma" | "yığma", []) => Intent::new(ui::MASONRY),
+        ("acoustics" | "akustik" | "odaakustigi" | "odaakustiği", []) => {
+            Intent::new(ui::ACOUSTICS)
+        }
         ("rebarcheck" | "donatidenetimi" | "donatıdenetimi", []) => Intent::new(ui::REBAR_CHECK),
         ("pressure" | "basinc" | "basınç", []) => Intent::new(ui::PRESSURE),
         ("firesafety" | "yangin" | "yangın", []) => Intent::new(ui::EGRESS),
@@ -286,6 +290,15 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
             Intent::new(ui::FIRE_WATER)
         }
         ("kitchen" | "mutfak", []) => Intent::new(ui::KITCHEN),
+        ("floorheating" | "yerdenisitma" | "yerdenısıtma", []) => Intent::new(ui::FLOOR_HEATING),
+        ("elevatortraffic" | "asansorhesabi" | "asansörhesabı", []) => {
+            Intent::new(ui::ELEVATOR_TRAFFIC)
+        }
+        ("vehicle" | "arac" | "araç", []) => Intent::new(ui::VEHICLE),
+        ("photomatch" | "fotografayerlestir" | "fotoğrafayerleştir", []) => {
+            Intent::new(ui::PHOTO_MATCH)
+        }
+        ("roomsurvey" | "rolove" | "rölöve", []) => Intent::new(ui::ROOM_SURVEY),
         ("bilingual" | "ikidil", []) => Intent::new(ui::BILINGUAL),
         ("stairframe" | "merdiventasiyici" | "merdiventaşıyıcı", []) => {
             Intent::new(ui::STAIR_BUILD)
@@ -1620,6 +1633,34 @@ impl WallInteraction {
             }
             ui::KITCHEN => {
                 crate::kitchen_window::toggle();
+                Ok(())
+            }
+            ui::FLOOR_HEATING => {
+                crate::heating_window::toggle();
+                Ok(())
+            }
+            ui::MASONRY => {
+                crate::masonry_window::toggle();
+                Ok(())
+            }
+            ui::ACOUSTICS => {
+                crate::acoustics_window::toggle();
+                Ok(())
+            }
+            ui::ELEVATOR_TRAFFIC => {
+                crate::traffic_window::toggle();
+                Ok(())
+            }
+            ui::VEHICLE => {
+                crate::vehicle_window::toggle();
+                Ok(())
+            }
+            ui::PHOTO_MATCH => {
+                crate::match_window::toggle();
+                Ok(())
+            }
+            ui::ROOM_SURVEY => {
+                crate::survey_window::toggle();
                 Ok(())
             }
             ui::STAIR_BUILD => {

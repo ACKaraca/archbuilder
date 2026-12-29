@@ -118,7 +118,11 @@ fn invalid() -> Error {
 }
 
 /// The elements of the kind `key` that are named, or else selected.
-fn meant(ctx: &Context<'_>, given: Option<&Vec<IdParam>>, key: &str) -> Result<Vec<ObjectId>> {
+pub(crate) fn meant(
+    ctx: &Context<'_>,
+    given: Option<&Vec<IdParam>>,
+    key: &str,
+) -> Result<Vec<ObjectId>> {
     let is = |id: ObjectId| spatial::type_of(ctx.snapshot(), id).as_deref() == Some(key);
     match given {
         Some(ids) if ids.iter().all(|i| is(i.0)) => Ok(ids.iter().map(|i| i.0).collect()),

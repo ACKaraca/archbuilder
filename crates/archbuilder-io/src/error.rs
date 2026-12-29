@@ -166,7 +166,13 @@ pub mod codes {
         category: Category::Unsupported,
         message_id: "ab-io-picture-needs-window",
     };
-    /// A file that is no picture of the sky all around.
+    /// A file that cannot be read as a photograph.
+    pub const PHOTO_INVALID: ErrorCode = ErrorCode {
+        code: "ab.io.photo_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-io-photo-invalid",
+    };
+    /// The file named as the sky is no picture all around.
     pub const SKY_INVALID: ErrorCode = ErrorCode {
         code: "ab.io.sky_invalid",
         category: Category::InvalidInput,
