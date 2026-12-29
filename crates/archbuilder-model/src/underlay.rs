@@ -213,6 +213,7 @@ impl Drawing {
 
     /// The drawing `bytes` hold; `None` when they are damaged or beyond a limit.
     #[must_use]
+    #[allow(clippy::cognitive_complexity, reason = "one step after the other")]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader(bytes);
         let mut out = Self {

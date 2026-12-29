@@ -425,6 +425,7 @@ fn cleaned(points: impl Iterator<Item = [f64; 2]>, filled: bool) -> Option<Vec<[
 
 /// The lines the drafting objects of `space` draw, in meters, the names of their layers and how
 /// many primitives were left out.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn raw_lines(
     ctx: &Context<'_>,
     snapshot: &Snapshot,

@@ -369,6 +369,7 @@ fn made(steps: &[Step], report: &RunReport, command: &str) -> usize {
 }
 
 /// What was made and what a person should look at.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn told(
     turkish: bool,
     floors: &[Floor],

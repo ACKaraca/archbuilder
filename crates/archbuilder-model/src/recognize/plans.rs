@@ -75,7 +75,7 @@ pub fn floor_of(text: &str) -> Option<i32> {
                     .find(|(all, _)| all.contains(w))
                     .map(|(_, n)| *n)
             };
-            at.and(words.iter().find_map(|w| named(w)))
+            at.and(words.iter().find_map(named))
         });
     let has = |all: &[&str]| words.iter().any(|w| all.contains(w));
     if has(&["BODRUM", "BASEMENT"]) {

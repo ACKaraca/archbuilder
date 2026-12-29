@@ -303,6 +303,8 @@ impl Window {
     }
 
     fn keep_folder(&mut self, done: &mut Vec<Action>) {
+        // What is still read belongs to the old folder.
+        self.job = None;
         self.files = None;
         self.chosen = None;
         self.things.clear();
@@ -317,10 +319,10 @@ impl Window {
 
     /// The folder and what it holds.
     fn library(&mut self, ui: &mut Ui, snapshot: &Snapshot, say: &Say<'_>, done: &mut Vec<Action>) {
-        let changed = kit::field(ui, &say.text(&FOLDER), |ui, id| {
-            ui.add(kit::edit(&mut self.folder).desired_width(ui.available_width()))
-                .labelled_by(id)
-                .lost_focus()
+        let (typing, changed) = kit::field(ui, &say.text(&FOLDER), |ui, id| {
+            let edit = kit::edit(&mut self.folder).desired_width(ui.available_width());
+            let field = ui.add(edit).labelled_by(id);
+            (field.has_focus(), field.lost_focus())
         });
         if changed {
             self.keep_folder(done);
@@ -333,6 +335,7 @@ impl Window {
                 })));
             }
             if ui.button(say.text(&REFRESH)).clicked() {
+                self.job = None;
                 self.files = None;
             }
         });
@@ -342,7 +345,7 @@ impl Window {
             return;
         }
         let Some(files) = &self.files else {
-            if self.job.is_none() {
+            if self.job.is_none() && !typing {
                 self.job = Some(Job::Files(aside(ui.ctx(), move || listed(&folder))));
             }
             kit::note(ui, &say.text(&READING));

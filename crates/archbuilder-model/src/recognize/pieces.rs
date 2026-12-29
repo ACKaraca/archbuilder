@@ -64,8 +64,11 @@ const NARROWER: [(&str, f64, &str, [f64; 2]); 3] = [
     ("sofa_three", 1.9, "sofa_two", [1.6, 0.9]),
 ];
 
+/// The least and the most of a length, in meters.
+type Range = (f64, f64);
+
 /// What can be told by its size alone: the family, its widths and its depths.
-const SIZES: [(&str, (f64, f64), (f64, f64)); 5] = [
+const SIZES: [(&str, Range, Range); 5] = [
     ("bed_double", (1.35, 1.9), (1.9, 2.3)),
     ("bed_single", (0.8, 1.2), (1.85, 2.2)),
     ("bathtub", (1.45, 1.9), (0.65, 0.85)),

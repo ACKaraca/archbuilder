@@ -246,6 +246,7 @@ impl Category {
 
     /// The fields a new schedule of the category shows.
     #[must_use]
+    #[allow(clippy::too_many_lines, reason = "one step after the other")]
     pub const fn default_fields(self) -> &'static [&'static str] {
         match self {
             Self::Doors | Self::Windows => &["mark", "type", "width", "height"],

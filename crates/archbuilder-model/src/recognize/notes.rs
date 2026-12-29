@@ -93,12 +93,15 @@ fn sill(text: &str) -> Option<f64> {
     ((after.is_empty() || after == "CM" || after == "M") && (0.05..=2.5).contains(&v)).then_some(v)
 }
 
+/// Where a text stands, with the size and the sill it gives.
+type Written = ([f64; 2], Option<(f64, f64)>, Option<f64>);
+
 /// Gives `openings` the heights written beside them.
 pub(super) fn heights(openings: &mut [Opening], walls: &[Wall], labels: &[Label]) {
-    let sizes: Vec<_> = labels
+    let sizes: Vec<Written> = labels
         .iter()
         .flat_map(|l| l.text.lines().map(move |t| (l.at, t)))
-        .filter_map(|(at, t)| Some((at, size(t), sill(t))))
+        .map(|(at, t)| (at, size(t), sill(t)))
         .filter(|(_, size, sill)| size.is_some() || sill.is_some())
         .collect();
     for opening in openings {
@@ -110,7 +113,7 @@ pub(super) fn heights(openings: &mut [Opening], walls: &[Wall], labels: &[Label]
             let d = far(at, middle);
             (d < opening.width * 0.5 + 1.2).then_some(d)
         };
-        let best = |of: &dyn Fn(&([f64; 2], Option<(f64, f64)>, Option<f64>)) -> Option<f64>| {
+        let best = |of: &dyn Fn(&Written) -> Option<f64>| {
             sizes
                 .iter()
                 .filter_map(|s| Some((near(s.0)?, of(s)?)))

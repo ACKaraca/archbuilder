@@ -61,8 +61,7 @@ impl Env {
     }
 
     fn ok(&self, command: &str, params: Json) -> Json {
-        let done = self.run(command, params);
-        done.unwrap_or_else(|e| panic!("{command}: {e:?}")).value
+        self.run(command, params).unwrap().value
     }
 
     fn save(&self, path: &std::path::Path) {

@@ -426,6 +426,7 @@ fn transfer_families(
 ///
 /// # Errors
 /// The errors of the transaction and of the model's rules.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 pub fn transfer(
     ctx: &mut Context<'_>,
     source: &Snapshot,

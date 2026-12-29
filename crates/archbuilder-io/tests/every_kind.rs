@@ -534,6 +534,7 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     values[types::underlay::SCALE] = Some(arc_doc::Value::F64(1.0));
     values[types::underlay::DRAWING] = Some(archbuilder_model::underlay::drawing_value(
         &archbuilder_model::underlay::Drawing {
+            blocks: Vec::new(),
             base: [0.0; 2],
             layers: vec!["0".to_owned()],
             paths: vec![archbuilder_model::underlay::Path {

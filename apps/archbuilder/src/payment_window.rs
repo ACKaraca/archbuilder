@@ -263,6 +263,7 @@ pub fn analysis(
 }
 
 /// The parts of the price of one work, to be changed and saved.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn parts(
     ui: &mut Ui,
     draft: &mut Analysis,
@@ -295,7 +296,8 @@ fn parts(
                             ui.add(
                                 egui::TextEdit::singleline(text)
                                     .char_limit(most)
-                                    .desired_width(wide),
+                                    // A grid gives a new column too little room by itself.
+                                    .min_size(egui::vec2(wide, 0.0)),
                             )
                             .on_hover_text(say.text(name));
                         }
