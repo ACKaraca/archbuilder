@@ -274,6 +274,9 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("solar" | "gunespaneli" | "güneşpaneli", []) => Intent::new(ui::SOLAR),
         ("envelope" | "yogusma" | "yoğuşma" | "sesyalitimi", []) => Intent::new(ui::ENVELOPE),
         ("drainage" | "yagmursuyu" | "yağmursuyu" | "pissu", []) => Intent::new(ui::DRAINAGE),
+        ("firewater" | "sprinkler" | "yangintesisati" | "yangıntesisatı", []) => {
+            Intent::new(ui::FIRE_WATER)
+        }
         ("typical" | "tipikkat", []) => Intent::new(ui::TYPICAL),
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
         ("library" | "kitaplik", []) => Intent::new(ui::LIBRARY),
@@ -1570,6 +1573,10 @@ impl WallInteraction {
             }
             ui::DRAINAGE => {
                 crate::drainage_window::toggle();
+                Ok(())
+            }
+            ui::FIRE_WATER => {
+                crate::fire_water_window::toggle();
                 Ok(())
             }
             ui::LATERAL => {

@@ -230,7 +230,8 @@ pub fn arrange(
                 .map(|l| l.bounds(l.at)),
         )
         .collect();
-    let lines = model_lines(snapshot, view, height);
+    // The whole view is drawn for them: only when a tag needs them.
+    let lines = std::cell::LazyCell::new(|| model_lines(snapshot, view, height));
     let mut moved: HashSet<ObjectId> = HashSet::new();
     for _ in 0..ROUNDS {
         let mut changed = false;

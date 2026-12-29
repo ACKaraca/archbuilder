@@ -568,6 +568,29 @@ impl Field {
     }
 }
 
+/// The longest way from inside each of `rooms` to the nearest of `targets` on `storey`; infinite
+/// when there is no way, `None` for a room without a free place.
+#[must_use]
+pub fn farthest(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    width: f64,
+    rooms: &[Boundary],
+    targets: &[P],
+) -> Vec<Option<f64>> {
+    let ground = ground(snapshot, storey, width);
+    let field = ground.field(targets);
+    rooms
+        .iter()
+        .map(|room| {
+            ground
+                .inside(room)
+                .map(|cell| field.at(cell).map_or(f64::INFINITY, |(far, _)| far))
+                .reduce(f64::max)
+        })
+        .collect()
+}
+
 /// A path to walk.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Path {

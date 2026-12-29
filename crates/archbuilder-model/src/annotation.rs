@@ -1048,7 +1048,12 @@ pub const TAG_MARK: &str = "{mark}";
 
 /// The middle of the plan extent of the element `id`, where its tag stands.
 fn middle_of(snapshot: &Snapshot, id: ObjectId) -> Option<[f64; 2]> {
-    let mut points: Vec<[f64; 3]> = crate::pick::outline(snapshot, &[], id).concat();
+    // A beam keeps its middle whatever is joined to it.
+    let body = spatial::get(snapshot, id).and_then(|o| crate::structural::plain_body(snapshot, &o));
+    let mut points: Vec<[f64; 3]> = body.map_or_else(
+        || crate::pick::outline(snapshot, &[], id).concat(),
+        |b| (b.outlines.iter().flatten().map(|p| [p[0], p[1], 0.0])).collect(),
+    );
     if points.is_empty()
         && let Some(c) = spatial::get(snapshot, id)
             .filter(|_| spatial::type_of(snapshot, id).as_deref() == Some(crate::types::COMPONENT))
@@ -1152,7 +1157,10 @@ pub fn tag_text(
             None => mark,
         });
     };
-    let q = crate::quantity::of(snapshot, &object);
+    // The quantities and the materials are worked out only for a template that names them.
+    let q = (template.contains("{width}") || template.contains("{height}"))
+        .then(|| crate::quantity::of(snapshot, &object))
+        .flatten();
     let units = spatial::unit_settings(snapshot);
     let length = |v: Option<f64>| {
         v.map(|v| {
@@ -1165,9 +1173,10 @@ pub fn tag_text(
         .and_then(|l| l.layers.into_iter().find(|l| l.thickness > 1.0e-9))
         .map(|l| l.material)
         .unwrap_or_default();
-    let keynote = crate::material::Library::of(snapshot)
-        .get(&material)
-        .map(|m| m.keynote.clone())
+    let keynote = template
+        .contains("{keynote}")
+        .then(|| crate::material::Library::of(snapshot))
+        .and_then(|l| l.get(&material).map(|m| m.keynote.clone()))
         .unwrap_or_default();
     Some(
         template

@@ -113,6 +113,8 @@ pub mod ui {
     pub const TILING: &str = "archbuilder.room.tiling_window";
     /// Opens or closes the window of rain and waste water.
     pub const DRAINAGE: &str = "archbuilder.system.drainage_window";
+    /// Opens or closes the window of the water against fire.
+    pub const FIRE_WATER: &str = "archbuilder.system.fire_water_window";
     /// Opens or closes the window of earthquake and wind.
     pub const LATERAL: &str = "archbuilder.structure.lateral_window";
     /// Opens or closes the window of free forms.

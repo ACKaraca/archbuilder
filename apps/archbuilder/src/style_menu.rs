@@ -82,6 +82,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::free_window::show(ui, cx);
     crate::lateral_window::show(ui, cx);
     crate::drainage_window::show(ui, cx);
+    crate::fire_water_window::show(ui, cx);
     crate::typical_window::show(ui, cx);
     crate::programme_window::show(ui, cx);
     crate::key_table_window::show(ui, cx);

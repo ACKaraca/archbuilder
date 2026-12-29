@@ -70,7 +70,7 @@ pub(crate) struct Entry<T> {
 }
 
 pub(crate) type Store<T> = Mutex<Vec<Entry<T>>>;
-const CACHE_ENTRIES: usize = 256;
+const CACHE_ENTRIES: usize = 512;
 
 fn same(a: &[Arc<Object>], b: &[Arc<Object>]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| Arc::ptr_eq(x, y))

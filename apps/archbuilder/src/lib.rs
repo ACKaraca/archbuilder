@@ -83,7 +83,8 @@ pub mod extract_wall;
 pub mod family_editor;
 mod film_window;
 mod filter_editor;
-pub mod floor_sketch;
+pub mod fire_water_window;
+mod floor_sketch;
 pub mod floor_tool;
 mod frame_window;
 mod free_window;
@@ -348,6 +349,8 @@ fn link_dialog() -> PathDialog {
             extensions: ["archb", "ifc"]
                 .into_iter()
                 .chain(archbuilder_io::cloud::EXTENSIONS)
+                .chain(archbuilder_io::model_file::EXTENSIONS)
+                .chain(archbuilder_io::map_file::EXTENSIONS)
                 .map(Into::into)
                 .collect(),
         }],
@@ -709,6 +712,50 @@ fn price_dialog() -> PathDialog {
     }
 }
 
+fn terrain_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Open,
+        title: Message {
+            message_id: "ab-terrain-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-terrain-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: ["csv", "txt", "xyz"]
+                .into_iter()
+                .chain(archbuilder_commands::height_file::EXTENSIONS)
+                .map(Into::into)
+                .collect(),
+        }],
+        default_name: None,
+    }
+}
+
+fn setout_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-setout-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-setout-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["csv".into()],
+        }],
+        default_name: Some("{document}.csv".into()),
+    }
+}
+
 fn programme_dialog() -> PathDialog {
     PathDialog {
         mode: PathMode::Save,
@@ -778,6 +825,11 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
     add(archbuilder_io::link::LINK_ADD, link_dialog());
     add(archbuilder_io::underlay::UNDERLAY_ADD, underlay_dialog());
+    add(
+        archbuilder_commands::site::TERRAIN_IMPORT_POINTS,
+        terrain_dialog(),
+    );
+    add(archbuilder_commands::setout::EXPORT_SETOUT, setout_dialog());
     add(
         archbuilder_io::material::MATERIAL_SET_PICTURE,
         picture_dialog(),

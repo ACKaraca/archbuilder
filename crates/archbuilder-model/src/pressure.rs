@@ -264,6 +264,9 @@ impl Loads {
                 at = set.parent.get(&id).map(|(up, _)| *up);
             }
         }
+        for sum in sums.values_mut() {
+            sum.0 = sum.0.min(set.at_once);
+        }
         let mut children: BTreeMap<ObjectId, Vec<(ObjectId, [f64; 3])>> = BTreeMap::new();
         for (id, (up, point)) in &set.parent {
             if sums.contains_key(id) {

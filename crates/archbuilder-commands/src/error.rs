@@ -433,6 +433,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-typical-count",
     };
+    /// Every room and storey has its heads and cabinets already, or there is no room.
+    pub const FIRE_WATER_NOTHING: ErrorCode = ErrorCode {
+        code: "ab.cmd.fire_water_nothing",
+        category: Category::Conflict,
+        message_id: "ab-cmd-fire-water-nothing",
+    };
     /// No gutter lacks a downpipe, or none can be given one.
     pub const NO_DOWNPIPE: ErrorCode = ErrorCode {
         code: "ab.cmd.no_downpipe",
@@ -908,6 +914,30 @@ pub mod codes {
         code: "ab.cmd.phase_limit",
         category: Category::InvalidInput,
         message_id: "ab-cmd-phase-limit",
+    };
+    /// A height file is no grid of heights that can be read.
+    pub const HEIGHT_FILE: ErrorCode = ErrorCode {
+        code: "ab.cmd.height_file",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-height-file",
+    };
+    /// A height file has no heights around the project.
+    pub const HEIGHT_FAR: ErrorCode = ErrorCode {
+        code: "ab.cmd.height_far",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-height-far",
+    };
+    /// Nothing says where on the earth the project stands.
+    pub const PLACE_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.place_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-place-unknown",
+    };
+    /// The project has nothing to set out.
+    pub const SETOUT_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.cmd.setout_empty",
+        category: Category::NotFound,
+        message_id: "ab-cmd-setout-empty",
     };
     /// A line of a point file is not `x, y, z`, or the file is too large.
     pub const POINT_FILE: ErrorCode = ErrorCode {

@@ -414,6 +414,21 @@ pub fn totals(snapshot: &Snapshot, circuit: &Circuit) -> Totals {
     Net::new(snapshot).totals(circuit)
 }
 
+/// The totals of the circuit `id` of the document: those of all circuits are worked out once for
+/// the snapshot, for a table that asks for each of them in each of its cells.
+pub(crate) fn listed(snapshot: &Snapshot, id: ObjectId) -> Option<Totals> {
+    crate::made::Made::of(snapshot)
+        .circuits
+        .get_or_init(|| {
+            every(snapshot)
+                .into_iter()
+                .map(|(c, t)| (c.id, t))
+                .collect()
+        })
+        .get(&id)
+        .cloned()
+}
+
 /// Every circuit with its totals, by panel and slot.
 #[must_use]
 pub fn every(snapshot: &Snapshot) -> Vec<(Circuit, Totals)> {

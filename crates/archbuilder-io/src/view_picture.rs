@@ -81,12 +81,15 @@ fn scene(snapshot: &Snapshot, seen: &Seen) -> Option<Scene> {
         }
     }
     for (id, mesh) in &seen.bodies {
-        let plain = Look {
-            color: [0.7; 3],
-            opacity: 1.0,
-            covering: None,
-        };
-        put(*id, mesh, plain, 0.0);
+        for (color, part) in archbuilder_model::link::by_color(mesh) {
+            let [r, g, b, opacity] = color.unwrap_or([0.7, 0.7, 0.7, 1.0]);
+            let look = Look {
+                color: [r, g, b],
+                opacity,
+                covering: None,
+            };
+            put(*id, &part, look, 0.0);
+        }
     }
     Some(Scene {
         mesh: TriMesh::new(positions, triangles, &Limits::DEFAULT).ok()?,

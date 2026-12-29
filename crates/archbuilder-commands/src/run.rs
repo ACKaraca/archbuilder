@@ -99,14 +99,14 @@ pub(crate) fn free_name(
     owner: Option<ObjectId>,
     make: impl Fn(usize) -> String,
 ) -> String {
-    let used: Vec<String> = spatial::objects(snapshot, key)
+    let used: std::collections::HashSet<String> = spatial::objects(snapshot, key)
         .iter()
         .filter(|o| owner.is_none() || o.header.owner == owner)
-        .filter_map(|o| types::text(&o.values, 0).map(str::to_owned))
+        .filter_map(|o| types::text(&o.values, 0).map(names::fold))
         .collect();
     (1..=used.len() + 1)
         .map(make)
-        .find(|name| !used.iter().any(|n| names::same(n, name)))
+        .find(|name| !used.contains(&names::fold(name)))
         .unwrap_or_default()
 }
 

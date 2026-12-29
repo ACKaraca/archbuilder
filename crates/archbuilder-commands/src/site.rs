@@ -20,6 +20,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::codes;
+use crate::height_file;
 use crate::points::PointsPrompts;
 use crate::structure::{create, ensure_valid, language};
 
@@ -77,11 +78,19 @@ pub struct CreateTerrain {
 #[serde(deny_unknown_fields)]
 pub struct ImportPoints {
     /// A text file with one point per line: `x,y,z` in meters, separated by commas,
-    /// semicolons, tabs or spaces. A first line that is not a point is taken as a header.
+    /// semicolons, tabs or spaces, where a first line that is not a point is taken as a header; or
+    /// a height file, `.asc` (ESRI grid) or `.hgt` (a tile named by its corner).
     pub path: String,
     /// The name of the terrain.
     #[serde(default)]
     pub name: Option<String>,
+    /// For a height file (`.asc`, `.hgt`): the latitude and longitude of the survey point, in
+    /// degrees. Without it the coordinate system of the project or a linked map says it.
+    #[serde(default)]
+    pub at: Option<[f64; 2]>,
+    /// For a height file: how far around the origin the ground is taken, in meters; 300 without.
+    #[serde(default)]
+    pub radius: Option<f64>,
 }
 
 /// One point moved.
@@ -414,16 +423,28 @@ fn parse_points(text: &str) -> Result<Vec<[f64; 3]>> {
 
 fn import_points(ctx: &mut Context<'_>, p: ImportPoints) -> Result<SiteCreated> {
     let path = std::path::Path::new(&p.path);
-    let mut text = String::new();
+    let heights = height_file::is_height_file(path);
+    let limit = if heights {
+        height_file::MAX_BYTES
+    } else {
+        MAX_FILE
+    };
+    let mut bytes = Vec::new();
     ctx.open_read(path)?
-        .take(MAX_FILE + 1)
-        .read_to_string(&mut text)
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
         .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
-    if text.len() as u64 > MAX_FILE {
-        return Err(Error::new(codes::POINT_FILE).with_arg("line", 0_i64));
+    let refused = || Error::new(codes::POINT_FILE).with_arg("line", 0_i64);
+    if bytes.len() as u64 > limit {
+        return Err(refused());
     }
+    let points = if heights {
+        height_file::points(ctx.snapshot(), path, &bytes, p.at, p.radius)?
+    } else {
+        parse_points(std::str::from_utf8(&bytes).map_err(|_| refused())?)?
+    };
     let terrain = Terrain {
-        points: parse_points(&text)?,
+        points,
         depth: topo::DEFAULT_DEPTH,
         interval: topo::DEFAULT_INTERVAL,
         material: String::new(),

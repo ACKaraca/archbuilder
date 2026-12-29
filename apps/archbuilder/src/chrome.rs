@@ -86,6 +86,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "tiling",
     "frame",
     "drainage",
+    "firewater",
     "envelope",
     "solar",
     "freeform",
@@ -569,6 +570,17 @@ fn services_tab() -> CommandTab {
                         }),
                         "drainage",
                         "drainage",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-fire-water",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-fire-water-hint",
+                        }),
+                        "firewater",
+                        "fire-water",
                         ButtonSize::Large,
                     ),
                     icon_button(
@@ -1360,12 +1372,37 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-terrain-file",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-terrain-file-hint",
+                            }),
+                            archbuilder_commands::site::TERRAIN_IMPORT_POINTS,
+                            "terrain-file",
+                            "fire-water",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-setout",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-setout-hint",
+                            }),
+                            archbuilder_commands::setout::EXPORT_SETOUT,
+                            "setout",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-terrain-scan",
                             },
                             Some(Message {
                                 message_id: "ab-tool-terrain-scan-hint",
                             }),
                             archbuilder_io::scan_terrain::FROM_SCAN,
+                            "terrain-file",
+                            "setout",
                             "terrain-scan",
                             ButtonSize::Small,
                         ),

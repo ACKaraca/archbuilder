@@ -5,6 +5,11 @@
 //!
 //! A scan (kind [`SCAN`]) is linked by its path alone: the points stay in the file, and the mesh is
 //! a thin frame around what they span.
+//!
+//! A mesh file (kind [`MODEL`]) keeps its coordinates as the file has them, with a color per
+//! vertex; the record says how long its unit is and which axis is up.
+
+use std::collections::HashMap;
 
 use arc_base::Limits;
 use arc_base::math::{Matrix4, Point3, Transform3};
@@ -16,11 +21,28 @@ use crate::types::{self, link as field};
 
 /// The kind of a link to a scan file.
 pub const SCAN: &str = "scan";
+/// The kind of a link to a map file (GeoJSON).
+pub const MAP: &str = "map";
+/// The kind of a link to a mesh file (OBJ, STL, glTF).
+pub const MODEL: &str = "model";
 
 /// Whether the link holds a scan.
 #[must_use]
 pub fn is_scan(values: &[Option<Value>]) -> bool {
     types::text(values, field::KIND) == Some(SCAN)
+}
+
+/// The longitude and latitude the coordinates of a linked map are read against.
+#[must_use]
+pub fn map_place(values: &[Option<Value>]) -> Option<[f64; 2]> {
+    if types::text(values, field::KIND) != Some(MAP) {
+        return None;
+    }
+    let mut parts = types::text(values, field::HASH)?.split(' ');
+    let mut next = || parts.next()?.parse().ok().filter(|v: &f64| v.is_finite());
+    let [at, up] = [next()?, next()?];
+    // A map in meters is read against a point of its system, which is no longitude.
+    (at.abs() <= 180.0 && up.abs() <= 90.0).then_some([at, up])
 }
 
 /// The hash field of a scan of `count` points whose coordinates were read against `shift`.
@@ -102,16 +124,76 @@ pub fn rotation(values: &[Option<Value>]) -> f64 {
     }
 }
 
+/// The range of the meters one unit of a mesh file is.
+pub const SCALE_RANGE: (f64, f64) = (1.0e-6, 1.0e4);
+
+/// The meters one unit of the file is.
+#[must_use]
+pub fn scale(values: &[Option<Value>]) -> f64 {
+    match values.get(field::SCALE) {
+        Some(Some(Value::F64(k))) => *k,
+        _ => 1.0,
+    }
+}
+
+/// Whether the second axis of the file points up.
+#[must_use]
+pub fn y_up(values: &[Option<Value>]) -> bool {
+    matches!(values.get(field::Y_UP), Some(Some(Value::Bool(true))))
+}
+
+/// The parts of `mesh` by the color of their triangles (red, green, blue and alpha), `None` for a
+/// mesh without colors, which is one part. The colors of a mesh file are few: one per material.
+#[must_use]
+pub fn by_color(mesh: &TriMesh) -> Vec<(Option<[f32; 4]>, TriMesh)> {
+    let Some(colors) = mesh.colors() else {
+        return vec![(None, mesh.clone())];
+    };
+    type Part = (Vec<Point3>, Vec<[u32; 3]>, HashMap<u32, u32>);
+    let mut parts: Vec<([f32; 4], Part)> = Vec::new();
+    let mut at: HashMap<[u32; 4], usize> = HashMap::new();
+    let color_of = |t: &[u32; 3]| colors.get(t[0] as usize).copied().unwrap_or([0.7; 4]);
+    for t in mesh.triangles() {
+        let color = color_of(t);
+        let place = *at.entry(color.map(f32::to_bits)).or_insert_with(|| {
+            parts.push((color, Part::default()));
+            parts.len() - 1
+        });
+        let Some((_, (points, triangles, known))) = parts.get_mut(place) else {
+            continue;
+        };
+        triangles.push(t.map(|i| {
+            *known.entry(i).or_insert_with(|| {
+                points.extend(mesh.positions().get(i as usize));
+                u32::try_from(points.len() - 1).unwrap_or(0)
+            })
+        }));
+    }
+    parts
+        .into_iter()
+        .filter_map(|(color, (points, triangles, _))| {
+            let part = TriMesh::new(points, triangles, &Limits::DEFAULT).ok()?;
+            Some((Some(color), part))
+        })
+        .collect()
+}
+
 /// Where the link places its file.
 #[must_use]
 pub fn placement(values: &[Option<Value>]) -> Transform3 {
     let (s, c) = rotation(values).sin_cos();
     let [x, y, z] = position(values);
+    let k = scale(values);
     let mut m = Matrix4::identity();
-    m[(0, 0)] = c;
-    m[(0, 1)] = -s;
-    m[(1, 0)] = s;
-    m[(1, 1)] = c;
+    m[(0, 0)] = c * k;
+    m[(1, 0)] = s * k;
+    // The second axis of the file goes to the north, or up, and then the third to the south.
+    let (north, up, sign) = if y_up(values) { (2, 1, -k) } else { (1, 2, k) };
+    m[(1, 1)] = 0.0;
+    m[(2, 2)] = 0.0;
+    m[(0, north)] = -s * sign;
+    m[(1, north)] = c * sign;
+    m[(2, up)] = k;
     m[(0, 3)] = x;
     m[(1, 3)] = y;
     m[(2, 3)] = z;

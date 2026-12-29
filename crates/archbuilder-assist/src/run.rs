@@ -27,6 +27,8 @@ pub struct RunOptions<'a> {
     pub expected_revision: Option<u64>,
     /// Told the number of steps done and the number of all steps.
     pub progress: Option<&'a dyn Fn(usize, usize)>,
+    /// Told the command of each step and how long it took.
+    pub spent: Option<&'a dyn Fn(&str, std::time::Duration)>,
     /// Names that already stand for identifiers.
     pub bound: BTreeMap<String, String>,
     /// The parts of a complete project to add after the steps, in the same undo step.
@@ -43,6 +45,7 @@ impl RunOptions<'_> {
             cancel: Cancel::new(),
             expected_revision: None,
             progress: None,
+            spent: None,
             bound: BTreeMap::new(),
             finish: None,
         }
@@ -174,6 +177,8 @@ struct Runner<'a> {
     options: &'a RunOptions<'a>,
     total: usize,
     catalog: Option<Catalog>,
+    /// Whether the plans of the services are drawn, which the legends beside them read.
+    drawn: bool,
     report: RunReport,
 }
 
@@ -192,6 +197,7 @@ impl<'a> Runner<'a> {
             options,
             total,
             catalog: None,
+            drawn: false,
             report: RunReport {
                 bound: with_today(&options.bound),
                 ..RunReport::default()
@@ -284,6 +290,20 @@ impl<'a> Runner<'a> {
         let Some(params) = self.resolve(&step.params) else {
             return self.skip(index, step, "unresolved");
         };
+        if step.command == "archbuilder.sheet.place_item" && !self.drawn {
+            self.drawn = true;
+            let snapshot = self.document.snapshot();
+            let services: Vec<ObjectId> =
+                archbuilder_model::spatial::objects(&snapshot, archbuilder_model::types::PLAN_VIEW)
+                    .iter()
+                    .map(|v| v.id)
+                    .filter(|v| {
+                        archbuilder_model::plan::discipline(&snapshot, *v)
+                            .is_some_and(|d| d == "mechanical" || d == "electrical")
+                    })
+                    .collect();
+            archbuilder_model::drawing::prepare(&snapshot, &services, &self.options.cancel);
+        }
         let invocation = Invocation {
             seed: mix(self.options.seed, index),
             group: group.map(str::to_owned),
@@ -293,7 +313,12 @@ impl<'a> Runner<'a> {
             selection: step.selection.clone(),
             ..Invocation::new(step.command.clone(), params)
         };
-        match (self.invoke)(invocation) {
+        let clock = std::time::Instant::now();
+        let result = (self.invoke)(invocation);
+        if let Some(spent) = self.options.spent {
+            spent(&step.command, clock.elapsed());
+        }
+        match result {
             Ok(value) => {
                 for (name, pointer) in &step.bind {
                     if let Some(id) = value.pointer(pointer).and_then(Value::as_str) {

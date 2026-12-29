@@ -1349,6 +1349,45 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
     }
     // Of a mass only its panels are something to build.
     let mut paneled = BTreeSet::new();
+    // A mesh file placed in the project is furniture or a surrounding: it goes along, in its
+    // colors.
+    for object in spatial::objects(snapshot, types::LINK) {
+        options.cancel.check()?;
+        if !wanted(object.id)
+            || types::text(&object.values, types::link::KIND)
+                != Some(archbuilder_model::link::MODEL)
+        {
+            continue;
+        }
+        let Some(mesh) = archbuilder_model::link::placed(&object.values) else {
+            continue;
+        };
+        let mut parts = Vec::new();
+        for (color, part) in archbuilder_model::link::by_color(&mesh) {
+            let [r, g, b, opacity] = color.unwrap_or([0.7, 0.7, 0.7, 1.0]);
+            let byte = |v: f32| f64::from(v.clamp(0.0, 1.0) * 255.0).round();
+            let name = format!(
+                "model-{:02x}{:02x}{:02x}{:02x}",
+                byte(r) as u8,
+                byte(g) as u8,
+                byte(b) as u8,
+                byte(opacity) as u8
+            );
+            shades.entry(name.clone()).or_insert(Look {
+                color: [r, g, b],
+                opacity,
+                covering: None,
+            });
+            parts.push((Cow::Owned(name), scaled(&part, scale, &options.limits)?));
+        }
+        paneled.insert(object.id);
+        entries.push(Entry {
+            id: Some(object.id),
+            key: types::LINK,
+            label: label(&name_of(&object), object.id),
+            parts,
+        });
+    }
     for object in spatial::objects(snapshot, types::MASS) {
         options.cancel.check()?;
         if !wanted(object.id) {

@@ -57,6 +57,24 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "model_unit",
+        Message {
+            message_id: "ab-prop-model-unit",
+        },
+    ),
+    (
+        "y_up",
+        Message {
+            message_id: "ab-prop-model-y-up",
+        },
+    ),
+    (
+        "model_size",
+        Message {
+            message_id: "ab-prop-model-size",
+        },
+    ),
+    (
         "underlay_page",
         Message {
             message_id: "ab-prop-underlay-page",
@@ -4341,6 +4359,7 @@ const KEPT: &[(&str, &str)] = &[
     (types::PROJECT, "drainage"),
     (types::PROJECT, "envelope"),
     (types::PROJECT, "lateral"),
+    (types::PROJECT, "fire_water"),
     (types::ROOM, "tiling"),
     (types::BEAM_SYSTEM, "frame"),
     (types::MASS, "pulls"),
@@ -5469,6 +5488,9 @@ fn shown(
             }
             read_only.extend(["kind", "hash"].map(str::to_owned));
             // A new path reads the file there ([`link_edits`]).
+            if key == types::LINK {
+                model_rows(object, &mut fields, &mut values, &mut read_only);
+            }
             if key == types::UNDERLAY {
                 read_only.push("path".to_owned());
                 underlay_rows(snapshot, object, &mut fields, &mut values, &mut read_only);
@@ -6060,12 +6082,49 @@ fn underlay_rows(
     }
 }
 
+/// The rows of a 3D model from a file: how long its unit is, which axis is up and how large it
+/// is with them. Another link has none of them.
+fn model_rows(
+    object: &Object,
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+    read_only: &mut Vec<String>,
+) {
+    if types::text(&object.values, types::link::KIND) != Some(archbuilder_model::link::MODEL) {
+        for name in ["scale", "y_up"] {
+            if let Some(at) = fields.iter().position(|f| f.name == name) {
+                fields.remove(at);
+                if at < values.len() {
+                    values.remove(at);
+                }
+            }
+        }
+        return;
+    }
+    if let Some(scale) = fields.iter_mut().find(|f| f.name == "scale") {
+        "model_unit".clone_into(&mut scale.name);
+    }
+    if let Some((lo, hi)) = archbuilder_model::link::bounds(&object.values) {
+        values.resize(fields.len(), None);
+        fields.push(text_field("model_size"));
+        let [x, y, z] = [0, 1, 2].map(|i: usize| hi[i] - lo[i]);
+        values.push(Some(Value::String(format!("{x:.2} × {y:.2} × {z:.2} m"))));
+        read_only.push("model_size".to_owned());
+    }
+}
+
 /// The commands that make the grid edit `intent` of links: a new path reads the file there, any
 /// other field is edited as it is.
 #[must_use]
 pub fn link_edits(intent: &Intent) -> Vec<Intent> {
     let of = |key: &str| intent.params.get(key);
-    if of("field").and_then(|f| f.as_str()) != Some("path") {
+    let field = of("field").and_then(|f| f.as_str());
+    if field == Some("model_unit") {
+        let mut stored = intent.clone();
+        stored.params.insert("field".into(), "scale".into());
+        return vec![stored];
+    }
+    if field != Some("path") {
         return vec![intent.clone()];
     }
     let objects = of("objects").and_then(|o| o.as_array());
