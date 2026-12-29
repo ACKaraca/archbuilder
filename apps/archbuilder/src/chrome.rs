@@ -83,6 +83,9 @@ pub const TYPED_WORDS: &[&str] = &[
     "publish",
     "results",
     "rebarcheck",
+    "crane",
+    "lightning",
+    "landscape",
     "acoustics",
     "masonry",
     "performance",
@@ -843,6 +846,17 @@ fn services_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-lightning",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-lightning-hint",
+                        }),
+                        "lightning",
+                        "lightning",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-electric",
                         },
                         Some(Message {
@@ -1487,6 +1501,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::road_levels::ROAD_MARK_HEIGHTS,
                             "road-heights",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-site-works",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-site-works-hint",
+                            }),
+                            "crane",
+                            "tower-crane",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-landscape",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-landscape-hint",
+                            }),
+                            "landscape",
+                            "landscape",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -4776,6 +4812,9 @@ pub fn icons() -> Vec<(String, String)> {
         "analytical-solve",
         "results",
         "rebar-check",
+        "tower-crane",
+        "lightning",
+        "landscape",
         "room-acoustics",
         "masonry",
         "elevator-traffic",

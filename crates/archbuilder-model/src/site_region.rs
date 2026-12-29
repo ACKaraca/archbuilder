@@ -6,6 +6,7 @@
 use arc_base::ObjectId;
 use arc_doc::{Object, Snapshot, Value};
 
+use crate::landscape::Works;
 use crate::road::Road;
 use crate::spatial;
 use crate::terrain::{Piece, Plane};
@@ -55,6 +56,8 @@ pub struct Region {
     pub road: Option<Road>,
     /// The places of a road with a height of their own: how far along the axis, and the height.
     pub heights: Vec<[f64; 2]>,
+    /// The pavers and the watering.
+    pub works: Works,
 }
 
 impl Region {
@@ -82,6 +85,7 @@ impl Region {
             road: Road::from_values(values),
             heights: topo::rows::<2>(values, field::HEIGHTS, crate::road::MAX_HEIGHTS)
                 .unwrap_or_default(),
+            works: Works::from_values(values),
         })
     }
 
@@ -106,6 +110,12 @@ impl Region {
         if !self.heights.is_empty() {
             out.resize(field::HEIGHTS + 1, None);
             out[field::HEIGHTS] = Some(topo::list(&self.heights));
+        }
+        if self.works != Works::default()
+            && let Ok(text) = serde_json::to_string(&self.works)
+        {
+            out.resize(field::WORKS + 1, None);
+            out[field::WORKS] = Some(Value::String(text));
         }
         out
     }
@@ -226,11 +236,12 @@ impl Region {
     }
 
     /// The painted lines of a parking row: the sides of the stalls and the hatching of the free
-    /// strips. The row itself and its far side stay open.
+    /// strips, and the lines of the works of any region. The row itself and its far side stay open.
     #[must_use]
     pub fn paint(&self) -> Vec<[[f64; 2]; 2]> {
+        let mut out = self.works.lines(&self.outline());
         let Some((a, u, side, ..)) = self.row() else {
-            return Vec::new();
+            return out;
         };
         let at = |along: f64, deep: f64| {
             [
@@ -239,10 +250,7 @@ impl Region {
             ]
         };
         let marks = self.marks();
-        let mut out: Vec<[[f64; 2]; 2]> = marks
-            .iter()
-            .map(|&(t, _)| [at(t, 0.0), at(t, 1.0)])
-            .collect();
+        out.extend(marks.iter().map(|&(t, _)| [at(t, 0.0), at(t, 1.0)]));
         for pair in marks.windows(2) {
             if let [(from, false), (to, _)] = pair {
                 const STRIPES: u32 = 5;
@@ -495,6 +503,7 @@ mod tests {
             material: String::new(),
             road: None,
             heights: Vec::new(),
+            works: crate::landscape::Works::default(),
             stalls: Some(Stalls {
                 width: 2.5,
                 depth: 5.0,

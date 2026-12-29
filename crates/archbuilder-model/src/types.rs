@@ -2371,6 +2371,8 @@ pub mod site_region {
     pub const CURVE: usize = 19;
     /// The heights of a road, records of the way along its axis and the height.
     pub const HEIGHTS: usize = 20;
+    /// The pavers and the watering ([`crate::landscape::Works`]), as JSON.
+    pub const WORKS: usize = 21;
 }
 
 /// Field positions of `archbuilder.mass`.
@@ -2576,6 +2578,8 @@ pub mod railing_type {
     pub const CORNER: usize = 10;
     /// The radius of a filleted corner.
     pub const FILLET_RADIUS: usize = 11;
+    /// The distance between posts along a straight stretch; absent for posts at the corners only.
+    pub const POST_SPACING: usize = 12;
 }
 
 /// The field positions of a ramp record.
@@ -5313,8 +5317,13 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                     optional_length("curve_radius", crate::road::CURVE_RANGE),
                     heights,
                 ],
+                vec![text_field("works", crate::landscape::MAX_BYTES).in_aspect("geometry")],
             ]
         }
+        RAILING_TYPE => vec![vec![optional_length(
+            "post_spacing",
+            crate::railing::POST_SPACING_RANGE,
+        )]],
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![
             crate::material::texture_fields(),
@@ -6193,6 +6202,7 @@ mod tests {
                     ("one_sided", site_region::ONE_SIDED),
                     ("curve_radius", site_region::CURVE),
                     ("road_heights", site_region::HEIGHTS),
+                    ("works", site_region::WORKS),
                 ],
             ),
             (

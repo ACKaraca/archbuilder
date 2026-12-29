@@ -1520,6 +1520,12 @@ impl PlanSource<'_> {
         {
             out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY));
         }
+        // How far a crane reaches.
+        if let Some(crane) = crate::site_works::crane(self.snapshot, object)
+            && let Some(c) = curve(&crane.circle(), true)
+        {
+            out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, 99));
+        }
         Some(match &sign {
             Some(place) => self.with_sign(out, place),
             None => out,

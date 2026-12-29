@@ -4404,6 +4404,7 @@ const KEPT: &[(&str, &str)] = &[
     (types::PROJECT, "keynotes"),
     (types::PROJECT, "weather"),
     (types::PROJECT, "air"),
+    (types::SITE_REGION, "works"),
     (types::PROJECT, "second_language"),
     (types::COMPONENT, "upkeep"),
     (types::DOOR, "sashes"),

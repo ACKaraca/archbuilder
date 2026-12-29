@@ -116,6 +116,10 @@ const PLAYED: f64 = 20.0;
 const NAMES: usize = 4;
 
 /// What the document has, read once for each state of it.
+const REMOVES: Message = Message {
+    message_id: "ab-programme-removes",
+};
+
 struct Read {
     snapshot: Snapshot,
     kept: Programme,
@@ -258,17 +262,15 @@ impl Window {
         let day = day.floor() as i64;
         if self.sent != Some(day) {
             self.sent = Some(day);
-            WAITING.set(Some(programme::waiting(
-                &derived.builds,
-                &derived.spans,
-                day,
-            )));
+            let mut hidden = programme::waiting(&derived.builds, &derived.spans, day);
+            hidden.append(&mut derived.of.gone(&derived.spans, day));
+            WAITING.set(Some(hidden));
         }
     }
 }
 
 /// The present day as year-month-day.
-fn today() -> String {
+pub(crate) fn today() -> String {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -430,6 +432,7 @@ fn kept_as(programme: &Programme) -> Intent {
                 "kinds": t.kinds,
                 "storey": t.storey.map(|s| s.to_string()),
                 "elements": ids(&t.elements),
+                "removes": t.removes,
             })
         })
         .collect();
@@ -730,6 +733,7 @@ fn form(ui: &mut Ui, w: &mut Window, selected: &[ObjectId], say: &Say<'_>) {
                 }
             });
     });
+    ui.checkbox(&mut task.removes, say.text(&REMOVES));
     let mut gone = false;
     ui.horizontal_wrapped(|ui| {
         let words = [("count", selected.len().to_string())];

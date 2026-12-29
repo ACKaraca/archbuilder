@@ -1780,6 +1780,33 @@ and a warning sign over 100 %.
    clouds in the sky and long, warm light. At 100 % clouds nothing throws a sharp shadow.
 2. Choose a picture of the sky (`.hdr`, twice as wide as high) and save again. **Expect:** that sky behind the building and its light on it.
 
+### 5.116 Landscape
+
+1. Draw a region of the site and open **Landscape** on the Site tab. Tick the pavers and press the button that applies. **Expect:** the
+   pattern on the region in plan and the count of whole and cut pavers. Tick the irrigation. **Expect:** sprinklers or drip lines, the
+   pipe length and the zones.
+2. Under the fence, set a gate 3 m wide and draw a line. **Expect:** a fence with posts that leaves the gate open and follows the terrain.
+   Choose the garden wall. **Expect:** a wall in level steps.
+3. Select a flat roof and make it green. **Expect:** new layers on top and the added load in the window.
+
+### 5.117 Lightning protection
+
+Open **Lightning** on a project with a roof. **Expect:** the height of each building, the strikes it takes and the level it needs. Press the
+button that places the conductors. **Expect:** runs on the roof and down the sides, a ring in the ground, and rods. Press it again with another
+level. **Expect:** the old conductors are replaced.
+
+### 5.118 Building site
+
+1. Open **Building Site** and place a tower crane beside the building. **Expect:** a circle in plan that shows its reach, and the part of the
+   building within it. Place a second one near it. **Expect:** a warning that they can touch.
+2. Draw a site fence, place an office, and press **Add to Construction Programme**. Open the programme and move the day to the end.
+   **Expect:** crane, office and fence are there while work goes on and gone after the clearance.
+
+### 5.119 Further checks of 0.2.33
+
+Open **Measured Room**, **Floor Heating**, **Elevator Traffic**, **Vehicles**, **In a Photograph**, **Masonry Check** and **Room Acoustics**.
+**Expect:** each opens a window that names what it needs when the project does not have it, and gives results when it does.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

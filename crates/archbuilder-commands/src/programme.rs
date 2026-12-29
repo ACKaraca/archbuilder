@@ -52,6 +52,9 @@ pub struct TaskParam {
     /// Elements it builds whatever their kind and storey.
     #[serde(default)]
     pub elements: Vec<IdParam>,
+    /// Whether it takes `elements` away instead of building them.
+    #[serde(default)]
+    pub removes: bool,
 }
 
 /// Parameters of `archbuilder.programme.set`.
@@ -124,7 +127,7 @@ pub struct ProgrammeReport {
     pub without_task: usize,
 }
 
-fn keep(ctx: &mut Context<'_>, programme: &Programme) -> Result<ProgrammeReport> {
+pub(crate) fn keep(ctx: &mut Context<'_>, programme: &Programme) -> Result<ProgrammeReport> {
     let text = serde_json::to_string(programme)
         .ok()
         .filter(|t| t.len() as u64 <= MAX_BYTES)
@@ -206,6 +209,7 @@ fn set(ctx: &mut Context<'_>, p: SetProgramme) -> Result<ProgrammeReport> {
                 .map(|e| e.0)
                 .filter(|e: &ObjectId| spatial::get(snapshot, *e).is_some())
                 .collect(),
+            removes: t.removes,
         });
     }
     let programme = Programme {

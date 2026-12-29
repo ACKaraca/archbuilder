@@ -1397,6 +1397,33 @@ pub struct SetType {
     pub values: Option<std::collections::BTreeMap<String, serde_json::Value>>,
 }
 
+impl SetType {
+    /// Nothing to change on the type `id` yet.
+    pub(crate) const fn of(id: IdParam) -> Self {
+        Self {
+            element_type: id,
+            name: None,
+            layers: None,
+            core: None,
+            exposure: None,
+            load_bearing: None,
+            room_bounding: None,
+            wrap_ends: None,
+            wrap_inserts: None,
+            width: None,
+            height: None,
+            frame_width: None,
+            frame_depth: None,
+            operation: None,
+            sill: None,
+            sashes: None,
+            rafter_cut: None,
+            fascia_depth: None,
+            values: None,
+        }
+    }
+}
+
 /// What a type command returns.
 #[derive(Debug, Default, Serialize, JsonSchema)]
 pub struct TypeChanged {
@@ -1606,7 +1633,7 @@ pub struct DuplicateType {
     pub name: Option<String>,
 }
 
-fn duplicate_type(ctx: &mut Context<'_>, p: DuplicateType) -> Result<TypeChanged> {
+pub(crate) fn duplicate_type(ctx: &mut Context<'_>, p: DuplicateType) -> Result<TypeChanged> {
     if crate::circulation::instance_of_type(ctx.snapshot(), p.element_type.0).is_some() {
         let id = crate::circulation::duplicate_type(ctx, p.element_type.0, p.name.as_deref())?;
         ensure_valid(ctx)?;

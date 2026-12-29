@@ -131,6 +131,12 @@ pub mod ui {
     pub const STAIR_BUILD: &str = "archbuilder.structure.stair_window";
     /// Opens or closes the window of the masonry check.
     pub const MASONRY: &str = "archbuilder.view.masonry";
+    /// Opens or closes the window of the protection against lightning.
+    pub const LIGHTNING: &str = "archbuilder.view.lightning";
+    /// Opens or closes the window of the building site.
+    pub const SITE_WORKS: &str = "archbuilder.view.site_works";
+    /// Opens or closes the window of the landscape.
+    pub const LANDSCAPE: &str = "archbuilder.view.landscape";
     /// Opens or closes the window of the room acoustics.
     pub const ACOUSTICS: &str = "archbuilder.view.acoustics";
     /// Opens or closes the window of the elevator traffic.

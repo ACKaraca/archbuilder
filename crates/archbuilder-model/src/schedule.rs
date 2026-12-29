@@ -573,6 +573,21 @@ impl Source<'_> {
     }
 
     /// A text of the upkeep of a component.
+    /// Whether a component is a plant, a vehicle or for parking, in the language of the project.
+    fn outdoor(&self) -> Cell {
+        let Some(Some(arc_doc::Value::Reference(id))) =
+            (self.object.values).get(types::component::FAMILY_TYPE)
+        else {
+            return Cell::Empty;
+        };
+        crate::spatial::get(self.snapshot, *id)
+            .and_then(|t| t.header.owner)
+            .and_then(crate::family::library::outdoor_group)
+            .map_or(Cell::Empty, |g| {
+                Cell::Text(crate::family::library::outdoor_word(self.snapshot, g).to_owned())
+            })
+    }
+
     fn upkeep(&self, of: impl FnOnce(crate::maintenance::Upkeep) -> Option<String>) -> Cell {
         of(crate::maintenance::Upkeep::of(self.object)).map_or(Cell::Empty, Cell::Text)
     }
@@ -1563,13 +1578,14 @@ const PATH_COLUMNS: [Column; 8] = [
     COUNT_COLUMN,
 ];
 
-const COMPONENT_COLUMNS: [Column; 9] = [
+const COMPONENT_COLUMNS: [Column; 10] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
     col("type", Measure::Text, Edit::Read, false, |s| s.type_name()),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
+    col("outdoor", Measure::Text, Edit::Read, false, |s| s.outdoor()),
     col("serial", Measure::Text, Edit::Read, false, |s| {
         s.upkeep(|u| Some(u.serial).filter(|t| !t.is_empty()))
     }),

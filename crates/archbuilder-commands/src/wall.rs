@@ -109,7 +109,7 @@ impl From<LocationLine> for LocationLineParam {
 }
 
 /// Parameters of `archbuilder.wall.create`.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateWall {
     /// The baseline's start point `[x, y]` in meters, project coordinates.

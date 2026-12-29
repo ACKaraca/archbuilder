@@ -360,3 +360,4 @@ archbuilder.door 8 sashes
 archbuilder.window 8 sashes
 archbuilder.door_type 2 sashes
 archbuilder.window_type 2 sashes
+archbuilder.stair 9 carriage string_width string_depth tread_plate open_risers tread_material

@@ -45,7 +45,7 @@ const JOINT: Message = Message {
 const PATTERN: Message = Message {
     message_id: "ab-tiling-pattern",
 };
-const PATTERNS: [(Pattern, Message); 3] = [
+pub(crate) const PATTERNS: [(Pattern, Message); 3] = [
     (
         Pattern::Grid,
         Message {

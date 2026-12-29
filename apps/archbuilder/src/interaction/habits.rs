@@ -263,6 +263,9 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("acoustics" | "akustik" | "odaakustigi" | "odaakustiği", []) => {
             Intent::new(ui::ACOUSTICS)
         }
+        ("lightning" | "paratoner" | "yildirim" | "yıldırım", []) => Intent::new(ui::LIGHTNING),
+        ("crane" | "vinc" | "vinç" | "santiye" | "şantiye", []) => Intent::new(ui::SITE_WORKS),
+        ("landscape" | "peyzaj", []) => Intent::new(ui::LANDSCAPE),
         ("rebarcheck" | "donatidenetimi" | "donatıdenetimi", []) => Intent::new(ui::REBAR_CHECK),
         ("pressure" | "basinc" | "basınç", []) => Intent::new(ui::PRESSURE),
         ("firesafety" | "yangin" | "yangın", []) => Intent::new(ui::EGRESS),
@@ -1641,6 +1644,18 @@ impl WallInteraction {
             }
             ui::MASONRY => {
                 crate::masonry_window::toggle();
+                Ok(())
+            }
+            ui::LANDSCAPE => {
+                crate::landscape_window::toggle();
+                Ok(())
+            }
+            ui::LIGHTNING => {
+                crate::lightning_window::toggle();
+                Ok(())
+            }
+            ui::SITE_WORKS => {
+                crate::site_window::toggle();
                 Ok(())
             }
             ui::ACOUSTICS => {

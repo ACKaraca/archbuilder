@@ -107,6 +107,12 @@ fn kind_name(group: &str) -> Message {
             }
             .message_id
         }
+        "building_site" => {
+            Message {
+                message_id: "ab-components-kind-building-site",
+            }
+            .message_id
+        }
         _ => {
             Message {
                 message_id: "ab-components-kind-services",

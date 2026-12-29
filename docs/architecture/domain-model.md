@@ -766,7 +766,7 @@ railings. A railing record hosted on a stair or ramp is an `IfcRailing` `GUARDRA
 the arc to the next point) or hosted on another element, with a type, the extension at each end of
 the rail and the railing its top rail continues to. `archbuilder.ramp` is a straight run with a
 landing at each end, a width, a thickness and a form. `archbuilder.railing_type` holds the height
-of the top rail, the profiles, an optional handrail, the baluster spacing, the post size and how
+of the top rail, the profiles, an optional handrail, the baluster spacing, the post size, the distance between posts and how
 the rail turns at a corner (miter or fillet); `archbuilder.ramp_type` holds the largest slope and
 the thickness. Only these inputs are stored; the walking surface, the posts, the balusters, the
 rails and the solids are derived each time.

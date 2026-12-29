@@ -56,14 +56,8 @@ pub(crate) fn face(style: VisualStyle) -> (&'static str, &'static str) {
     (name.message_id, icon)
 }
 
-/// Draws the button while the tab shows a 3D view: plans, sections and elevations are drawings
-/// without a visual style.
-pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
-    crate::properties::kit::write_numbers(ui.ctx(), cx.language);
-    let shown = crate::interaction::shown_3d().filter(|s| cx.tab == Some(s.tab));
-    crate::display_dialog::show(ui, cx, shown.as_ref());
-    crate::film_window::show(ui, cx, shown.as_ref());
-    crate::results_window::show(ui, cx, shown.as_ref());
+/// The floating windows of the analyses, each drawn while it is open.
+fn windows(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::performance_window::show(ui, cx);
     crate::comfort_window::show(ui, cx);
     crate::maintenance_window::show(ui, cx);
@@ -85,6 +79,9 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::vehicle_window::show(ui, cx);
     crate::traffic_window::show(ui, cx);
     crate::acoustics_window::show(ui, cx);
+    crate::landscape_window::show(ui, cx);
+    crate::site_window::show(ui, cx);
+    crate::lightning_window::show(ui, cx);
     crate::masonry_window::show(ui, cx);
     crate::frame_window::show(ui, cx);
     crate::envelope_window::show(ui, cx);
@@ -108,6 +105,17 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::ifc_data_window::show(ui, cx);
     crate::price_window::show(ui, cx);
     crate::graph_window::show(ui, cx);
+}
+
+/// Draws the button while the tab shows a 3D view: plans, sections and elevations are drawings
+/// without a visual style.
+pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
+    crate::properties::kit::write_numbers(ui.ctx(), cx.language);
+    let shown = crate::interaction::shown_3d().filter(|s| cx.tab == Some(s.tab));
+    crate::display_dialog::show(ui, cx, shown.as_ref());
+    crate::film_window::show(ui, cx, shown.as_ref());
+    crate::results_window::show(ui, cx, shown.as_ref());
+    windows(ui, cx);
     let Some(shown) = shown else {
         return;
     };
