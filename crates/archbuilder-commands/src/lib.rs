@@ -42,6 +42,7 @@ pub mod clip;
 pub mod color_scheme;
 pub mod concrete;
 pub mod connection;
+pub mod contact;
 pub mod coordinates;
 pub mod corner;
 pub mod crop;
@@ -278,6 +279,7 @@ pub fn registry() -> Result<Registry> {
     detail_part::register(&mut registry)?;
     keynote::register(&mut registry)?;
     classification::register(&mut registry)?;
+    contact::register(&mut registry)?;
     detail_set::register(&mut registry)?;
     hold::register(&mut registry)?;
     skin::register(&mut registry)?;

@@ -276,6 +276,177 @@ fn the_handover_sheets_name_floors_spaces_types_and_components() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The text of the sheet `name` of the workbook `file`.
+fn sheet(file: &std::path::Path, name: &str) -> String {
+    let bytes = std::fs::read(file).unwrap();
+    let options = arc_io_common::ReadOptions::default();
+    let mut archive = arc_io_common::zip::ZipArchive::open(&bytes, &options).unwrap();
+    let mut part = |wanted: &str| {
+        let at = archive.entries().iter().position(|e| e.name == wanted);
+        String::from_utf8(archive.read_entry(at.unwrap()).unwrap()).unwrap()
+    };
+    let book = part("xl/workbook.xml");
+    let place = book.find(&format!("name=\"{name}\"")).unwrap();
+    let number = book[..place].matches("<sheet ").count();
+    part(&format!("xl/worksheets/sheet{number}.xml"))
+}
+
+#[test]
+fn the_handover_names_people_zones_circuits_and_drawings() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-cobie-2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = Env::new(&dir);
+    let mut walls = Vec::new();
+    for (start, end) in [
+        ([0.0, 0.0], [6.0, 0.0]),
+        ([6.0, 0.0], [6.0, 4.0]),
+        ([6.0, 4.0], [0.0, 4.0]),
+        ([0.0, 4.0], [0.0, 0.0]),
+        ([3.0, 0.0], [3.0, 4.0]),
+    ] {
+        let made = env.run(
+            "archbuilder.wall.create",
+            json!({"start": start, "end": end}),
+        );
+        walls.push(made.unwrap());
+    }
+    env.run(
+        "archbuilder.door.place",
+        json!({"wall": walls[4]["wall"], "distance": 2.0}),
+    )
+    .unwrap();
+    let rooms = env
+        .run(
+            "archbuilder.room.place",
+            json!({"points": [[1.5, 2.0], [4.5, 2.0]], "department": "Sales"}),
+        )
+        .unwrap();
+    env.run(
+        "archbuilder.space.set",
+        json!({"rooms": [rooms["rooms"][0]], "zone": "North"}),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.sheet.create",
+        json!({"number": "A-101", "name": "Plans"}),
+    )
+    .unwrap();
+    let person = json!({"email": "ada@office.example", "given": "Ada", "family": "Stone"});
+    env.run("archbuilder.contact.set", person).unwrap();
+    // An address without a name of a server is refused, and so is one that is not there.
+    assert!(
+        env.run("archbuilder.contact.set", json!({"email": "ada@"}))
+            .is_err()
+    );
+    let gone = json!({"email": "bob@office.example"});
+    assert!(env.run("archbuilder.contact.delete", gone).is_err());
+    let changed = json!({
+        "email": "ada@studio.example", "replaces": "ADA@office.example", "given": "Ada",
+        "family": "Stone", "company": "Studio", "role": "Architect",
+    });
+    let kept = env.run("archbuilder.contact.set", changed).unwrap();
+    assert_eq!(kept["contacts"], 1);
+
+    let file = dir.join("handover.xlsx");
+    let params = json!({"path": file.to_str().unwrap()});
+    let out = env.run("archbuilder.file.export_cobie", params).unwrap();
+    assert_eq!(out["contacts"], 1, "{out}");
+    assert_eq!(out["zones"], 2, "{out}");
+    assert_eq!(out["documents"], 1, "{out}");
+    assert!(sheet(&file, "Contact").contains("ada@studio.example"));
+    let zones = sheet(&file, "Zone");
+    assert!(zones.contains("North") && zones.matches("Sales").count() == 2);
+    assert!(sheet(&file, "Document").contains("Plans"));
+    // The door between the rooms serves both.
+    let numbers = rooms["numbers"].as_array().unwrap();
+    let both = |a: usize, b: usize| {
+        let name = |k: usize| numbers[k].as_str().unwrap();
+        format!("{},{}", name(a), name(b))
+    };
+    let components = sheet(&file, "Component");
+    assert!(
+        components.contains(&both(0, 1)) || components.contains(&both(1, 0)),
+        "{components}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn layers_and_what_throws_a_shadow_are_written() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-gbxml-2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = Env::new(&dir);
+    let storeys: Vec<ObjectId> = {
+        let snapshot = env.document.snapshot();
+        let building = spatial::buildings(&snapshot)[0].id;
+        let all = spatial::storeys(&snapshot, building);
+        all.iter().map(|s| s.storey.id).collect()
+    };
+    let storey = |k: usize| storeys[k].to_string();
+    for (start, end) in [
+        ([0.0, 0.0], [6.0, 0.0]),
+        ([6.0, 0.0], [6.0, 4.0]),
+        ([6.0, 4.0], [0.0, 4.0]),
+        ([0.0, 4.0], [0.0, 0.0]),
+        // It stands in the garden.
+        ([20.0, 0.0], [25.0, 0.0]),
+    ] {
+        let params = json!({"start": start, "end": end, "storey": storey(0)});
+        env.run("archbuilder.wall.create", params).unwrap();
+    }
+    env.run(
+        "archbuilder.room.place",
+        json!({"points": [[3.0, 2.0]], "storey": storey(0)}),
+    )
+    .unwrap();
+    // The slab over the room reaches two meters past the wall at the right.
+    env.run(
+        "archbuilder.floor.create",
+        json!({
+            "points": [[0.0, 0.0], [8.0, 0.0], [8.0, 4.0], [0.0, 4.0]],
+            "storey": storey(1),
+        }),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.mass.create",
+        json!({"points": [[0.0, 20.0], [10.0, 20.0], [10.0, 30.0], [0.0, 30.0]]}),
+    )
+    .unwrap();
+    // The study the building was drawn from throws none.
+    env.run(
+        "archbuilder.mass.create",
+        json!({"points": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]]}),
+    )
+    .unwrap();
+    let file = dir.join("energy.xml");
+    let params = json!({"path": file.to_str().unwrap()});
+    // The usual type is of a material that says nothing of heat.
+    let bare = env
+        .run("archbuilder.file.export_gbxml", params.clone())
+        .unwrap();
+    assert_eq!(bare["incomplete"], json!(["Generic"]), "{bare}");
+    env.run(
+        "archbuilder.material.set",
+        json!({"material": "Generic", "conductivity": 0.5}),
+    )
+    .unwrap();
+    let out = env.run("archbuilder.file.export_gbxml", params).unwrap();
+    // The balcony, the wall in the garden, and four sides and the top of the neighbor.
+    assert_eq!(out["shades"], 7, "{out}");
+    assert_eq!(out["surfaces"], 6, "{out}");
+    // The wall type and the floor type.
+    assert_eq!(out["constructions"], 2, "{out}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text.matches("surfaceType=\"Shade\"").count(), 7);
+    assert_eq!(text.matches("constructionIdRef").count(), 5, "{text}");
+    assert!(
+        text.contains("<Conductivity unit=\"WPerMeterK\">"),
+        "{text}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_room_is_written_as_a_space_with_its_surfaces_and_window() {
     let dir = std::env::temp_dir().join(format!("archbuilder-gbxml-{}", std::process::id()));

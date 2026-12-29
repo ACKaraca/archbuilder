@@ -2170,6 +2170,7 @@ cmd-prompt-param =
         [at] Konumu girin.
         [axis] Ekseni girin.
         [base] Taban noktasını girin.
+        [email] E-posta adresini girin.
         [fire_zone] Yangın bölgesinin adını girin.
         [boundary] Sınırı girin.
         [building] Binayı girin.
@@ -3460,7 +3461,7 @@ ab-electric-lamp-file-hint = Seçili lambanın tipine üreticisinin dosyasındak
 ab-electric-lamp-file-off = Dosyasız
 ab-light-file-title = Lambanın ışığı
 ab-light-file-filter = Lamba dosyaları (IES, LDT)
-ab-ifcdata-title = IFC kodları ve gereksinimleri
+ab-ifcdata-title = IFC ve teslim verileri
 ab-ifcdata-codes = Sınıflandırma
 ab-ifcdata-rules = Gereksinimler
 ab-ifcdata-system = Sistem
@@ -3492,8 +3493,19 @@ ab-ifcdata-kind-property = Bir özellik ya da metraj
 ab-ifcdata-kind-attribute = Bir öznitelik
 ab-ifcdata-kind-classification = Bir sınıflandırma kodu
 ab-ifcdata-kind-material = Bir malzeme
+ab-ifcdata-people = Kişiler
+ab-ifcdata-email = E-posta
+ab-ifcdata-given = Ad
+ab-ifcdata-family = Soyad
+ab-ifcdata-company = Firma
+ab-ifcdata-role = Görev
+ab-ifcdata-phone = Telefon
+ab-ifcdata-no-people = Projede henüz kişi yok.
+ab-ifcdata-add-person = Kişi ekle
+ab-ifcdata-cobie = COBie olarak kaydet…
+ab-ifcdata-people-note = Kişiler COBie dosyasının ilk sayfasına yazılır. Adı projenin hazırlayanıyla aynı olan, yoksa ilk kişi dosyayı hazırlayan sayılır.
 ab-tool-ifc-data = IFC verisi
-ab-tool-ifc-data-hint = Öğelere sınıflandırma kodu ver; IFC dosyasının gereksinimlerini belirle, denetle ve kaydet
+ab-tool-ifc-data-hint = Öğelere sınıflandırma kodu ver; IFC dosyasının gereksinimlerini belirle, denetle ve kaydet; projenin kişilerini tut
 ab-ids-save-title = Gereksinimleri kaydet
 ab-prop-pit-bench-height = Kademe yüksekliği
 ab-prop-pit-bench-width = Kademe genişliği

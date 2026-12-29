@@ -804,6 +804,8 @@ pub mod project {
     pub const PRICE_LISTS: usize = 54;
     /// The interim payments ([`crate::payment`]), as JSON.
     pub const PAYMENTS: usize = 55;
+    /// The people of the project ([`crate::contact`]), as JSON.
+    pub const CONTACTS: usize = 56;
 }
 
 /// The longest project information text, in bytes.
@@ -5126,6 +5128,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 text_field("requirements", crate::requirement::MAX_BYTES),
                 text_field("price_lists", crate::price_list::MAX_BYTES),
                 text_field("payments", crate::payment::MAX_BYTES),
+                text_field("contacts", crate::contact::MAX_BYTES),
             ],
         ],
         PAD => {
@@ -6193,6 +6196,7 @@ mod tests {
                     ("requirements", project::REQUIREMENTS),
                     ("price_lists", project::PRICE_LISTS),
                     ("payments", project::PAYMENTS),
+                    ("contacts", project::CONTACTS),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

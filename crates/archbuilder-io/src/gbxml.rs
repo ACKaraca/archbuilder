@@ -1,15 +1,20 @@
 //! gbXML for energy analysis: each enclosed room as a space with its floor, ceiling or roof and
-//! wall surfaces, and the doors and windows on the walls.
+//! wall surfaces, the doors and windows on the walls, what the surfaces are made of layer by
+//! layer, and what throws a shadow on the building.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
 use arc_base::id::Identifier;
 use arc_base::{ObjectId, Result};
 use arc_command::{CommandSpec, Context, Permission, Registry, UndoBehavior};
+use archbuilder_model::element_type::{Layers, TypeKind, type_of};
 use archbuilder_model::insert::{self, Kind};
+use archbuilder_model::material::Library;
 use archbuilder_model::room::{self, Entry};
-use archbuilder_model::{spatial, types};
+use archbuilder_model::wall::Wall;
+use archbuilder_model::{floor, loads, phase, roof, shading, spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +25,11 @@ pub const EXPORT_GBXML: &str = "archbuilder.file.export_gbxml";
 
 /// The reach from a room's face through a wall to what lies behind it, in meters.
 const BEHIND: f64 = 0.6;
+
+/// How far the top of a slab may lie from the floor or ceiling of a room it is the build of, and
+/// the eaves of a roof from the ceiling under it, in meters.
+const SLAB_REACH: f64 = 0.8;
+const ROOF_REACH: f64 = 1.5;
 
 /// Parameters of `archbuilder.file.export_gbxml`.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -38,6 +48,12 @@ pub struct GbxmlExported {
     pub surfaces: usize,
     /// The doors and windows.
     pub openings: usize,
+    /// The builds of walls, slabs and roofs with their layers.
+    pub constructions: usize,
+    /// The faces that throw a shadow.
+    pub shades: usize,
+    /// Materials of those layers without a conductivity: an analysis cannot count with them.
+    pub incomplete: Vec<String>,
     /// Rooms left out because they are not enclosed.
     pub skipped: usize,
 }
@@ -129,6 +145,147 @@ fn holes(snapshot: &arc_doc::Snapshot, storey: ObjectId) -> Vec<Hole> {
     out
 }
 
+/// The builds the surfaces are of: the type records with layers, and the slabs and roofs by
+/// their outlines.
+struct Builds<'a> {
+    snapshot: &'a arc_doc::Snapshot,
+    /// The slabs and roofs with a type: the type, the plan, whether it is a roof and the height
+    /// of the top; a roof has that of its eaves.
+    slabs: Vec<(ObjectId, Vec<Vec<P2>>, bool, f64)>,
+    /// The types some surface is of.
+    used: BTreeSet<ObjectId>,
+}
+
+impl<'a> Builds<'a> {
+    fn of(snapshot: &'a arc_doc::Snapshot) -> Self {
+        let mut slabs = Vec::new();
+        for object in spatial::objects(snapshot, types::FLOOR) {
+            if phase::is_demolished(snapshot, object.id) {
+                continue;
+            }
+            if let Some(t) = layered(snapshot, TypeKind::Floor, &object)
+                && let Some(d) = floor::Derived::of(snapshot, &object)
+            {
+                slabs.push((t, d.boundary.flattened(0.05), false, d.top));
+            }
+        }
+        for object in spatial::objects(snapshot, types::ROOF) {
+            if phase::is_demolished(snapshot, object.id) {
+                continue;
+            }
+            if let Some(t) = layered(snapshot, TypeKind::Roof, &object)
+                && let Ok(d) = roof::Derived::of(snapshot, &object)
+            {
+                slabs.push((t, vec![d.surface.outline.clone()], true, d.surface.base));
+            }
+        }
+        Self {
+            snapshot,
+            slabs,
+            used: BTreeSet::new(),
+        }
+    }
+
+    /// The build of the wall that the face `a` to `b` lies on.
+    fn wall(&mut self, a: P2, b: P2, walls: &[(ObjectId, Wall)]) -> Option<ObjectId> {
+        let wall = spatial::get(self.snapshot, loads::wall_along(a, b, walls)?)?;
+        let found = layered(self.snapshot, TypeKind::Wall, &wall)?;
+        self.used.insert(found);
+        Some(found)
+    }
+
+    /// The build of what lies at the height `z` over or under `p`: the slab or roof whose top is
+    /// nearest to it.
+    fn slab(&mut self, p: P2, z: f64) -> Option<ObjectId> {
+        let holds = |loops: &[Vec<P2>]| {
+            loops.first().is_some_and(|l| inside(l, p))
+                && !loops.iter().skip(1).any(|h| inside(h, p))
+        };
+        let found = self
+            .slabs
+            .iter()
+            .filter(|(_, loops, slopes, top)| {
+                (top - z).abs() <= if *slopes { ROOF_REACH } else { SLAB_REACH } && holds(loops)
+            })
+            .min_by(|a, b| (a.3 - z).abs().total_cmp(&(b.3 - z).abs()))?
+            .0;
+        self.used.insert(found);
+        Some(found)
+    }
+
+    /// The constructions, layers and materials of the types in use.
+    fn text(&self) -> (String, Vec<String>) {
+        let library = Library::of(self.snapshot);
+        let (mut constructions, mut lists) = (String::new(), String::new());
+        // A material of gbXML has its thickness with it.
+        let mut materials: BTreeMap<(String, u64), usize> = BTreeMap::new();
+        for id in &self.used {
+            let Some(record) = spatial::get(self.snapshot, *id) else {
+                continue;
+            };
+            let Some(layers) = Layers::from_values(&record.values) else {
+                continue;
+            };
+            let key = id.as_u128();
+            let u = loads::conductance(&library, &layers).map_or_else(String::new, |u| {
+                format!("<U-value unit=\"WPerSquareMeterK\">{u:.4}</U-value>")
+            });
+            let _ = writeln!(
+                constructions,
+                "<Construction id=\"co-{key:032x}\">{u}<LayerId layerIdRef=\"la-{key:032x}\"/><Name>{}</Name></Construction>",
+                escape(types::text(&record.values, 0).unwrap_or_default())
+            );
+            let _ = write!(lists, "<Layer id=\"la-{key:032x}\">");
+            for layer in layers.layers.iter().filter(|l| l.thickness > 0.0) {
+                let next = materials.len() + 1;
+                let n = *materials
+                    .entry((layer.material.clone(), layer.thickness.to_bits()))
+                    .or_insert(next);
+                let _ = write!(lists, "<MaterialId materialIdRef=\"ma-{n}\"/>");
+            }
+            lists.push_str("</Layer>\n");
+        }
+        let mut out = constructions + &lists;
+        let mut incomplete = BTreeSet::new();
+        for ((name, thickness), n) in &materials {
+            let thickness = f64::from_bits(*thickness);
+            let known = library.get(name).filter(|m| m.conductivity > 0.0);
+            if known.is_none() {
+                incomplete.insert(name.clone());
+            }
+            let _ = write!(
+                out,
+                "<Material id=\"ma-{n}\"><Name>{}</Name><Thickness unit=\"Meters\">{thickness:.4}</Thickness>",
+                escape(name)
+            );
+            if let Some(m) = known {
+                let _ = write!(
+                    out,
+                    "<R-value unit=\"SquareMeterKPerW\">{:.4}</R-value><Conductivity unit=\"WPerMeterK\">{:.4}</Conductivity><Density unit=\"KgPerCubicM\">{:.1}</Density><SpecificHeat unit=\"JPerKgK\">{:.0}</SpecificHeat>",
+                    thickness / m.conductivity,
+                    m.conductivity,
+                    m.density,
+                    m.heat_capacity
+                );
+            }
+            out.push_str("</Material>\n");
+        }
+        (out, incomplete.into_iter().collect())
+    }
+}
+
+/// The type of `object` when it has layers.
+fn layered(
+    snapshot: &arc_doc::Snapshot,
+    kind: TypeKind,
+    object: &arc_doc::Object,
+) -> Option<ObjectId> {
+    let found = type_of(snapshot, kind, &object.values)?;
+    Layers::from_values(&found.values)
+        .is_some_and(|l| l.total() > 0.0)
+        .then_some(found.id)
+}
+
 struct Writer {
     surfaces: String,
     count: usize,
@@ -136,12 +293,21 @@ struct Writer {
 }
 
 impl Writer {
-    fn surface(&mut self, kind: &str, spaces: &[&str], points: &[[f64; 3]], openings: &str) {
+    fn surface(
+        &mut self,
+        (kind, build): (&str, Option<ObjectId>),
+        spaces: &[&str],
+        points: &[[f64; 3]],
+        openings: &str,
+    ) {
         self.count += 1;
         let n = self.count;
         let _ = write!(
             self.surfaces,
-            "<Surface id=\"su-{n}\" surfaceType=\"{kind}\"><Name>{kind} {n}</Name>"
+            "<Surface id=\"su-{n}\" surfaceType=\"{kind}\"{}><Name>{kind} {n}</Name>",
+            build.map_or_else(String::new, |b| {
+                format!(" constructionIdRef=\"co-{:032x}\"", b.as_u128())
+            })
         );
         for space in spaces {
             let _ = write!(self.surfaces, "<AdjacentSpaceId spaceIdRef=\"{space}\"/>");
@@ -191,6 +357,7 @@ fn document(snapshot: &arc_doc::Snapshot) -> (String, GbxmlExported) {
         count: 0,
         openings: 0,
     };
+    let mut builds = Builds::of(snapshot);
     let (mut spaces, mut skipped) = (0, 0);
     let mut buildings = String::new();
     for building in spatial::buildings(snapshot) {
@@ -219,6 +386,7 @@ fn document(snapshot: &arc_doc::Snapshot) -> (String, GbxmlExported) {
                 .collect();
             skipped += entries.len() - rooms.len();
             let holes = holes(snapshot, id);
+            let walls = floor::storey_walls(snapshot, id);
             for (i, (space, entry, outline)) in rooms.iter().enumerate() {
                 let Some(net) = entry.area() else {
                     continue;
@@ -241,14 +409,16 @@ fn document(snapshot: &arc_doc::Snapshot) -> (String, GbxmlExported) {
                 } else {
                     "InteriorFloor"
                 };
-                writer.surface(low, &[space], &floor, "");
+                let build = builds.slab(entry.room.point, base);
+                writer.surface((low, build), &[space], &floor, "");
                 let high = if level + 1 == storeys.len() {
                     "Roof"
                 } else {
                     "Ceiling"
                 };
                 let ceiling: Vec<[f64; 3]> = outline.iter().map(|p| [p[0], p[1], top]).collect();
-                writer.surface(high, &[space], &ceiling, "");
+                let build = builds.slab(entry.room.point, top);
+                writer.surface((high, build), &[space], &ceiling, "");
                 let loops = std::iter::once(outline.clone())
                     .chain(entry.footprint.holes.iter().map(|h| wound(h, true)));
                 for edge_loop in loops {
@@ -279,7 +449,8 @@ fn document(snapshot: &arc_doc::Snapshot) -> (String, GbxmlExported) {
                             [b[0], b[1], top],
                             [a[0], a[1], top],
                         ];
-                        writer.surface(kind, &adjacent, &face, &openings);
+                        let build = builds.wall(a, b, &walls);
+                        writer.surface((kind, build), &adjacent, &face, &openings);
                     }
                 }
             }
@@ -292,23 +463,34 @@ fn document(snapshot: &arc_doc::Snapshot) -> (String, GbxmlExported) {
             escape(name)
         );
     }
+    let surfaces = writer.count;
+    if spaces > 0 {
+        for shade in shading::of(snapshot) {
+            writer.surface(("Shade", None), &[], &shade.points, "");
+        }
+    }
     let project = spatial::project(snapshot);
     let title = project
         .as_ref()
         .and_then(|p| types::text(&p.values, 0))
         .unwrap_or_default();
+    let (materials, incomplete) = builds.text();
     let xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <gbXML xmlns=\"http://www.gbxml.org/schema\" version=\"6.01\" temperatureUnit=\"C\" \
          lengthUnit=\"Meters\" areaUnit=\"SquareMeters\" volumeUnit=\"CubicMeters\" \
          useSIUnitsForResults=\"true\">\n<Campus id=\"campus\"><Location><Name>{}</Name></Location>\n\
-         {buildings}{}</Campus></gbXML>\n",
+         {buildings}{}</Campus>\n{}</gbXML>\n",
         escape(title),
-        writer.surfaces
+        writer.surfaces,
+        materials
     );
     let report = GbxmlExported {
         spaces,
-        surfaces: writer.count,
+        surfaces,
+        constructions: builds.used.len(),
+        shades: writer.count - surfaces,
+        incomplete,
         openings: writer.openings,
         skipped,
     };

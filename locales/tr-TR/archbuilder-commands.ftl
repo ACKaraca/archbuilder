@@ -1536,3 +1536,7 @@ ab-cmd-payment-save-label = Hakedişi Kaydet
 ab-cmd-payment-save-description = Bir öncekinin kaldığı yerden yeni bir hakediş yapar ya da bir hakedişin yapılan miktarlarını, KDV'sini ve kesintilerini değiştirir.
 ab-cmd-payment-delete-label = Son Hakedişi Sil
 ab-cmd-payment-delete-description = Son hakedişi siler.
+ab-cmd-contact-set-label = Kişi kaydet
+ab-cmd-contact-set-description = Projeye bir kişi ekler ya da e-posta adresiyle bulunan kişiyi değiştirir.
+ab-cmd-contact-delete-label = Kişiyi sil
+ab-cmd-contact-delete-description = Bir kişiyi projeden çıkarır.

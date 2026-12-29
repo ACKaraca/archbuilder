@@ -1537,3 +1537,7 @@ ab-cmd-payment-save-label = Save Payment
 ab-cmd-payment-save-description = Makes an interim payment that goes on from the last one, or changes how far the works of one are done, its tax and its deductions.
 ab-cmd-payment-delete-label = Delete Last Payment
 ab-cmd-payment-delete-description = Deletes the last interim payment.
+ab-cmd-contact-set-label = Set Person
+ab-cmd-contact-set-description = Adds a person to the project or changes one, by the e-mail address.
+ab-cmd-contact-delete-label = Delete Person
+ab-cmd-contact-delete-description = Takes a person out of the project.
