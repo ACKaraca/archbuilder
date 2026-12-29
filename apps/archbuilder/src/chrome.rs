@@ -88,7 +88,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "drainage",
     "envelope",
     "solar",
-    "mass-free",
+    "freeform",
     "lateral",
     "keys",
     "details",
@@ -1105,7 +1105,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             Some(Message {
                                 message_id: "ab-tool-mass-free-hint",
                             }),
-                            crate::shortcuts::ui::FREE,
+                            "freeform",
                             "mass-free",
                             ButtonSize::Small,
                         ),

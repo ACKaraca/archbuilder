@@ -145,7 +145,7 @@ impl Cell {
         let mut out: Vec<P3> = Vec::with_capacity(corners.len());
         for p in corners {
             let same = |q: &P3| dot(minus(p, *q), minus(p, *q)) < NEAR * NEAR;
-            if !out.last().is_some_and(same) && !(out.len() > 2 && out.first().is_some_and(same)) {
+            if !(out.last().is_some_and(same) || out.len() > 2 && out.first().is_some_and(same)) {
                 out.push(p);
             }
         }
@@ -780,7 +780,7 @@ mod tests {
         assert!(total(&cells) > 2.0 * 21.0 * 6.0 + 108.0);
         // A pull through the other side turns the body inside out.
         m.pulls[0].by = [0.0, 60.0, 0.0];
-        m.pulls[0].reach = 60.0;
+        m.pulls[0].reach = 12.0;
         assert!(!m.is_valid());
     }
 

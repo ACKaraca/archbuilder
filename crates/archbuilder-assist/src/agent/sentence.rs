@@ -1329,7 +1329,8 @@ fn shape(r: &mut Reader) {
         }
     }
     let court = r.any(&["courtyard", "inner court", "iç avlu", "avlu"]);
-    if court && r.brief.shape == Shape::Automatic {
+    // The court between the blocks is not one inside each of them.
+    if court && r.brief.shape == Shape::Automatic && r.brief.layout != Some(Layout::Court) {
         r.brief.shape = Shape::Courtyard;
     }
     if r.any(&["linear", "bar shape", "doğrusal", "çubuk"]) && r.brief.shape == Shape::Automatic {
@@ -1696,6 +1697,7 @@ mod tests {
                 (Some(buildings), layout, turn),
                 "{text}"
             );
+            assert_eq!(b.shape, Shape::Automatic, "{text}");
         }
         // One building with a court is a form, and the slope of a roof is no turn.
         let one = brief_from_text("avlulu ofis, 30 derece eğimli çatı", "tr");

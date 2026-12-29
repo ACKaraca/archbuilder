@@ -603,9 +603,9 @@ fn refined(mesh: &TriMesh, pulls: &[Pull]) -> (Vec<P3>, Vec<[u32; 3]>) {
             // Of each triangle only its longest edge: thin pieces do not get thinner.
             let edge = [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]
                 .into_iter()
-                .filter_map(|[a, b]| {
+                .map(|[a, b]| {
                     let (p, q) = (points[a as usize], points[b as usize]);
-                    Some((between(p, q), (a.min(b), a.max(b)), p, q))
+                    (between(p, q), (a.min(b), a.max(b)), p, q)
                 })
                 .max_by(|x, y| x.0.total_cmp(&y.0));
             if let Some((_, key, p, q)) = edge

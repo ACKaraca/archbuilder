@@ -230,7 +230,7 @@ fn a_mass_is_pulled_paneled_framed_and_built() {
     assert!(less.0 == 1 && less.1 < out.1 && less.1 > 650.0, "{less:?}");
     // Through the other side is refused, and so is a pull without a place.
     for params in [
-        json!({"mass": mass, "at": at, "by": [0.0, 60.0, 0.0], "reach": 60.0}),
+        json!({"mass": mass, "at": at, "by": [0.0, 60.0, 0.0], "reach": 12.0}),
         json!({"mass": mass}),
         json!({"mass": mass, "at": at, "by": [0.0, 1.0, 0.0], "reach": 0.0}),
     ] {

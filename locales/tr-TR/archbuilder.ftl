@@ -2218,6 +2218,7 @@ cmd-prompt-param =
         [level] Seviyeyi girin.
         [line] Çizgiyi girin.
         [link] Bağlantıyı girin.
+        [mass] Kütleyi girin.
         [material] Malzemeyi girin.
         [title_block] Anteti girin.
         [member] Taşıyıcı öğeyi girin.

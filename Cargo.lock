@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "archbuilder"
-version = "0.2.27"
+version = "0.2.28"
 dependencies = [
  "arc-app",
  "arc-base",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "archbuilder-assist"
-version = "0.2.27"
+version = "0.2.28"
 dependencies = [
  "arc-base",
  "arc-command",
@@ -485,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "archbuilder-cli"
-version = "0.2.27"
+version = "0.2.28"
 dependencies = [
  "arc-base",
  "arc-command",
@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "archbuilder-commands"
-version = "0.2.27"
+version = "0.2.28"
 dependencies = [
  "arc-base",
  "arc-command",
@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "archbuilder-io"
-version = "0.2.27"
+version = "0.2.28"
 dependencies = [
  "aes",
  "arc-base",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "archbuilder-model"
-version = "0.2.27"
+version = "0.2.28"
 dependencies = [
  "arc-base",
  "arc-doc",
@@ -5447,7 +5447,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.2.27"
+version = "0.2.28"
 dependencies = [
  "serde",
  "serde_json",
