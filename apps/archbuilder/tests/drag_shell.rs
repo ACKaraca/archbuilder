@@ -2294,9 +2294,8 @@ fn a_new_name_a_running_tool_and_a_hidden_body_show_no_offer() {
 }
 
 #[test]
-fn beams_that_cross_are_joined_only_when_one_gives_way() {
-    // Turned about their axes, the beams are no level prisms: neither can give space.
-    for (turned, joins) in [(0.0, true), (30.0, false)] {
+fn beams_that_cross_are_offered_to_be_joined_also_when_they_are_turned() {
+    for turned in [0.0, 30.0] {
         let mut ui = Ui::new("offer-beams");
         for [start, end] in [[[0.0, 1.0], [4.0, 1.0]], [[2.0, -1.0], [2.0, 3.0]]] {
             plan(&mut ui);
@@ -2307,7 +2306,7 @@ fn beams_that_cross_are_joined_only_when_one_gives_way() {
         }
         settle(&mut ui);
         assert!(drawn(&mut ui, "Leave"));
-        assert_eq!(drawn(&mut ui, "Join"), joins);
+        assert!(drawn(&mut ui, "Join"));
     }
 }
 
