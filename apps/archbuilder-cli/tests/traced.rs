@@ -136,6 +136,7 @@ fn plan_of(brief: &str) -> (Storey, String) {
     let options = DxfOptions {
         target: Target::Plan(view::of_storey(&source, ground)[0].id),
         language: "en".into(),
+        pictures: None,
     };
     let dxf = publish_dxf(&source, &options).unwrap();
     let text = String::from_utf8(dxf.bytes).unwrap();

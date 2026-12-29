@@ -190,6 +190,8 @@ pub struct Load {
     pub people: f64,
     /// The windows and glass panels in its outside walls.
     pub windows: Vec<Opening>,
+    /// The length of its outside walls.
+    pub edge: f64,
 }
 
 /// Glass in an outside wall of a room.
@@ -444,6 +446,7 @@ impl Shell<'_> {
             load.assumed |= u.is_none();
             through += (gross - openings).max(0.0) * u.unwrap_or(PLAIN_WALL);
             load.wall_area += gross;
+            load.edge += length;
         }
         through
     }

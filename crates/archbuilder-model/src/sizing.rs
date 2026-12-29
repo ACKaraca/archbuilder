@@ -10,7 +10,7 @@ use arc_doc::Snapshot;
 
 use crate::family::def::Category;
 use crate::family::loaded::{self, Component};
-use crate::mep_calc::{self, AIR, WATER};
+use crate::mep_calc::{self, AIR, GAS, WATER};
 use crate::network::{self, Network};
 use crate::run::{Class, Derived, Domain, Shape};
 use crate::spatial;
@@ -24,6 +24,23 @@ const DUCTS: [f64; 22] = [
 const PIPES: [f64; 14] = [
     0.015, 0.02, 0.025, 0.032, 0.04, 0.05, 0.065, 0.08, 0.1, 0.125, 0.15, 0.2, 0.25, 0.3,
 ];
+
+/// What a gas pipe at mains pressure of a building may lose from the meter to the last appliance,
+/// in pascals: one millibar.
+const GAS_LOSS: f64 = 100.0;
+/// The share of the fittings: half as much as the pipe loses.
+const GAS_FITTINGS: f64 = 1.5;
+/// The fastest gas in a building, in meters per second.
+const GAS_SPEED: f64 = 6.0;
+
+/// The roughness of sheet metal ducts and of steel pipes, in meters.
+pub(crate) const fn roughness(domain: Domain) -> f64 {
+    if matches!(domain, Domain::Duct) {
+        9.0e-5
+    } else {
+        4.5e-5
+    }
+}
 
 /// How duct and pipe sizes are chosen.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -71,6 +88,7 @@ fn rating(domain: &str, class: Option<Class>) -> Option<&'static str> {
                 | Class::Fire,
             ),
         ) => Some("water_flow"),
+        ("pipe", Some(Class::Gas)) => Some("gas_flow"),
         _ => None,
     }
 }
@@ -96,159 +114,285 @@ fn items(snapshot: &Snapshot) -> BTreeMap<ObjectId, Item> {
         .collect()
 }
 
-/// Elements that touch, per connector domain.
-type Graph = BTreeMap<(&'static str, ObjectId), BTreeSet<ObjectId>>;
-
-fn touching(net: &Network) -> Graph {
-    // Elements that touch, per connector domain.
-    let mut graph = Graph::new();
-    let mut touch = |domain: &'static str, a: ObjectId, b: ObjectId| {
-        graph.entry((domain, a)).or_default().insert(b);
-        graph.entry((domain, b)).or_default().insert(a);
-    };
-    for (i, j) in &net.links {
-        if let (Some(a), Some(b)) = (net.ports.get(*i), net.ports.get(*j)) {
-            touch(a.domain, a.element, b.element);
-        }
-    }
-    for (i, main) in &net.tees {
-        if let Some(a) = net.ports.get(*i) {
-            touch(a.domain, a.element, *main);
-        }
-    }
-    graph
+/// Where an element meets another.
+pub(crate) struct Edge {
+    /// The other element.
+    pub to: ObjectId,
+    /// The point they meet at.
+    pub point: [f64; 3],
+    /// The class of the end or connector on this element.
+    mine: Option<Class>,
+    /// The class of the one on the other element.
+    theirs: Option<Class>,
 }
 
-/// Per run of the set: the summed rating, the largest one and the largest terminal connector.
-fn accumulate(
-    net: &Network,
-    graph: &Graph,
-    runs: &BTreeMap<ObjectId, &Derived>,
-    set: &[ObjectId],
-    (domain, class, root): (&str, Option<Class>, ObjectId),
-    value: &dyn Fn(&ObjectId) -> f64,
-) -> BTreeMap<ObjectId, (f64, f64, f64)> {
-    // shortcut: a looped network is sized along one tree of it; balance loops when they occur.
-    let mut parent: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
-    let mut queue = VecDeque::from([root]);
-    while let Some(id) = queue.pop_front() {
-        for &next in graph.get(&(domain, id)).into_iter().flatten() {
-            if next != root && !parent.contains_key(&next) {
-                parent.insert(next, id);
-                queue.push_back(next);
-            }
-        }
-    }
-    // Per run: the summed rating, the largest one and the largest terminal connector.
-    let mut load: BTreeMap<ObjectId, (f64, f64, f64)> = BTreeMap::new();
-    for terminal in set.iter().filter(|id| value(id) > 0.0) {
-        let connector = net
-            .ports
-            .iter()
-            .filter(|p| p.element == *terminal && p.domain == domain && p.class == class)
-            .map(|p| p.size)
-            .fold(0.0, f64::max);
-        let mut at = *terminal;
-        while let Some(&up) = parent.get(&at) {
-            if runs.contains_key(&up) {
-                let sum = load.entry(up).or_default();
-                sum.0 += value(terminal);
-                sum.1 = sum.1.max(value(terminal));
-                sum.2 = sum.2.max(connector);
-            }
-            at = up;
-        }
-    }
-    load
+/// Runs and components joined for one class, with the way of each to the source.
+pub(crate) struct Set {
+    /// `duct` or `pipe`.
+    pub domain: &'static str,
+    /// The class.
+    pub class: Option<Class>,
+    /// The source: equipment, or the run with the free end the medium comes from.
+    pub root: ObjectId,
+    /// The next element toward the source and the point it is met at.
+    pub parent: BTreeMap<ObjectId, (ObjectId, [f64; 3])>,
+    /// The terminals with their rating.
+    pub terminals: BTreeMap<ObjectId, f64>,
 }
 
-/// The sizes of the runs of the connected sets; with `only`, of the runs of that system.
-#[must_use]
-pub fn size(snapshot: &Snapshot, only: Option<ObjectId>, method: Method) -> Vec<Row> {
-    let net = Network::of(snapshot);
-    let items = items(snapshot);
-    let runs: BTreeMap<ObjectId, &Derived> = net.runs.iter().map(|d| (d.id, d)).collect();
-    let graph = touching(&net);
-    let used: BTreeSet<usize> = net
-        .links
-        .iter()
-        .flat_map(|(i, j)| [*i, *j])
-        .chain(net.tees.iter().map(|(i, _)| *i))
-        .collect();
+/// The services network with the ratings of its components.
+pub(crate) struct Services {
+    pub net: Network,
+    items: BTreeMap<ObjectId, Item>,
+    edges: BTreeMap<(&'static str, ObjectId), Vec<Edge>>,
+}
 
-    let mut done: BTreeSet<(&str, ObjectId)> = BTreeSet::new();
-    let mut out = Vec::new();
-    for &(domain, start) in graph.keys() {
-        if done.contains(&(domain, start)) {
-            continue;
+impl Services {
+    pub fn of(snapshot: &Snapshot) -> Self {
+        let net = Network::of(snapshot);
+        let mut edges: BTreeMap<(&'static str, ObjectId), Vec<Edge>> = BTreeMap::new();
+        let mut touch = |a: &network::Port, to: ObjectId, theirs: Option<Class>| {
+            for (from, to, mine, theirs) in [
+                (a.element, to, a.class, theirs),
+                (to, a.element, theirs, a.class),
+            ] {
+                edges.entry((a.domain, from)).or_default().push(Edge {
+                    to,
+                    point: a.point,
+                    mine,
+                    theirs,
+                });
+            }
+        };
+        for (i, j) in &net.links {
+            if let (Some(a), Some(b)) = (net.ports.get(*i), net.ports.get(*j)) {
+                touch(a, b.element, b.class);
+            }
         }
-        let mut set = vec![start];
-        done.insert((domain, start));
-        let mut at = 0;
-        while let Some(&id) = set.get(at) {
-            for &next in graph.get(&(domain, id)).into_iter().flatten() {
-                if done.insert((domain, next)) {
-                    set.push(next);
+        for (i, main) in &net.tees {
+            if let Some(a) = net.ports.get(*i) {
+                touch(a, *main, None);
+            }
+        }
+        Self {
+            items: items(snapshot),
+            net,
+            edges,
+        }
+    }
+
+    /// The run `id`.
+    pub fn run(&self, id: ObjectId) -> Option<&Derived> {
+        self.net.runs.iter().find(|d| d.id == id)
+    }
+
+    /// The number `key` of the component `id`.
+    pub fn number(&self, id: ObjectId, key: &str) -> Option<f64> {
+        self.items.get(&id)?.numbers.get(key).copied()
+    }
+
+    /// Whether `id` is a machine: it moves or makes the medium.
+    pub fn machine(&self, id: ObjectId) -> bool {
+        self.items
+            .get(&id)
+            .is_some_and(|i| i.category == Category::MechanicalEquipment)
+    }
+
+    /// Where the medium can go on from `id`, reached through an end of the class `entered`: a run
+    /// joins all it touches, a component only its connectors of that class, so that a supply and
+    /// a return through one radiator stay two.
+    fn onward(
+        &self,
+        domain: &'static str,
+        id: ObjectId,
+        entered: Option<Class>,
+    ) -> impl Iterator<Item = &Edge> {
+        let run = !self.items.contains_key(&id);
+        self.edges
+            .get(&(domain, id))
+            .into_iter()
+            .flatten()
+            .filter(move |e| run || e.mine == entered)
+    }
+
+    /// The elements joined to the run `start`.
+    fn joined(&self, domain: &'static str, start: ObjectId) -> BTreeMap<ObjectId, Option<Class>> {
+        let mut set = BTreeMap::from([(start, None)]);
+        let mut queue = VecDeque::from([(start, None)]);
+        while let Some((id, entered)) = queue.pop_front() {
+            for e in self.onward(domain, id, entered) {
+                if let std::collections::btree_map::Entry::Vacant(free) = set.entry(e.to) {
+                    free.insert(e.theirs);
+                    queue.push_back((e.to, e.theirs));
                 }
             }
-            at += 1;
         }
-        let class = set
+        set
+    }
+
+    /// The sets that have ratings and a source.
+    pub fn sets(&self) -> Vec<Set> {
+        let used: BTreeSet<usize> = self
+            .net
+            .links
             .iter()
-            .filter_map(|id| runs.get(id))
-            .find_map(|d| d.system.as_ref().map(|s| s.class))
-            .or_else(|| {
-                net.ports
-                    .iter()
-                    .find(|p| p.domain == domain && set.contains(&p.element))
-                    .and_then(|p| p.class)
-            });
-        let Some(key) = rating(domain, class) else {
-            continue;
-        };
-        let value = |id: &ObjectId| {
-            items
-                .get(id)
-                .filter(|i| domain != "duct" || i.category == Category::AirTerminal)
-                .and_then(|i| i.numbers.get(key))
-                .copied()
-                .unwrap_or(0.0)
-                .max(0.0)
-        };
-        let root = set
-            .iter()
-            .copied()
-            .find(|id| {
-                value(id) <= 0.0
-                    && items
-                        .get(id)
-                        .is_some_and(|i| i.category == Category::MechanicalEquipment)
-            })
-            .or_else(|| {
-                net.ports
+            .flat_map(|(i, j)| [*i, *j])
+            .chain(self.net.tees.iter().map(|(i, _)| *i))
+            .collect();
+        let mut done: BTreeSet<ObjectId> = BTreeSet::new();
+        let mut out = Vec::new();
+        for start in &self.net.runs {
+            let domain = network::connector_domain(start.run.domain);
+            if !done.insert(start.id) {
+                continue;
+            }
+            let joined = self.joined(domain, start.id);
+            done.extend(joined.keys());
+            let class = joined
+                .keys()
+                .filter_map(|id| self.run(*id))
+                .find_map(|d| d.system.as_ref().map(|s| s.class))
+                .or_else(|| joined.values().find_map(|c| *c));
+            let Some(key) = rating(domain, class) else {
+                continue;
+            };
+            let terminals: BTreeMap<ObjectId, f64> = joined
+                .keys()
+                .filter_map(|id| {
+                    let item = self.items.get(id)?;
+                    let air = domain != "duct" || item.category == Category::AirTerminal;
+                    let value = item.numbers.get(key).copied().filter(|v| air && *v > 0.0)?;
+                    Some((*id, value))
+                })
+                .collect();
+            // A pump or valve that the medium passes through is on the way, not its source.
+            let passed = |id: ObjectId| {
+                self.edges.get(&(domain, id)).is_some_and(|e| {
+                    e.iter()
+                        .filter(|e| Some(&e.mine) == joined.get(&id))
+                        .count()
+                        > 1
+                })
+            };
+            let machine = || {
+                joined
+                    .keys()
+                    .copied()
+                    .find(|id| self.machine(*id) && !terminals.contains_key(id) && !passed(*id))
+            };
+            let free = || {
+                self.net
+                    .ports
                     .iter()
                     .enumerate()
                     .filter(|(i, p)| {
                         !p.connector
                             && p.domain == domain
                             && !used.contains(i)
-                            && set.contains(&p.element)
+                            && joined.contains_key(&p.element)
                     })
                     .min_by(|a, b| a.1.point[2].total_cmp(&b.1.point[2]))
                     .map(|(_, p)| p.element)
-            });
-        let Some(root) = root else {
-            continue;
+            };
+            // Mains water, gas and fire water come from outside.
+            let mains = matches!(class, Some(Class::ColdWater | Class::Gas | Class::Fire));
+            let root = if mains {
+                free().or_else(machine)
+            } else {
+                machine().or_else(free)
+            };
+            if let Some(root) = root {
+                let entered = joined.get(&root).copied().flatten();
+                out.push(Set {
+                    domain,
+                    class,
+                    root,
+                    parent: self.tree(domain, root, entered),
+                    terminals,
+                });
+            }
+        }
+        out
+    }
+
+    // shortcut: a looped network is taken along one tree of it; balance loops when they occur.
+    fn tree(
+        &self,
+        domain: &'static str,
+        root: ObjectId,
+        entered: Option<Class>,
+    ) -> BTreeMap<ObjectId, (ObjectId, [f64; 3])> {
+        let mut parent = BTreeMap::new();
+        let mut queue = VecDeque::from([(root, entered)]);
+        while let Some((id, entered)) = queue.pop_front() {
+            for e in self.onward(domain, id, entered) {
+                if e.to != root && !parent.contains_key(&e.to) {
+                    parent.insert(e.to, (id, e.point));
+                    queue.push_back((e.to, e.theirs));
+                }
+            }
+        }
+        parent
+    }
+
+    /// Per run of `set`: the summed rating, the largest one and the largest terminal connector.
+    fn accumulate(&self, set: &Set) -> BTreeMap<ObjectId, (f64, f64, f64)> {
+        let mut load: BTreeMap<ObjectId, (f64, f64, f64)> = BTreeMap::new();
+        for (terminal, value) in &set.terminals {
+            let connector = self
+                .net
+                .ports
+                .iter()
+                .filter(|p| {
+                    p.element == *terminal && p.domain == set.domain && p.class == set.class
+                })
+                .map(|p| p.size)
+                .fold(0.0, f64::max);
+            let mut at = *terminal;
+            while let Some((up, _)) = set.parent.get(&at) {
+                let sum = load.entry(*up).or_default();
+                sum.0 += value;
+                sum.1 = sum.1.max(*value);
+                sum.2 = sum.2.max(connector);
+                at = *up;
+            }
+        }
+        load
+    }
+}
+
+/// The flow in litres per second that a summed rating of `class` asks for; `largest` is the
+/// greatest single one.
+pub(crate) fn litres(class: Option<Class>, sum: f64, largest: f64) -> f64 {
+    match class {
+        Some(Class::ColdWater | Class::HotWater | Class::Circulation) => mep_calc::supply_flow(sum),
+        Some(Class::Soil) => mep_calc::drainage_flow(sum, 0.5 * largest.sqrt()),
+        // Cubic meters per hour.
+        Some(Class::Gas) => sum / 3.6,
+        _ => sum,
+    }
+}
+
+/// The sizes of the runs of the connected sets; with `only`, of the runs of that system.
+#[must_use]
+pub fn size(snapshot: &Snapshot, only: Option<ObjectId>, method: Method) -> Vec<Row> {
+    let services = Services::of(snapshot);
+    let mut out = Vec::new();
+    for set in services.sets() {
+        let gas = if set.class == Some(Class::Gas) {
+            let longest = crate::pressure::longest(&services, &set);
+            Some(GAS_LOSS / (longest * GAS_FITTINGS).max(1.0))
+        } else {
+            None
         };
-        let loads = accumulate(&net, &graph, &runs, &set, (domain, class, root), &value);
-        for (id, (sum, largest, connector)) in loads {
-            let Some(d) = runs.get(&id) else {
+        for (id, load) in services.accumulate(&set) {
+            let Some(d) = services.run(id) else {
                 continue;
             };
             if only.is_some() && d.system.as_ref().map(|s| s.id) != only {
                 continue;
             }
-            if let Some(row) = choose(d, class, sum, largest, connector, method) {
+            if let Some(row) = choose(d, set.class, load, gas, method) {
                 out.push(row);
             }
         }
@@ -288,23 +432,15 @@ fn fall(d: &Derived) -> f64 {
 fn choose(
     d: &Derived,
     class: Option<Class>,
-    sum: f64,
-    largest: f64,
-    connector: f64,
+    (sum, largest, connector): (f64, f64, f64),
+    gas: Option<f64>,
     method: Method,
 ) -> Option<Row> {
-    let (fluid, litres, friction, speed) = match (d.run.domain, class) {
-        (Domain::Duct, _) => (AIR, sum, 1.0, 5.0),
-        (Domain::Pipe, Some(Class::ColdWater | Class::HotWater | Class::Circulation)) => {
-            (WATER, mep_calc::supply_flow(sum), 200.0, 1.5)
-        }
-        (Domain::Pipe, Some(Class::Soil)) => (
-            WATER,
-            mep_calc::drainage_flow(sum, 0.5 * largest.sqrt()),
-            0.0,
-            0.0,
-        ),
-        (Domain::Pipe, _) => (WATER, sum, 200.0, 1.5),
+    let litres = litres(class, sum, largest);
+    let (fluid, friction, speed) = match (d.run.domain, gas) {
+        (Domain::Duct, _) => (AIR, 1.0, 5.0),
+        (Domain::Pipe, Some(gradient)) => (GAS, gradient, GAS_SPEED),
+        (Domain::Pipe, None) => (WATER, 200.0, 1.5),
         _ => return None,
     };
     let flow = litres / 1000.0;
@@ -314,11 +450,7 @@ fn choose(
     } else {
         (d.run.width, "width")
     };
-    let roughness = if d.run.domain == Domain::Duct {
-        9.0e-5
-    } else {
-        4.5e-5
-    };
+    let roughness = roughness(d.run.domain);
     let (new_size, velocity) = if class == Some(Class::Soil) && d.run.domain == Domain::Pipe {
         let fitting = next_of(&PIPES, connector);
         let diameter = PIPES
@@ -337,6 +469,12 @@ fn choose(
             Method::Velocity(limit) => {
                 mep_calc::diameter_for_velocity(flow, limit.unwrap_or(speed))
             }
+        };
+        // Gas is never faster than this, whatever its pipe may lose.
+        let exact = if gas.is_some() {
+            exact.max(mep_calc::diameter_for_velocity(flow, GAS_SPEED))
+        } else {
+            exact
         };
         if round {
             let sizes: &[f64] = if d.run.domain == Domain::Duct {

@@ -44,6 +44,8 @@ pub struct Setup {
     pub dwg: bool,
     /// Whether each sheet goes out as DXF.
     pub dxf: bool,
+    /// Whether the DWG and DXF files hold all sheets, each a layout, instead of one sheet each.
+    pub one_drawing: bool,
     /// Whether the model goes out as IFC.
     pub ifc: bool,
     /// Whether the model goes out as glTF.
@@ -63,6 +65,7 @@ impl Default for Setup {
             pdf: Pdf::One,
             dwg: false,
             dxf: false,
+            one_drawing: false,
             ifc: false,
             model: false,
             schedules: false,
@@ -81,13 +84,19 @@ impl Setup {
             && self.sheets.as_deref().is_none_or(short)
             && short(&self.pattern)
             && (self.pattern.contains("{number}") || !self.by_sheet())
-            && (self.by_sheet() || self.pdf == Pdf::One || self.ifc || self.model || self.schedules)
+            && (self.pdf != Pdf::None || self.draws() || self.ifc || self.model || self.schedules)
+    }
+
+    /// Whether the sheets go out as DWG or DXF.
+    #[must_use]
+    pub fn draws(&self) -> bool {
+        self.dwg || self.dxf
     }
 
     /// Whether sheets get files of their own.
     #[must_use]
     pub fn by_sheet(&self) -> bool {
-        self.pdf == Pdf::Each || self.dwg || self.dxf
+        self.pdf == Pdf::Each || (self.draws() && !self.one_drawing)
     }
 
     /// The name, without its ending, of the file for the sheet `number` called `name`.

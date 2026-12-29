@@ -11,7 +11,7 @@ use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehav
 use arc_io_ifc::ids::Status;
 use arc_io_ifc::write::global_id;
 use arc_io_ifc::{Parameter, ReadOptions, read};
-use archbuilder_model::{spatial, types};
+use archbuilder_model::{requirement, spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,8 @@ use crate::issue::Msg;
 
 /// The identifier of the check.
 pub const CHECK_IDS: &str = "archbuilder.model.check_ids";
+/// The identifier of the command that writes the rules of the project as a file.
+pub const EXPORT_IDS: &str = "archbuilder.file.export_ids";
 /// The most failing elements one specification lists.
 const MAX_FAILURES: usize = 500;
 
@@ -90,13 +92,22 @@ fn bytes_of(ctx: &Context<'_>, path: &str) -> Result<Vec<u8>> {
 
 fn check_ids(ctx: &mut Context<'_>, p: CheckIds) -> Result<Checked> {
     ctx.checkpoint()?;
+    let ids = bytes_of(ctx, &p.path)?;
+    let ifc = match &p.ifc {
+        Some(path) => Some(bytes_of(ctx, path)?),
+        None => None,
+    };
+    check(ctx, &ids, ifc)
+}
+
+/// Checks the IFC file `ifc`, or the model as it is written to one, against the file `ids`.
+fn check(ctx: &Context<'_>, ids: &[u8], ifc: Option<Vec<u8>>) -> Result<Checked> {
     let limits = *ctx.limits();
     let cancel = Cancel::new();
     let unreadable = |e: Error| Error::new(codes::IDS_UNREADABLE).with_source(e);
-    let ids =
-        arc_io_ifc::ids::read(&bytes_of(ctx, &p.path)?, &limits, &cancel).map_err(unreadable)?;
-    let ifc = match &p.ifc {
-        Some(path) => bytes_of(ctx, path)?,
+    let ids = arc_io_ifc::ids::read(ids, &limits, &cancel).map_err(unreadable)?;
+    let ifc = match ifc {
+        Some(bytes) => bytes,
         None => export_ifc(ctx.snapshot(), &ExportOptions::default())?.bytes,
     };
     let mut options = ReadOptions::with_limits(limits);
@@ -148,7 +159,8 @@ fn check_ids(ctx: &mut Context<'_>, p: CheckIds) -> Result<Checked> {
     })
 }
 
-/// Registers `archbuilder.model.check_ids` (reads the model and the files).
+/// Registers `archbuilder.model.check_ids` (reads the model and the files) and
+/// `archbuilder.file.export_ids`.
 ///
 /// # Errors
 /// `cmd.duplicate` when the identifier is already registered.
@@ -168,6 +180,22 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         )
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read, Permission::FileRead]),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            EXPORT_IDS,
+            Msg {
+                message_id: "ab-cmd-export-ids-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-export-ids-description",
+            }
+            .message_id,
+            |ctx: &mut Context<'_>, p: ExportIds| export_ids(ctx, &p),
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read, Permission::FileWrite]),
     )
 }
 
@@ -176,8 +204,56 @@ pub(crate) fn failures(
     ctx: &mut Context<'_>,
     path: String,
 ) -> Result<Vec<(String, String, Vec<ObjectId>)>> {
-    let checked = check_ids(ctx, CheckIds { path, ifc: None })?;
-    Ok(checked
+    Ok(failed(check_ids(ctx, CheckIds { path, ifc: None })?))
+}
+
+/// As [`failures`], of the rules the project keeps.
+pub(crate) fn own_failures(ctx: &Context<'_>) -> Result<Vec<(String, String, Vec<ObjectId>)>> {
+    Ok(failed(check(ctx, &own(ctx)?, None)?))
+}
+
+/// The rules the project keeps as a file.
+fn own(ctx: &Context<'_>) -> Result<Vec<u8>> {
+    let rules = requirement::all(ctx.snapshot());
+    if rules.is_empty() {
+        return Err(Error::new(codes::NO_REQUIREMENTS));
+    }
+    let project = spatial::project(ctx.snapshot());
+    let title = project
+        .as_ref()
+        .and_then(|p| types::text(&p.values, types::project::NAME))
+        .filter(|t| !t.is_empty())
+        .unwrap_or("ArchBuilder");
+    Ok(requirement::to_ids(&rules, title).into_bytes())
+}
+
+/// Parameters of `archbuilder.file.export_ids`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportIds {
+    /// The `.ids` file to write, inside the session's write roots.
+    #[schemars(length(min = 1, max = 4095))]
+    pub path: String,
+}
+
+/// What `archbuilder.file.export_ids` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct WrittenIds {
+    /// The specifications in the file, one for each rule.
+    pub specifications: usize,
+}
+
+fn export_ids(ctx: &mut Context<'_>, p: &ExportIds) -> Result<WrittenIds> {
+    ctx.checkpoint()?;
+    let bytes = own(ctx)?;
+    archbuilder_commands::export_file::write(ctx, Path::new(&p.path), &bytes)?;
+    Ok(WrittenIds {
+        specifications: requirement::all(ctx.snapshot()).len(),
+    })
+}
+
+fn failed(checked: Checked) -> Vec<(String, String, Vec<ObjectId>)> {
+    checked
         .specifications
         .into_iter()
         .filter(|s| !s.passed)
@@ -196,5 +272,5 @@ pub(crate) fn failures(
             ids.dedup();
             (s.name, note, ids)
         })
-        .collect())
+        .collect()
 }

@@ -17,6 +17,16 @@ type P = [f64; 2];
 pub const SPACE_RANGE: (f64, f64) = (0.0, 20.0);
 /// The range of the run of a bank per meter of its height; 0 is upright.
 pub const BATTER_RANGE: (f64, f64) = (0.0, 10.0);
+/// The range of the height of one step of a bank, in meters; 0 for a bank without steps.
+pub const BENCH_HEIGHT_RANGE: (f64, f64) = (0.0, 20.0);
+/// The lowest step of a bank that has steps, in meters.
+pub const LEAST_BENCH: f64 = 0.3;
+/// The range of the width of the level part of a step, in meters.
+pub const BENCH_WIDTH_RANGE: (f64, f64) = (0.0, 20.0);
+/// The range of the width of a ramp into a pit, in meters; 0 for none.
+pub const RAMP_WIDTH_RANGE: (f64, f64) = (0.0, 30.0);
+/// The range of the slope of a ramp into a pit, as rise over run.
+pub const RAMP_GRADE_RANGE: (f64, f64) = (0.02, 0.5);
 /// The farthest a bank reaches from its foot, in meters.
 const MAX_REACH: f64 = 80.0;
 /// The turn of one facet of the bank around a corner, in radians.
@@ -33,7 +43,14 @@ pub struct Shape {
     pub space: f64,
     /// The run of the bank per meter of height; 0 leaves the edge upright.
     pub batter: f64,
+    /// The height of each step of the bank and the width of its level part; `None` for a bank
+    /// without steps.
+    pub bench: Option<[f64; 2]>,
 }
+
+/// One band around the ring: how far its two edges stand off it, and how far the bank has risen
+/// at each; no rise for the level working space.
+type Band = ((f64, f64), Option<(f64, f64)>);
 
 /// A convex part of the ground beside the ring: level with it, or a bank of which the ground
 /// keeps what lies between the plane that rises and the one that falls.
@@ -72,16 +89,18 @@ fn apart(a: &[f64; 4], b: &[f64; 4]) -> bool {
 
 /// The part of the ground around one corner or beside one edge between the distances `from` and
 /// `to`: `at` gives the point at a distance on the first and on the second bounding line, with
-/// the height of the ring there.
+/// the height of the ring there; a bank rises or falls between the two heights `rise`.
 fn strip(
     at: &dyn Fn(f64, bool) -> [f64; 3],
     (from, to): (f64, f64),
-    batter: Option<f64>,
+    rise: Option<(f64, f64)>,
 ) -> Option<Side> {
     let corner = |d: f64, second: bool, sign: f64| {
         let p = at(d, second);
-        let rise = batter.map_or(0.0, |b| (d - from) / b);
-        [p[0], p[1], p[2] + sign * rise]
+        let up = rise.map_or(0.0, |(low, high)| {
+            low + (high - low) * (d - from) / (to - from)
+        });
+        [p[0], p[1], p[2] + sign * up]
     };
     let far = |sign| {
         (
@@ -110,7 +129,7 @@ fn strip(
     };
     Some(Side {
         points,
-        kind: if batter.is_some() {
+        kind: if rise.is_some() {
             Kind::Bank {
                 up: plane(1.0),
                 down: plane(-1.0),
@@ -122,8 +141,37 @@ fn strip(
 }
 
 impl Shape {
-    /// What lies beside the ring up to `reach` from the foot of the bank.
-    fn sides(&self, reach: f64) -> Vec<Side> {
+    /// The bands around the ring for a bank as `high` as that.
+    fn bands(&self, high: f64) -> Vec<Band> {
+        let mut out: Vec<Band> = Vec::new();
+        if self.space > 0.0 {
+            out.push(((0.0, self.space), None));
+        }
+        let Some([height, width]) = self.bench.filter(|b| b[0] >= LEAST_BENCH) else {
+            let reach = (high * self.batter).min(MAX_REACH);
+            if reach > 0.0 {
+                let rise = reach / self.batter;
+                out.push(((self.space, self.space + reach), Some((0.0, rise))));
+            }
+            return out;
+        };
+        let (mut at, mut risen) = (self.space, 0.0);
+        while risen < high && at < self.space + MAX_REACH {
+            let foot = at + height * self.batter;
+            if foot > at {
+                out.push(((at, foot), Some((risen, risen + height))));
+            }
+            risen += height;
+            at = foot + width;
+            if at > foot {
+                out.push(((foot, at), Some((risen, risen))));
+            }
+        }
+        out
+    }
+
+    /// What lies beside the ring up to the end of a bank as `high` as that.
+    fn sides(&self, high: f64) -> Vec<Side> {
         let n = self.ring.len();
         let edge = |k: usize| -> Option<([f64; 3], [f64; 3], P)> {
             let (a, b) = (*self.ring.get(k % n)?, *self.ring.get((k + 1) % n)?);
@@ -132,14 +180,7 @@ impl Shape {
             (length > 1.0e-9).then(|| (a, b, [(b[1] - a[1]) / length, (a[0] - b[0]) / length]))
         };
         let edges: Vec<_> = (0..n).filter_map(edge).collect();
-        let bands: Vec<((f64, f64), Option<f64>)> = [
-            (self.space > 0.0).then_some(((0.0, self.space), None)),
-            (self.batter > 0.0 && reach > 0.0)
-                .then_some(((self.space, self.space + reach), Some(self.batter))),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let bands = self.bands(high);
         let mut out = Vec::new();
         for (k, (a, b, normal)) in edges.iter().enumerate() {
             let beside = |d: f64, second: bool| {
@@ -149,7 +190,7 @@ impl Shape {
             out.extend(
                 bands
                     .iter()
-                    .filter_map(|(band, batter)| strip(&beside, *band, *batter)),
+                    .filter_map(|(band, rise)| strip(&beside, *band, *rise)),
             );
             let Some((_, _, next)) = edges.get((k + 1) % edges.len()) else {
                 continue;
@@ -178,7 +219,7 @@ impl Shape {
                 out.extend(
                     bands
                         .iter()
-                        .filter_map(|(band, batter)| strip(&around, *band, *batter)),
+                        .filter_map(|(band, rise)| strip(&around, *band, *rise)),
                 );
             }
         }
@@ -204,10 +245,9 @@ impl Shape {
         );
         let own = heights(&mut self.ring.iter().map(|p| p[2]));
         let high = (ground.1 - own.0).max(own.1 - ground.0).max(0.0);
-        let reach = (high * self.batter).min(MAX_REACH);
         // The banks first: where one lies over the shape itself, its own faces count.
         let (flats, banks): (Vec<_>, Vec<_>) = self
-            .sides(reach)
+            .sides(high)
             .into_iter()
             .partition(|s| matches!(s.kind, Kind::Flat(_)));
         for side in &banks {
@@ -299,6 +339,11 @@ fn middle(outline: &[P]) -> Option<P> {
     let pad = topo::Pad::flat(outline.to_vec(), 0.0);
     let t = pad.triangles().ok()?.into_iter().next()?;
     Some([0, 1].map(|k| t.iter().map(|p| p[k]).sum::<f64>() / 3.0))
+}
+
+/// Whether the boxes around two outlines meet.
+pub(crate) fn near(a: &[P], b: &[P]) -> bool {
+    !apart(&bounds(a), &bounds(b))
 }
 
 fn full(rest: &[Piece], done: &[Piece]) -> Result<()> {

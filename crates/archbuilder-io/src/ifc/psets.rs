@@ -83,6 +83,15 @@ pub(super) fn flag(name: &str, value: bool) -> Option<Property> {
     Some(Property::new(name, PropertyValue::Boolean(value)))
 }
 
+/// The `FireRating` of `object`, whose minutes are at `slot`: a label, which the sets of walls,
+/// doors and windows have in common.
+pub(super) fn fire_rating(object: &arc_doc::Object, slot: usize) -> Option<Property> {
+    let minutes = archbuilder_model::egress::rating(object, slot)?;
+    PropertyValue::label(&minutes.to_string())
+        .ok()
+        .map(|v| Property::new("FireRating", v))
+}
+
 /// An `IfcIdentifier` property; `None` for an empty text or one the type refuses.
 pub(super) fn identifier(name: &str, text: &str) -> Option<Property> {
     if text.is_empty() {

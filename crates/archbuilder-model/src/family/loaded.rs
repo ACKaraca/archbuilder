@@ -195,6 +195,8 @@ impl FamilyType {
             Some(Value::String(name.trim().to_owned())),
             Some(Value::Reference(family)),
             values_value(values),
+            // The light of its lamps, read from a file later.
+            None,
         ]
     }
 }

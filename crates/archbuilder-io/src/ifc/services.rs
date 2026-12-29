@@ -11,11 +11,14 @@ use arc_io_ifc::write::{
 };
 use archbuilder_model::loads;
 use archbuilder_model::network::{self, FittingKind, Network};
-use archbuilder_model::run::{self, Class, Domain, Shape};
-use archbuilder_model::{spatial, types};
+use archbuilder_model::run::{self, Class, Derived, Domain, Shape};
+use archbuilder_model::{fabrication, spatial, types};
 
 use super::{Mapper, WORLD, brep, name_of};
 use crate::error::reasons;
+
+/// The number of the hangers among the derived parts of a run.
+const HANGERS: usize = 900;
 
 /// The `IfcDistributionSystemEnum` value of a system class.
 const fn predefined(class: Class) -> &'static str {
@@ -85,9 +88,6 @@ impl Mapper<'_> {
             if element.body.is_none() {
                 self.lose(reasons::BODY_NOT_EXPORTED, entity, &object);
             }
-            if !d.run.hangers().is_empty() {
-                self.lose(reasons::NOT_EXPORTED, "IFCDISCRETEACCESSORY", &object);
-            }
             element.quantity_sets.push(QuantitySet::new(
                 set,
                 vec![Quantity::new(
@@ -97,7 +97,31 @@ impl Mapper<'_> {
             ));
             self.elements.push(element);
             self.exported += 1;
+            self.hangers(&object, &d, storey, level);
         }
+    }
+
+    /// The hangers of a run: one member with the rods up to the structure above. The writer has no
+    /// accessory, so it says what it is as its object type.
+    fn hangers(&mut self, object: &arc_doc::Object, d: &Derived, storey: ObjectId, level: f64) {
+        if d.run.hangers().is_empty() {
+            return;
+        }
+        let body = fabrication::rods(self.snapshot, d)
+            .ok()
+            .and_then(|rods| brep(&rods, &WORLD, level));
+        let Some(body) = body else {
+            return self.lose(reasons::BODY_NOT_EXPORTED, "IFCMEMBER", object);
+        };
+        let mut element = Element::new(
+            derived_id(object.id.as_u128(), HANGERS),
+            ElementKind::Member,
+            &format!("{} hangers", name_of(object)),
+            storey.as_u128(),
+        );
+        element.predefined_type = Some("HANGER".to_owned());
+        element.body = Some(body);
+        self.elements.push(element);
     }
 
     /// The thermal zones as `IfcZone` groups of their rooms' spaces.

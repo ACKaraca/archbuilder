@@ -873,6 +873,24 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-nothing-sunk",
     };
+    /// The project has no price list of that name.
+    pub const PRICE_LIST_NOT_FOUND: ErrorCode = ErrorCode {
+        code: "ab.cmd.price_list_not_found",
+        category: Category::NotFound,
+        message_id: "ab-cmd-price-list-not-found",
+    };
+    /// The project has no work items to keep.
+    pub const NO_BILL: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_bill",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-bill",
+    };
+    /// Plants are asked for where none or too many have room.
+    pub const PLANT_COUNT: ErrorCode = ErrorCode {
+        code: "ab.cmd.plant_count",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-plant-count",
+    };
     /// The last plan view of a storey is deleted.
     pub const LAST_VIEW: ErrorCode = ErrorCode {
         code: "ab.cmd.last_view",

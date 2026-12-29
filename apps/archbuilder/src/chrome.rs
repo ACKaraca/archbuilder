@@ -72,6 +72,8 @@ pub(crate) fn running_prompt() -> &'static str {
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
     "electric",
+    "pressure",
+    "firesafety",
     "publish",
     "results",
     "performance",
@@ -79,6 +81,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "renumber",
     "keys",
     "details",
+    "ifcdata",
     "keynotes",
     "colors",
     "groundmap",
@@ -543,6 +546,17 @@ fn services_tab() -> CommandTab {
                         }),
                         archbuilder_commands::sizing::SYSTEM_SIZE,
                         "system-size",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-pressure",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-pressure-hint",
+                        }),
+                        "pressure",
+                        "system-pressure",
                         ButtonSize::Large,
                     ),
                     icon_button(
@@ -1187,6 +1201,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::earth::ROAD_CREATE,
                             "road",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-plant",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-plant-hint",
+                            }),
+                            archbuilder_commands::planting::PLANT,
+                            "plant",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -2391,6 +2416,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-egress",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-egress-hint",
+                            }),
+                            "firesafety",
+                            "fire-safety",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-elevations",
                             },
                             Some(Message {
@@ -3472,6 +3508,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-ifc-data",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-ifc-data-hint",
+                            }),
+                            "ifcdata",
+                            "ifc-data",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-compare",
                             },
                             None,
@@ -3993,6 +4040,8 @@ pub fn icons() -> Vec<(String, String)> {
         "parking",
         "road",
         "excavate",
+        "prices",
+        "plant",
         "ground-map",
         "terrain-scan",
         "link-follow",
@@ -4062,6 +4111,8 @@ pub fn icons() -> Vec<(String, String)> {
         "tag-match",
         "tag-arrange",
         "details",
+        "fire-safety",
+        "ifc-data",
         "keynotes",
         "shadows",
         "color-rooms",
@@ -4203,6 +4254,7 @@ pub fn icons() -> Vec<(String, String)> {
         "system-check",
         "system-loads",
         "system-size",
+        "system-pressure",
         "text-replace",
         "view-ceiling",
         "view-elevation",

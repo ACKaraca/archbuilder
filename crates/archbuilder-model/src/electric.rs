@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
+use std::sync::Arc;
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
@@ -18,8 +19,9 @@ use crate::family::library::LIGHT;
 use crate::family::loaded::{self, Component};
 use crate::floor::inside;
 use crate::performance::{cross, grid};
+use crate::photometry::Spread;
 use crate::room::{self, State};
-use crate::types::{self, COMPONENT, PROJECT, STOREY, project};
+use crate::types::{self, COMPONENT, PROJECT, STOREY, family_type, project};
 use crate::{names, spatial};
 
 /// The most bytes of the settings in the project record.
@@ -241,8 +243,54 @@ pub fn usual(name: &str) -> f64 {
         .map_or(200.0, |(_, lux)| *lux)
 }
 
+/// The glare usual as the limit in rooms by a part of their name, by EN 12464-1; the first that
+/// fits counts.
+const GLARE: [(&str, f64); 24] = [
+    ("corridor", 28.0),
+    ("koridor", 28.0),
+    ("hol", 28.0),
+    ("hallway", 28.0),
+    ("stair", 25.0),
+    ("merdiven", 25.0),
+    ("storage", 25.0),
+    ("depo", 25.0),
+    ("garage", 25.0),
+    ("garaj", 25.0),
+    ("parking", 25.0),
+    ("otopark", 25.0),
+    ("technical", 25.0),
+    ("teknik", 25.0),
+    ("class", 19.0),
+    ("derslik", 19.0),
+    ("sinif", 19.0),
+    ("meeting", 19.0),
+    ("toplanti", 19.0),
+    ("study", 19.0),
+    ("office", 19.0),
+    ("ofis", 19.0),
+    ("büro", 19.0),
+    ("çalişma", 19.0),
+];
+
+/// The highest glare usual in a room called `name`, as a unified glare rating.
+#[must_use]
+pub fn usual_glare(name: &str) -> f64 {
+    let name = names::fold(name);
+    GLARE
+        .iter()
+        .find(|(part, _)| name.contains(part))
+        .map_or(22.0, |(_, rating)| *rating)
+}
+
+/// The height of the eyes of a person who sits, over the floor.
+const EYES: f64 = 1.2;
+/// The most points a room is looked at from.
+const MOST_SEATS: f64 = 200.0;
+/// The least area that glows, in square meters: a point would dazzle without end.
+const LEAST_GLOW: f64 = 0.005;
+
 /// The light a lamp gives.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Light {
     /// Lumen.
     pub flux: f64,
@@ -252,13 +300,23 @@ pub struct Light {
     pub beam: Option<f64>,
     /// The load in volt-amperes.
     pub load: f64,
+    /// How it spreads by the file of its maker, instead of the beam.
+    pub spread: Option<Arc<Spread>>,
+    /// What glows: its size along the lamp's own x and y and its height, in meters.
+    pub size: [f64; 3],
+}
+
+/// Whether `component` is a lamp.
+#[must_use]
+pub fn is_lamp(snapshot: &Snapshot, component: &Component) -> bool {
+    loaded::resolve(snapshot, component)
+        .is_ok_and(|r| r.definition.header.category == Category::LightingFixture)
 }
 
 /// The light of `component`; `None` for what is no lamp.
 #[must_use]
 pub fn light(snapshot: &Snapshot, component: &Component) -> Option<Light> {
-    let family = loaded::resolve(snapshot, component).ok()?;
-    if family.definition.header.category != Category::LightingFixture {
+    if !is_lamp(snapshot, component) {
         return None;
     }
     let (_, numbers) = loaded::connectors(snapshot, component);
@@ -269,22 +327,47 @@ pub fn light(snapshot: &Snapshot, component: &Component) -> Option<Light> {
         .copied()
         .unwrap_or(0.0)
         .max(0.0);
-    let flux = flux.unwrap_or(if load >= 10.0 { 90.0 * load } else { 0.0 });
+    let spread = spatial::get(snapshot, component.family_type)
+        .and_then(|o| Spread::parse(types::text(&o.values, family_type::PHOTOMETRY)?))
+        .map(Arc::new);
+    let flux = spread
+        .as_ref()
+        .map(|s| s.flux)
+        .or(flux)
+        .unwrap_or(if load >= 10.0 { 90.0 * load } else { 0.0 });
+    let beam = Some(beam.unwrap_or(120.0))
+        .filter(|b| *b > 0.0)
+        .map(|b| b.min(180.0).to_radians());
     (flux > 0.0).then(|| Light {
         flux,
         kelvin: kelvin.unwrap_or(4000.0),
-        beam: Some(beam.unwrap_or(120.0))
-            .filter(|b| *b > 0.0)
-            .map(|b| b.min(180.0).to_radians()),
+        beam: match &spread {
+            Some(s) => s.points_down().then_some(PI),
+            None => beam,
+        },
         load,
+        spread,
+        size: size(snapshot, component).unwrap_or([0.1, 0.1, 0.0]),
     })
 }
 
+/// The size of the body of `component` along its own axes and upward.
+fn size(snapshot: &Snapshot, component: &Component) -> Option<[f64; 3]> {
+    let (corners, (low, high)) = loaded::standing(snapshot, component)?;
+    let [a, b, _, d] = corners.as_slice() else {
+        return None;
+    };
+    let long = |p: &[f64; 2], q: &[f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]);
+    Some([long(a, b), long(a, d), high - low])
+}
+
 /// A lamp where it hangs.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Lamp {
     /// Where its light comes from.
     pub at: [f64; 3],
+    /// The angle of its own x axis in the plan, in radians.
+    pub turn: f64,
     /// Its light.
     pub light: Light,
 }
@@ -299,8 +382,13 @@ fn lamp(snapshot: &Snapshot, component: &Component, level: f64) -> Option<Lamp> 
     } else {
         f64::midpoint(low, high)
     };
+    let turn = match corners.as_slice() {
+        [a, b, ..] => (b[1] - a[1]).atan2(b[0] - a[0]),
+        _ => 0.0,
+    };
     Some(Lamp {
         at: [mean(0), mean(1), level + z],
+        turn,
         light,
     })
 }
@@ -313,8 +401,62 @@ impl Lamp {
         if d[2] <= 0.0 || square < 1.0e-6 {
             return 0.0;
         }
-        let down = d[2] / square.sqrt();
-        let strength = self.light.beam.map_or(self.light.flux / (4.0 * PI), |b| {
+        self.toward(p) * d[2] / square.sqrt() / square
+    }
+
+    /// Straight down and about the vertical axis, in radians: the angles of the way from the lamp
+    /// to `p`. The second counts from the plane C0 of its file, whose longer side lies along the
+    /// longer side of the lamp.
+    fn angles(&self, p: [f64; 3]) -> (f64, f64) {
+        let d = [0, 1, 2].map(|k: usize| p[k] - self.at[k]);
+        let level = d[0].hypot(d[1]);
+        let around = d[1].atan2(d[0]) - self.turn - self.light.across();
+        (level.atan2(-d[2]), around)
+    }
+
+    /// The strength of the lamp toward `p`, in candela.
+    #[must_use]
+    pub fn toward(&self, p: [f64; 3]) -> f64 {
+        let (down, around) = self.angles(p);
+        self.light.strength(down, around)
+    }
+
+    /// The area that glows as seen from `p`, in square meters.
+    fn glowing(&self, p: [f64; 3]) -> f64 {
+        let (down, around) = self.angles(p);
+        let size = match &self.light.spread {
+            Some(s) if s.size[0] * s.size[1] > 0.0 => s.size,
+            // A lamp that shines down glows below only.
+            _ if self.light.beam.is_some() => [self.light.size[0], self.light.size[1], 0.0],
+            _ => self.light.size,
+        };
+        Spread::seen_area(size, down, around).max(LEAST_GLOW)
+    }
+}
+
+impl Light {
+    /// The angle from the lamp's own x axis to the plane C0 of its file: a quarter turn when the
+    /// longer side of what glows would lie across the lamp else.
+    #[must_use]
+    pub fn across(&self) -> f64 {
+        let crossed = self.spread.as_ref().is_some_and(|spread| {
+            let (own, told) = (self.size, spread.size);
+            (own[0] - own[1]) * (told[0] - told[1]) < -1.0e-9
+        });
+        if crossed { PI / 2.0 } else { 0.0 }
+    }
+
+    /// The strength in candela at `down` from straight down and `around` from C0, in radians.
+    #[must_use]
+    pub fn strength(&self, down: f64, around: f64) -> f64 {
+        if let Some(spread) = &self.spread {
+            return spread.strength(down, around);
+        }
+        self.beam.map_or(self.flux / (4.0 * PI), |b| {
+            let slope = down.cos();
+            if slope <= 0.0 {
+                return 0.0;
+            }
             // Half the strength at the edge of the beam.
             let edge = (b / 2.0).cos();
             let power = if edge > 1.0e-6 {
@@ -322,9 +464,8 @@ impl Lamp {
             } else {
                 0.0
             };
-            self.light.flux * (power + 1.0) / (2.0 * PI) * down.powf(power)
-        });
-        strength * down / square
+            self.flux * (power + 1.0) / (2.0 * PI) * slope.powf(power)
+        })
     }
 }
 
@@ -347,6 +488,8 @@ pub struct Place {
     pub holes: Vec<Vec<[f64; 2]>>,
     /// The light wanted, in lux.
     pub wanted: f64,
+    /// The highest glare that is usual.
+    pub bearable: f64,
     /// The floor area.
     pub area: f64,
     /// The lamps in it, with their components.
@@ -424,6 +567,8 @@ impl Place {
             level: self.base,
             step,
             wanted: self.wanted,
+            glare: self.glare(lamps, &edges, even),
+            bearable: self.bearable,
             average: points.iter().map(|p| p.1).sum::<f64>() / count,
             least: points
                 .iter()
@@ -437,16 +582,69 @@ impl Place {
         }
     }
 
+    /// The unified glare rating (CIE 117) of `lamps` from the worst seat of the room: someone who
+    /// sits at a point of a grid and looks along or across the room, against the light `even` that
+    /// the surfaces give back. `None` where no lamp is in sight.
+    fn glare(&self, lamps: &[Lamp], edges: &[[[f64; 2]; 2]], even: f64) -> Option<f64> {
+        let turn = self.turn()?;
+        let step = 1.0_f64.max((self.area / MOST_SEATS).sqrt());
+        let back = (even / PI).max(1.0e-3);
+        let mut worst = 0.0_f64;
+        for p in grid(&self.outer, step)
+            .into_iter()
+            .filter(|p| self.holds(*p))
+        {
+            let eye = [p[0], p[1], self.base + EYES];
+            let mut sums = [0.0; 4];
+            for lamp in lamps {
+                let d = [0, 1, 2].map(|k: usize| lamp.at[k] - eye[k]);
+                let from = [lamp.at[0], lamp.at[1]];
+                if d[2] <= 0.0 || edges.iter().any(|[a, b]| cross(p, from, *a, *b)) {
+                    continue;
+                }
+                let square = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                let strength = lamp.toward(eye);
+                let bright = strength * strength / (lamp.glowing(eye) * square);
+                let mut way = turn;
+                for sum in &mut sums {
+                    let ahead = d[0] * way.cos() + d[1] * way.sin();
+                    let aside = d[1] * way.cos() - d[0] * way.sin();
+                    way += PI / 2.0;
+                    if ahead <= 0.0 {
+                        continue;
+                    }
+                    // The position index of Guth, by its usual formula in degrees.
+                    let tilt = aside.abs().atan2(d[2]).to_degrees();
+                    let off = (ahead / square.sqrt()).clamp(-1.0, 1.0).acos().to_degrees();
+                    let place = ((35.2 - 0.31889 * tilt - 1.22 * (-2.0 * tilt / 9.0).exp())
+                        * 1.0e-3
+                        * off
+                        + (21.0 + 0.26667 * tilt - 0.002963 * tilt * tilt) * 1.0e-5 * off * off)
+                        .exp();
+                    *sum += bright / (place * place);
+                }
+            }
+            worst = sums.into_iter().fold(worst, f64::max);
+        }
+        (worst > 0.0).then(|| (8.0 * (0.25 / back * worst).log10()).max(0.0))
+    }
+
+    /// The angle of the longest side.
+    fn turn(&self) -> Option<f64> {
+        let long = |[a, b]: &[[f64; 2]; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+        let [a, b] = self
+            .edges()
+            .into_iter()
+            .max_by(|a, b| long(a).total_cmp(&long(b)))?;
+        Some((b[1] - a[1]).atan2(b[0] - a[0]).rem_euclid(PI))
+    }
+
     /// Where the fewest lamps with `light` at the elevation `z` go in even rows along the longest
     /// side so that the room gets the light it wants, with the angle of the rows; `None` when
     /// [`MOST_LAMPS`] are not enough.
     #[must_use]
-    pub fn rows(&self, settings: &Settings, light: Light, z: f64) -> Option<(Vec<[f64; 2]>, f64)> {
-        let [a, b] = self.edges().into_iter().max_by(|[a, b], [c, d]| {
-            let long = |p: &[f64; 2], q: &[f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]);
-            long(a, b).total_cmp(&long(c, d))
-        })?;
-        let turn = (b[1] - a[1]).atan2(b[0] - a[0]).rem_euclid(PI);
+    pub fn rows(&self, settings: &Settings, light: &Light, z: f64) -> Option<(Vec<[f64; 2]>, f64)> {
+        let turn = self.turn()?;
         let (sin, cos) = turn.sin_cos();
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for p in &self.outer {
@@ -479,7 +677,8 @@ impl Place {
                 .iter()
                 .map(|p| Lamp {
                     at: [p[0], p[1], z],
-                    light,
+                    turn,
+                    light: light.clone(),
                 })
                 .collect();
             let average = self.lit(settings, &lamps).average;
@@ -520,6 +719,10 @@ pub struct Lit {
     pub average: f64,
     /// The darkest point.
     pub least: f64,
+    /// The unified glare rating from the worst seat; `None` where no lamp dazzles.
+    pub glare: Option<f64>,
+    /// The highest rating that is usual.
+    pub bearable: f64,
     /// How many lamps it has.
     pub lamps: usize,
     /// Their load in volt-amperes.
@@ -533,6 +736,12 @@ impl Lit {
     #[must_use]
     pub fn enough(&self) -> bool {
         self.average >= self.wanted * 0.99
+    }
+
+    /// Whether the lamps dazzle more than is usual in such a room.
+    #[must_use]
+    pub fn dazzles(&self) -> bool {
+        self.glare.is_some_and(|g| g > self.bearable + 0.05)
     }
 
     /// How even the light is: the darkest point against the mean.
@@ -571,6 +780,7 @@ pub fn places(snapshot: &Snapshot, settings: &Settings) -> Vec<Place> {
                 base: entry.base,
                 top: entry.top,
                 wanted: settings.wanted(entry.id, &entry.room.name),
+                bearable: usual_glare(&entry.room.name),
                 area: room::net_area(snapshot, &entry).unwrap_or(0.0),
                 outer: entry.footprint.polygon.clone(),
                 holes: entry.footprint.holes.clone(),
@@ -595,7 +805,7 @@ pub fn rooms(snapshot: &Snapshot, settings: &Settings, go_on: &dyn Fn() -> bool)
         .iter()
         .take_while(|_| go_on())
         .map(|place| {
-            let lamps: Vec<Lamp> = place.lamps.iter().map(|(_, l)| *l).collect();
+            let lamps: Vec<Lamp> = place.lamps.iter().map(|(_, l)| l.clone()).collect();
             place.lit(settings, &lamps)
         })
         .collect()
@@ -616,6 +826,7 @@ mod tests {
             outer: vec![[0.0, 0.0], [8.0, 0.0], [8.0, 5.0], [0.0, 5.0]],
             holes: Vec::new(),
             wanted,
+            bearable: 19.0,
             area: 40.0,
             lamps: Vec::new(),
         }
@@ -626,12 +837,15 @@ mod tests {
         kelvin: 4000.0,
         beam: Some(2.0 * PI / 3.0),
         load: 40.0,
+        spread: None,
+        size: [0.6, 0.6, 0.0],
     };
 
     #[test]
     fn straight_under_a_lamp_the_light_is_its_strength_over_the_square() {
         let lamp = Lamp {
             at: [0.0, 0.0, 2.0],
+            turn: 0.0,
             light: PANEL,
         };
         // A beam of 120 degrees is a surface that gives light by the cosine: flux over pi.
@@ -645,11 +859,12 @@ mod tests {
     fn a_room_gets_the_rows_that_light_it_and_no_more_than_needed() {
         let settings = Settings::default();
         let place = hall(500.0);
-        let (at, turn) = place.rows(&settings, PANEL, 2.7).unwrap_or_default();
+        let (at, turn) = place.rows(&settings, &PANEL, 2.7).unwrap_or_default();
         let lamps: Vec<Lamp> = at
             .iter()
             .map(|p| Lamp {
                 at: [p[0], p[1], 2.7],
+                turn: 0.0,
                 light: PANEL,
             })
             .collect();
@@ -659,9 +874,25 @@ mod tests {
         assert!((8..=14).contains(&at.len()), "{} lamps", at.len());
         assert!(turn.abs() < 1.0e-9);
         assert!(lit.average < 700.0);
+        // Panels of 0.36 square meters that shine evenly dazzle a little in a room of this size;
+        // the same light from a tenth of the area dazzles by 8 more.
+        let glare = lit.glare.unwrap_or_default();
+        assert!((15.0..24.0).contains(&glare), "{glare}");
+        let small: Vec<Lamp> = lamps
+            .iter()
+            .map(|l| Lamp {
+                light: Light {
+                    size: [0.6, 0.06, 0.0],
+                    ..l.light.clone()
+                },
+                ..l.clone()
+            })
+            .collect();
+        let more = place.lit(&settings, &small).glare.unwrap_or_default();
+        assert!((more - glare - 8.0).abs() < 1.5, "{more} {glare}");
         assert!(
             place
-                .rows(&settings, Light { flux: 0.1, ..PANEL }, 2.7)
+                .rows(&settings, &Light { flux: 0.1, ..PANEL }, 2.7)
                 .is_none()
         );
     }
@@ -681,6 +912,7 @@ mod tests {
         place.area = 15.0;
         let lamp = Lamp {
             at: [7.5, 0.5, 2.7],
+            turn: 0.0,
             light: PANEL,
         };
         let lit = place.lit(&Settings::default(), &[lamp]);

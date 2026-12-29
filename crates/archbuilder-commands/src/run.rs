@@ -81,7 +81,10 @@ pub(crate) fn named(snapshot: &Snapshot, key: &str, text: &str) -> Result<Object
 }
 
 /// The project of the document: what owns systems and types.
-pub(crate) fn project(snapshot: &Snapshot) -> Result<ObjectId> {
+///
+/// # Errors
+/// `cmd.params_invalid` for a document without a project.
+pub fn project(snapshot: &Snapshot) -> Result<ObjectId> {
     spatial::objects(snapshot, PROJECT)
         .first()
         .map(|p| p.id)

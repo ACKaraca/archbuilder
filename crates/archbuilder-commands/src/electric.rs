@@ -274,6 +274,10 @@ pub struct RoomLight {
     pub load_density: f64,
     /// Whether the light is enough.
     pub enough: bool,
+    /// The unified glare rating from the worst seat; absent where no lamp dazzles.
+    pub glare: Option<f64>,
+    /// The highest rating that is usual in such a room.
+    pub glare_limit: f64,
 }
 
 /// What `archbuilder.light.report` returns.
@@ -286,18 +290,22 @@ pub struct LightReport {
 }
 
 fn light_report(snapshot: &Snapshot) -> LightReport {
-    let mut csv = String::from("room,wanted_lux,average_lux,least_lux,lamps,load_va_m2\n");
+    let mut csv = String::from(
+        "room,wanted_lux,average_lux,least_lux,lamps,load_va_m2,glare_ugr,glare_limit\n",
+    );
     let rooms = electric::rooms(snapshot, &Settings::of(snapshot), &|| true)
         .into_iter()
         .map(|r| {
             let load_density = if r.area > 0.0 { r.load / r.area } else { 0.0 };
             csv.push_str(&format!(
-                "{},{:.0},{:.0},{:.0},{},{load_density:.1}\n",
+                "{},{:.0},{:.0},{:.0},{},{load_density:.1},{},{:.0}\n",
                 quoted(&r.name),
                 r.wanted,
                 r.average,
                 r.least,
-                r.lamps
+                r.lamps,
+                r.glare.map(|g| format!("{g:.1}")).unwrap_or_default(),
+                r.bearable
             ));
             RoomLight {
                 room: IdParam(r.room),
@@ -308,6 +316,8 @@ fn light_report(snapshot: &Snapshot) -> LightReport {
                 least: r.least,
                 lamps: r.lamps,
                 load_density,
+                glare: r.glare,
+                glare_limit: r.bearable,
             }
         })
         .collect();
@@ -432,7 +442,7 @@ fn lay_out(ctx: &mut Context<'_>, p: &LayOutLight) -> Result<LightLaidOut> {
     }
     let mut out = LightLaidOut::default();
     for place in &places {
-        let lamps: Vec<_> = place.lamps.iter().map(|(_, l)| *l).collect();
+        let lamps: Vec<_> = place.lamps.iter().map(|(_, l)| l.clone()).collect();
         if place.lit(&settings, &lamps).enough() {
             out.enough += 1;
             continue;
@@ -449,7 +459,7 @@ fn lay_out(ctx: &mut Context<'_>, p: &LayOutLight) -> Result<LightLaidOut> {
             )
         };
         let middle = archbuilder_model::room::interior_point(&place.outer).ok_or_else(invalid)?;
-        let Some((at, turn)) = place.rows(&settings, lamp.light, top(middle)) else {
+        let Some((at, turn)) = place.rows(&settings, &lamp.light, top(middle)) else {
             out.too_dark += 1;
             continue;
         };

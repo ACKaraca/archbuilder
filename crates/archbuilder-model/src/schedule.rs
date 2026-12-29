@@ -920,7 +920,7 @@ const WALL_COLUMNS: [Column; 11] = [
     COUNT_COLUMN,
 ];
 
-const ROOM_COLUMNS: [Column; 20] = [
+const ROOM_COLUMNS: [Column; 21] = [
     BUILDING_COLUMN,
     col("number", Measure::Text, Edit::Field("number"), false, |s| {
         s.text(types::room::NUMBER)
@@ -934,6 +934,13 @@ const ROOM_COLUMNS: [Column; 20] = [
         Edit::Field("department"),
         false,
         |s| s.text(types::room::DEPARTMENT),
+    ),
+    col(
+        "fire_zone",
+        Measure::Text,
+        Edit::Field("fire_zone"),
+        false,
+        |s| s.text(types::room::FIRE_ZONE),
     ),
     col(
         "floor_finish",

@@ -53,6 +53,7 @@ fn publish(env: &Env, target: Target) -> archbuilder_io::publish_dxf::PublishedD
         &DxfOptions {
             target,
             language: "tr".into(),
+            pictures: None,
         },
     )
     .unwrap()
@@ -225,6 +226,7 @@ fn the_command_writes_the_publication_and_refuses_a_bad_target() {
         &DxfOptions {
             target: Target::Sheet(sheet_id),
             language: "tr".into(),
+            pictures: None,
         },
     )
     .unwrap();
@@ -377,12 +379,13 @@ fn the_annotations_of_a_section_are_written_alone_and_on_its_sheet() {
 fn a_dwg_holds_what_the_dxf_does() {
     let (env, view, sheet_id) = plan_set();
     for target in [Target::Sheet(sheet_id), Target::Plan(view)] {
-        let dxf = publish(&env, target);
+        let dxf = publish(&env, target.clone());
         let dwg = publish_dwg(
             &env.document.snapshot(),
             &DxfOptions {
                 target,
                 language: "tr".into(),
+                pictures: None,
             },
         )
         .unwrap();
@@ -423,4 +426,124 @@ fn a_dwg_holds_what_the_dxf_does() {
             assert!(known.contains(&item), "{item}");
         }
     }
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "one set of files from end to end")]
+fn all_sheets_go_into_one_drawing_with_layers_of_ones_own_and_pictures_beside_it() {
+    let (env, _, first) = plan_set();
+    let made = env.run(
+        "archbuilder.sheet.create",
+        json!({"number": "A-102", "name": "Boş/Yedek"}),
+    );
+    let second: arc_base::ObjectId = made["sheet"].as_str().unwrap().parse().unwrap();
+    env.run(
+        "archbuilder.title_block.save",
+        json!({"name": "Büro", "place": "corner", "rows": "{sheet_number}"}),
+    );
+    let dir = std::env::temp_dir().join(format!("abdxf-set-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::new(
+        Surface::Ui,
+        [
+            Permission::Read,
+            Permission::Edit,
+            Permission::FileRead,
+            Permission::FileWrite,
+        ],
+    );
+    session.roots = arc_command::Roots::new([&dir], [&dir]).unwrap();
+    let mut registry = archbuilder_commands::registry().unwrap();
+    archbuilder_io::register(&mut registry).unwrap();
+    let run = |command: &str, params: Json| {
+        Invoker::new(&registry)
+            .invoke(&env.document, &session, Invocation::new(command, params))
+            .map(|done| done.value)
+    };
+    let logo = dir.join("logo.png");
+    image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 0, 0, 255]))
+        .save(&logo)
+        .unwrap();
+    run(
+        "archbuilder.title_block.set_logo",
+        json!({"title_block": "büro", "path": logo}),
+    )
+    .unwrap();
+    run(
+        "archbuilder.sheet.set_title_block",
+        json!({"title_block": "Büro"}),
+    )
+    .unwrap();
+    let set = |params: Json| run("archbuilder.cad_layers.set", params);
+    set(json!({"part": "wall", "layer": "Duvarlar", "color": 1})).unwrap();
+    assert!(set(json!({"part": "wall", "layer": "a|b"})).is_err());
+    assert!(set(json!({"part": "sofa", "layer": "x"})).is_err());
+
+    let publish = |command: &str, file: &str| {
+        run(command, json!({"set": "", "path": dir.join(file)})).unwrap()
+    };
+    let done = publish("archbuilder.file.publish_dxf", "Villa.dxf");
+    assert_eq!(done["sheets"], json!(["A-101", "A-102"]));
+    assert_eq!(done["pictures"], json!(["Villa-1.png"]));
+    let picture = image::open(dir.join("Villa-1.png")).unwrap().to_rgba8();
+    assert_eq!(picture.dimensions(), (40, 20));
+    assert_eq!(picture.get_pixel(5, 5).0, [200, 0, 0, 255]);
+    let dwg = publish("archbuilder.file.publish_dwg", "Villa.dwg");
+    // Each writer tells of its own losses beside those of the drawing.
+    assert!(dwg["losses"].as_u64() <= done["losses"].as_u64());
+
+    let text = back(&std::fs::read(dir.join("Villa.dxf")).unwrap());
+    let bytes = std::fs::read(dir.join("Villa.dwg")).unwrap();
+    let binary = arc_io_dwg::read(&bytes, &mut ReadOptions::default())
+        .unwrap()
+        .drawing;
+    for d in [text, binary] {
+        let names = layers(&d);
+        assert!(names.contains(&"Duvarlar".to_owned()), "{names:?}");
+        assert!(!names.contains(&"A-WALL".to_owned()));
+        let layouts: Vec<String> = d
+            .objects
+            .iter()
+            .filter_map(|o| match &o.kind {
+                arc_io_dxf::ObjectKind::Layout(l) => Some(l.name.clone()),
+                _ => None,
+            })
+            .collect();
+        for name in [
+            "Model",
+            "A-101 Zemin Kat Planı- ĞÜŞİÖ ğüşıöç",
+            "A-102 Boş-Yedek",
+        ] {
+            assert!(layouts.iter().any(|l| l == name), "{layouts:?}");
+        }
+        // The first sheet with its plan, the second in a block of its own; the logo on both.
+        let other = d
+            .blocks
+            .iter()
+            .find(|b| matches!(&b.begin.kind, EntityKind::Block(b) if b.name.eq_ignore_ascii_case("*Paper_Space0")))
+            .unwrap();
+        assert!(d.entities.iter().any(|e| e.props.layer == "Duvarlar"));
+        assert!(!other.entities.is_empty());
+        for on in [&d.entities, &other.entities] {
+            let images = on.iter().filter_map(|e| match &e.kind {
+                EntityKind::Image(i) => Some(i.size),
+                _ => None,
+            });
+            assert_eq!(images.collect::<Vec<_>>(), [[40.0, 20.0]]);
+        }
+        assert!(format!("{:?}", d.objects).contains("Villa-1.png"));
+    }
+    set(json!({})).unwrap();
+    let again = publish_dxf(
+        &env.document.snapshot(),
+        &DxfOptions {
+            target: Target::Sheets(vec![first, second]),
+            language: "tr".into(),
+            pictures: None,
+        },
+    )
+    .unwrap();
+    assert!(again.pictures.is_empty());
+    assert!(layers(&back(&again.bytes)).contains(&"A-WALL".to_owned()));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

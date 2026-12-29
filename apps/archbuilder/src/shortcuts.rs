@@ -85,6 +85,10 @@ pub mod ui {
     pub const PUBLISH: &str = "archbuilder.file.publish_window";
     /// Opens or closes the window with the light of the rooms and the loads of the panels.
     pub const ELECTRIC: &str = "archbuilder.view.electric";
+    /// Opens the window of the pressures of ducts and pipes.
+    pub const PRESSURE: &str = "archbuilder.view.pressure";
+    /// Opens the window of leaving the building in a fire.
+    pub const EGRESS: &str = "archbuilder.view.egress";
     /// Opens or closes the window of the development ratios and the room program.
     pub const TARGETS: &str = "archbuilder.project.targets_window";
     /// Opens or closes the window of the key tables.
@@ -93,6 +97,10 @@ pub mod ui {
     pub const DETAILS: &str = "archbuilder.detail.library_window";
     /// Opens or closes the window of the keynotes.
     pub const KEYNOTES: &str = "archbuilder.keynote.window";
+    /// Opens or closes the window of the price library.
+    pub const PRICES: &str = "archbuilder.view.prices";
+    /// Opens or closes the window of the codes and requirements of the IFC file.
+    pub const IFC_DATA: &str = "archbuilder.view.ifc_data";
     /// Opens or closes the window that numbers elements.
     pub const NUMBERING: &str = "archbuilder.element.numbering_window";
     /// Steps through the maps of the ground of the open view.

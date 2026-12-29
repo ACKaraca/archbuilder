@@ -755,6 +755,7 @@ fn joints(key: &str) -> Vec<Joint> {
                 0.022,
                 "hot_water",
             ),
+            ("pipe", "in", "y+", [mx, d(1.0, 0.0), mz], 0.02, "gas"),
         ],
         "pump" => vec![
             ("pipe", "in", "x-", left, 0.022, ""),
@@ -843,7 +844,16 @@ fn ratings(key: &str) -> &'static [Rating] {
             ("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 0.15),
         ],
         "radiator" => &[("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 0.03)],
-        "sprinkler" => &[("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 1.0)],
+        "sprinkler" => &[
+            ("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 1.0),
+            (
+                "pressure_drop",
+                "Pressure needed (Pa)",
+                "Gereken basınç (Pa)",
+                70_000.0,
+            ),
+        ],
+        "boiler" => &[("gas_flow", "Gas flow (m³/h)", "Gaz debisi (m³/h)", 2.7)],
         "wc" => sanitary!(2.2, 2.0),
         "washbasin" => sanitary!(0.7, 0.5),
         "sink_unit" => sanitary!(1.4, 0.8),

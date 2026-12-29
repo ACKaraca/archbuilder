@@ -14,6 +14,7 @@ use arc_ui::egui::{self, Color32, Sense, Ui, Vec2};
 use arc_ui::{Intent, ProductOverlay};
 use archbuilder_commands::electric::{ELECTRIC_SETTINGS, LIGHT_LAYOUT, PANEL_BALANCE};
 use archbuilder_commands::structure::OBJECT_SELECT;
+use archbuilder_io::light::{LIGHT_CLEAR_FILE, LIGHT_READ_FILE};
 use archbuilder_model::circuit::{self, Board};
 use archbuilder_model::electric::{self, LUX_RANGE, Lit, Settings};
 use archbuilder_model::units;
@@ -44,6 +45,21 @@ const NO_PANELS: Message = Message {
 };
 const LEGEND: Message = Message {
     message_id: "ab-electric-legend",
+};
+const GLARE_LINE: Message = Message {
+    message_id: "ab-electric-glare-line",
+};
+const GLARE_NONE: Message = Message {
+    message_id: "ab-electric-glare-none",
+};
+const LAMP_FILE: Message = Message {
+    message_id: "ab-electric-lamp-file",
+};
+const LAMP_FILE_HINT: Message = Message {
+    message_id: "ab-electric-lamp-file-hint",
+};
+const LAMP_FILE_OFF: Message = Message {
+    message_id: "ab-electric-lamp-file-off",
 };
 const LIT_LINE: Message = Message {
     message_id: "ab-electric-lit-line",
@@ -481,10 +497,11 @@ fn light(
                     ("lamps", r.lamps.to_string()),
                 ];
                 let note = say.with(&LIT_LINE, &numbers);
+                let bad = !r.enough() || r.dazzles();
                 let row = kit::Row {
                     label: &r.name,
-                    icon: Some(if r.enough() { "check" } else { "warnings" }),
-                    tint: (!r.enough()).then_some(t.colors.warning),
+                    icon: Some(if bad { "warnings" } else { "check" }),
+                    tint: bad.then_some(t.colors.warning),
                     note: &note,
                     selected: selected.contains(&r.room),
                     ..kit::Row::default()
@@ -500,6 +517,28 @@ fn light(
             kit::note(ui, &say.text(&PICK_ROOM));
         }
     }
+    // The commands say so when no lamp is among the selected objects.
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                !selected.is_empty(),
+                egui::Button::new(say.text(&LAMP_FILE)),
+            )
+            .on_hover_text(say.text(&LAMP_FILE_HINT))
+            .clicked()
+        {
+            started.push(Intent::new(LIGHT_READ_FILE));
+        }
+        if ui
+            .add_enabled(
+                !selected.is_empty(),
+                egui::Button::new(say.text(&LAMP_FILE_OFF)),
+            )
+            .clicked()
+        {
+            started.push(Intent::new(LIGHT_CLEAR_FILE));
+        }
+    });
     let dark: Vec<String> = rooms
         .iter()
         .filter(|r| !r.enough())
@@ -523,6 +562,7 @@ fn light(
                 plain(r.least, 0, say),
                 r.lamps.to_string(),
                 plain(r.load, 0, say),
+                r.glare.map(|g| plain(g, 1, say)).unwrap_or_default(),
             ]
         })
         .collect()
@@ -541,6 +581,21 @@ fn one_room(ui: &mut Ui, w: &mut Window, room: &Lit, settings: &Settings, (say, 
         ("load", say.number(density, 1)),
     ];
     kit::muted(ui, say.with(&ROOM_LINE, &numbers));
+    let glare = room.glare.map_or_else(
+        || say.text(&GLARE_NONE),
+        |g| {
+            let numbers = [
+                ("value", say.number(g, 0)),
+                ("limit", say.number(room.bearable, 0)),
+            ];
+            say.with(&GLARE_LINE, &numbers)
+        },
+    );
+    if room.dazzles() {
+        kit::note(ui, &glare);
+    } else {
+        kit::muted(ui, glare);
+    }
     let mut lux = w
         .wanted
         .filter(|(id, _)| *id == room.room)

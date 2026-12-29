@@ -79,6 +79,18 @@ pub struct SetAnalysis {
     /// The height the daylight is wanted at, over the floor, in meters.
     #[serde(default)]
     pub desk: Option<f64>,
+    /// The heat a meter around a window lets through beside its area, in watts per kelvin.
+    #[serde(default)]
+    pub bridge_window: Option<f64>,
+    /// The heat a meter of outside wall lets through where the floors meet it.
+    #[serde(default)]
+    pub bridge_edge: Option<f64>,
+    /// How much colder the rooms may be at night, in kelvin; the hourly figures only.
+    #[serde(default)]
+    pub night: Option<f64>,
+    /// The share of the sun blinds keep out when it is strong, 0 to 1; the hourly figures only.
+    #[serde(default)]
+    pub blinds: Option<f64>,
 }
 
 /// What `archbuilder.analysis.settings` returns.
@@ -109,6 +121,10 @@ fn set(ctx: &mut Context<'_>, p: &SetAnalysis) -> Result<SetAnalysisResult> {
         (&mut new.power_carbon, p.power_carbon),
         (&mut new.glass, p.glass),
         (&mut new.desk, p.desk),
+        (&mut new.bridge_window, p.bridge_window),
+        (&mut new.bridge_edge, p.bridge_edge),
+        (&mut new.night, p.night),
+        (&mut new.blinds, p.blinds),
     ] {
         *value = given.unwrap_or(*value);
     }

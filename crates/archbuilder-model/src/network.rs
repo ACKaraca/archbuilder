@@ -357,12 +357,20 @@ impl Network {
         let mut used = BTreeSet::new();
         used.extend(self.links.iter().flat_map(|(i, j)| [*i, *j]));
         used.extend(self.tees.iter().map(|(i, _)| *i));
+        let gas = self
+            .ports
+            .iter()
+            .any(|p| !p.connector && p.class == Some(Class::Gas));
         let mut found: Vec<(Issue, ObjectId)> = self
             .ports
             .iter()
             .enumerate()
-            // Electrical connectors are joined by circuits, not only by drawn runs.
-            .filter(|(i, p)| !(used.contains(i) || p.connector && p.domain == "cable"))
+            // Electrical connectors are joined by circuits, not only by drawn runs, and a boiler
+            // needs its gas only once the project has gas pipes.
+            .filter(|(i, p)| {
+                let apart = p.domain == "cable" || p.class == Some(Class::Gas) && !gas;
+                !(used.contains(i) || p.connector && apart)
+            })
             .map(|(_, p)| (Issue::OpenEnd, p.element))
             .collect();
         found.extend(

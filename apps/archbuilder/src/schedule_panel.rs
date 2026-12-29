@@ -44,6 +44,9 @@ const LOAD_XLSX: Message = Message {
 const ITEM_ADD: Message = Message {
     message_id: "ab-bill-add-item",
 };
+const PRICES: Message = Message {
+    message_id: "ab-prices-open",
+};
 const ITEM_DELETE: Message = Message {
     message_id: "ab-bill-delete-item",
 };
@@ -245,7 +248,7 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 91] = [
+const COLUMNS: [(&str, Message); 92] = [
     (
         "rooms",
         Message {
@@ -754,6 +757,12 @@ const COLUMNS: [(&str, Message); 91] = [
         "department",
         Message {
             message_id: "ab-schedule-col-department",
+        },
+    ),
+    (
+        "fire_zone",
+        Message {
+            message_id: "ab-schedule-col-fire-zone",
         },
     ),
     (
@@ -1290,6 +1299,11 @@ fn bill_buttons(ui: &mut Ui, cx: &mut PanelContext<'_>, current: Option<&sched::
     if added {
         cx.actions.push(Action::Intent(Intent::new(WORK_ITEM_SAVE)));
     }
+    let label = say(cx.localize, PRICES.message_id);
+    let library = kit::action(ui, "prices", &label, true).clicked();
+    if library {
+        crate::price_window::toggle();
+    }
     let label = say(cx.localize, ITEM_DELETE.message_id);
     let button = kit::action(ui, "delete", &label, current.is_some());
     if let Some(row) = current.filter(|_| button.clicked()) {
@@ -1297,7 +1311,7 @@ fn bill_buttons(ui: &mut Ui, cx: &mut PanelContext<'_>, current: Option<&sched::
             Intent::new(WORK_ITEM_DELETE).with("items", arc_ui::object_list(&row.elements)),
         ));
     }
-    added || button.clicked()
+    added || library || button.clicked()
 }
 
 /// What `edit` makes of the row, the column and the text of an edited cell.

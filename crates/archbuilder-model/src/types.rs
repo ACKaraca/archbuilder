@@ -641,6 +641,8 @@ pub mod family_type {
     pub const FAMILY: usize = 1;
     /// The values, keyed by parameter key.
     pub const VALUES: usize = 2;
+    /// How the lamps of the type spread their light ([`crate::photometry::Spread`]), as text.
+    pub const PHOTOMETRY: usize = 3;
 }
 
 /// Field positions of `archbuilder.component`.
@@ -790,6 +792,16 @@ pub mod project {
     pub const KEYNOTES: usize = 48;
     /// The detail components of the project, as text ([`crate::detail_part`]).
     pub const DETAIL_PARTS: usize = 49;
+    /// The weather of the place ([`crate::weather::Weather`]), as text.
+    pub const WEATHER: usize = 50;
+    /// The layers of DXF and DWG files that differ from the usual ones ([`crate::cad_layers`]).
+    pub const CAD_LAYERS: usize = 51;
+    /// The codes of classification systems ([`crate::classification`]), as JSON.
+    pub const CLASSIFICATION: usize = 52;
+    /// The rules for the IFC file ([`crate::requirement`]), as JSON.
+    pub const REQUIREMENTS: usize = 53;
+    /// The lists of prices and the kept bills ([`crate::price_list`]), as JSON.
+    pub const PRICE_LISTS: usize = 54;
 }
 
 /// The longest project information text, in bytes.
@@ -898,6 +910,8 @@ pub mod wall {
     pub const SKIN: usize = 29;
     /// The distance of the cladding's panels from the wall; absent, [`crate::skin::GAP`].
     pub const SKIN_GAP: usize = 30;
+    /// How long the wall withstands a fire, in minutes.
+    pub const FIRE_RATING: usize = 31;
 }
 
 /// Field positions of `archbuilder.door` and `archbuilder.window`, which share one layout.
@@ -926,6 +940,9 @@ pub mod insert {
     pub const INSERT_TYPE: usize = 10;
     /// Whether the door or window is pinned.
     pub const PINNED: usize = 11;
+    /// How long the door or window withstands a fire, in minutes; it comes after the four fields
+    /// that every element has.
+    pub const FIRE_RATING: usize = 16;
 }
 
 /// Field positions of `archbuilder.wall_type` and `archbuilder.floor_type` (a floor type has the
@@ -1071,6 +1088,8 @@ pub mod room {
     pub const LABEL_X: usize = 17;
     /// The y coordinate of the place of the label, in meters.
     pub const LABEL_Y: usize = 18;
+    /// The name of the fire zone the room is in.
+    pub const FIRE_ZONE: usize = 19;
 }
 
 /// Field positions of `archbuilder.roof`.
@@ -2215,6 +2234,16 @@ pub mod pad {
     pub const BATTER: usize = 9;
     /// Whether the ground around the boundary is filled up again.
     pub const FILLED: usize = 10;
+    /// The height of one step of a stepped bank, in meters.
+    pub const BENCH_HEIGHT: usize = 11;
+    /// The width of the level part of each step, in meters.
+    pub const BENCH_WIDTH: usize = 12;
+    /// The width of the ramp down to the surface, in meters.
+    pub const RAMP_WIDTH: usize = 13;
+    /// The slope of the ramp, as rise over run.
+    pub const RAMP_GRADE: usize = 14;
+    /// The number of the side the ramp comes down at, from 1.
+    pub const RAMP_SIDE: usize = 15;
 }
 
 /// Field positions of a property line.
@@ -2258,6 +2287,10 @@ pub mod site_region {
     pub const GRADE: usize = 15;
     /// The run of the banks beside a road per meter of height.
     pub const BATTER: usize = 16;
+    /// The fall of a road across, as rise over run.
+    pub const CROSS: usize = 17;
+    /// Whether a road falls to its right side only.
+    pub const ONE_SIDED: usize = 18;
 }
 
 /// Field positions of `archbuilder.mass`.
@@ -3878,6 +3911,14 @@ pub(crate) fn optional_length(name: &str, range: (f64, f64)) -> FieldDecl {
         .in_aspect("geometry")
 }
 
+fn fire_rating_field() -> FieldDecl {
+    let (min, max) = crate::egress::RATING_RANGE;
+    FieldDecl::new("fire_rating", ValueType::I64)
+        .optional()
+        .with_bound(Bound::Int { min, max })
+        .in_aspect("data")
+}
+
 fn optional_number(name: &str, range: (f64, f64)) -> FieldDecl {
     FieldDecl::new(name, ValueType::F64)
         .optional()
@@ -5031,10 +5072,13 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
     match key {
         // The place of the label: absent, the label stands where the room's point and the fit
         // put it.
-        ROOM => vec![vec![
-            optional_length("label_x", COORDINATE_RANGE),
-            optional_length("label_y", COORDINATE_RANGE),
-        ]],
+        ROOM => vec![
+            vec![
+                optional_length("label_x", COORDINATE_RANGE),
+                optional_length("label_y", COORDINATE_RANGE),
+            ],
+            vec![text_field("fire_zone", NAME_BYTES)],
+        ],
         ELEVATOR => vec![vec![
             FieldDecl::new("incline", ValueType::Quantity(Dimension::ANGLE))
                 .optional()
@@ -5042,6 +5086,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 .in_aspect("geometry"),
             optional_length("length", crate::elevator::LENGTH_RANGE),
         ]],
+        FAMILY_TYPE => vec![vec![text_field("photometry", crate::photometry::MAX_BYTES)]],
         PROJECT => vec![
             vec![text_field("performance", 1024)],
             vec![text_field("targets", crate::targets::MAX_BYTES)],
@@ -5052,6 +5097,13 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             ],
             vec![text_field("keynotes", crate::keynote::MAX_BYTES)],
             vec![text_field("detail_parts", crate::detail_part::MAX_BYTES)],
+            vec![
+                text_field("weather", crate::weather::MAX_BYTES),
+                text_field("cad_layers", crate::cad_layers::MAX_BYTES),
+                text_field("classification", crate::classification::MAX_BYTES),
+                text_field("requirements", crate::requirement::MAX_BYTES),
+                text_field("price_lists", crate::price_list::MAX_BYTES),
+            ],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5059,6 +5111,13 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 optional_length("space", SPACE_RANGE),
                 optional_number("batter", BATTER_RANGE),
                 FieldDecl::new("filled", ValueType::Bool)
+                    .optional()
+                    .in_aspect("geometry"),
+                optional_length("bench_height", crate::grading::BENCH_HEIGHT_RANGE),
+                optional_length("bench_width", crate::grading::BENCH_WIDTH_RANGE),
+                optional_length("ramp_width", crate::grading::RAMP_WIDTH_RANGE),
+                optional_number("ramp_grade", crate::grading::RAMP_GRADE_RANGE),
+                FieldDecl::new("ramp_side", ValueType::I64)
                     .optional()
                     .in_aspect("geometry"),
             ]]
@@ -5071,6 +5130,10 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 optional_length("road_radius", RADIUS_RANGE),
                 optional_number("road_grade", GRADE_RANGE),
                 optional_number("batter", crate::grading::BATTER_RANGE),
+                optional_number("cross_slope", crate::road::CROSS_RANGE),
+                FieldDecl::new("one_sided", ValueType::Bool)
+                    .optional()
+                    .in_aspect("geometry"),
             ]]
         }
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
@@ -5142,10 +5205,14 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![skin_field()],
         ],
         ROOF => vec![vec![skin_field()]],
-        WALL => vec![vec![
-            skin_field(),
-            optional_length("skin_gap", crate::skin::GAP_RANGE),
-        ]],
+        WALL => vec![
+            vec![
+                skin_field(),
+                optional_length("skin_gap", crate::skin::GAP_RANGE),
+            ],
+            vec![fire_rating_field()],
+        ],
+        DOOR | WINDOW => vec![vec![fire_rating_field()]],
         _ => Vec::new(),
     }
 }
@@ -5622,7 +5689,7 @@ mod tests {
                 (crate::design_option::FIELD, 5),
             ]
         );
-        assert_eq!(fields.len(), room::LABEL_Y + 1);
+        assert_eq!(fields.len(), room::FIRE_ZONE + 1);
         for (at, name) in [(room::LABEL_X, "label_x"), (room::LABEL_Y, "label_y")] {
             assert_eq!(
                 (fields[at].name.as_str(), fields[at].since_minor),
@@ -5660,6 +5727,7 @@ mod tests {
             ("facing", insert::FACING),
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
+            ("fire_rating", insert::FIRE_RATING),
         ];
         let expect: [(&str, &[(&str, usize)]); 33] = [
             (
@@ -5825,6 +5893,11 @@ mod tests {
                     ("space", pad::SPACE),
                     ("batter", pad::BATTER),
                     ("filled", pad::FILLED),
+                    ("bench_height", pad::BENCH_HEIGHT),
+                    ("bench_width", pad::BENCH_WIDTH),
+                    ("ramp_width", pad::RAMP_WIDTH),
+                    ("ramp_grade", pad::RAMP_GRADE),
+                    ("ramp_side", pad::RAMP_SIDE),
                 ],
             ),
             (
@@ -5852,6 +5925,8 @@ mod tests {
                     ("road_radius", site_region::RADIUS),
                     ("road_grade", site_region::GRADE),
                     ("batter", site_region::BATTER),
+                    ("cross_slope", site_region::CROSS),
+                    ("one_sided", site_region::ONE_SIDED),
                 ],
             ),
             (
@@ -5947,6 +6022,7 @@ mod tests {
                     ("pinned", room::PINNED),
                     ("label_x", room::LABEL_X),
                     ("label_y", room::LABEL_Y),
+                    ("fire_zone", room::FIRE_ZONE),
                 ],
             ),
             (
@@ -6022,6 +6098,11 @@ mod tests {
                     ("publishing", project::PUBLISHING),
                     ("keynotes", project::KEYNOTES),
                     ("detail_parts", project::DETAIL_PARTS),
+                    ("weather", project::WEATHER),
+                    ("cad_layers", project::CAD_LAYERS),
+                    ("classification", project::CLASSIFICATION),
+                    ("requirements", project::REQUIREMENTS),
+                    ("price_lists", project::PRICE_LISTS),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),
@@ -6073,6 +6154,7 @@ mod tests {
                     ("bands", wall::BANDS),
                     ("skin", wall::SKIN),
                     ("skin_gap", wall::SKIN_GAP),
+                    ("fire_rating", wall::FIRE_RATING),
                 ],
             ),
             (

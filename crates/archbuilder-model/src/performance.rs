@@ -93,6 +93,14 @@ pub struct Settings {
     pub glass: f64,
     /// The height the daylight is wanted at, over the floor.
     pub desk: f64,
+    /// What a meter around a window lets through beside its area, in watts per kelvin.
+    pub bridge_window: f64,
+    /// What a meter of outside wall lets through where the floors meet it, in watts per kelvin.
+    pub bridge_edge: f64,
+    /// How much colder the rooms may be at night, in kelvin; the hourly figures only.
+    pub night: f64,
+    /// The share of the sun the blinds keep out when it is strong; the hourly figures only.
+    pub blinds: f64,
 }
 
 /// A mild climate by the sea and a gas boiler, until a value is given.
@@ -117,6 +125,10 @@ impl Default for Settings {
             power_carbon: 0.42,
             glass: 0.7,
             desk: 0.85,
+            bridge_window: 0.05,
+            bridge_edge: 0.15,
+            night: 0.0,
+            blinds: 0.0,
         }
     }
 }
@@ -157,7 +169,7 @@ impl Settings {
             && [self.window_u, self.door_u, self.roof_u, self.floor_u]
                 .iter()
                 .all(|v| within(*v, 0.0, 10.0))
-            && [self.in_use, self.glass]
+            && [self.in_use, self.glass, self.blinds]
                 .iter()
                 .all(|v| within(*v, 0.0, 1.0))
             && within(self.water, 0.0, 10_000.0)
@@ -168,6 +180,10 @@ impl Settings {
                 .iter()
                 .all(|v| within(*v, 0.0, 5.0))
             && within(self.desk, 0.0, 2.0)
+            && [self.bridge_window, self.bridge_edge]
+                .iter()
+                .all(|v| within(*v, 0.0, 2.0))
+            && within(self.night, 0.0, 15.0)
     }
 
     /// `low` in January, `high` in July and a wave between them, in month `month` from 0; south of
@@ -229,7 +245,7 @@ impl Settings {
 }
 
 /// The azimuth from true north, clockwise, of the direction `normal` in the project.
-fn azimuth(true_north: f64, normal: [f64; 2]) -> f64 {
+pub(crate) fn azimuth(true_north: f64, normal: [f64; 2]) -> f64 {
     FRAC_PI_2 + true_north - normal[1].atan2(normal[0])
 }
 
@@ -300,8 +316,9 @@ fn of_use(ratio: f64, lasts: f64) -> f64 {
     }
 }
 
-/// The year of the room of `load`.
-fn year_of(load: &Load, space: &loads::Space, settings: &Settings, north: f64) -> Year {
+/// What the year of the room of `load` has in common in every month: its area, its lighting,
+/// equipment and warm water.
+pub(crate) fn same_all_year(load: &Load, space: &loads::Space, settings: &Settings) -> Year {
     let mut out = Year {
         room: load.room,
         name: load.name.clone(),
@@ -312,12 +329,20 @@ fn year_of(load: &Load, space: &loads::Space, settings: &Settings, north: f64) -
     let hours = 8766.0;
     let lighting = load.area * space.lighting * settings.in_use / 1000.0;
     let equipment = load.area * space.equipment * settings.in_use / 1000.0;
-    let people = load.people * loads::PERSON * settings.in_use / 1000.0;
     out.lighting = lighting * hours;
     out.equipment = equipment * hours;
     // The use of a room says how many are in it at once, and most rooms of a home share theirs:
     // the water goes by the area, one person for every 30 square meters at most.
     out.water = load.people.min(load.area / 30.0) * settings.water;
+    out
+}
+
+/// The year of the room of `load`.
+fn year_of(load: &Load, space: &loads::Space, settings: &Settings, north: f64) -> Year {
+    let mut out = same_all_year(load, space, settings);
+    let lighting = load.area * space.lighting * settings.in_use / 1000.0;
+    let equipment = load.area * space.equipment * settings.in_use / 1000.0;
+    let people = load.people * loads::PERSON * settings.in_use / 1000.0;
     let loss = load.conductance + load.air;
     if loss <= 0.0 {
         return out;
@@ -357,9 +382,9 @@ fn year_of(load: &Load, space: &loads::Space, settings: &Settings, north: f64) -
     out
 }
 
-/// The year of the building and of every enclosed room.
-#[must_use]
-pub fn energy(snapshot: &Snapshot, settings: &Settings) -> (Year, Vec<Year>) {
+/// The loads of the enclosed rooms by the U-values of `settings`, with the thermal bridges
+/// around the windows and along the floors.
+pub(crate) fn rooms(snapshot: &Snapshot, settings: &Settings) -> Vec<Load> {
     let design = Design {
         window: settings.window_u,
         door: settings.door_u,
@@ -367,20 +392,22 @@ pub fn energy(snapshot: &Snapshot, settings: &Settings) -> (Year, Vec<Year>) {
         floor: settings.floor_u,
         ..Design::default()
     };
-    let north = Coordinates::of(snapshot).true_north;
-    let spaces = loads::spaces(snapshot);
-    let rooms: Vec<Year> = loads::of(snapshot, &design)
-        .iter()
-        .map(|load| {
-            let space = load
-                .room
-                .and_then(|r| spaces.get(&r))
-                .map_or_else(loads::Space::default, |(_, s)| s.clone());
-            year_of(load, &space, settings, north)
-        })
-        .collect();
+    let mut out = loads::of(snapshot, &design);
+    for load in &mut out {
+        let around: f64 = load
+            .windows
+            .iter()
+            .map(|w| 2.0 * (w.width + w.height))
+            .sum();
+        load.conductance += around * settings.bridge_window + load.edge * settings.bridge_edge;
+    }
+    out
+}
+
+/// The year of all of `rooms` together.
+pub(crate) fn total<'a>(rooms: impl Iterator<Item = &'a Year>) -> Year {
     let mut all = Year::default();
-    for room in &rooms {
+    for room in rooms {
         all.area += room.area;
         all.lighting += room.lighting;
         all.equipment += room.equipment;
@@ -393,7 +420,25 @@ pub fn energy(snapshot: &Snapshot, settings: &Settings) -> (Year, Vec<Year>) {
             *sum += v;
         }
     }
-    (all, rooms)
+    all
+}
+
+/// The year of the building and of every enclosed room.
+#[must_use]
+pub fn energy(snapshot: &Snapshot, settings: &Settings) -> (Year, Vec<Year>) {
+    let north = Coordinates::of(snapshot).true_north;
+    let spaces = loads::spaces(snapshot);
+    let years: Vec<Year> = rooms(snapshot, settings)
+        .iter()
+        .map(|load| {
+            let space = load
+                .room
+                .and_then(|r| spaces.get(&r))
+                .map_or_else(loads::Space::default, |(_, s)| s.clone());
+            year_of(load, &space, settings, north)
+        })
+        .collect();
+    (total(years.iter()), years)
 }
 
 /// What one material, or the windows or the doors, cost the climate.

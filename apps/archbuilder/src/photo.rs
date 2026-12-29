@@ -136,11 +136,13 @@ impl Faces {
 fn lamp(snapshot: &Snapshot, object: &Object) -> Option<Lamp> {
     let component = Component::of(object)?;
     let light = archbuilder_model::electric::light(snapshot, &component)?;
+    let turn = component.rotation + light.across();
     Some(Lamp {
         at: [0.0; 3],
         flux: light.flux,
         kelvin: light.kelvin,
         beam: light.beam,
+        spread: light.spread.map(|s| (s, turn)),
     })
 }
 

@@ -254,7 +254,11 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
             Intent::new(ui::PUBLISH)
         }
         ("electric" | "elektrik", []) => Intent::new(ui::ELECTRIC),
+        ("pressure" | "basinc" | "basınç", []) => Intent::new(ui::PRESSURE),
+        ("firesafety" | "yangin" | "yangın", []) => Intent::new(ui::EGRESS),
         ("details" | "detaylar", []) => Intent::new(ui::DETAILS),
+        ("prices" | "fiyatlar", []) => Intent::new(ui::PRICES),
+        ("ifcdata" | "ifcverisi", []) => Intent::new(ui::IFC_DATA),
         ("keynotes" | "anahtarnotlar", []) => Intent::new(ui::KEYNOTES),
         ("keys" | "anahtar", []) => Intent::new(ui::KEY_TABLES),
         ("colors" | "renkler", []) => Intent::new(ui::COLOR_ROOMS),
@@ -1491,12 +1495,28 @@ impl WallInteraction {
                 crate::electric_window::toggle();
                 Ok(())
             }
+            ui::PRESSURE => {
+                crate::pressure_window::toggle();
+                Ok(())
+            }
+            ui::EGRESS => {
+                crate::egress_window::toggle();
+                Ok(())
+            }
             ui::TARGETS => {
                 crate::targets_window::toggle();
                 Ok(())
             }
             ui::DETAILS => {
                 crate::detail_window::toggle();
+                Ok(())
+            }
+            ui::PRICES => {
+                crate::price_window::toggle();
+                Ok(())
+            }
+            ui::IFC_DATA => {
+                crate::ifc_data_window::toggle();
                 Ok(())
             }
             ui::KEYNOTES => {
