@@ -1520,3 +1520,6 @@ ab-cmd-bill-keep-label = Keşfi sakla
 ab-cmd-bill-keep-description = Keşfi miktarları ve fiyatlarıyla bugünkü hâliyle saklar; sonrakiler onunla karşılaştırılır.
 ab-cmd-bill-compare-label = Keşif karşılaştır
 ab-cmd-bill-compare-description = Keşfi fiyat listeleri ve saklanan keşiflerle kalem kalem ve toplamda yan yana koyar.
+ab-cmd-share-hangers-label = Ortak Askılar
+ab-cmd-share-hangers-description = Yan yana giden hatları ortak profillere asar ya da onlara yeniden kendi askılarını verir.
+ab-cmd-two-runs = Yan yana giden iki veya daha çok kanal, boru ya da tava seçin.

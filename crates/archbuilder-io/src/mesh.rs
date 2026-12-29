@@ -711,7 +711,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                 archbuilder_model::run::Domain::Conduit => "service.conduit",
             };
             let mut solids = d.run.solids(d.base)?;
-            solids.extend(archbuilder_model::fabrication::rods(snapshot, &d)?);
+            solids.extend(archbuilder_model::fabrication::extras(snapshot, d.id)?);
             out.extend(solids.into_iter().map(|s| (material.into(), s)));
         }
         ELEVATOR => {

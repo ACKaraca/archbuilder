@@ -12,7 +12,7 @@ use arc_io_ifc::write::{
 use archbuilder_model::loads;
 use archbuilder_model::network::{self, FittingKind, Network};
 use archbuilder_model::run::{self, Class, Derived, Domain, Shape};
-use archbuilder_model::{fabrication, spatial, types};
+use archbuilder_model::{fitting, hanger, spatial, types};
 
 use super::{Mapper, WORLD, brep, name_of};
 use crate::error::reasons;
@@ -104,12 +104,12 @@ impl Mapper<'_> {
     /// The hangers of a run: one member with the rods up to the structure above. The writer has no
     /// accessory, so it says what it is as its object type.
     fn hangers(&mut self, object: &arc_doc::Object, d: &Derived, storey: ObjectId, level: f64) {
-        if d.run.hangers().is_empty() {
+        if hanger::of_run(self.snapshot, d.id).is_empty() {
             return;
         }
-        let body = fabrication::rods(self.snapshot, d)
+        let body = hanger::solids(self.snapshot, d.id)
             .ok()
-            .and_then(|rods| brep(&rods, &WORLD, level));
+            .and_then(|solids| brep(&solids, &WORLD, level));
         let Some(body) = body else {
             return self.lose(reasons::BODY_NOT_EXPORTED, "IFCMEMBER", object);
         };
@@ -153,6 +153,7 @@ impl Mapper<'_> {
         if network.ports.is_empty() {
             return;
         }
+        let joints = fitting::joints(self.snapshot);
         for fitting in &network.fittings {
             let Some(storey) = network
                 .runs
@@ -172,7 +173,7 @@ impl Mapper<'_> {
                 FittingKind::Tee => ("JUNCTION", "Tee"),
                 FittingKind::Transition => ("TRANSITION", "Transition"),
             };
-            // The body is part of the mitered sweep of the run.
+            // The body of a bend within a run is part of the mitered sweep of the run.
             let mut element = Element::new(
                 derived_id(fitting.run.as_u128(), 1000 + fitting.index),
                 kind,
@@ -180,6 +181,14 @@ impl Mapper<'_> {
                 storey.as_u128(),
             );
             element.predefined_type = Some(predefined.to_owned());
+            let level = spatial::get(self.snapshot, storey)
+                .map_or(0.0, |s| spatial::storey_elevation(self.snapshot, &s));
+            element.body = joints
+                .iter()
+                .find(|j| j.fitting == Some((fitting.run, fitting.index)))
+                .and_then(|j| j.solids().ok())
+                .filter(|solids| !solids.is_empty())
+                .and_then(|solids| brep(&solids, &WORLD, level));
             model.elements.push(element);
             self.exported += 1;
         }

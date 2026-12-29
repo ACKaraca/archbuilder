@@ -232,6 +232,9 @@ const CODE_SAID: Message = Message {
 const ACCESS_SAID: Message = Message {
     message_id: "ab-access-said",
 };
+const HANGERS_SAID: Message = Message {
+    message_id: "ab-hangers-said",
+};
 const OPENINGS_SAID: Message = Message {
     message_id: "ab-openings-said",
 };
@@ -2799,6 +2802,7 @@ impl Interaction for WallInteraction {
                     || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE
                     || text.trim() == archbuilder_commands::loads::SPACE_LOADS
                     || text.trim() == archbuilder_commands::run::RUN_OPENINGS
+                    || text.trim() == archbuilder_commands::run::SHARE_HANGERS
                     || text.trim()
                         == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {
@@ -5354,6 +5358,18 @@ impl WallInteraction {
                 ("blocked", count("blocked")),
             ];
             if let Some(text) = l.message(OPENINGS_SAID.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::run::SHARE_HANGERS
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let shared = value
+                .get("shared")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let arguments = [("shared", arc_base::error::Value::Int(shared))];
+            if let Some(text) = l.message(HANGERS_SAID.message_id, &arguments) {
                 self.push_notice(text);
             }
         }

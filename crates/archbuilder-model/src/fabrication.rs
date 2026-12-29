@@ -1,6 +1,5 @@
-//! What a run is built from: hangers with their rods up to the structure above, and spools cut
-//! to stock lengths; the parts of a run with their marks, the bars they are cut from and the flat
-//! patterns of ducts.
+//! What a run is built from: spools cut to stock lengths; the parts of a run and the pieces that
+//! join it to others with their marks, the bars they are cut from and the flat patterns of ducts.
 
 use std::collections::BTreeMap;
 
@@ -8,75 +7,21 @@ use arc_base::{ObjectId, Result};
 use arc_doc::Snapshot;
 use arc_geom::Polyhedron;
 
-use crate::floor::{FLOOR_SLOTS, Floor};
-use crate::run::{self, Derived, Domain, Run, Shape, distance, simplified, sweep};
-use crate::types::FLOOR;
-use crate::{spatial, topo};
+use crate::fitting::{self, Joint, JointKind};
+use crate::run::{self, Derived, Domain, Run, Shape, distance, simplified};
+use crate::spatial;
 
-/// The rod of a hanger with nothing above it, in meters.
-const LOOSE_ROD: f64 = 0.3;
-/// Half the side of a rod.
-const ROD: f64 = 0.006;
-
-/// One hanger: where its strap holds the run and how long its rod is.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Hanger {
-    /// The top of the run under the hanger.
-    pub point: [f64; 3],
-    /// Up to the underside of the floor above; a short rod when there is none.
-    pub rod: f64,
-}
-
-/// The hangers of `d`.
-#[must_use]
-pub fn hangers(snapshot: &Snapshot, d: &Derived) -> Vec<Hanger> {
-    let points = d.run.hangers();
-    if points.is_empty() {
-        return Vec::new();
-    }
-    // The underside and outline of every floor.
-    let floors: Vec<(f64, Vec<[f64; 2]>)> = spatial::objects(snapshot, FLOOR)
-        .into_iter()
-        .filter_map(|o| {
-            let storey = spatial::get(snapshot, o.header.owner?)?;
-            let floor = Floor::read(&o.values, FLOOR_SLOTS)?;
-            let under =
-                spatial::storey_elevation(snapshot, &storey) + floor.top_offset - floor.thickness;
-            let outline = floor.boundary_in(snapshot)?.loops.first()?.clone();
-            Some((under, outline))
-        })
-        .collect();
-    let half = d.run.outer().1 / 2.0;
-    points
-        .into_iter()
-        .map(|p| {
-            let top = p[2] + d.base + half;
-            let above = floors
-                .iter()
-                .filter(|(under, outline)| *under > top && topo::contains(outline, [p[0], p[1]]))
-                .map(|(under, _)| under - top)
-                .fold(f64::INFINITY, f64::min);
-            Hanger {
-                point: [p[0], p[1], top],
-                rod: if above.is_finite() { above } else { LOOSE_ROD },
-            }
-        })
-        .collect()
-}
-
-/// The rods of the hangers of `d` as solids.
+/// The solids that go with the run `id` besides its own body: its hangers and the pieces that
+/// join it to other runs.
 ///
 /// # Errors
 /// The solid kernel's errors.
-pub fn rods(snapshot: &Snapshot, d: &Derived) -> Result<Vec<Polyhedron>> {
-    let square = [[-ROD, -ROD], [ROD, -ROD], [ROD, ROD], [-ROD, ROD]];
-    hangers(snapshot, d)
-        .into_iter()
-        .filter_map(|h| {
-            let up = [h.point[0], h.point[1], h.point[2] + h.rod];
-            sweep(&[h.point, up], &square)
-        })
-        .collect()
+pub fn extras(snapshot: &Snapshot, id: ObjectId) -> Result<Vec<Polyhedron>> {
+    let mut out = crate::hanger::solids(snapshot, id)?;
+    for joint in fitting::joints(snapshot).iter().filter(|j| j.run.id == id) {
+        out.extend(joint.solids()?);
+    }
+    Ok(out)
 }
 
 /// The pieces the path of `d` is cut into: each straight segment in lengths of `stock` meters
@@ -134,6 +79,22 @@ pub enum PartKind {
         /// Whether the height of the section is in the plane of the turn.
         on_edge: bool,
     },
+    /// A taper to a section `to` meters wide and high.
+    Transition {
+        /// The width and height it goes to.
+        to: (f64, f64),
+        /// The shape it goes to.
+        shape: Shape,
+    },
+    /// The piece where a branch leaves a run.
+    Tee {
+        /// The width and height of the branch.
+        branch: (f64, f64),
+        /// The shape of the branch.
+        shape: Shape,
+    },
+    /// What joins two runs of one size.
+    Coupling,
 }
 
 /// Equal parts of the runs under one mark.
@@ -161,11 +122,22 @@ impl Part {
     /// The size of the section as text, in millimeters: `400 x 200`, or the diameter.
     #[must_use]
     pub fn size_text(&self) -> String {
-        let (w, h) = (self.section.0 * 1000.0, self.section.1 * 1000.0);
-        if self.shape == Shape::Round {
-            format!("\u{d8} {w:.0}")
-        } else {
-            format!("{w:.0} x {h:.0}")
+        let text = |(w, h): (f64, f64), shape: Shape| {
+            let (w, h) = (w * 1000.0, h * 1000.0);
+            if shape == Shape::Round {
+                format!("\u{d8} {w:.0}")
+            } else {
+                format!("{w:.0} x {h:.0}")
+            }
+        };
+        let own = text(self.section, self.shape);
+        match self.kind {
+            PartKind::Transition { to: other, shape }
+            | PartKind::Tee {
+                branch: other,
+                shape,
+            } => format!("{own} / {}", text(other, shape)),
+            _ => own,
         }
     }
 
@@ -185,7 +157,8 @@ impl Part {
     /// The sheet metal one duct part takes, in square meters; `None` for other parts.
     #[must_use]
     pub fn sheet(&self) -> Option<f64> {
-        (self.domain == Domain::Duct).then(|| self.girth() * self.length)
+        let plain = matches!(self.kind, PartKind::Straight | PartKind::Elbow { .. });
+        (self.domain == Domain::Duct && plain).then(|| self.girth() * self.length)
     }
 }
 
@@ -202,10 +175,40 @@ fn section(run: &Run) -> (f64, f64) {
 /// storey's level. Both ends of an elbow are the corner of the path.
 type Piece = (PartKind, f64, [[f64; 3]; 2]);
 
-/// The straight pieces and elbows of `d`, in order.
-fn cut(d: &Derived) -> Vec<Piece> {
-    let run = &d.run;
+/// The elbow of `run` between the directions `a` and `b` and the length it takes of each side,
+/// `room` meters at the most; `None` for a turn no elbow makes.
+fn bend(run: &Run, a: [f64; 3], b: [f64; 3], room: f64) -> Option<(PartKind, f64)> {
     let (w, h) = section(run);
+    let along = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0);
+    let angle = along.acos();
+    if !(LEAST_TURN..=std::f64::consts::PI - 0.1).contains(&angle) {
+        return None;
+    }
+    // The turn is about the vertical when the normal of its plane is.
+    let up = (a[0] * b[1] - a[1] * b[0]).abs() / angle.sin();
+    let on_edge = run.shape != Shape::Round && up < 0.7;
+    let deep = if on_edge { h } else { w };
+    let wished = match run.domain {
+        Domain::Duct | Domain::Tray => deep,
+        Domain::Pipe => 1.5 * deep,
+        Domain::Conduit => 6.0 * deep,
+    };
+    let half = (angle / 2.0).tan();
+    // A radius under half the depth has no throat: such a turn is a plain miter.
+    let radius = wished.min(room / half);
+    let radius = if radius < deep / 2.0 { 0.0 } else { radius };
+    let kind = PartKind::Elbow {
+        angle,
+        radius,
+        on_edge,
+    };
+    Some((kind, radius * half))
+}
+
+/// The straight pieces and elbows of `d`, in order, without what the pieces at its start and its
+/// end take of it.
+fn cut(d: &Derived, taken: [f64; 2]) -> Vec<Piece> {
+    let run = &d.run;
     let path = simplified(&run.path);
     // The direction and length of each segment.
     let segments: Vec<([f64; 3], f64)> = path
@@ -221,30 +224,7 @@ fn cut(d: &Derived) -> Vec<Piece> {
         .windows(2)
         .map(|s| {
             let [(a, la), (b, lb)] = s else { return None };
-            let along = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0);
-            let angle = along.acos();
-            if !(LEAST_TURN..=std::f64::consts::PI - 0.1).contains(&angle) {
-                return None;
-            }
-            // The turn is about the vertical when the normal of its plane is.
-            let up = (a[0] * b[1] - a[1] * b[0]).abs() / angle.sin();
-            let on_edge = run.shape != Shape::Round && up < 0.7;
-            let deep = if on_edge { h } else { w };
-            let wished = match run.domain {
-                Domain::Duct | Domain::Tray => deep,
-                Domain::Pipe => 1.5 * deep,
-                Domain::Conduit => 6.0 * deep,
-            };
-            let half = (angle / 2.0).tan();
-            // A radius under half the depth has no throat: such a turn is a plain miter.
-            let radius = wished.min(la.min(*lb) / 2.0 / half);
-            let radius = if radius < deep / 2.0 { 0.0 } else { radius };
-            let kind = PartKind::Elbow {
-                angle,
-                radius,
-                on_edge,
-            };
-            Some((kind, radius * half))
+            bend(run, *a, *b, la.min(*lb) / 2.0)
         })
         .collect();
     let mut out = Vec::new();
@@ -253,8 +233,10 @@ fn cut(d: &Derived) -> Vec<Piece> {
         let at = |s: f64| std::array::from_fn(|i| start[i] + along[i] * s);
         let before = k.checked_sub(1).and_then(|k| elbows.get(k)?.as_ref());
         let after = elbows.get(k).and_then(Option::as_ref);
-        let mut from = before.map_or(0.0, |e| e.1);
-        let end = whole - after.map_or(0.0, |e| e.1);
+        let last = k + 1 == segments.len();
+        let first = if k == 0 { taken[0] } else { 0.0 };
+        let mut from = before.map_or(first, |e| e.1);
+        let end = whole - after.map_or(if last { taken[1] } else { 0.0 }, |e| e.1);
         while end - from > LEAST && out.len() < MAX_PARTS {
             let piece = (end - from).min(length);
             out.push((PartKind::Straight, piece, [at(from), at(from + piece)]));
@@ -265,6 +247,49 @@ fn cut(d: &Derived) -> Vec<Piece> {
         }
     }
     out
+}
+
+/// The part a joint is, the section and shape it starts with, its length and what it takes of its
+/// run and of the other one.
+fn joint_part(j: &Joint) -> (PartKind, Shape, (f64, f64), f64, [f64; 2]) {
+    let (own, other) = (&j.run.run, &j.other.run);
+    let plain = (own.shape, section(own));
+    match j.kind {
+        JointKind::Coupling => (PartKind::Coupling, plain.0, plain.1, 0.0, [0.0; 2]),
+        JointKind::Elbow => {
+            let room = own.length().min(other.length()) / 2.0;
+            let frames = j.other_end.and_then(|end| {
+                let (a, b) = (own.end_frame(0.0, j.end)?, other.end_frame(0.0, end)?);
+                bend(own, a.inward.map(|v| -v), b.inward, room)
+            });
+            match frames {
+                Some((kind @ PartKind::Elbow { angle, radius, .. }, takes)) => {
+                    (kind, plain.0, plain.1, angle * radius, [takes; 2])
+                }
+                _ => (PartKind::Coupling, plain.0, plain.1, 0.0, [0.0; 2]),
+            }
+        }
+        JointKind::Transition => (
+            PartKind::Transition {
+                to: plain.1,
+                shape: plain.0,
+            },
+            other.shape,
+            section(other),
+            j.length,
+            [j.takes(), 0.0],
+        ),
+        JointKind::Tee => (
+            PartKind::Tee {
+                branch: plain.1,
+                shape: plain.0,
+            },
+            other.shape,
+            section(other),
+            0.0,
+            [j.takes(), 0.0],
+        ),
+    }
 }
 
 /// Where one part of a run is.
@@ -295,57 +320,90 @@ pub fn parts_in_place(snapshot: &Snapshot, set: Option<ObjectId>) -> (Vec<Part>,
             .map(|s| crate::selection::members(&s.values))
             .unwrap_or_default()
     });
-    let mut found: BTreeMap<_, (Part, Vec<Place>)> = BTreeMap::new();
-    let mut total = 0;
+    let joints = fitting::joints(snapshot);
+    let joined: Vec<_> = joints.iter().map(|j| (j, joint_part(j))).collect();
+    let mut taken: BTreeMap<ObjectId, [f64; 2]> = BTreeMap::new();
+    for (j, (.., takes)) in &joined {
+        let mut take = |id: ObjectId, end: usize, length: f64| {
+            if let Some(at) = taken.entry(id).or_default().get_mut(end) {
+                *at = length;
+            }
+        };
+        take(j.run.id, j.end, takes[0]);
+        if let Some(end) = j.other_end {
+            take(j.other.id, end, takes[1]);
+        }
+    }
+    let mut pieces: Vec<(Shape, (f64, f64), Piece, Derived)> = Vec::new();
     for d in run::all(snapshot) {
         if members.as_ref().is_some_and(|m| !m.contains(&d.id))
             || crate::phase::is_demolished(snapshot, d.id)
         {
             continue;
         }
-        let section = section(&d.run);
-        for (kind, length, ends) in cut(&d) {
-            if total == MAX_PARTS {
-                break;
-            }
-            total += 1;
-            let turn = match kind {
-                PartKind::Straight => (0, 0, false),
-                PartKind::Elbow {
-                    angle,
-                    radius,
-                    on_edge,
-                } => (mm(angle.to_degrees() / 100.0), mm(radius), on_edge),
+        let ends = taken.get(&d.id).copied().unwrap_or_default();
+        for piece in cut(&d, ends) {
+            pieces.push((d.run.shape, section(&d.run), piece, d.clone()));
+        }
+    }
+    for (j, (kind, shape, section, length, _)) in &joined {
+        if members.as_ref().is_some_and(|m| !m.contains(&j.run.id)) {
+            continue;
+        }
+        let Some(frame) = j.run.run.end_frame(0.0, j.end) else {
+            continue;
+        };
+        let piece = (*kind, *length, [frame.point; 2]);
+        pieces.push((*shape, *section, piece, j.run.clone()));
+    }
+    pieces.truncate(MAX_PARTS);
+    let total = pieces.len();
+    let mut found: BTreeMap<_, (Part, Vec<Place>)> = BTreeMap::new();
+    for (shape, section, (kind, length, ends), d) in pieces {
+        let turn = match kind {
+            PartKind::Straight => (0, 0, 0, 0),
+            PartKind::Elbow {
+                angle,
+                radius,
+                on_edge,
+            } => (
+                1,
+                mm(angle.to_degrees() / 100.0),
+                mm(radius),
+                u32::from(on_edge),
+            ),
+            PartKind::Transition { to, shape } => (2, mm(to.0), mm(to.1), shape.code()),
+            PartKind::Tee { branch, shape } => (3, mm(branch.0), mm(branch.1), shape.code()),
+            PartKind::Coupling => (4, 0, 0, 0),
+        };
+        let key = (
+            d.run.domain.code(),
+            shape.code(),
+            std::cmp::Reverse((mm(section.0), mm(section.1))),
+            turn,
+            std::cmp::Reverse(mm(length)),
+        );
+        let (part, places) = found.entry(key).or_insert_with(|| {
+            let part = Part {
+                mark: String::new(),
+                domain: d.run.domain,
+                shape,
+                section,
+                kind,
+                length,
+                count: 0,
+                runs: Vec::new(),
             };
-            let key = (
-                d.run.domain.code(),
-                d.run.shape.code(),
-                std::cmp::Reverse((mm(section.0), mm(section.1))),
-                turn,
-                std::cmp::Reverse(mm(length)),
-            );
-            let (part, places) = found.entry(key).or_insert_with(|| {
-                let part = Part {
-                    mark: String::new(),
-                    domain: d.run.domain,
-                    shape: d.run.shape,
-                    section,
-                    kind,
-                    length,
-                    count: 0,
-                    runs: Vec::new(),
-                };
-                (part, Vec::new())
-            });
-            part.count += 1;
-            places.push(Place {
-                part: 0,
-                storey: d.storey,
-                ends,
-            });
-            if part.runs.last() != Some(&d.id) {
-                part.runs.push(d.id);
-            }
+            (part, Vec::new())
+        });
+        part.count += 1;
+        places.push(Place {
+            part: 0,
+            storey: d.storey,
+            ends,
+        });
+        if part.runs.last() != Some(&d.id) {
+            part.runs.push(d.id);
         }
     }
     let mut out = Vec::with_capacity(found.len());
@@ -474,8 +532,8 @@ impl Blank {
     }
 }
 
-/// The flat patterns of a duct part; none for other parts, for miters and for the
-/// elbows of oval ducts.
+/// The flat patterns of a duct part; none for other parts, for miters, collars and couplings, for
+/// the elbows of oval ducts and for tapers that are not between rectangles.
 ///
 /// The girth of a straight piece and of a round gore has a seam of 10 mm. Flanges and the seams
 /// of the plates of a rectangular elbow are not added: they are the shop's.
@@ -526,6 +584,22 @@ pub fn blanks(part: &Part) -> Vec<Blank> {
                 out.push(Blank::plate(1, inside * angle, other));
             }
             out
+        }
+        // Two pairs of leaning sides.
+        (
+            PartKind::Transition {
+                to,
+                shape: Shape::Rect,
+            },
+            Shape::Rect,
+        ) => {
+            let side = |a: f64, b: f64, across: f64| {
+                let deep = part.length.hypot(across / 2.0);
+                let half = (a - b) / 2.0;
+                let outline = vec![[0.0, 0.0], [a, 0.0], [a - half, deep], [half, deep]];
+                Blank::new(2, outline, Vec::new())
+            };
+            vec![side(w, to.0, h - to.1), side(h, to.1, w - to.0)]
         }
         (PartKind::Elbow { angle, radius, .. }, Shape::Round) => {
             // Half a gore at each end and whole ones between them.

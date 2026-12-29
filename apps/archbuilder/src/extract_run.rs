@@ -38,22 +38,22 @@ pub fn extract_run(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> Re
     let Some(d) = archbuilder_model::run::derived(snapshot, object) else {
         return Ok(extraction);
     };
-    let rods = archbuilder_model::fabrication::rods(snapshot, &d)?;
-    for solid in d.run.solids(d.base)?.into_iter().chain(rods) {
+    let extras = archbuilder_model::fabrication::extras(snapshot, d.id)?;
+    for solid in d.run.solids(d.base)?.into_iter().chain(extras) {
         add(&mut extraction, &solid, d.color())?;
     }
     Ok(extraction)
 }
 
-/// The elements to extract again after a commit: every run when a storey, a level or a system
-/// changed.
+/// The elements to extract again after a commit: every run when a storey, a level, a system, a
+/// floor or a run changed, because the joints and the shared hangers of a run follow the others.
 #[must_use]
 pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
     let Changes::Listed(by_type) = changes else {
         return Vec::new();
     };
     let any = by_type.iter().any(|(key, group)| {
-        matches!(key.as_str(), STOREY | LEVEL | SYSTEM | FLOOR)
+        matches!(key.as_str(), STOREY | LEVEL | SYSTEM | FLOOR | RUN)
             && (!group.created.is_empty()
                 || !group.modified.is_empty()
                 || !group.recreated.is_empty()

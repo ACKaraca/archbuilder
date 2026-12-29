@@ -287,7 +287,7 @@ impl Network {
             let angle = beside(first, a.index)
                 .zip(beside(second, b.index))
                 .map_or(0.0, |(before, after)| run::turn(before, a.point, after));
-            let kind = if (a.size - b.size).abs() > 5.0e-4 {
+            let kind = if crate::fitting::steps(first, second) {
                 FittingKind::Transition
             } else if angle > 0.02 {
                 FittingKind::Elbow

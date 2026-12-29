@@ -3338,3 +3338,15 @@ ab-permit-steps = Step { $done } of { $all }
 ab-tool-code-check = Building code check
 ab-tool-code-check-hint = Hold rooms, heights, halls, stairs, doors and railings against the zoning regulation of Türkiye
 ab-code-said = Building code check: { $count } new findings in Issues, each with its article. A town may ask for more; this is a design help, not a certificate.
+ab-prop-run-hanger-group = Shared hangers
+ab-tool-share-hangers = Shared hangers
+ab-tool-share-hangers-hint = Hang the selected ducts, pipes and trays that run beside each other on channels they share
+ab-hangers-said = { $shared ->
+    [one] One hanger holds several of the runs.
+   *[other] { $shared } hangers hold several of the runs.
+}
+ab-schedules-new-hangers = Hangers
+ab-schedule-col-thread = Rod
+ab-schedule-col-rod = Rod length
+ab-schedule-col-channel = Channel length
+ab-schedule-col-hanger-load = Load (kN)

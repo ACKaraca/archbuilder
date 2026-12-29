@@ -309,6 +309,12 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "hanger_group",
+        Message {
+            message_id: "ab-prop-run-hanger-group",
+        },
+    ),
+    (
         "run_size",
         Message {
             message_id: "ab-prop-run-size",

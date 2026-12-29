@@ -245,6 +245,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-runs",
     };
+    /// Fewer than two runs are selected for shared hangers.
+    pub const TWO_RUNS: ErrorCode = ErrorCode {
+        code: "ab.cmd.two_runs",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-two-runs",
+    };
     /// The run is too short where an accessory should stand.
     pub const ACCESSORY_NO_ROOM: ErrorCode = ErrorCode {
         code: "ab.cmd.accessory_no_room",

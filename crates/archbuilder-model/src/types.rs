@@ -5223,6 +5223,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         ],
         FOUNDATION => vec![crate::foundation::stem_fields(), material_field()],
         MASS => vec![crate::mass::late_fields()],
+        RUN => vec![vec![text_field("hanger_group", NAME_BYTES)]],
         ANNOTATION => vec![crate::annotation::late_fields()],
         BEAM_SYSTEM => vec![vec![
             FieldDecl::new("both_ways", ValueType::Bool)
@@ -5280,6 +5281,8 @@ pub mod run {
     pub const HANGER_SPACING: usize = 11;
     /// Whether it is pinned.
     pub const PINNED: usize = 12;
+    /// The name its hangers share with other runs.
+    pub const HANGER_GROUP: usize = 17;
 }
 
 /// The field positions of a run type record.
@@ -5764,7 +5767,26 @@ mod tests {
             ("pinned", insert::PINNED),
             ("fire_rating", insert::FIRE_RATING),
         ];
-        let expect: [(&str, &[(&str, usize)]); 33] = [
+        let expect: [(&str, &[(&str, usize)]); 34] = [
+            (
+                RUN,
+                &[
+                    ("name", run::NAME),
+                    ("domain", run::DOMAIN),
+                    ("shape", run::SHAPE),
+                    ("path", run::PATH),
+                    ("width", run::WIDTH),
+                    ("height", run::HEIGHT),
+                    ("diameter", run::DIAMETER),
+                    ("insulation", run::INSULATION),
+                    ("lining", run::LINING),
+                    ("system", run::SYSTEM),
+                    ("run_type", run::RUN_TYPE),
+                    ("hanger_spacing", run::HANGER_SPACING),
+                    ("pinned", run::PINNED),
+                    ("hanger_group", run::HANGER_GROUP),
+                ],
+            ),
             (
                 SHEET_VIEWPORT,
                 &[

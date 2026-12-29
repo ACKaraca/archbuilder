@@ -159,6 +159,20 @@ pub(crate) fn part_kind(snapshot: &Snapshot, part: &crate::fabrication::Part) ->
         (PartKind::Straight, Domain::Conduit) => ("Conduit", "Boru (kablo)"),
         (PartKind::Elbow { radius: 0.0, .. }, _) => ("Miter", "Gönye birleşim"),
         (PartKind::Elbow { .. }, _) => ("Elbow", "Dirsek"),
+        (PartKind::Transition { .. }, _) => ("Transition", "Redüksiyon"),
+        (PartKind::Tee { .. }, _) => ("Branch", "Te ayrım"),
+        (PartKind::Coupling, _) => ("Coupling", "Manşon"),
+    };
+    word(snapshot, english, turkish)
+}
+
+/// What a hanger is, in the language of the document.
+pub(crate) fn hanger_kind(snapshot: &Snapshot, kind: crate::hanger::HangerKind) -> String {
+    use crate::hanger::HangerKind;
+    let (english, turkish) = match kind {
+        HangerKind::Single => ("Hanger", "Askı"),
+        HangerKind::Shared => ("Shared hanger", "Ortak askı"),
+        HangerKind::Clamp => ("Riser clamp", "Kolon kelepçesi"),
     };
     word(snapshot, english, turkish)
 }

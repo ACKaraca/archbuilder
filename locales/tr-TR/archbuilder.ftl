@@ -3553,3 +3553,15 @@ ab-permit-steps = Adım { $done } / { $all }
 ab-tool-code-check = Yönetmelik denetimi
 ab-tool-code-check-hint = Mahal, yükseklik, hol, merdiven, kapı ve korkuluk ölçülerini Planlı Alanlar İmar Yönetmeliği ile karşılaştır
 ab-code-said = Yönetmelik denetimi: Konular listesine maddesiyle birlikte { $count } yeni bulgu eklendi. Belediye daha fazlasını isteyebilir; bu bir tasarım yardımıdır, uygunluk belgesi değildir.
+ab-prop-run-hanger-group = Ortak askı
+ab-tool-share-hangers = Ortak askı
+ab-tool-share-hangers-hint = Seçili, yan yana giden kanal, boru ve tavaları ortak profillere asar
+ab-hangers-said = { $shared ->
+    [one] Hatların birden fazlasını bir askı taşıyor.
+   *[other] Hatların birden fazlasını taşıyan { $shared } askı var.
+}
+ab-schedules-new-hangers = Askı Listesi
+ab-schedule-col-thread = Çubuk
+ab-schedule-col-rod = Çubuk boyu
+ab-schedule-col-channel = Profil boyu
+ab-schedule-col-hanger-load = Yük (kN)

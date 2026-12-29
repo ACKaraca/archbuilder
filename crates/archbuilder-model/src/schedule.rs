@@ -133,6 +133,8 @@ coded! {
         CutList = 28, "cut_list";
         /// The finishes the rooms name, with how much of each there is ([`crate::finish`]).
         Finishes = 29, "finishes";
+        /// The hangers of ducts, pipes and trays with their rods and loads ([`crate::hanger`]).
+        Hangers = 30, "hangers";
     }
 }
 
@@ -168,7 +170,7 @@ impl Category {
             Self::BarList => crate::types::REBAR,
             Self::Connections => crate::types::CONNECTION,
             Self::Bill => types::WORK_ITEM,
-            Self::RunParts | Self::CutList => crate::types::RUN,
+            Self::RunParts | Self::CutList | Self::Hangers => crate::types::RUN,
             Self::Finishes => ROOM,
         }
     }
@@ -177,7 +179,12 @@ impl Category {
     const fn gathers(self) -> bool {
         matches!(
             self,
-            Self::Materials | Self::BarList | Self::RunParts | Self::CutList | Self::Finishes
+            Self::Materials
+                | Self::BarList
+                | Self::RunParts
+                | Self::CutList
+                | Self::Finishes
+                | Self::Hangers
         )
     }
 
@@ -221,6 +228,7 @@ impl Category {
             Self::RunParts => &RUN_PART_COLUMNS,
             Self::CutList => &CUT_LIST_COLUMNS,
             Self::Finishes => &FINISH_COLUMNS,
+            Self::Hangers => &HANGER_COLUMNS,
         }
     }
 
@@ -295,6 +303,15 @@ impl Category {
             ],
             Self::CutList => &["position", "section", "stock", "pieces", "rest"],
             Self::Finishes => &["kind", "name", "area", "length", "rooms"],
+            Self::Hangers => &[
+                "mark",
+                "kind",
+                "thread",
+                "rod",
+                "channel",
+                "hanger_load",
+                "count",
+            ],
             Self::Circuits => &[
                 "panel", "slot", "name", "load", "current", "breaker", "wire",
             ],
@@ -715,6 +732,64 @@ const FINISH_COLUMNS: [Column; 6] = [
     read(COUNT, Measure::Count, true),
 ];
 
+/// The columns of the hangers. Their cells are made by [`hanger_values`].
+const HANGER_COLUMNS: [Column; 8] = [
+    read("mark", Measure::Text, false),
+    read("kind", Measure::Text, false),
+    read("thread", Measure::Text, false),
+    read("rod", Measure::Length, false),
+    read("channel", Measure::Length, false),
+    read("hanger_load", Measure::Number, false),
+    read(COUNT, Measure::Count, true),
+    read("host", Measure::Text, false),
+];
+
+/// The names of `runs`, one after the other.
+fn run_names(snapshot: &Snapshot, runs: &[ObjectId]) -> String {
+    let names: Vec<String> = runs
+        .iter()
+        .filter_map(|id| {
+            let run = spatial::get(snapshot, *id)?;
+            types::text(&run.values, 0).map(str::to_owned)
+        })
+        .collect();
+    names.join(", ")
+}
+
+/// The cells of equal hangers: the longest rod and channel, and the largest load in kN.
+fn hanger_values(snapshot: &Snapshot, p: &crate::hanger::Position) -> BTreeMap<&'static str, Cell> {
+    let h = &p.hanger;
+    let longest = |lengths: Vec<f64>| {
+        lengths
+            .into_iter()
+            .reduce(f64::max)
+            .map_or(Cell::Empty, |v| Cell::Number(cents(v)))
+    };
+    let thread = match h.thread() {
+        _ if h.rods.is_empty() => Cell::Empty,
+        Some(size) => Cell::Text(format!("M{size}")),
+        None => Cell::Text("> M20".to_owned()),
+    };
+    BTreeMap::from([
+        ("mark", Cell::Text(p.mark.clone())),
+        ("kind", Cell::Text(docs::hanger_kind(snapshot, h.kind))),
+        ("thread", thread),
+        ("rod", longest(h.rods.iter().map(|r| r.length).collect())),
+        (
+            "channel",
+            longest(
+                h.bars
+                    .iter()
+                    .map(|b| crate::run::distance(b[0], b[1]))
+                    .collect(),
+            ),
+        ),
+        ("hanger_load", Cell::Number(cents(p.load / 1000.0))),
+        (COUNT, Cell::Number(count_f64(p.count))),
+        ("host", Cell::Text(run_names(snapshot, &p.runs))),
+    ])
+}
+
 /// The cells of a finish of the project.
 fn finish_values(snapshot: &Snapshot, t: &crate::finish::Total) -> BTreeMap<&'static str, Cell> {
     let rooms: Vec<String> = t
@@ -762,16 +837,11 @@ fn millimeters(v: f64) -> Cell {
 
 /// The cells of a part of the runs.
 fn part_values(snapshot: &Snapshot, p: &crate::fabrication::Part) -> BTreeMap<&'static str, Cell> {
-    let runs: Vec<String> = p
-        .runs
-        .iter()
-        .filter_map(|id| {
-            let run = spatial::get(snapshot, *id)?;
-            types::text(&run.values, 0).map(str::to_owned)
-        })
-        .collect();
     let (angle, radius) = match p.kind {
-        PartKind::Straight => (Cell::Empty, Cell::Empty),
+        PartKind::Straight
+        | PartKind::Transition { .. }
+        | PartKind::Tee { .. }
+        | PartKind::Coupling => (Cell::Empty, Cell::Empty),
         PartKind::Elbow { angle, radius, .. } => (
             Cell::Number((angle.to_degrees() * 10.0).round() / 10.0),
             millimeters(radius),
@@ -792,7 +862,7 @@ fn part_values(snapshot: &Snapshot, p: &crate::fabrication::Part) -> BTreeMap<&'
             p.sheet()
                 .map_or(Cell::Empty, |a| Cell::Number(cents(a * count))),
         ),
-        ("host", Cell::Text(runs.join(", "))),
+        ("host", Cell::Text(run_names(snapshot, &p.runs))),
     ])
 }
 
@@ -2068,6 +2138,11 @@ pub(crate) fn source_rows(
                 .map(|p| (part_values(snapshot, &p), p.runs))
                 .collect(),
             Category::CutList => cut_list(snapshot, set),
+            Category::Hangers => crate::hanger::positions(snapshot)
+                .into_iter()
+                .take(MAX_ROWS)
+                .map(|p| (hanger_values(snapshot, &p), p.runs))
+                .collect(),
             Category::Finishes => crate::finish::totals(snapshot)
                 .into_iter()
                 .map(|t| (finish_values(snapshot, &t), t.rooms))

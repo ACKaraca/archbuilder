@@ -1521,3 +1521,6 @@ ab-cmd-bill-keep-label = Keep Bill of Quantities
 ab-cmd-bill-keep-description = Keeps the bill with its quantities and prices as it is, to compare later ones with it.
 ab-cmd-bill-compare-label = Compare Bill of Quantities
 ab-cmd-bill-compare-description = Sets the bill beside price lists and kept bills, work by work and in total.
+ab-cmd-share-hangers-label = Shared Hangers
+ab-cmd-share-hangers-description = Hangs runs beside each other on channels they share, or gives them hangers of their own again.
+ab-cmd-two-runs = Select two or more ducts, pipes or trays that run beside each other.

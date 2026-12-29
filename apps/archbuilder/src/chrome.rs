@@ -616,6 +616,17 @@ fn services_tab() -> CommandTab {
                         "run-parts",
                         ButtonSize::Small,
                     ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-share-hangers",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-share-hangers-hint",
+                        }),
+                        archbuilder_commands::run::SHARE_HANGERS,
+                        "hanger-share",
+                        ButtonSize::Small,
+                    ),
                 ],
             ),
             group(
@@ -4188,6 +4199,7 @@ pub fn icons() -> Vec<(String, String)> {
         "road-level",
         "road-heights",
         "shore",
+        "hanger-share",
         "roof-edge",
         "stair-sketch",
         "separation",
