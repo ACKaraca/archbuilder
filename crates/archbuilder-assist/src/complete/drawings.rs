@@ -263,13 +263,39 @@ fn face_at<'a>(walls: &[(ObjectId, Wall)], u: usize, at: f64, c: f64) -> Option<
 }
 
 impl Face<'_> {
+    /// Whether the end of the wall is nearer to the dimension line, which lies at `c`.
+    fn ends_near(&self, c: f64) -> bool {
+        (self.end - c).abs() < (self.start - c).abs()
+    }
+
+    /// Where the anchor for the line at `c` stands along the wall, on axis `v`: at the corner
+    /// with the wall that meets it there, not at the end of its own line.
+    fn from(&self, snapshot: &Snapshot, c: f64, v: usize) -> f64 {
+        use annotation::Role;
+        let role = match (self.role, self.ends_near(c)) {
+            ("left", false) => Role::FaceLeftStart,
+            ("left", true) => Role::FaceLeftEnd,
+            (_, false) => Role::FaceRightStart,
+            (_, true) => Role::FaceRightEnd,
+        };
+        let anchor = annotation::Anchor {
+            role,
+            object: Some(self.wall),
+            ..annotation::Anchor::default()
+        };
+        annotation::resolve(snapshot, &anchor).map_or(
+            if self.ends_near(c) {
+                self.end
+            } else {
+                self.start
+            },
+            |p| p[v],
+        )
+    }
+
     /// The anchor at the end of the wall nearest to the dimension line, which lies at `c`.
     fn anchor(&self, c: f64) -> Value {
-        let end = if (self.end - c).abs() < (self.start - c).abs() {
-            "end"
-        } else {
-            "start"
-        };
+        let end = if self.ends_near(c) { "end" } else { "start" };
         json!({
             "role": format!("face_{}_{end}", self.role),
             "object": self.wall.to_string(),
@@ -926,16 +952,12 @@ fn inner_dimensions(
                 done.insert(pair);
                 solid.push(figure);
                 // Where the line lies from the first point, to its left.
-                let (first, rotation, sign) = if u == 0 {
-                    (a, 0.0, 1.0)
+                let (rotation, sign) = if u == 0 {
+                    (0.0, 1.0)
                 } else {
-                    (a, std::f64::consts::FRAC_PI_2, -1.0)
+                    (std::f64::consts::FRAC_PI_2, -1.0)
                 };
-                let from = if (first.end - c).abs() < (first.start - c).abs() {
-                    first.end
-                } else {
-                    first.start
-                };
+                let from = a.from(snapshot, c, v);
                 out.push(
                     Step::new(
                         "archbuilder.annotation.dimension",

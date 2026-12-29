@@ -1621,7 +1621,10 @@ fn of(key: &str) -> Option<Spec> {
             p.push(bx(x, y, (h(1.0, 0.0), h(1.0, 0.004))).of(METAL));
             p.extend(walls(x, y, 0.02, (h(1.0, 0.0), h(1.0, 0.012))).map(|w| w.of(METAL)));
             p.extend(tap(h(1.0, 0.0)));
-            fitted(&[[0.6, 0.6, 0.9], [1.0, 0.6, 0.9]], 0.8, p)
+            let mut spec = fitted(&[[0.6, 0.6, 0.9], [1.0, 0.6, 0.9]], 0.8, p);
+            // A narrower basin would turn inside out.
+            spec.sizes[0] = s(0.8, 0.4, 1.2);
+            spec
         }
         "kitchen_corner" => spec(
             Casework,
