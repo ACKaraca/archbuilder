@@ -277,7 +277,7 @@ fn read<T: serde::de::DeserializeOwned>(intent: &Intent) -> Result<T> {
     for (key, value) in &mut params {
         let read = value
             .as_str()
-            .filter(|_| !["path", "sky", "time", "date"].contains(&key.as_str()))
+            .filter(|_| !["path", "sky", "photo", "time", "date"].contains(&key.as_str()))
             .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
             .filter(|v| v.is_number() || v.is_boolean());
         if let Some(read) = read {
@@ -401,9 +401,18 @@ impl WallInteraction {
                 p.rendering = Rendering::Draft;
             }
         }
+        // A photograph is no drawing: the model in it is photorealistic too.
+        if p.photo.is_some() && p.rendering == Rendering::View {
+            p.rendering = Rendering::Draft;
+        }
         p.check()?;
         let height = p.height;
-        let Some(view) = self.view_3d(cx) else {
+        let shown = if p.camera.is_some() {
+            Some(self.habits.shown_3d.and_then(|s| s.view))
+        } else {
+            self.view_3d(cx)
+        };
+        let Some(view) = shown else {
             return Ok(());
         };
         let path = PathBuf::from(&p.path);
@@ -455,28 +464,49 @@ impl WallInteraction {
             section: (self.habits.section.as_ref())
                 .and_then(|s| s.volume.as_ref())
                 .map(|b| [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]]),
-            sky: p.background == Background::Sky,
+            sky: p.background == Background::Sky && p.photo.is_none(),
             air: Air {
                 clouds: p.clouds,
                 picture: None,
                 turn: p.sky_turn.to_radians(),
             },
         };
+        if p.photo.is_some() {
+            // The ground is that of the photograph.
+            let terrain = spatial::objects(&snapshot, archbuilder_model::types::TERRAIN);
+            shown.hidden.extend(terrain.iter().map(|o| o.id));
+        }
+        let frame = match &p.camera {
+            Some(c) => frame_of(&Camera {
+                eye: c.eye,
+                target: c.target,
+                perspective: true,
+                fov: c.fov,
+            })
+            .ok_or_else(|| Error::new(PARAMS_INVALID))?,
+            None => *cx.camera(),
+        };
         let camera = traced::View {
             around: p.around,
-            ..photo::view(cx.camera())
+            ..photo::view(&frame)
         };
         Ok(move |_: &Receiver<Drawn>, progress: &Progress| {
             if let Some(sky) = &p.sky {
                 shown.air.picture = Some(Arc::new(Backdrop::read(Path::new(sky))?));
             }
+            let behind = (p.photo.as_ref())
+                .map(|f| traced::Photograph::read(Path::new(f), p.width.max(p.height)))
+                .transpose()?;
             let mut scene = photo::scene(&snapshot, &shown, &progress.stop)?;
             if look.entourage {
                 let [_, right, _] = camera.axes;
                 archbuilder_io::entourage::people(&snapshot, &mut scene, right);
             }
-            let size = (p.width, p.height);
+            let size = (behind.as_ref()).map_or((p.width, p.height), |b| (b.width, b.height));
             let mut rgba = traced::render(&scene, &camera, size, paths, progress)?;
+            if let Some(behind) = behind {
+                rgba = behind.behind(&rgba, &scene, &camera, p.ground);
+            }
             if p.background == Background::White {
                 on_white(&mut rgba);
             }

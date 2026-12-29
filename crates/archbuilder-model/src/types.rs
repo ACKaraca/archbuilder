@@ -1131,6 +1131,8 @@ pub mod room {
     pub const FIRE_ZONE: usize = 19;
     /// The tiles of the floor and the walls ([`crate::tiling`]), as JSON.
     pub const TILING: usize = 20;
+    /// How its floor is heated ([`crate::floor_heating::Heating`]), as JSON.
+    pub const HEATING: usize = 21;
 }
 
 /// Field positions of `archbuilder.roof`.
@@ -2369,6 +2371,8 @@ pub mod site_region {
     pub const CURVE: usize = 19;
     /// The heights of a road, records of the way along its axis and the height.
     pub const HEIGHTS: usize = 20;
+    /// The pavers and the watering ([`crate::landscape::Works`]), as JSON.
+    pub const WORKS: usize = 21;
 }
 
 /// Field positions of `archbuilder.mass`.
@@ -2574,6 +2578,8 @@ pub mod railing_type {
     pub const CORNER: usize = 10;
     /// The radius of a filleted corner.
     pub const FILLET_RADIUS: usize = 11;
+    /// The distance between posts along a straight stretch; absent for posts at the corners only.
+    pub const POST_SPACING: usize = 12;
 }
 
 /// The field positions of a ramp record.
@@ -5213,6 +5219,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             ],
             vec![text_field("fire_zone", NAME_BYTES)],
             vec![text_field("tiling", crate::tiling::MAX_BYTES)],
+            vec![text_field("heating", crate::floor_heating::MAX_BYTES)],
         ],
         STOREY => vec![vec![{
             let mut of = reference_to(STOREY);
@@ -5310,8 +5317,13 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                     optional_length("curve_radius", crate::road::CURVE_RANGE),
                     heights,
                 ],
+                vec![text_field("works", crate::landscape::MAX_BYTES).in_aspect("geometry")],
             ]
         }
+        RAILING_TYPE => vec![vec![optional_length(
+            "post_spacing",
+            crate::railing::POST_SPACING_RANGE,
+        )]],
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![
             crate::material::texture_fields(),
@@ -5905,7 +5917,7 @@ mod tests {
                 (crate::design_option::FIELD, 5),
             ]
         );
-        assert_eq!(fields.len(), room::TILING + 1);
+        assert_eq!(fields.len(), room::HEATING + 1);
         for (at, name) in [(room::LABEL_X, "label_x"), (room::LABEL_Y, "label_y")] {
             assert_eq!(
                 (fields[at].name.as_str(), fields[at].since_minor),
@@ -6190,6 +6202,7 @@ mod tests {
                     ("one_sided", site_region::ONE_SIDED),
                     ("curve_radius", site_region::CURVE),
                     ("road_heights", site_region::HEIGHTS),
+                    ("works", site_region::WORKS),
                 ],
             ),
             (
@@ -6287,6 +6300,7 @@ mod tests {
                     ("label_y", room::LABEL_Y),
                     ("fire_zone", room::FIRE_ZONE),
                     ("tiling", room::TILING),
+                    ("heating", room::HEATING),
                 ],
             ),
             (

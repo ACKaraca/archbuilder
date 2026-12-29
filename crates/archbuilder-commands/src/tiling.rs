@@ -55,6 +55,16 @@ pub enum PatternParam {
     Third,
 }
 
+impl From<PatternParam> for Pattern {
+    fn from(p: PatternParam) -> Self {
+        match p {
+            PatternParam::Grid => Self::Grid,
+            PatternParam::Half => Self::Half,
+            PatternParam::Third => Self::Third,
+        }
+    }
+}
+
 /// Parameters of `archbuilder.room.set_tiling`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -118,7 +128,11 @@ fn invalid() -> Error {
 }
 
 /// The elements of the kind `key` that are named, or else selected.
-fn meant(ctx: &Context<'_>, given: Option<&Vec<IdParam>>, key: &str) -> Result<Vec<ObjectId>> {
+pub(crate) fn meant(
+    ctx: &Context<'_>,
+    given: Option<&Vec<IdParam>>,
+    key: &str,
+) -> Result<Vec<ObjectId>> {
     let is = |id: ObjectId| spatial::type_of(ctx.snapshot(), id).as_deref() == Some(key);
     match given {
         Some(ids) if ids.iter().all(|i| is(i.0)) => Ok(ids.iter().map(|i| i.0).collect()),
@@ -143,11 +157,7 @@ fn set_tiling(ctx: &mut Context<'_>, p: SetTiling) -> Result<SetTilingResult> {
                 size: [length, measured(p.width.as_ref())?.unwrap_or(length)],
                 joint: measured(p.joint.as_ref())?.unwrap_or(0.0),
                 angle: of(p.angle.as_ref(), Dimension::ANGLE)?.unwrap_or(0.0),
-                pattern: match p.pattern {
-                    PatternParam::Grid => Pattern::Grid,
-                    PatternParam::Half => Pattern::Half,
-                    PatternParam::Third => Pattern::Third,
-                },
+                pattern: p.pattern.into(),
                 shift: p.shift,
                 height: measured(p.height.as_ref())?.filter(|_| p.surface == SurfaceParam::Walls),
             };

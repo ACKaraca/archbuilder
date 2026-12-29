@@ -1188,6 +1188,7 @@ mod tests {
             stalls: None,
             road: Some(road),
             heights: Vec::new(),
+            works: crate::landscape::Works::default(),
         };
         let roads = [
             (id(1), region(vec![[-30.0, 0.0], [30.0, 0.0]], road)),

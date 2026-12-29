@@ -339,7 +339,7 @@ fn picture(ui: &mut Ui, choice: &mut Choice, say: Say<'_>, started: &mut Vec<Int
 }
 
 /// The hour `hour` of the day as `HH:MM`.
-fn clock(hour: f64) -> String {
+pub(crate) fn clock(hour: f64) -> String {
     let minutes = (hour.clamp(0.0, 23.99) * 60.0).round();
     format!("{:02.0}:{:02.0}", (minutes / 60.0).floor(), minutes % 60.0)
 }

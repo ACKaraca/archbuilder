@@ -12,10 +12,11 @@ use arc_ui::Intent;
 use arc_ui::egui::{self, Ui, Vec2};
 use archbuilder_commands::structure::OBJECT_SELECT;
 use archbuilder_model::rebar_check::{self, Options, Place, Row, Stand, Verdict};
+use archbuilder_model::rebar_proof::{self, Kind, Proof};
 use archbuilder_model::types::{LOAD_CASE, LOAD_COMBINATION};
 use archbuilder_model::{frame_diagram, units};
 
-use crate::performance_window::{Message, Say};
+use crate::performance_window::{Message, Say, tall};
 use crate::properties::kit;
 use crate::results_window::{Acting, named};
 
@@ -94,6 +95,51 @@ const COPY: Message = Message {
 const LIMITS: Message = Message {
     message_id: "ab-rebar-check-limits",
 };
+const PROOFS: Message = Message {
+    message_id: "ab-rebar-proof-proofs",
+};
+const PUNCHING: Message = Message {
+    message_id: "ab-rebar-proof-punching",
+};
+const SLENDER: Message = Message {
+    message_id: "ab-rebar-proof-slender",
+};
+const BUCKLING: Message = Message {
+    message_id: "ab-rebar-proof-buckling",
+};
+const JOINT: Message = Message {
+    message_id: "ab-rebar-proof-joint",
+};
+const FIRE_SIZE: Message = Message {
+    message_id: "ab-rebar-proof-fire-size",
+};
+const FIRE_DEPTH: Message = Message {
+    message_id: "ab-rebar-proof-fire-depth",
+};
+const AT_MOST: Message = Message {
+    message_id: "ab-rebar-proof-at-most",
+};
+const AT_LEAST: Message = Message {
+    message_id: "ab-rebar-proof-at-least",
+};
+const SLAB_LOAD: Message = Message {
+    message_id: "ab-rebar-proof-slab-load",
+};
+const BUCKLING_LENGTH: Message = Message {
+    message_id: "ab-rebar-proof-buckling-length",
+};
+const JOINT_LEAST: Message = Message {
+    message_id: "ab-rebar-proof-joint-least",
+};
+const FIRE: Message = Message {
+    message_id: "ab-rebar-proof-fire",
+};
+const FIRE_NONE: Message = Message {
+    message_id: "ab-rebar-proof-fire-none",
+};
+const MINUTES: Message = Message {
+    message_id: "ab-rebar-proof-minutes",
+};
 
 /// The rows drawn at most.
 const MOST_ROWS: usize = 500;
@@ -150,11 +196,23 @@ const fn verdict_message(verdict: Verdict) -> Message {
     }
 }
 
+const fn kind_message(kind: Kind) -> Message {
+    match kind {
+        Kind::Punching => PUNCHING,
+        Kind::Slender => SLENDER,
+        Kind::Buckling => BUCKLING,
+        Kind::Joint => JOINT,
+        Kind::FireSize => FIRE_SIZE,
+        Kind::FireDepth => FIRE_DEPTH,
+    }
+}
+
 /// What the figures are worked out from.
 #[derive(Clone, Copy, PartialEq)]
 struct With {
     acting: Acting,
     options: Options,
+    proofs: rebar_proof::Options,
 }
 
 struct Figures {
@@ -162,6 +220,7 @@ struct Figures {
     forces: bool,
     rows: Vec<Row>,
     walls: Vec<Stand>,
+    proofs: Vec<Proof>,
 }
 
 struct Outcome {
@@ -185,6 +244,7 @@ thread_local! {
         with: With {
             acting: Acting::All,
             options: Options::default(),
+            proofs: rebar_proof::Options::default(),
         },
         only_lacks: false,
         running: None,
@@ -208,6 +268,7 @@ fn figures(snapshot: &Snapshot, with: With) -> Figures {
         forces: solved.is_some(),
         rows: rebar_check::check(snapshot, solved.as_ref(), &with.options),
         walls: rebar_check::stands(snapshot, &with.options.soil),
+        proofs: rebar_proof::check(snapshot, solved.as_ref(), &with.proofs),
     }
 }
 
@@ -284,13 +345,15 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_width(row * 16.0)
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
-                loads(ui, w, &snapshot, &say);
-                w.follow(&snapshot, ui.ctx());
-                chosen = body(ui, w, &selected, &say);
-                kit::fold(ui, "rebar-check-soil", &say.text(&SOIL), false, |ui| {
-                    settings(ui, &mut w.with.options, &say);
+                tall(ui, |ui| {
+                    loads(ui, w, &snapshot, &say);
+                    w.follow(&snapshot, ui.ctx());
+                    chosen = body(ui, w, &selected, &say);
+                    kit::fold(ui, "rebar-check-soil", &say.text(&SOIL), false, |ui| {
+                        settings(ui, &mut w.with, &say);
+                    });
+                    kit::note(ui, &say.text(&LIMITS));
                 });
-                kit::note(ui, &say.text(&LIMITS));
             });
         if !stays {
             w.close();
@@ -345,7 +408,7 @@ fn body(ui: &mut Ui, w: &mut Window, selected: &[ObjectId], say: &Say<'_>) -> Op
         kit::note(ui, &say.text(&FAILED));
         return None;
     };
-    if figures.rows.is_empty() && figures.walls.is_empty() {
+    if figures.rows.is_empty() && figures.walls.is_empty() && figures.proofs.is_empty() {
         kit::note(ui, &say.text(&NONE));
         return None;
     }
@@ -386,6 +449,21 @@ fn body(ui: &mut Ui, w: &mut Window, selected: &[ObjectId], say: &Say<'_>) -> Op
                 chosen = Some(s.wall);
             }
         }
+    }
+    let shown = |p: &&Proof| !w.only_lacks || !p.holds;
+    if figures.proofs.iter().any(|p| shown(&p)) {
+        kit::muted(ui, say.text(&PROOFS));
+        egui::ScrollArea::vertical()
+            .id_salt("rebar-check-proofs")
+            .max_height(height * 7.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for p in figures.proofs.iter().filter(shown).take(MOST_ROWS) {
+                    if proof_row(ui, p, selected.contains(&p.host), say) {
+                        chosen = Some(p.host);
+                    }
+                }
+            });
     }
     if ui.button(say.text(&COPY)).clicked() {
         ui.ctx().copy_text(table(figures, say));
@@ -443,7 +521,63 @@ fn wall_row(ui: &mut Ui, s: &Stand, selected: bool, say: &Say<'_>) -> bool {
     kit::row(ui, &row, |_| {}).clicked()
 }
 
-fn settings(ui: &mut Ui, options: &mut Options, say: &Say<'_>) {
+/// The value and the limit of a proof as they are read, and their unit.
+fn figures_of(p: &Proof, say: &Say<'_>) -> (String, String, &'static str) {
+    let (part, unit, decimals) = match p.kind {
+        Kind::Punching => (1.0e-6, " MPa", 2),
+        Kind::Slender => (1.0, "", 0),
+        Kind::Buckling => (100.0, " %", 0),
+        Kind::Joint => (1.0, "", 2),
+        Kind::FireSize | Kind::FireDepth => (1.0e3, " mm", 0),
+    };
+    let number = |v: f64| say.number(v * part, decimals);
+    (number(p.value), number(p.limit), unit)
+}
+
+/// The row of a proof; whether it was clicked.
+fn proof_row(ui: &mut Ui, p: &Proof, selected: bool, say: &Say<'_>) -> bool {
+    let (value, limit, unit) = figures_of(p, say);
+    let form = if p.kind.at_least() {
+        &AT_LEAST
+    } else {
+        &AT_MOST
+    };
+    let note = say.with(
+        form,
+        &[
+            ("value", value),
+            ("limit", limit),
+            ("unit", unit.to_owned()),
+        ],
+    );
+    let row = kit::Row {
+        label: &format!("{}, {}", p.name, say.text(&kind_message(p.kind))),
+        icon: (!p.holds).then_some("warnings"),
+        note: &note,
+        selected,
+        ..kit::Row::default()
+    };
+    kit::row(ui, &row, |_| {}).clicked()
+}
+
+fn settings(ui: &mut Ui, with: &mut With, say: &Say<'_>) {
+    let (options, proofs) = (&mut with.options, &mut with.proofs);
+    let minutes = |m: u16| match m {
+        0 => say.text(&FIRE_NONE),
+        m => say.with(&MINUTES, &[("minutes", m.to_string())]),
+    };
+    kit::field(ui, &say.text(&FIRE), |ui, label| {
+        kit::combo("ab-rebar-check-fire")
+            .width(110.0)
+            .selected_text(minutes(proofs.fire))
+            .show_ui(ui, |ui| {
+                for m in std::iter::once(0).chain(rebar_proof::FIRE) {
+                    ui.selectable_value(&mut proofs.fire, m, minutes(m));
+                }
+            })
+            .response
+            .labelled_by(label);
+    });
     let soil = &mut options.soil;
     let degree = 1.0_f64.to_radians();
     for (label, value, unit, range, suffix, decimals) in [
@@ -482,6 +616,23 @@ fn settings(ui: &mut Ui, options: &mut Options, say: &Say<'_>) {
             0,
         ),
         (&SAFETY, &mut soil.safety, 1.0, 0.5..=10.0, "", 2),
+        (
+            &SLAB_LOAD,
+            &mut proofs.slab_load,
+            1.0e3,
+            0.0..=1000.0,
+            " kN/m²",
+            1,
+        ),
+        (
+            &BUCKLING_LENGTH,
+            &mut proofs.buckling,
+            1.0,
+            0.5..=5.0,
+            "",
+            2,
+        ),
+        (&JOINT_LEAST, &mut proofs.joint, 1.0, 0.5..=5.0, "", 2),
     ] {
         let mut shown = *value / unit;
         kit::field(ui, &say.text(label), |ui, label| {
@@ -520,6 +671,13 @@ fn table(figures: &Figures, say: &Say<'_>) -> String {
             say.number(s.sliding, 2),
             say.number(s.pressure / 1.0e3, 0),
         ];
+        out.push_str(&cells.join("\t"));
+        out.push('\n');
+    }
+    for p in &figures.proofs {
+        let (value, limit, unit) = figures_of(p, say);
+        let kind = say.text(&kind_message(p.kind));
+        let cells = [p.name.as_str(), &kind, &value, &limit, unit.trim()];
         out.push_str(&cells.join("\t"));
         out.push('\n');
     }

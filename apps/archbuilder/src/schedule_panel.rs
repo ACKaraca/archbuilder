@@ -296,7 +296,7 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 126] = [
+const COLUMNS: [(&str, Message); 130] = [
     (
         "room",
         Message {
@@ -457,6 +457,24 @@ const COLUMNS: [(&str, Message); 126] = [
         "base_length",
         Message {
             message_id: "ab-schedule-col-base-length",
+        },
+    ),
+    (
+        "heating_pipe",
+        Message {
+            message_id: "ab-schedule-col-heating-pipe",
+        },
+    ),
+    (
+        "heating_circuits",
+        Message {
+            message_id: "ab-schedule-col-heating-circuits",
+        },
+    ),
+    (
+        "heating_output",
+        Message {
+            message_id: "ab-schedule-col-heating-output",
         },
     ),
     (
@@ -1045,6 +1063,12 @@ const COLUMNS: [(&str, Message); 126] = [
         "last_service",
         Message {
             message_id: "ab-schedule-col-last-service",
+        },
+    ),
+    (
+        "outdoor",
+        Message {
+            message_id: "ab-schedule-col-outdoor",
         },
     ),
     (

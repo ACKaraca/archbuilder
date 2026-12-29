@@ -553,6 +553,24 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-room-no-region",
     };
+    /// No detail line is selected or named for a vehicle to follow.
+    pub const VEHICLE_NO_LINE: ErrorCode = ErrorCode {
+        code: "ab.cmd.vehicle_no_line",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-vehicle-no-line",
+    };
+    /// A ramp by sketch or one that turns is not divided for a vehicle.
+    pub const VEHICLE_RAMP_SHAPE: ErrorCode = ErrorCode {
+        code: "ab.cmd.vehicle_ramp_shape",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-vehicle-ramp-shape",
+    };
+    /// The lengths measured in a room fit no shape.
+    pub const SURVEY_NO_ROOM: ErrorCode = ErrorCode {
+        code: "ab.cmd.survey_no_room",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-survey-no-room",
+    };
     /// The region of a click or point already has a room.
     pub const ROOM_REGION_TAKEN: ErrorCode = ErrorCode {
         code: "ab.cmd.room_region_taken",

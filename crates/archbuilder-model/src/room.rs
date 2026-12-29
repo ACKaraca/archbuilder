@@ -314,7 +314,10 @@ pub fn pole_of(loops: &[Vec<[f64; 2]>]) -> Option<[f64; 2]> {
                 [h[0].max(p[0]), h[1].max(p[1])],
             )
         });
-    let mut best: Option<([f64; 2], f64)> = None;
+    // The middle comes first: in a long room every point of its center line is as far from the
+    // edges, and the name of the room belongs in the middle.
+    let middle = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    let mut best = Some((middle, depth(loops, middle)));
     for _ in 0..6 {
         let n = 12_u32;
         let step = [
@@ -328,7 +331,7 @@ pub fn pole_of(loops: &[Vec<[f64; 2]>]) -> Option<[f64; 2]> {
                     lo[1] + step[1] * f64::from(j),
                 ];
                 let d = depth(loops, p);
-                if best.is_none_or(|(_, b)| d > b) {
+                if best.is_none_or(|(_, b)| d > b + 1e-9) {
                     best = Some((p, d));
                 }
             }
@@ -1374,6 +1377,9 @@ mod tests {
         // The centroid of the L is closer to a wall.
         assert!(depth(&[l.to_vec()], [3.0, 3.0]) < depth(&[l.to_vec()], at) + 1e-9);
         assert!(pole(&[[0.0, 0.0], [1.0, 0.0]]).is_none());
+        // A long room is named in its middle.
+        let long = [[0.0, 0.0], [18.0, 0.0], [18.0, 7.0], [0.0, 7.0]];
+        assert_eq!(pole(&long), Some([9.0, 3.5]));
     }
 
     #[test]

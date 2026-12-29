@@ -89,15 +89,15 @@ pub struct Seat {
 }
 
 /// A plane face panels can lie on.
-struct Face {
-    loops: Vec<Vec<P>>,
+pub(crate) struct Face {
+    pub(crate) loops: Vec<Vec<P>>,
     /// Openings in it.
     cuts: Vec<Vec<P>>,
-    plane: Plane,
+    pub(crate) plane: Plane,
 }
 
 /// The faces of the roof or slab `host` that are open to the sky.
-fn faces(snapshot: &Snapshot, host: ObjectId) -> Vec<Face> {
+pub(crate) fn faces(snapshot: &Snapshot, host: ObjectId) -> Vec<Face> {
     let Some(object) = spatial::get(snapshot, host) else {
         return Vec::new();
     };

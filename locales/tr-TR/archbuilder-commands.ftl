@@ -30,6 +30,8 @@ ab-cmd-element-identical = "{ $name }" aynı sınır, tip ve yükseklikle zaten 
 
 ab-cmd-project-new-label = Yeni proje
 ab-cmd-project-new-description = Bir arsa, bir bina ve seviyeleriyle birlikte üç kat içeren proje oluşturur.
+ab-cmd-storey-add-basement-label = Bodrum Ekle
+ab-cmd-storey-add-basement-description = En alt katın altına, seviyesi ve plan görünümüyle bir kat ekler.
 ab-cmd-storey-add-label = Kat ekle
 ab-cmd-storey-add-description = Binaya bir kat ve seviyesi ekler; kot verilmezse en yüksek seviyenin üzerine koyar.
 ab-cmd-storey-rename-label = Katı yeniden adlandır
@@ -156,8 +158,14 @@ ab-cmd-insert-flip-hand-label = Kanat Yönünü Çevir
 ab-cmd-insert-flip-hand-description = Kapı ve pencerelerin kanat yönünü çevirir: menteşe karşı tarafa geçer.
 ab-cmd-insert-flip-facing-label = Açılış Yönünü Çevir
 ab-cmd-insert-flip-facing-description = Kapı ve pencerelerin açılış yönünü çevirir: kanat duvarın öbür yanına açılır.
-ab-prompt-door-place = Kapı ({ $wall }): duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
-ab-prompt-window-place = Pencere ({ $wall }): duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
+ab-prompt-door-place = { $host ->
+    [none] Kapı
+   *[some] Kapı ({ $wall })
+}: duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
+ab-prompt-window-place = { $host ->
+    [none] Pencere
+   *[some] Pencere ({ $wall })
+}: duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
 ab-prompt-insert-width = Genişlik (şimdi { $width })
 ab-prompt-insert-height = Yükseklik (şimdi { $height })
 ab-prompt-insert-sill = Denizlik yüksekliği (şimdi { $sill })
@@ -1647,3 +1655,36 @@ ab-cmd-kitchen-lay-out-description = Odanın duvarları boyunca mutfak modüller
 ab-cmd-kitchen-no-room = Odanın hiçbir duvarında bu modüllere yer yok. Başka bir biçim seçin ya da boy dolaplarını çıkarın.
 ab-cmd-stair-build-label = Merdiven taşıyıcısı
 ab-cmd-stair-build-description = Merdivenleri betonarme plak ya da kiriş ve basamaklarla kurar.
+ab-cmd-survey-draw-room-label = Ölçülen odayı çiz
+ab-cmd-survey-draw-room-description = Bir odada ölçülen boy ve köşegenlere en iyi uyan şekli bulur; duvarlarını, kapı ve pencerelerini ve odayı çizer.
+ab-cmd-survey-no-room = Bu ölçülerden oda çıkmıyor. Boyları, köşe açılarını ve köşegenleri denetleyin.
+ab-cmd-model-land-shares-label = Arsa payları
+ab-cmd-model-land-shares-description = Bağımsız bölümleri alanları ve arsa paylarıyla listeler.
+ab-cmd-room-set-heating-label = Zeminleri Isıt
+ab-cmd-room-set-heating-description = Oda zeminlerine sıcak su boruları döşer; boru aralığı verilmezse zeminde boru kalmaz.
+ab-cmd-vehicle-sweep-label = Araç Yolunu Çiz
+ab-cmd-vehicle-sweep-description = Aracın bir detay çizgisi boyunca süpürdüğü alanı çizer ve yolundaki engelleri söyler.
+ab-cmd-ramp-fit-vehicle-label = Rampayı Araca Uydur
+ab-cmd-ramp-fit-vehicle-description = Düz rampaya araçlar için eğim ve yumuşak uçlar verir.
+ab-cmd-vehicle-no-line = Aracın izleyeceği bir detay çizgisi seçin.
+ab-cmd-vehicle-ramp-shape = Yalnızca düz rampa araca uydurulabilir.
+ab-cmd-masonry-check-label = Yığma Yapıyı Denetle
+ab-cmd-masonry-check-description = Yığma taşıyıcı duvarları, boşluklarını ve binayı deprem yönetmeliğine göre denetler.
+ab-cmd-masonry-place-ties-label = Hatılları Yerleştir
+ab-cmd-masonry-place-ties-description = Yığma duvarların gerektirdiği ama olmayan betonarme düşey ve yatay hatılları yerleştirir.
+ab-cmd-site-set-works-label = Bölgenin Döşemesi ve Sulaması
+ab-cmd-site-set-works-description = Zemin bölgelerine döşeme taşı ve su boruları serer ya da kaldırır
+ab-cmd-site-enclose-label = Çit ya da Bahçe Duvarı
+ab-cmd-site-enclose-description = Zemini izleyen çit ya da bahçe duvarı çizer, kapı yerlerini açık bırakır
+ab-cmd-roof-make-green-label = Yeşil Çatı
+ab-cmd-roof-make-green-description = Çatı ve döşemelere yeşil çatı katmanlarını ekler
+ab-prompt-enclose-first = Çit ya da duvarın başlangıcı
+ab-prompt-enclose-next = Sonraki nokta
+ab-cmd-lightning-check-label = Yıldırımdan Korunma Gereğini Denetle
+ab-cmd-lightning-check-description = Her yapının bir yılda aldığı yıldırımı kabul edilenle karşılaştırır
+ab-cmd-lightning-place-label = Yıldırımdan Korunma İletkenlerini Yerleştir
+ab-cmd-lightning-place-description = Her yapıya yakalama ucu, çatı ağı, iniş ve topraklama yerleştirir
+ab-cmd-site-check-cranes-label = Vinçleri Denetle
+ab-cmd-site-check-cranes-description = Kule vinçlerin eriştiği ve kaldırdığı yükleri, yüksekliklerini ve çarpışma olasılığını bildirir
+ab-cmd-site-programme-label = Şantiyeyi Yapım Programına Ekle
+ab-cmd-site-programme-description = Şantiye kurulumunu ve sökümünü yapım programına ekler

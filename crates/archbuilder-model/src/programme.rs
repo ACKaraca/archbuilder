@@ -53,6 +53,11 @@ pub const BUILT: [&str; 27] = [
     types::MASS,
 ];
 
+/// The names of the task that sets the site up, in English and Turkish.
+const SET_UP: [&str; 2] = ["Site set-up", "Şantiye kurulumu"];
+/// The names of the task that clears it.
+const CLEAR: [&str; 2] = ["Site clearance", "Şantiye sökümü"];
+
 /// A task.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -73,6 +78,9 @@ pub struct Task {
     pub storey: Option<ObjectId>,
     /// Elements it builds whatever their kind and storey.
     pub elements: Vec<ObjectId>,
+    /// Whether it takes `elements` away instead, which stand until it is done.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub removes: bool,
 }
 
 /// A construction programme.
@@ -306,12 +314,57 @@ impl Programme {
         out
     }
 
+    /// What tasks have taken away by `day`.
+    #[must_use]
+    pub fn gone(&self, spans: &[Span], day: i64) -> BTreeSet<ObjectId> {
+        (self.tasks.iter().zip(spans))
+            .filter(|(t, s)| t.removes && s.end <= day)
+            .flat_map(|(t, _)| t.elements.iter().copied())
+            .collect()
+    }
+
+    /// Adds the task that sets the site up with `elements` before all others and the one that
+    /// clears it after them, each of `days` working days, or gives those it has the new ones.
+    pub fn set_site(&mut self, elements: &[ObjectId], days: [u32; 2], turkish: bool) {
+        let place = |tasks: &[Task], names: [&str; 2]| {
+            (tasks.iter()).position(|t| names.contains(&t.name.as_str()))
+        };
+        for (names, days, clears) in [(SET_UP, days[0], false), (CLEAR, days[1], true)] {
+            if let Some(k) = place(&self.tasks, names) {
+                self.tasks[k].elements = elements.to_vec();
+                self.tasks[k].days = days;
+                continue;
+            }
+            let id = self.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+            let mut task = Task {
+                id,
+                name: names[usize::from(turkish)].to_owned(),
+                days,
+                elements: elements.to_vec(),
+                removes: clears,
+                ..Task::default()
+            };
+            if clears {
+                let waited: BTreeSet<u32> =
+                    self.tasks.iter().flat_map(|t| t.after.clone()).collect();
+                let last = self.tasks.iter().map(|t| t.id);
+                task.after = last.filter(|id| !waited.contains(id)).collect();
+                self.tasks.push(task);
+            } else {
+                for other in self.tasks.iter_mut().filter(|t| t.after.is_empty()) {
+                    other.after.push(id);
+                }
+                self.tasks.insert(0, task);
+            }
+        }
+    }
+
     /// The place of the task that builds each element that has one: the first that names it, else
     /// the first with its kind and storey, else the first with its kind for every storey.
     #[must_use]
     pub fn builds(&self, snapshot: &Snapshot) -> BTreeMap<ObjectId, usize> {
         let mut named: BTreeMap<ObjectId, usize> = BTreeMap::new();
-        for (k, task) in self.tasks.iter().enumerate() {
+        for (k, task) in self.tasks.iter().enumerate().filter(|(_, t)| !t.removes) {
             for id in &task.elements {
                 named.entry(*id).or_insert(k);
             }
@@ -322,7 +375,7 @@ impl Programme {
                 .tasks
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| t.kinds.iter().any(|k| k == key))
+                .filter(|(_, t)| !t.removes && t.kinds.iter().any(|k| k == key))
                 .map(|(k, t)| (k, t.storey))
                 .collect();
             if rules.is_empty() && named.is_empty() {
@@ -533,6 +586,29 @@ mod tests {
             after: after.to_vec(),
             ..Task::default()
         }
+    }
+
+    #[test]
+    fn a_site_is_set_up_first_and_cleared_last_and_what_it_had_goes_with_it() {
+        use arc_base::id::Identifier as _;
+        let crane = ObjectId::from_u128(7);
+        let mut p = Programme {
+            start: "2027-03-01".into(),
+            tasks: vec![task(1, 5, &[]), task(2, 3, &[1])],
+            ..Programme::default()
+        };
+        p.set_site(&[crane], [2, 1], false);
+        p.set_site(&[crane], [2, 1], true);
+        assert!(p.sound());
+        assert_eq!(p.tasks.len(), 4);
+        assert_eq!(
+            (p.tasks[1].after.as_slice(), p.tasks[3].after.as_slice()),
+            (&[3][..], &[2][..])
+        );
+        let spans = p.spans();
+        let last = spans[3].end;
+        assert!(p.gone(&spans, last - 1).is_empty());
+        assert!(p.gone(&spans, last).contains(&crane));
     }
 
     #[test]

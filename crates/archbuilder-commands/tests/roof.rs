@@ -147,6 +147,33 @@ fn hip_roof_on_picked_walls_has_its_ridge_and_heights() {
 }
 
 #[test]
+fn a_roof_on_a_level_without_walls_lies_on_the_walls_under_it() {
+    let env = Env::new();
+    env.house();
+    let over = spatial::objects(&env.snapshot(), archbuilder_model::types::STOREY)
+        .into_iter()
+        .find(|s| (spatial::storey_elevation(&env.snapshot(), s) - 3.0).abs() < 1e-9)
+        .unwrap();
+    let made = env
+        .run(
+            "archbuilder.roof.create",
+            json!({"storey": over.id, "picks": [[5.0, 3.0]],
+                   "slope": std::f64::consts::FRAC_PI_4}),
+        )
+        .unwrap()
+        .value;
+    let d = env.derived(made["roof"].as_str().unwrap().parse().unwrap());
+    assert!((d.surface.plan_area() - 11.2 * 7.2).abs() < 1e-6);
+    // The walls end at 3 m, the level the roof stands on.
+    let vertical = 0.3 * 2.0_f64.sqrt();
+    assert!(
+        (d.surface.top() - (6.1 + vertical)).abs() < 1e-6,
+        "{}",
+        d.surface.top()
+    );
+}
+
+#[test]
 fn gable_edges_give_vertical_gables_and_a_full_ridge() {
     let env = Env::new();
     env.house();

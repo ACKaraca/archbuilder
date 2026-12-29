@@ -91,7 +91,7 @@ fn meters(ctx: &Context<'_>, param: Option<&QuantityParam>) -> Result<Option<f64
 }
 
 /// The object `text` names (an identifier, else a name) among the records of kind `key`.
-fn named(snapshot: &Snapshot, key: &str, text: &str) -> Result<ObjectId> {
+pub(crate) fn named(snapshot: &Snapshot, key: &str, text: &str) -> Result<ObjectId> {
     let found = spatial::objects(snapshot, key).into_iter().find(|o| {
         o.id.to_string() == text.trim()
             || types::text(&o.values, 0).is_some_and(|n| names::same(n, text))
@@ -100,7 +100,7 @@ fn named(snapshot: &Snapshot, key: &str, text: &str) -> Result<ObjectId> {
 }
 
 /// Parameters of the type commands that define a railing type.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DefineRailingType {
     /// The type to edit, by identifier or name; a new type is made without it.
@@ -142,6 +142,10 @@ pub struct DefineRailingType {
     /// The radius of a filleted corner.
     #[serde(default)]
     pub fillet_radius: Option<QuantityParam>,
+    /// The largest distance between posts along a straight stretch, as for a fence; 0 for posts at
+    /// the ends and the corners only.
+    #[serde(default)]
+    pub post_spacing: Option<QuantityParam>,
 }
 
 /// What the type commands return.
@@ -152,7 +156,10 @@ pub struct TypeDefined {
     pub type_id: IdParam,
 }
 
-fn define_railing_type(ctx: &mut Context<'_>, p: DefineRailingType) -> Result<TypeDefined> {
+pub(crate) fn define_railing_type(
+    ctx: &mut Context<'_>,
+    p: DefineRailingType,
+) -> Result<TypeDefined> {
     let existing = p
         .type_ref
         .as_deref()
@@ -178,6 +185,9 @@ fn define_railing_type(ctx: &mut Context<'_>, p: DefineRailingType) -> Result<Ty
     set(ctx, &mut kind.baluster_spacing, &p.baluster_spacing)?;
     set(ctx, &mut kind.post_size, &p.post_size)?;
     set(ctx, &mut kind.fillet_radius, &p.fillet_radius)?;
+    if let Some(v) = meters(ctx, p.post_spacing.as_ref())? {
+        kind.post_spacing = (v > 0.0).then_some(v);
+    }
     kind.rail_profile = coded(
         p.rail_profile.as_deref(),
         &Profile::ALL,
@@ -275,7 +285,7 @@ fn ramp_type_values(name: &str, max_slope: f64, thickness: f64) -> Vec<Option<Va
     values
 }
 
-fn define_ramp_type(ctx: &mut Context<'_>, p: DefineRampType) -> Result<TypeDefined> {
+pub(crate) fn define_ramp_type(ctx: &mut Context<'_>, p: DefineRampType) -> Result<TypeDefined> {
     let existing = p
         .type_ref
         .as_deref()
@@ -426,26 +436,9 @@ fn railing_type_for(ctx: &mut Context<'_>, given: Option<&str>) -> Result<Object
     if let Some(first) = spatial::objects(ctx.snapshot(), RAILING_TYPE).first() {
         return Ok(first.id);
     }
-    Ok(define_railing_type(
-        ctx,
-        DefineRailingType {
-            type_ref: None,
-            name: None,
-            height: None,
-            rail_profile: None,
-            rail_width: None,
-            rail_depth: None,
-            handrail_height: None,
-            baluster_profile: None,
-            baluster_size: None,
-            baluster_spacing: None,
-            post_size: None,
-            corner: None,
-            fillet_radius: None,
-        },
-    )?
-    .type_id
-    .0)
+    Ok(define_railing_type(ctx, DefineRailingType::default())?
+        .type_id
+        .0)
 }
 
 fn ramp_type_for(ctx: &mut Context<'_>, given: Option<&str>) -> Result<ObjectId> {
@@ -498,7 +491,7 @@ pub(crate) fn next_name(
 }
 
 /// Parameters of `archbuilder.railing.create`.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRailing {
     /// The work plane the sketch is made on, stored with the element; it must belong to the
@@ -599,7 +592,7 @@ fn path_of(p: &CreateRailing) -> Result<Vec<Vertex>> {
     Ok(path)
 }
 
-fn create_railing(ctx: &mut Context<'_>, p: CreateRailing) -> Result<RailingCreated> {
+pub(crate) fn create_railing(ctx: &mut Context<'_>, p: CreateRailing) -> Result<RailingCreated> {
     let host = match &p.host {
         Some(IdParam(id)) => match spatial::type_of(ctx.snapshot(), *id).as_deref() {
             Some(STAIR | RAMP | FLOOR | FLOOR_EDGE) => Some(*id),
@@ -964,7 +957,7 @@ pub struct RampEdited {
 }
 
 /// Changes the ramp `id` as `change` says and reports what its runs are now.
-fn edit_ramp(
+pub(crate) fn edit_ramp(
     ctx: &mut Context<'_>,
     id: ObjectId,
     change: impl FnOnce(&Context<'_>, &mut Ramp) -> Result<()>,

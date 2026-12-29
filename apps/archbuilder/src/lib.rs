@@ -35,10 +35,13 @@ use archbuilder_commands::modify::{
 use archbuilder_commands::roof::{ROOF_CREATE, WALL_ATTACH_TOP, WALL_DETACH_TOP};
 use archbuilder_commands::room::{ROOM_PLACE, ROOM_PLACE_ALL};
 use archbuilder_commands::stair::STAIR_CREATE;
-use archbuilder_commands::structure::{OBJECT_SELECT, PROJECT_NEW, STOREY_ADD, STOREY_DELETE};
+use archbuilder_commands::structure::{
+    OBJECT_SELECT, PROJECT_NEW, STOREY_ADD, STOREY_ADD_BASEMENT, STOREY_DELETE,
+};
 use archbuilder_commands::wall::{OBJECT_DELETE, WALL_CREATE};
 use archbuilder_model::types::{DOOR, FLOOR, LEVEL, ROOF, STAIR, WALL, WINDOW};
 
+mod acoustics_window;
 pub mod annotation_tool;
 pub mod annotation_view;
 pub mod assist;
@@ -95,6 +98,7 @@ mod free_window;
 pub mod geometry_tools;
 mod graph_window;
 pub mod graphics_panel;
+mod heating_window;
 mod ifc_data_window;
 pub mod insert_tool;
 pub mod interaction;
@@ -104,13 +108,17 @@ mod key_table_window;
 mod keynote_window;
 mod kitchen_window;
 pub mod labels;
+mod landscape_window;
 mod lateral_window;
 mod library_window;
+mod lightning_window;
 pub mod line_tool;
 mod low_voltage_window;
 mod macro_window;
 mod maintenance_window;
-pub mod material_panel;
+pub mod masonry_window;
+mod match_window;
+mod material_panel;
 pub mod menu;
 pub mod modify_tool;
 mod numbering_window;
@@ -149,6 +157,7 @@ pub mod settings_panel;
 pub mod sheet_edit;
 pub mod sheet_panel;
 pub mod shortcuts;
+mod site_window;
 pub mod snap;
 mod solar_window;
 pub mod stair_tool;
@@ -156,13 +165,16 @@ pub mod stair_view;
 mod stair_window;
 mod style_menu;
 mod sun_path;
+mod survey_window;
 mod targets_window;
 mod tiling_window;
 pub mod title_block_panel;
 pub mod tool_type;
+mod traffic_window;
 pub mod type_panel;
 mod typical_window;
-pub mod versions;
+pub mod vehicle_window;
+mod versions;
 pub mod view_tint;
 pub mod viewport_panel;
 pub mod visibility;
@@ -1679,6 +1691,7 @@ fn menu() -> Result<Menu> {
         label: MENU_STRUCTURE.message_id.into(),
         items: [
             STOREY_ADD,
+            STOREY_ADD_BASEMENT,
             STOREY_DELETE,
             WALL_CREATE,
             DOOR_PLACE,

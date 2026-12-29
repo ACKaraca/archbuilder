@@ -12,6 +12,7 @@ use arc_doc::Snapshot;
 use arc_ui::Intent;
 use arc_ui::egui::{self, RichText, Ui, Vec2};
 use archbuilder_commands::targets::SET_TARGETS;
+use archbuilder_model::land_shares::{self, Entry, Land, Share};
 use archbuilder_model::names::fold;
 use archbuilder_model::targets::{self, Found, Line, Ratios, Targets, Unit};
 use archbuilder_model::{area, spatial, types, units};
@@ -140,6 +141,39 @@ const APART: Message = Message {
 const SELECT: Message = Message {
     message_id: "ab-targets-select",
 };
+const SHARES: Message = Message {
+    message_id: "ab-targets-shares",
+};
+const SHARES_NONE: Message = Message {
+    message_id: "ab-targets-shares-none",
+};
+const SHARES_WHOLE: Message = Message {
+    message_id: "ab-targets-shares-whole",
+};
+const SHARES_COMMON: Message = Message {
+    message_id: "ab-targets-shares-common",
+};
+const SHARES_LINE: Message = Message {
+    message_id: "ab-targets-shares-line",
+};
+const SHARES_HINT: Message = Message {
+    message_id: "ab-targets-shares-hint",
+};
+const SHARES_IS_COMMON: Message = Message {
+    message_id: "ab-targets-shares-is-common",
+};
+const SHARES_NUMBER: Message = Message {
+    message_id: "ab-targets-shares-number",
+};
+const SHARES_KIND: Message = Message {
+    message_id: "ab-targets-shares-kind",
+};
+const SHARES_EXTRAS: Message = Message {
+    message_id: "ab-targets-shares-extras",
+};
+const SHARES_FACTOR: Message = Message {
+    message_id: "ab-targets-shares-factor",
+};
 const RUNNING: Message = Message {
     message_id: "ab-performance-running",
 };
@@ -170,10 +204,17 @@ impl Figures {
     }
 }
 
+/// What the window shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Ratios,
+    Program,
+    Shares,
+}
+
 struct Window {
     open: bool,
-    /// Whether the room program is shown in place of the ratios.
-    program: bool,
+    tab: Tab,
     running: Option<(Snapshot, Receiver<Figures>)>,
     /// The last figures with their model; `None` for work that broke off.
     outcome: Option<(Snapshot, Option<Figures>)>,
@@ -185,7 +226,7 @@ struct Window {
 thread_local! {
     static WINDOW: RefCell<Window> = RefCell::new(Window {
         open: false,
-        program: false,
+        tab: Tab::Ratios,
         running: None,
         outcome: None,
         kept: None,
@@ -270,8 +311,13 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut w.program, false, say.text(&RATIOS));
-                    ui.selectable_value(&mut w.program, true, say.text(&PROGRAM));
+                    for (tab, name) in [
+                        (Tab::Ratios, &RATIOS),
+                        (Tab::Program, &PROGRAM),
+                        (Tab::Shares, &SHARES),
+                    ] {
+                        ui.selectable_value(&mut w.tab, tab, say.text(name));
+                    }
                 });
                 w.follow(&snapshot, ui.ctx());
                 if w.running.is_some() {
@@ -285,15 +331,21 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 if figures.is_none() && w.running.is_none() {
                     kit::note(ui, &say.text(&FAILED));
                 }
-                if w.program {
-                    program(ui, &mut w.edited, figures, &say, &mut started);
-                } else {
-                    if let Some(figures) = figures {
-                        ratios(ui, figures, &say);
+                match w.tab {
+                    Tab::Program => program(ui, &mut w.edited, figures, &say, &mut started),
+                    Tab::Shares => {
+                        if let Some(figures) = figures {
+                            shares(ui, &snapshot, &figures.units, &mut w.edited.land, &say);
+                        }
                     }
-                    kit::fold(ui, "targets-limits", &say.text(&LIMITS), true, |ui| {
-                        limits(ui, &snapshot, &mut w.edited, &say)
-                    });
+                    Tab::Ratios => {
+                        if let Some(figures) = figures {
+                            ratios(ui, figures, &say);
+                        }
+                        kit::fold(ui, "targets-limits", &say.text(&LIMITS), true, |ui| {
+                            limits(ui, &snapshot, &mut w.edited, &say)
+                        });
+                    }
                 }
                 let sound = w.edited != kept && w.edited.valid();
                 if kit::primary(ui, &say.text(&KEEP), sound).clicked() {
@@ -322,7 +374,24 @@ fn keep(targets: &Targets) -> Intent {
             })
         })
         .collect();
+    let units: Vec<_> = targets
+        .land
+        .units
+        .iter()
+        .map(|u| {
+            serde_json::json!({
+                "department": u.department,
+                "number": u.number,
+                "kind": u.kind,
+                "factor": u.factor,
+                "extras": u.extras,
+                "common": u.common,
+            })
+        })
+        .collect();
     Intent::new(SET_TARGETS)
+        .with("land_whole", targets.land.whole)
+        .with("land_units", units)
         .with("plot", targets.plot)
         .with("coverage", targets.coverage)
         .with("ratio", targets.ratio)
@@ -581,6 +650,88 @@ fn program(
             ..Line::default()
         });
     }
+}
+
+/// The units with their shares of the plot, as `land` in the fields has them.
+fn shares(ui: &mut Ui, snapshot: &Snapshot, units: &[Unit], land: &mut Land, say: &Say<'_>) {
+    let (found, whole) = land_shares::of(snapshot, units, land);
+    if found.is_empty() {
+        kit::note(ui, &say.text(&SHARES_NONE));
+        return;
+    }
+    // Written down, so that saving puts the shares on the sheet.
+    land.whole = whole;
+    kit::field(ui, &say.text(&SHARES_WHOLE), |ui, label| {
+        ui.add(kit::number(&mut land.whole).range(1..=land_shares::MAX_WHOLE))
+            .labelled_by(label);
+    });
+    egui::ScrollArea::vertical()
+        .max_height(arc_ui::theme::tokens(ui).metrics.row_height * 14.0)
+        .show(ui, |ui| {
+            for share in &found {
+                let e = &share.entry;
+                let title = if e.common {
+                    format!("{} · {}", e.department, say.text(&SHARES_COMMON))
+                } else {
+                    format!("{} · {} · {}/{whole}", e.number, e.department, share.part)
+                };
+                let salt = format!("targets-share-{}", e.department);
+                kit::fold(ui, &salt, &title, false, |ui| {
+                    let numbers = [
+                        ("storeys", share.storeys.clone()),
+                        ("net", say.number(share.net, 1)),
+                        ("gross", say.number(share.gross, 1)),
+                    ];
+                    kit::muted(ui, say.with(&SHARES_LINE, &numbers));
+                    if let Some(entry) = share_fields(ui, e, say) {
+                        land.keep(entry);
+                    }
+                });
+            }
+        });
+    kit::muted(ui, say.text(&SHARES_HINT));
+    if ui.button(say.text(&COPY)).clicked() {
+        let line = |s: &Share| {
+            let part = if s.entry.common {
+                String::new()
+            } else {
+                format!("{}/{whole}", s.part)
+            };
+            let e = &s.entry;
+            let areas = [plain(s.net, 2, say), plain(s.gross, 2, say)].join("\t");
+            [&e.number, &e.department, &e.kind, &s.storeys]
+                .into_iter()
+                .chain([&areas, &e.extras, &part])
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\t")
+        };
+        let lines: Vec<String> = found.iter().map(line).collect();
+        ui.ctx().copy_text(lines.join("\n"));
+    }
+}
+
+/// The fields of a unit; what they hold after a change.
+fn share_fields(ui: &mut Ui, before: &Entry, say: &Say<'_>) -> Option<Entry> {
+    let mut e = before.clone();
+    ui.checkbox(&mut e.common, say.text(&SHARES_IS_COMMON));
+    if !e.common {
+        for (name, value) in [
+            (&SHARES_NUMBER, &mut e.number),
+            (&SHARES_KIND, &mut e.kind),
+            (&SHARES_EXTRAS, &mut e.extras),
+        ] {
+            kit::field(ui, &say.text(name), |ui, label| {
+                ui.add(kit::edit(value).char_limit(100)).labelled_by(label);
+            });
+        }
+        kit::field(ui, &say.text(&SHARES_FACTOR), |ui, label| {
+            let (low, high) = land_shares::FACTOR_RANGE;
+            ui.add(kit::number(&mut e.factor).range(low..=high).speed(0.01))
+                .labelled_by(label);
+        });
+    }
+    (e != *before).then_some(e)
 }
 
 /// The fields of a line of the program; `true` when it is taken out.

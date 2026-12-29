@@ -16,6 +16,7 @@ use arc_doc::Snapshot;
 use serde::{Deserialize, Serialize};
 
 use crate::floor::{self, signed_area};
+use crate::land_shares::Land;
 use crate::names::{fold, same};
 use crate::room::{self, Entry, State};
 use crate::types::{
@@ -98,6 +99,9 @@ pub struct Targets {
     /// The entry of the plot in the land register.
     #[serde(skip_serializing_if = "Plot::is_empty")]
     pub entry: Plot,
+    /// The shares of the plot that go with the units.
+    #[serde(skip_serializing_if = "Land::is_empty")]
+    pub land: Land,
 }
 
 impl Targets {
@@ -140,6 +144,7 @@ impl Targets {
                 .into_iter()
                 .chain([&self.entry.block, &self.entry.parcel])
                 .all(|s| name(s))
+            && self.land.valid()
             && self.program.len() <= MAX_LINES
             && self.program.iter().all(|l| {
                 !l.room.trim().is_empty()

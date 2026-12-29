@@ -134,6 +134,27 @@ fn the_volume_of_a_wall_is_the_joined_solid_minus_its_openings_exactly() {
 }
 
 #[test]
+fn an_opening_exactly_at_the_limit_of_its_wall_fits_whatever_its_width() {
+    let env = Env::new();
+    let wall = env.wall();
+    let host = spatial::get(&env.snapshot(), wall).unwrap();
+    let (low, high) = archbuilder_model::insert::clear_span_of(&env.snapshot(), &host).unwrap();
+    for step in 0..30 {
+        let width = 0.6 + 0.05 * f64::from(step);
+        let at = archbuilder_model::insert::SIDE_CLEARANCE + width / 2.0;
+        for distance in [low + at, high - at] {
+            env.place(
+                "archbuilder.window.place",
+                json!({"wall": wall, "distance": distance, "width": width, "height": 0.6,
+                       "sill": 0.5}),
+            )
+            .unwrap();
+            env.document.undo().wait().unwrap();
+        }
+    }
+}
+
+#[test]
 fn inserts_outside_the_wall_overlapping_or_too_tall_are_refused_and_change_nothing() {
     let env = Env::new();
     let wall = env.wall();

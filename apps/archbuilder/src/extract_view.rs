@@ -223,8 +223,15 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
     let Some(built) = plan::build(snapshot, &shared, &filter, cancel) else {
         return Ok(Extraction::default());
     };
-    let under = settings
-        .underlay
+    // A storey nothing stands on yet shows the one under it, to draw on.
+    let empty = || {
+        crate::plan_state::storey_of(snapshot, object.id).is_some_and(|(storey, _)| {
+            archbuilder_model::types::ELEMENTS
+                .iter()
+                .all(|key| spatial::children(snapshot, key, storey).is_empty())
+        })
+    };
+    let under = (settings.underlay || empty())
         .then(|| plan::underlay(snapshot, &shared, cancel))
         .flatten();
     let held: Vec<Arc<ViewResult>> = under

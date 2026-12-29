@@ -239,6 +239,8 @@ pub struct SheetsBranch {
     drag: Option<Drag>,
     /// The window of the title block types, when it is open.
     blocks: Option<crate::title_block_panel::Editor>,
+    /// The number of a sheet just asked for: it opens once it is there.
+    awaited: Option<String>,
 }
 
 /// The numbers the next `count` new sheets take: `A-101`, `A-102`, those not in use.
@@ -592,6 +594,14 @@ impl SheetsBranch {
             .into_iter()
             .filter(|name| arc_ui::matches_filter(name, filter, cx.language))
             .collect();
+        if let Some((made, _)) = self.awaited.as_deref().and_then(|number| {
+            sheets
+                .iter()
+                .find(|(o, _)| archbuilder_model::types::text(&o.values, 0) == Some(number))
+        }) {
+            self.shown = Some(Shown::new(made.id));
+            self.awaited = None;
+        }
         let forced = !filter.is_empty();
         if forced && sheets.is_empty() && sets.is_empty() {
             self.window(ui, snapshot, cx);
@@ -607,8 +617,9 @@ impl SheetsBranch {
         let mut make = None;
         let (open, _) = kit::group(ui, "sheets", head, forced, |ui| {
             if kit::tool(ui, "plus", &say(cx.localize, &SHEET_NEW), true).clicked() {
-                make =
-                    Some(Intent::new(commands::SHEET_CREATE).with("number", next_number(snapshot)));
+                let number = next_number(snapshot);
+                make = Some(Intent::new(commands::SHEET_CREATE).with("number", number.clone()));
+                self.awaited = Some(number);
             }
             kit::menu(ui, "more", &say(cx.localize, &SHEET_NEW_MANY), |ui| {
                 kit::muted(ui, say(cx.localize, &SHEET_NEW_MANY));
@@ -920,6 +931,7 @@ impl SheetsBranch {
             shown,
             drag,
             blocks,
+            ..
         } = self;
         if let Some(editor) = blocks
             && !editor.show(ui, cx, snapshot)

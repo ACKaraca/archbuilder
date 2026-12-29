@@ -31,6 +31,8 @@ ab-cmd-element-identical = "{ $name }" is already there with the same outline, t
 
 ab-cmd-project-new-label = New Project
 ab-cmd-project-new-description = Creates a project with a site, a building and three storeys with their levels.
+ab-cmd-storey-add-basement-label = Add Basement
+ab-cmd-storey-add-basement-description = Adds a storey with its level and plan view under the lowest storey.
 ab-cmd-storey-add-label = Add Storey
 ab-cmd-storey-add-description = Adds a storey and its level to a building, above the highest level unless an elevation is given.
 ab-cmd-storey-rename-label = Rename Storey
@@ -157,8 +159,14 @@ ab-cmd-insert-flip-hand-label = Flip Hand
 ab-cmd-insert-flip-hand-description = Flips the hand of doors and windows: the hinge moves to the other side.
 ab-cmd-insert-flip-facing-label = Flip Facing
 ab-cmd-insert-flip-facing-description = Flips the facing of doors and windows: the leaf swings to the other side of the wall.
-ab-prompt-door-place = Door on { $wall }: click a wall or type a distance ({ $width } x { $height })
-ab-prompt-window-place = Window on { $wall }: click a wall or type a distance ({ $width } x { $height })
+ab-prompt-door-place = { $host ->
+    [none] Door
+   *[some] Door on { $wall }
+}: click a wall or type a distance ({ $width } x { $height })
+ab-prompt-window-place = { $host ->
+    [none] Window
+   *[some] Window on { $wall }
+}: click a wall or type a distance ({ $width } x { $height })
 ab-prompt-insert-width = Width (now { $width })
 ab-prompt-insert-height = Height (now { $height })
 ab-prompt-insert-sill = Sill height (now { $sill })
@@ -1648,3 +1656,36 @@ ab-cmd-kitchen-lay-out-description = Puts fitted units along the walls of a room
 ab-cmd-kitchen-no-room = No wall of the room has a place for these units. Choose another shape or leave out the tall units.
 ab-cmd-stair-build-label = Build Stair
 ab-cmd-stair-build-description = Builds stairs as a cast slab or of beams and treads.
+ab-cmd-survey-draw-room-label = Draw a measured room
+ab-cmd-survey-draw-room-description = Finds the shape that fits the lengths and diagonals measured in a room and draws its walls, doors, windows and room.
+ab-cmd-survey-no-room = These lengths fit no room. Check the lengths, the angles of the corners and the diagonals.
+ab-cmd-model-land-shares-label = Shares of the Plot
+ab-cmd-model-land-shares-description = Lists the separately owned units with their areas and their shares of the plot.
+ab-cmd-room-set-heating-label = Heat Floors
+ab-cmd-room-set-heating-description = Lays warm water pipes in the floors of rooms; without a spacing the floors have none.
+ab-cmd-vehicle-sweep-label = Draw Vehicle Way
+ab-cmd-vehicle-sweep-description = Draws the ground a vehicle sweeps along a detail line and says what stands in its way.
+ab-cmd-ramp-fit-vehicle-label = Fit Ramp to Vehicles
+ab-cmd-ramp-fit-vehicle-description = Gives a straight ramp a slope for vehicles with gentle ends.
+ab-cmd-vehicle-no-line = Select a detail line for the vehicle to follow.
+ab-cmd-vehicle-ramp-shape = Only a straight ramp can be fitted to vehicles.
+ab-cmd-masonry-check-label = Check Masonry
+ab-cmd-masonry-check-description = Holds the bearing walls of masonry, their openings and the building against the earthquake code.
+ab-cmd-masonry-place-ties-label = Place Ties and Bond Beams
+ab-cmd-masonry-place-ties-description = Puts the upright ties and the bond beams of concrete that the masonry walls need and do not have.
+ab-cmd-site-set-works-label = Pavers and Irrigation of a Region
+ab-cmd-site-set-works-description = Lays pavers and water pipes on regions of the site or takes them out
+ab-cmd-site-enclose-label = Fence or Garden Wall
+ab-cmd-site-enclose-description = Draws a fence or a garden wall that follows the ground, with gates left open
+ab-cmd-roof-make-green-label = Green Roof
+ab-cmd-roof-make-green-description = Puts the layers of a green roof on roofs and floors
+ab-prompt-enclose-first = Start of the fence or wall
+ab-prompt-enclose-next = Next point
+ab-cmd-lightning-check-label = Check Lightning Protection
+ab-cmd-lightning-check-description = Compares the strikes each building takes in a year with those it may take
+ab-cmd-lightning-place-label = Place Lightning Conductors
+ab-cmd-lightning-place-description = Lays air terminals, roof mesh, down conductors and grounding on every building
+ab-cmd-site-check-cranes-label = Check Cranes
+ab-cmd-site-check-cranes-description = Says what the tower cranes reach and lift, and whether they are high enough or can touch
+ab-cmd-site-programme-label = Site in the Construction Programme
+ab-cmd-site-programme-description = Adds the set-up and the clearance of the building site to the construction programme

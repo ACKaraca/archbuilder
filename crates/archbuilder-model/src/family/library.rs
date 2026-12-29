@@ -29,7 +29,7 @@ pub const VERSION: Version = Version {
 };
 
 /// The categories the library is loaded by.
-pub const GROUPS: [&str; 9] = [
+pub const GROUPS: [&str; 10] = [
     "furniture",
     "sanitary",
     "kitchen",
@@ -38,11 +38,25 @@ pub const GROUPS: [&str; 9] = [
     "planting",
     "parking",
     "vehicle",
+    "building_site",
     "services",
 ];
 
 /// The families: key, group, English name, Turkish name.
-pub const FAMILIES: [(&str, &str, &str, &str); 121] = [
+pub const FAMILIES: [(&str, &str, &str, &str); 124] = [
+    ("tower_crane", "building_site", "Tower crane", "Kule vinç"),
+    (
+        "site_office",
+        "building_site",
+        "Site office",
+        "Şantiye ofisi",
+    ),
+    (
+        "site_store",
+        "building_site",
+        "Site store",
+        "Şantiye deposu",
+    ),
     ("bed_single", "furniture", "Single bed", "Tek kişilik yatak"),
     (
         "bed_double",
@@ -370,9 +384,34 @@ pub const FAMILIES: [(&str, &str, &str, &str); 121] = [
 /// or a vehicle.
 #[must_use]
 pub fn is_outdoor(family: ObjectId) -> bool {
-    FAMILIES
-        .iter()
-        .any(|f| matches!(f.1, "planting" | "parking" | "vehicle") && family_id(f.0) == family)
+    outdoor_group(family).is_some()
+}
+
+/// `planting`, `parking`, `vehicle` or `building_site`, for a library family that stands outside a building.
+#[must_use]
+pub fn outdoor_group(family: ObjectId) -> Option<&'static str> {
+    (FAMILIES.iter())
+        .find(|f| {
+            matches!(f.1, "planting" | "parking" | "vehicle" | "building_site")
+                && family_id(f.0) == family
+        })
+        .map(|f| f.1)
+}
+
+/// The word of `group` ([`outdoor_group`]) in the language of the project.
+#[must_use]
+pub fn outdoor_word(snapshot: &arc_doc::Snapshot, group: &str) -> &'static str {
+    let turkish = crate::spatial::language(snapshot) == Some("tr");
+    match (group, turkish) {
+        ("planting", false) => "Plant",
+        ("planting", true) => "Bitki",
+        ("parking", false) => "Parking",
+        ("parking", true) => "Otopark",
+        ("building_site", false) => "Site set-up",
+        ("building_site", true) => "Şantiye",
+        (_, false) => "Vehicle",
+        (_, true) => "Araç",
+    }
 }
 
 /// The stable identifier of the family `key`, the same in every document and language.
@@ -776,6 +815,62 @@ fn wheels(r: f64, t: f64, end: f64) -> Vec<Part> {
                 slot: WHEELS,
             });
         }
+    }
+    out
+}
+
+/// A tower crane: a quarter of the width behind the mast, three quarters before it. The jib stands
+/// along the width; the height is that of its top.
+fn crane() -> Vec<Part> {
+    let (mast, middle) = (w(0.25, 0.0), d(0.5, 0.0));
+    let mut out = vec![
+        bx(about(mast, 2.0), FD, (l(0.0), l(1.0))),
+        // The cab beside the mast, and the counterweights.
+        bx(
+            (w(0.25, 0.8), w(0.25, 2.2)),
+            about(middle, 0.7),
+            (h(1.0, -3.6), h(1.0, -1.4)),
+        )
+        .of(GLASS),
+        bx(
+            (w(0.0, 0.3), w(0.0, 2.8)),
+            about(middle, 0.5),
+            (h(1.0, -3.2), h(1.0, -1.2)),
+        ),
+    ];
+    for [x, y] in [[-0.8, -0.8], [-0.8, 0.6], [0.6, -0.8], [0.6, 0.6]] {
+        out.push(
+            bx(
+                (w(0.25, x), w(0.25, x + 0.2)),
+                (d(0.5, y), d(0.5, y + 0.2)),
+                (l(1.0), h(1.0, 0.0)),
+            )
+            .of(METAL),
+        );
+    }
+    for k in 1..12 {
+        let z = f64::from(k) / 12.0;
+        out.extend(
+            walls(
+                about(mast, 0.8),
+                about(middle, 0.8),
+                0.1,
+                (h(z, 0.0), h(z, 0.15)),
+            )
+            .map(|p| p.of(METAL)),
+        );
+    }
+    // The jib: two chords below, one above, and struts between them.
+    for y in [-0.6, 0.45] {
+        let chord = (d(0.5, y), d(0.5, y + 0.15));
+        out.push(bx(FW, chord, (h(1.0, -1.2), h(1.0, -1.05))).of(METAL));
+    }
+    out.push(bx(FW, about(middle, 0.08), (h(1.0, -0.15), h(1.0, 0.0))).of(METAL));
+    for k in 0..=24 {
+        let x = f64::from(k) / 24.0;
+        let x = (w(x * 0.99, 0.0), w(x * 0.99, 0.12));
+        out.push(bx(x, about(middle, 0.6), (h(1.0, -1.2), h(1.0, -1.05))).of(METAL));
+        out.push(bx(x, about(middle, 0.06), (h(1.0, -1.05), h(1.0, -0.15))).of(METAL));
     }
     out
 }
@@ -1908,6 +2003,29 @@ fn of(key: &str) -> Option<Spec> {
                 p,
             )
         }
+        "tower_crane" => spec(
+            SpecialtyEquipment,
+            both(s(60.0, 20.0, 110.0), s(5.0, 3.0, 9.0), s(35.0, 10.0, 120.0)),
+            crane(),
+        ),
+        "site_office" | "site_store" => {
+            let mut p = vec![bx(FW, FD, FH)];
+            let front = (l(-0.03), l(0.0));
+            if key == "site_office" {
+                p.push(bx((l(0.5), l(1.4)), front, (l(0.15), l(2.15))).of(DOORS));
+                let glass = (w(0.5, 0.0), w(1.0, -0.6));
+                p.push(bx(glass, front, (l(1.0), l(2.1))).of(GLASS));
+            } else {
+                for x in [(l(0.1), w(0.5, -0.02)), (w(0.5, 0.02), w(1.0, -0.1))] {
+                    p.push(bx(x, front, (l(0.15), h(1.0, -0.15))).of(DOORS));
+                }
+            }
+            spec(
+                SpecialtyEquipment,
+                both(s(6.06, 2.0, 12.2), s(2.44, 2.0, 3.0), s(2.59, 2.3, 3.0)),
+                p,
+            )
+        }
         "bollard" => spec(
             SpecialtyEquipment,
             both(s(0.15, 0.08, 0.4), None, s(0.9, 0.5, 1.2)),
@@ -2200,7 +2318,7 @@ pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
         return Ok(None);
     };
     let hosted = matches!(group, "door" | "window");
-    let proxy = matches!(group, "planting" | "vehicle")
+    let proxy = matches!(group, "planting" | "vehicle" | "building_site")
         || matches!(key, "parking_bay" | "parking_bay_accessible" | "bollard");
     let header = Header {
         id: family_id(key),

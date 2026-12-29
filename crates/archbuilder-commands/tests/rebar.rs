@@ -280,3 +280,121 @@ fn a_stair_is_built_of_steel_beams_and_boards_and_told_when_it_is_too_weak() {
         json!([stair])
     );
 }
+
+fn proofs<'a>(report: &'a Value, element: &Value, kind: &str) -> Vec<&'a Value> {
+    let all = report["proofs"].as_array().unwrap().iter();
+    all.filter(|p| p["element"] == *element && p["kind"] == kind)
+        .collect()
+}
+
+#[test]
+fn a_flat_slab_is_punched_by_its_columns_and_a_wider_one_holds() {
+    let env = Env::new();
+    // Nine columns six meters apart under one slab, its top at the level.
+    let mut columns = Vec::new();
+    for k in 0..9 {
+        let at = [f64::from(k % 3) * 6.0 + 0.5, f64::from(k / 3) * 6.0 + 0.5];
+        columns.push(
+            run(
+                &env,
+                "archbuilder.column.create",
+                json!({"at": at, "section": "40x40", "base_offset": -3.0, "height": 3.0}),
+            )["member"]
+                .clone(),
+        );
+    }
+    let slab = run(
+        &env,
+        "archbuilder.floor.create",
+        json!({"points": [[0.0, 0.0], [13.0, 0.0], [13.0, 13.0], [0.0, 13.0]]}),
+    )["floor"]
+        .clone();
+    let report = run(&env, "archbuilder.rebar.check", json!({}));
+    let middle = proofs(&report, &columns[4], "punching");
+    let corner = proofs(&report, &columns[0], "punching");
+    assert_eq!((middle.len(), corner.len()), (1, 1), "{report}");
+    let s = env.snapshot();
+    let object = spatial::get(&s, id(&slab)).unwrap();
+    let thick = archbuilder_model::floor::Derived::of(&s, &object)
+        .unwrap()
+        .floor
+        .thickness;
+    // 36 m² on the middle column, the line two depths of the bars outside it.
+    let d = thick - 0.035;
+    let line = 1.6 + std::f64::consts::TAU * 2.0 * d;
+    let stress = 1.15 * 36.0 * (1.35 * 25.0 * thick + 6.0) / (line * d) / 1.0e3;
+    let found = middle[0]["value"].as_f64().unwrap();
+    assert!((found - stress).abs() < stress * 0.03, "{found} {stress}");
+    assert_eq!(
+        middle[0]["holds"],
+        json!(found <= middle[0]["limit"].as_f64().unwrap())
+    );
+    let light = run(&env, "archbuilder.rebar.check", json!({"slab_load": 0.0}));
+    let less = proofs(&light, &columns[4], "punching")[0]["value"]
+        .as_f64()
+        .unwrap();
+    assert!(less < found);
+    // A beam over the column takes the slab's load.
+    run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [0.5, 6.5], "end": [12.5, 6.5], "section": "300x500", "z": 0.0}),
+    );
+    let report = run(&env, "archbuilder.rebar.check", json!({}));
+    assert!(
+        proofs(&report, &columns[4], "punching").is_empty(),
+        "{report}"
+    );
+    assert_eq!(proofs(&report, &columns[1], "punching").len(), 1);
+}
+
+#[test]
+fn a_joint_wants_strong_columns_and_a_fire_covered_bars() {
+    let env = Env::new();
+    let column = |at: [f64; 2], base: f64| {
+        run(
+            &env,
+            "archbuilder.column.create",
+            json!({"at": at, "section": "30x30", "base_offset": base, "height": 3.0}),
+        )["member"]
+            .clone()
+    };
+    let mut hosts = Vec::new();
+    for x in [0.0, 5.0] {
+        hosts.push(column([x, 0.0], -3.0));
+        hosts.push(column([x, 0.0], 0.0));
+    }
+    let beam = run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "section": "300x500",
+               "z": 0.0, "justify_z": "center"}),
+    )["member"]
+        .clone();
+    hosts.push(beam.clone());
+    run(&env, "archbuilder.rebar.cage", json!({"hosts": hosts}));
+    let report = run(&env, "archbuilder.rebar.check", json!({}));
+    let joint = proofs(&report, &hosts[0], "joint");
+    assert_eq!(joint.len(), 1, "{report}");
+    let part = joint[0]["value"].as_f64().unwrap();
+    assert!(part > 0.1 && part < 20.0, "{part}");
+    let more = run(&env, "archbuilder.rebar.check", json!({"joint": 5.0}));
+    assert_eq!(
+        proofs(&more, &hosts[0], "joint")[0]["holds"],
+        json!(part >= 4.995)
+    );
+    // The upper columns end the frame.
+    assert!(proofs(&report, &hosts[1], "joint").is_empty());
+    let long = run(&env, "archbuilder.rebar.check", json!({"fire": 180}));
+    let size = proofs(&long, &hosts[0], "fire_size");
+    assert_eq!(size[0]["limit"], json!(450.0));
+    assert_eq!(size[0]["holds"], json!(false));
+    let depth = proofs(&report, &beam, "fire_depth");
+    assert_eq!(depth[0]["limit"], json!(25.0), "{report}");
+    let none = run(&env, "archbuilder.rebar.check", json!({"fire": 0}));
+    assert!(proofs(&none, &beam, "fire_depth").is_empty());
+    assert!(
+        env.run("archbuilder.rebar.check", json!({"fire": 45}))
+            .is_err()
+    );
+}

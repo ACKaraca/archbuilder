@@ -581,6 +581,7 @@ fn create_region(ctx: &mut Context<'_>, p: CreateRegion) -> Result<SiteCreated> 
         stalls: None,
         road: None,
         heights: Vec::new(),
+        works: archbuilder_model::landscape::Works::default(),
     };
     let name = name_of(ctx, SITE_REGION, p.name);
     add(ctx, SITE_REGION, region.values(&name)).map(|id| SiteCreated {
@@ -614,6 +615,7 @@ fn create_parking(ctx: &mut Context<'_>, p: CreateParking) -> Result<ParkingCrea
             stalls: Some(stalls),
             road: None,
             heights: Vec::new(),
+            works: archbuilder_model::landscape::Works::default(),
         };
         // A short segment has no room for a stall.
         if !row.is_valid() {

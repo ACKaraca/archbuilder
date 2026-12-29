@@ -259,6 +259,13 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
             Intent::new(ui::PUBLISH)
         }
         ("electric" | "elektrik", []) => Intent::new(ui::ELECTRIC),
+        ("masonry" | "yigma" | "yığma", []) => Intent::new(ui::MASONRY),
+        ("acoustics" | "akustik" | "odaakustigi" | "odaakustiği", []) => {
+            Intent::new(ui::ACOUSTICS)
+        }
+        ("lightning" | "paratoner" | "yildirim" | "yıldırım", []) => Intent::new(ui::LIGHTNING),
+        ("crane" | "vinc" | "vinç" | "santiye" | "şantiye", []) => Intent::new(ui::SITE_WORKS),
+        ("landscape" | "peyzaj", []) => Intent::new(ui::LANDSCAPE),
         ("rebarcheck" | "donatidenetimi" | "donatıdenetimi", []) => Intent::new(ui::REBAR_CHECK),
         ("pressure" | "basinc" | "basınç", []) => Intent::new(ui::PRESSURE),
         ("firesafety" | "yangin" | "yangın", []) => Intent::new(ui::EGRESS),
@@ -286,6 +293,15 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
             Intent::new(ui::FIRE_WATER)
         }
         ("kitchen" | "mutfak", []) => Intent::new(ui::KITCHEN),
+        ("floorheating" | "yerdenisitma" | "yerdenısıtma", []) => Intent::new(ui::FLOOR_HEATING),
+        ("elevatortraffic" | "asansorhesabi" | "asansörhesabı", []) => {
+            Intent::new(ui::ELEVATOR_TRAFFIC)
+        }
+        ("vehicle" | "arac" | "araç", []) => Intent::new(ui::VEHICLE),
+        ("photomatch" | "fotografayerlestir" | "fotoğrafayerleştir", []) => {
+            Intent::new(ui::PHOTO_MATCH)
+        }
+        ("roomsurvey" | "rolove" | "rölöve", []) => Intent::new(ui::ROOM_SURVEY),
         ("bilingual" | "ikidil", []) => Intent::new(ui::BILINGUAL),
         ("stairframe" | "merdiventasiyici" | "merdiventaşıyıcı", []) => {
             Intent::new(ui::STAIR_BUILD)
@@ -889,7 +905,7 @@ impl WallInteraction {
     }
 
     /// The shortcut table of the setting, made again only when the setting changed.
-    fn table(&mut self, cx: &InteractionContext<'_>) -> &Table {
+    pub(super) fn table(&mut self, cx: &InteractionContext<'_>) -> &Table {
         let setting = match cx.setting(shortcuts::SETTING) {
             Some(SettingValue::Text(t)) => t,
             _ => String::new(),
@@ -1622,6 +1638,46 @@ impl WallInteraction {
                 crate::kitchen_window::toggle();
                 Ok(())
             }
+            ui::FLOOR_HEATING => {
+                crate::heating_window::toggle();
+                Ok(())
+            }
+            ui::MASONRY => {
+                crate::masonry_window::toggle();
+                Ok(())
+            }
+            ui::LANDSCAPE => {
+                crate::landscape_window::toggle();
+                Ok(())
+            }
+            ui::LIGHTNING => {
+                crate::lightning_window::toggle();
+                Ok(())
+            }
+            ui::SITE_WORKS => {
+                crate::site_window::toggle();
+                Ok(())
+            }
+            ui::ACOUSTICS => {
+                crate::acoustics_window::toggle();
+                Ok(())
+            }
+            ui::ELEVATOR_TRAFFIC => {
+                crate::traffic_window::toggle();
+                Ok(())
+            }
+            ui::VEHICLE => {
+                crate::vehicle_window::toggle();
+                Ok(())
+            }
+            ui::PHOTO_MATCH => {
+                crate::match_window::toggle();
+                Ok(())
+            }
+            ui::ROOM_SURVEY => {
+                crate::survey_window::toggle();
+                Ok(())
+            }
             ui::STAIR_BUILD => {
                 crate::stair_window::toggle();
                 Ok(())
@@ -2067,7 +2123,12 @@ fn plan_framing(snapshot: &arc_doc::Snapshot, view: ObjectId) -> ViewRequest {
         return ViewRequest::Extents;
     };
     let turn = archbuilder_model::coordinates::plan_rotation(snapshot, view);
-    let (a, b) = plan_content(snapshot, view, storey).map_or(EMPTY_PLAN, padded);
+    // A storey without elements shows the place of the building on it.
+    let building =
+        || selection::element_box(snapshot).map(|(lo, hi)| ([lo[0], lo[1]], [hi[0], hi[1]]));
+    let (a, b) = plan_content(snapshot, view, storey)
+        .or_else(building)
+        .map_or(EMPTY_PLAN, padded);
     if turn.abs() < 1e-9 {
         ViewRequest::Plan { a, b, z: level }
     } else {

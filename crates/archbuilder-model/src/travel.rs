@@ -225,6 +225,34 @@ fn blocks(snapshot: &Snapshot, storey: ObjectId) -> Vec<Block> {
     out
 }
 
+/// What stands on a storey in the way of a vehicle.
+pub(crate) struct Standing(Vec<(Block, P, P)>);
+
+impl Standing {
+    /// What stands on `storey`.
+    pub(crate) fn of(snapshot: &Snapshot, storey: ObjectId) -> Self {
+        let blocks = blocks(snapshot, storey);
+        Self(
+            blocks
+                .into_iter()
+                .filter_map(|b| b.bounds().map(|(low, high)| (b, low, high)))
+                .collect(),
+        )
+    }
+
+    /// The distance of `p` from the nearest of it; 0 inside, and infinite over 2 m away.
+    pub(crate) fn distance(&self, p: P) -> f64 {
+        const NEAR: f64 = 2.0;
+        let near =
+            |low: &P, high: &P| (0..2).all(|k| p[k] > low[k] - NEAR && p[k] < high[k] + NEAR);
+        self.0
+            .iter()
+            .filter(|(_, low, high)| near(low, high))
+            .map(|(b, ..)| b.distance(p))
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
 /// What the walking on a storey depends on.
 fn deps(snapshot: &Snapshot) -> Deps {
     [

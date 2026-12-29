@@ -488,6 +488,7 @@ pub struct Source<'a> {
     object: &'a Object,
     quantities: Option<Quantities>,
     finish: Option<crate::finish::Finish>,
+    heating: Option<crate::floor_heating::Laid>,
 }
 
 impl Source<'_> {
@@ -502,6 +503,13 @@ impl Source<'_> {
         self.finish
             .as_ref()
             .map_or(Cell::Empty, |f| Cell::Number(pick(f)))
+    }
+
+    /// Of the pipes in the floor of a room.
+    fn heating(&self, pick: fn(&crate::floor_heating::Laid) -> f64) -> Cell {
+        self.heating
+            .as_ref()
+            .map_or(Cell::Empty, |h| Cell::Number(pick(h)))
     }
 
     fn text(&self, at: usize) -> Cell {
@@ -562,6 +570,21 @@ impl Source<'_> {
             .map(|(_, t)| et::name(&t).to_owned())
             .filter(|n| !n.is_empty())
             .map_or(Cell::Empty, Cell::Text)
+    }
+
+    /// Whether a component is a plant, a vehicle, for parking or for the building site, in the
+    /// language of the project.
+    fn outdoor(&self) -> Cell {
+        let Some(Some(arc_doc::Value::Reference(id))) =
+            (self.object.values).get(types::component::FAMILY_TYPE)
+        else {
+            return Cell::Empty;
+        };
+        crate::family::loaded::family_of(self.snapshot, *id)
+            .and_then(crate::family::library::outdoor_group)
+            .map_or(Cell::Empty, |g| {
+                Cell::Text(crate::family::library::outdoor_word(self.snapshot, g).to_owned())
+            })
     }
 
     /// A text of the upkeep of a component.
@@ -1328,7 +1351,7 @@ const WALL_COLUMNS: [Column; 11] = [
     COUNT_COLUMN,
 ];
 
-const ROOM_COLUMNS: [Column; 21] = [
+const ROOM_COLUMNS: [Column; 24] = [
     BUILDING_COLUMN,
     col("number", Measure::Text, Edit::Field("number"), false, |s| {
         s.text(types::room::NUMBER)
@@ -1407,6 +1430,15 @@ const ROOM_COLUMNS: [Column; 21] = [
     }),
     col("clear_width", Measure::Length, Edit::Read, false, |s| {
         s.finish(|f| f.clear)
+    }),
+    col("heating_pipe", Measure::Length, Edit::Read, true, |s| {
+        s.heating(|h| h.length)
+    }),
+    col("heating_circuits", Measure::Count, Edit::Read, true, |s| {
+        s.heating(|h| count_f64(h.circuits.len()))
+    }),
+    col("heating_output", Measure::Number, Edit::Read, true, |s| {
+        s.heating(|h| h.output.round())
     }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
@@ -1546,13 +1578,14 @@ const PATH_COLUMNS: [Column; 8] = [
     COUNT_COLUMN,
 ];
 
-const COMPONENT_COLUMNS: [Column; 9] = [
+const COMPONENT_COLUMNS: [Column; 10] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
     col("type", Measure::Text, Edit::Read, false, |s| s.type_name()),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
+    col("outdoor", Measure::Text, Edit::Read, false, |s| s.outdoor()),
     col("serial", Measure::Text, Edit::Read, false, |s| {
         s.upkeep(|u| Some(u.serial).filter(|t| !t.is_empty()))
     }),
@@ -2586,6 +2619,7 @@ pub(crate) fn source_rows(
                 object: &object,
                 quantities: quantity::of(snapshot, &object),
                 finish: finishes.get(&object.id).copied(),
+                heating: heating(snapshot, &object),
             };
             let values = category
                 .columns()
@@ -2595,6 +2629,15 @@ pub(crate) fn source_rows(
             (object.id, values, vec![object.id])
         })
         .collect()
+}
+
+/// The pipes in the floor of `object` when it is a heated room.
+fn heating(snapshot: &Snapshot, object: &Object) -> Option<crate::floor_heating::Laid> {
+    crate::floor_heating::Heating::of(object)?;
+    let storey = object.header.owner?;
+    let rooms = crate::room::of_storey(snapshot, storey);
+    let entry = rooms.iter().find(|e| e.id == object.id)?;
+    crate::floor_heating::of_room(snapshot, entry)
 }
 
 /// The cell of the column `key` of the room schedule for every room of `storey`.
@@ -2615,6 +2658,7 @@ pub(crate) fn room_cells(
                 object: &object,
                 quantities: quantity::of(snapshot, &object),
                 finish: finishes.get(&object.id).copied(),
+                heating: heating(snapshot, &object),
             };
             (object.id, (column.get)(&source))
         })

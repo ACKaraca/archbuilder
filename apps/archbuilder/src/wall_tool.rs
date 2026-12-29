@@ -836,7 +836,7 @@ pub fn exterior_cue(start: [f64; 2], end: [f64; 2], face: f64) -> Option<Vec<[f6
 }
 
 /// Whether `text` names the wall command: its identifier or the word `wall` or `duvar`.
-fn is_wall_word(text: &str) -> bool {
+pub(crate) fn is_wall_word(text: &str) -> bool {
     [WALL_CREATE, "wall", "duvar"]
         .iter()
         .any(|w| text.eq_ignore_ascii_case(w))

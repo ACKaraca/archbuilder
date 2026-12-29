@@ -1520,6 +1520,12 @@ impl PlanSource<'_> {
         {
             out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY));
         }
+        // How far a crane reaches.
+        if let Some(crane) = crate::site_works::crane(self.snapshot, object)
+            && let Some(c) = curve(&crane.circle(), true)
+        {
+            out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, 99));
+        }
         Some(match &sign {
             Some(place) => self.with_sign(out, place),
             None => out,
@@ -1559,7 +1565,19 @@ impl PlanSource<'_> {
                 ));
             }
         }
-        Some(self.with_tiles(entry, out))
+        Some(self.with_heating(entry, self.with_tiles(entry, out)))
+    }
+
+    /// `out` with the pipes in the floor of `entry`.
+    fn with_heating(&self, entry: &crate::room::Entry, mut out: SourceObject) -> SourceObject {
+        const FIRST: u32 = 60_000;
+        let laid = crate::floor_heating::of_room(self.snapshot, entry);
+        for (k, circuit) in (FIRST..).zip(laid.iter().flat_map(|l| &l.circuits)) {
+            if let Some(c) = curve(&circuit.points, false) {
+                out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY + k));
+            }
+        }
+        out
     }
 
     /// `out` with the joints of the tiles on the floor of `entry`, left out where they would lie

@@ -226,12 +226,20 @@ fn global(e: &Element) -> Local {
 }
 
 /// A symmetric matrix stored by rows from the first nonzero column to the diagonal.
-struct Skyline {
+pub(crate) struct Skyline {
     first: Vec<usize>,
     rows: Vec<Vec<f64>>,
 }
 
 impl Skyline {
+    /// A matrix whose rows are stored from the first column to the diagonal.
+    pub(crate) fn full(rows: Vec<Vec<f64>>) -> Self {
+        Self {
+            first: vec![0; rows.len()],
+            rows,
+        }
+    }
+
     fn get(&self, i: usize, j: usize) -> f64 {
         j.checked_sub(self.first[i])
             .and_then(|k| self.rows[i].get(k))
@@ -240,7 +248,7 @@ impl Skyline {
     }
 
     /// Factors in place after Cholesky; `None` when a pivot vanishes (a mechanism).
-    fn factored(mut self) -> Option<Self> {
+    pub(crate) fn factored(mut self) -> Option<Self> {
         let n = self.rows.len();
         for i in 0..n {
             let first = self.first[i];
@@ -264,7 +272,7 @@ impl Skyline {
     }
 
     /// What the loads `b` give once the matrix is factored.
-    fn solve(&self, mut b: Vec<f64>) -> Vec<f64> {
+    pub(crate) fn solve(&self, mut b: Vec<f64>) -> Vec<f64> {
         let n = b.len();
         for i in 0..n {
             let done: f64 = (self.first[i]..i).map(|k| self.get(i, k) * b[k]).sum();

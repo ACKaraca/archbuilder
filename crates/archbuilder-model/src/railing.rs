@@ -38,6 +38,8 @@ const MAX_SCANNED: usize = 100_000;
 pub const DEFAULT_EXTENSION: f64 = 0.3;
 /// The range of an extension's length, in meters.
 pub const EXTENSION_RANGE: (f64, f64) = (0.0, 5.0);
+/// The range of the distance between posts, in meters.
+pub const POST_SPACING_RANGE: (f64, f64) = (0.3, 10.0);
 /// The default height of the top rail, in meters.
 pub const DEFAULT_HEIGHT: f64 = crate::stair::RAIL_HEIGHT;
 /// The range of a rail height, in meters.
@@ -152,6 +154,9 @@ pub struct RailingType {
     pub corner: Corner,
     /// The radius of a filleted corner.
     pub fillet_radius: f64,
+    /// The largest distance between posts along a straight stretch; posts stand at the ends and
+    /// the corners only without it.
+    pub post_spacing: Option<f64>,
 }
 
 impl Default for RailingType {
@@ -168,6 +173,7 @@ impl Default for RailingType {
             post_size: DEFAULT_POST_SIZE,
             corner: Corner::Miter,
             fillet_radius: 0.15,
+            post_spacing: None,
         }
     }
 }
@@ -196,13 +202,15 @@ impl RailingType {
             post_size: m(railing_type::POST_SIZE)?,
             corner: Corner::from_code(code(values, railing_type::CORNER)),
             fillet_radius: m(railing_type::FILLET_RADIUS)?,
+            post_spacing: m(railing_type::POST_SPACING)
+                .filter(|s| (POST_SPACING_RANGE.0..=POST_SPACING_RANGE.1).contains(s)),
         })
     }
 
     /// The field values of a record of this type named `name`.
     #[must_use]
     pub fn values(&self, name: &str) -> Vec<Option<Value>> {
-        let mut values: Vec<Option<Value>> = vec![None; railing_type::FILLET_RADIUS + 1];
+        let mut values: Vec<Option<Value>> = vec![None; railing_type::POST_SPACING + 1];
         values[railing_type::NAME] = Some(Value::String(name.to_owned()));
         values[railing_type::HEIGHT] = Some(types::length(self.height));
         values[railing_type::RAIL_PROFILE] = Some(Value::Enum(self.rail_profile.code()));
@@ -215,6 +223,7 @@ impl RailingType {
         values[railing_type::POST_SIZE] = Some(types::length(self.post_size));
         values[railing_type::CORNER] = Some(Value::Enum(self.corner.code()));
         values[railing_type::FILLET_RADIUS] = Some(types::length(self.fillet_radius));
+        values[railing_type::POST_SPACING] = self.post_spacing.map(types::length);
         values
     }
 }
@@ -436,6 +445,25 @@ fn flatten(path: &[Vertex]) -> Vec<Node> {
 }
 
 /// The unit direction from `a` to `b`, and the length.
+/// The path with nodes at most `most` apart along every stretch between two nodes, for posts.
+fn parted(path: &[Node], most: f64) -> Vec<Node> {
+    let mut out: Vec<Node> = path.first().copied().into_iter().collect();
+    for w in path.windows(2) {
+        let ((a, _), (b, node)) = (w[0], w[1]);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "cut to a small count"
+        )]
+        let parts = (distance(a, b) / most - 1.0e-6).ceil().clamp(1.0, 10_000.0) as u32;
+        for k in 1..parts {
+            out.push((lerp(a, b, f64::from(k) / f64::from(parts)), true));
+        }
+        out.push((b, node));
+    }
+    out
+}
+
 fn direction(a: [f64; 3], b: [f64; 3]) -> Option<([f64; 3], f64)> {
     let l = distance(a, b);
     (l > 1.0e-9).then(|| ([(b[0] - a[0]) / l, (b[1] - a[1]) / l, (b[2] - a[2]) / l], l))
@@ -947,6 +975,10 @@ impl Derived {
             .and_then(|t| spatial::get(snapshot, t))
             .and_then(|t| RailingType::from_values(&t.values))
             .unwrap_or_default();
+        let surface = match kind.post_spacing {
+            Some(most) => parted(&surface, most),
+            None => surface,
+        };
         let next = if follow {
             continuation(snapshot, &railing, base)
         } else {
@@ -1013,6 +1045,7 @@ impl Derived {
                 *node
                     && (*k == 0
                         || *k == last
+                        || self.kind.post_spacing.is_some()
                         || self.surface.get(k + 1).is_some_and(|n| {
                             k.checked_sub(1)
                                 .and_then(|j| self.surface.get(j))

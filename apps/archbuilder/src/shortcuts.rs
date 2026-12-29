@@ -129,6 +129,26 @@ pub mod ui {
     pub const KITCHEN: &str = "archbuilder.room.kitchen_window";
     /// Opens or closes the window of how a stair is built.
     pub const STAIR_BUILD: &str = "archbuilder.structure.stair_window";
+    /// Opens or closes the window of the masonry check.
+    pub const MASONRY: &str = "archbuilder.view.masonry";
+    /// Opens or closes the window of the protection against lightning.
+    pub const LIGHTNING: &str = "archbuilder.view.lightning";
+    /// Opens or closes the window of the building site.
+    pub const SITE_WORKS: &str = "archbuilder.view.site_works";
+    /// Opens or closes the window of the landscape.
+    pub const LANDSCAPE: &str = "archbuilder.view.landscape";
+    /// Opens or closes the window of the room acoustics.
+    pub const ACOUSTICS: &str = "archbuilder.view.acoustics";
+    /// Opens or closes the window of the elevator traffic.
+    pub const ELEVATOR_TRAFFIC: &str = "archbuilder.elevator.traffic_window";
+    /// Opens or closes the window of vehicles and their ramps.
+    pub const VEHICLE: &str = "archbuilder.vehicle.window";
+    /// Opens or closes the window that puts the model in a photograph.
+    pub const PHOTO_MATCH: &str = "archbuilder.view.photo_window";
+    /// Opens or closes the window of the floor heating.
+    pub const FLOOR_HEATING: &str = "archbuilder.room.heating_window";
+    /// Opens or closes the window of a room measured by tape.
+    pub const ROOM_SURVEY: &str = "archbuilder.room.survey_window";
     /// Opens or closes the window of the precast panels.
     pub const PRECAST: &str = "archbuilder.structure.precast_window";
     /// Opens or closes the window of the cables and trays.

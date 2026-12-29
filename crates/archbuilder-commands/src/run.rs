@@ -115,7 +115,7 @@ fn meters(ctx: &Context<'_>, param: Option<&QuantityParam>, default: f64) -> Res
 }
 
 /// Parameters of the run create commands, lengths in meters.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRun {
     /// The storey; else the storey of the selection, else the lowest.
@@ -189,7 +189,11 @@ fn path_of(points: &[Vec<f64>], z: f64) -> Result<Vec<[f64; 3]>> {
     Ok(run::simplified(&path))
 }
 
-fn create_run(ctx: &mut Context<'_>, p: CreateRun, domain: Domain) -> Result<RunCreated> {
+pub(crate) fn create_run(
+    ctx: &mut Context<'_>,
+    p: CreateRun,
+    domain: Domain,
+) -> Result<RunCreated> {
     let storey = crate::wall::storey_for(ctx, p.storey)?.id;
     let z = meters(ctx, p.elevation.as_ref(), domain.default_z())?;
     let (width, height, diameter) = domain.default_size();
@@ -390,7 +394,7 @@ fn move_point(ctx: &mut Context<'_>, p: MoveRunPoint) -> Result<RunChanged> {
 }
 
 /// Parameters of `archbuilder.system.create`.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateSystem {
     /// The class: supply, return, exhaust, outside, cold_water, hot_water, circulation,
@@ -416,7 +420,7 @@ pub struct SystemResult {
     pub runs: usize,
 }
 
-fn create_system(ctx: &mut Context<'_>, p: CreateSystem) -> Result<SystemResult> {
+pub(crate) fn create_system(ctx: &mut Context<'_>, p: CreateSystem) -> Result<SystemResult> {
     let snapshot = ctx.snapshot();
     let selected: Vec<ObjectId> = ctx
         .selection()

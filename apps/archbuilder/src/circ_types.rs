@@ -5,7 +5,7 @@
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use archbuilder_model::railing::{
-    Corner, HEIGHT_LIMITS, Profile, RailingType, SECTION_RANGE, SPACING_RANGE,
+    Corner, HEIGHT_LIMITS, POST_SPACING_RANGE, Profile, RailingType, SECTION_RANGE, SPACING_RANGE,
 };
 use archbuilder_model::ramp::{self, SLOPE_RANGE, THICKNESS_RANGE};
 use archbuilder_model::spatial;
@@ -80,8 +80,8 @@ pub struct RailingDraft {
     /// The name.
     pub name: String,
     /// The lengths in millimeters: top rail height, rail width, rail depth, handrail height,
-    /// baluster size, baluster spacing, post size, fillet radius.
-    pub lengths: [String; 8],
+    /// baluster size, baluster spacing, post size, fillet radius, distance between posts.
+    pub lengths: [String; 9],
     /// The profile of the top rail.
     pub rail_profile: Profile,
     /// The profile of the balusters.
@@ -118,7 +118,7 @@ pub struct Label {
 }
 
 /// The message identifiers of the railing lengths, in the order of [`RailingDraft::lengths`].
-pub const RAILING_LABELS: [Label; 8] = [
+pub const RAILING_LABELS: [Label; 9] = [
     Label {
         message_id: "ab-types-rail-height-mm",
     },
@@ -142,6 +142,9 @@ pub const RAILING_LABELS: [Label; 8] = [
     },
     Label {
         message_id: "ab-types-fillet-radius-mm",
+    },
+    Label {
+        message_id: "ab-types-post-spacing-mm",
     },
 ];
 
@@ -193,6 +196,7 @@ impl Draft {
                         t.baluster_spacing,
                         t.post_size,
                         t.fillet_radius,
+                        t.post_spacing.unwrap_or(0.0),
                     ]
                     .map(mm),
                     rail_profile: t.rail_profile,
@@ -238,7 +242,7 @@ impl Draft {
     pub fn params(&self, id: ObjectId) -> Result<(&'static str, serde_json::Value), Invalid> {
         match self {
             Self::Railing(d) => {
-                let limits: [(f64, f64); 8] = [
+                let limits: [(f64, f64); 9] = [
                     HEIGHT_LIMITS,
                     SECTION_RANGE,
                     SECTION_RANGE,
@@ -247,9 +251,10 @@ impl Draft {
                     SPACING_RANGE,
                     SECTION_RANGE,
                     (0.0, 2.0),
+                    (0.0, POST_SPACING_RANGE.1),
                 ];
-                let mut v = [0.0_f64; 8];
-                for k in 0..8 {
+                let mut v = [0.0_f64; 9];
+                for k in 0..9 {
                     let m = number(&d.lengths[k]).map(|x| x / 1000.0);
                     // A handrail height of 0 means none: the range starts at the lowest height
                     // otherwise.
@@ -269,6 +274,7 @@ impl Draft {
                     "baluster_spacing",
                     "post_size",
                     "fillet_radius",
+                    "post_spacing",
                 ];
                 let mut map = serde_json::Map::new();
                 map.insert("type".into(), id.to_string().into());
@@ -318,7 +324,7 @@ mod tests {
         let id = ObjectId::from_u128(9);
         let mut d = Draft::Railing(RailingDraft {
             name: " Rail ".into(),
-            lengths: ["900", "50", "40", "0", "20", "120", "50", "150"].map(String::from),
+            lengths: ["900", "50", "40", "0", "20", "120", "50", "150", "0"].map(String::from),
             rail_profile: Profile::Square,
             baluster_profile: Profile::Round,
             corner: Corner::Fillet,

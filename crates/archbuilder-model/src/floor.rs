@@ -1440,6 +1440,24 @@ pub fn storey_walls(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wal
         .collect()
 }
 
+/// The storey whose walls carry a roof laid on `storey`, and how far it is below it in meters:
+/// `storey` itself, or the one under it when `storey` has no walls (a level drawn for the roof).
+#[must_use]
+pub fn roof_storey(snapshot: &Snapshot, storey: ObjectId) -> (ObjectId, f64) {
+    let own = || {
+        let object = crate::spatial::get(snapshot, storey)?;
+        if !crate::spatial::walls(snapshot, storey).is_empty() {
+            return None;
+        }
+        let level = crate::spatial::storey_elevation(snapshot, &object);
+        let below = crate::spatial::storeys(snapshot, object.header.owner?)
+            .into_iter()
+            .rfind(|s| s.elevation() < level)?;
+        Some((below.storey.id, level - below.elevation()))
+    };
+    own().unwrap_or((storey, 0.0))
+}
+
 /// The walls of `storey` that bound rooms: [`storey_walls`] without those whose type is not
 /// room-bounding and those a phase demolishes (rooms are those of the finished work).
 #[must_use]

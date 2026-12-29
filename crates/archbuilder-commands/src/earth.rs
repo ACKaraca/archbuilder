@@ -322,6 +322,7 @@ fn create_road(ctx: &mut Context<'_>, p: CreateRoad) -> Result<RoadCreated> {
         stalls: None,
         road: Some(road),
         heights,
+        works: archbuilder_model::landscape::Works::default(),
     };
     let name = p
         .name

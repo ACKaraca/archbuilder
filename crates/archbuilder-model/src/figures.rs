@@ -5,6 +5,7 @@
 use arc_doc::Snapshot;
 
 use crate::defaults::turkish;
+use crate::land_shares::{self, Land};
 use crate::targets::{self, Targets};
 
 /// The width of the table when none is given, and the narrowest one, in millimeters.
@@ -180,6 +181,11 @@ pub fn table(snapshot: &Snapshot, size: f64, language: &str) -> Drawn {
         t("Net rooms", "Net alan"),
     ];
     out.part(t("Areas by storey", "Kat alanları"), heads, &rows);
+    if !wanted.land.is_empty() {
+        land(&mut out, snapshot, &wanted.land, turkish, &area);
+        out.close();
+        return out;
+    }
     let units: Vec<[String; 4]> = targets::units(snapshot)
         .into_iter()
         .filter(|u| !u.name.is_empty())
@@ -203,4 +209,50 @@ pub fn table(snapshot: &Snapshot, size: f64, language: &str) -> Drawn {
     }
     out.close();
     out
+}
+
+/// Adds the units with their shares of the plot.
+fn land(
+    out: &mut Drawn,
+    snapshot: &Snapshot,
+    land: &Land,
+    turkish: bool,
+    area: &dyn Fn(f64) -> String,
+) {
+    let t = |en: &'static str, tr: &'static str| if turkish { tr } else { en };
+    let (shares, whole) = land_shares::shares(snapshot, land);
+    let rows: Vec<[String; 4]> = shares
+        .iter()
+        .map(|s| {
+            let e = &s.entry;
+            let mut name = if e.common {
+                e.department.clone()
+            } else {
+                format!("{}  {}", e.number, e.department)
+            };
+            for more in [&e.kind, &e.extras].into_iter().filter(|m| !m.is_empty()) {
+                name = format!("{name}, {more}");
+            }
+            let part = if e.common {
+                "–".to_owned()
+            } else {
+                format!("{}/{whole}", s.part)
+            };
+            [name, s.storeys.clone(), area(s.gross), part]
+        })
+        .collect();
+    let heads = [
+        t("Unit", "Bağımsız bölüm"),
+        t("Storey", "Kat"),
+        t("Gross", "Brüt"),
+        t("Share of the plot", "Arsa payı"),
+    ];
+    out.part(
+        t(
+            "Units and shares of the plot",
+            "Bağımsız bölümler ve arsa payları",
+        ),
+        heads,
+        &rows,
+    );
 }

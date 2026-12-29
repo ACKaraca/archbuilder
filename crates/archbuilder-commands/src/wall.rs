@@ -109,7 +109,7 @@ impl From<LocationLine> for LocationLineParam {
 }
 
 /// Parameters of `archbuilder.wall.create`.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateWall {
     /// The baseline's start point `[x, y]` in meters, project coordinates.
@@ -777,6 +777,17 @@ pub(crate) fn storey_for(ctx: &Context<'_>, given: Option<IdParam>) -> Result<Ob
     let snapshot = ctx.snapshot();
     if let Some(IdParam(id)) = given {
         return expect(snapshot, id, STOREY);
+    }
+    // The storey of the plan the application shows, as its own tools take it.
+    let shown = ctx
+        .setting(crate::annotation::VIEW_SETTING)
+        .and_then(|v| v.as_str().and_then(|s| s.parse::<ObjectId>().ok()))
+        .filter(|id| {
+            spatial::type_of(snapshot, *id).as_deref() == Some(archbuilder_model::types::PLAN_VIEW)
+        })
+        .and_then(|id| spatial::get(snapshot, spatial::get(snapshot, id)?.header.owner?));
+    if let Some(storey) = shown {
+        return expect(snapshot, storey.id, STOREY);
     }
     for id in ctx.selection() {
         let found = match spatial::type_of(snapshot, *id).as_deref() {
