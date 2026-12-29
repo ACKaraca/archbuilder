@@ -88,6 +88,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "drainage",
     "envelope",
     "solar",
+    "freeform",
     "lateral",
     "keys",
     "details",
@@ -1095,6 +1096,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::mass::MASS_PUSH,
                             "mass-push",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-mass-free",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-free-hint",
+                            }),
+                            "freeform",
+                            "mass-free",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -4314,6 +4326,7 @@ pub fn icons() -> Vec<(String, String)> {
         "mass",
         "mass-build",
         "mass-push",
+        "mass-free",
         "mass-wall",
         "mass-curtain",
         "body-draw",

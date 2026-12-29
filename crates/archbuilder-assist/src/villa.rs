@@ -948,6 +948,7 @@ impl Sketch {
         let mut plan = BuildingPlan {
             name: brief.name.clone(),
             origin: [0, 0],
+            turn: 0,
             footprint: Rect::new(0, 0, self.length, deep),
             stairs: (1..storeys.len())
                 .map(|k| self.fit.in_cell(k - 1, cell, foot, true))

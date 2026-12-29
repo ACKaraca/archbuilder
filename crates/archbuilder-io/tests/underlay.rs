@@ -1,7 +1,14 @@
 //! Drawings laid under the plans: a DXF and a DWG file read, drawn on the plans they are for,
 //! aligned by points, moved, reloaded in place, their layers hidden, and refused when unusable.
 
-#![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test code"
+)]
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -419,6 +426,183 @@ fn a_page_of_a_pdf_file_is_drawn_and_another_page_is_chosen() {
         .run("archbuilder.underlay.reload", json!({"page": 3}))
         .unwrap_err();
     assert_eq!(error.code(), "ab.io.underlay_unreadable");
+}
+
+/// The page of `content` in a PDF file, 200 by 100 mm, with a font and a layer named `A-DUVAR`.
+fn page_of(content: &str) -> String {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 566.929 283.465] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> /Properties << /L1 6 0 R >> >> >>"
+            .to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        "<< /Type /OCG /Name (A-DUVAR) >>".to_owned(),
+    ];
+    let mut out = "%PDF-1.5\n".to_owned();
+    let mut at = Vec::new();
+    for (n, object) in objects.iter().enumerate() {
+        at.push(out.len());
+        write!(out, "{} 0 obj\n{object}\nendobj\n", n + 1).unwrap();
+    }
+    let table = out.len();
+    out += "xref\n0 7\n0000000000 65535 f \n";
+    for offset in at {
+        writeln!(out, "{offset:010} 00000 n ").unwrap();
+    }
+    write!(
+        out,
+        "trailer << /Size 7 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n"
+    )
+    .unwrap();
+    out
+}
+
+/// Points of paper per meter at 1:100.
+const PAPER: f64 = 72.0 / 2.54;
+
+/// A room of 6 by 4 m inside walls of 20 cm, with a door of 90 cm in the lower wall, a window of
+/// 1.2 m in the upper one and the word `SALON`.
+fn room(wall: &str) -> String {
+    let rect = |x: f64, y: f64, w: f64, h: f64| {
+        let [x, y, w, h] = [x, y, w, h].map(|v| v * PAPER);
+        format!("{x:.4} {y:.4} {w:.4} {h:.4} re {wall}\n")
+    };
+    let line = |a: [f64; 2], b: [f64; 2]| {
+        let [a, b] = [a, b].map(|p| p.map(|v| v * PAPER));
+        format!("{:.4} {:.4} m {:.4} {:.4} l S\n", a[0], a[1], b[0], b[1])
+    };
+    let mut out = "/OC /L1 BDC\n0.5 w\n".to_owned();
+    for (x, y, w, h) in [
+        (2.0, 2.0, 2.0, 0.2),
+        (4.9, 2.0, 3.5, 0.2),
+        (2.0, 6.2, 2.6, 0.2),
+        (5.8, 6.2, 2.6, 0.2),
+        (2.0, 2.2, 0.2, 4.0),
+        (8.2, 2.2, 0.2, 4.0),
+    ] {
+        out += &rect(x, y, w, h);
+    }
+    out += "EMC\n0.4 w\n";
+    for y in [6.2, 6.3, 6.4] {
+        out += &line([4.6, y], [5.8, y]);
+    }
+    // The leaf stands open into the room, its arc drawn in the same go.
+    let k = 0.9 * 0.5523;
+    let p = |x: f64, y: f64| format!("{:.4} {:.4} ", x * PAPER, y * PAPER);
+    out += &p(4.0, 2.2);
+    out += "m ";
+    out += &p(4.0, 3.1);
+    out += "l ";
+    out += &p(4.0 + k, 3.1);
+    out += &p(4.9, 2.2 + k);
+    out += &p(4.9, 2.2);
+    out += "c S\n";
+    out += &format!("BT /F1 8 Tf {}Td [(SA) -20 (LON)] TJ ET\n", p(5.0, 4.5));
+    out
+}
+
+/// What is recognized in the underlay `id`.
+fn recognized(env: &Env, id: ObjectId) -> archbuilder_model::recognize::Found {
+    let object = spatial::get(&env.document.snapshot(), id).unwrap();
+    let found = archbuilder_model::recognize::of_underlay(&object.values, &Default::default());
+    found.unwrap()
+}
+
+/// The walls, doors and windows of [`room`] are there with their sizes.
+fn is_room(found: &archbuilder_model::recognize::Found, near: f64) {
+    use archbuilder_model::recognize::Kind;
+    assert_eq!(found.walls.len(), 4, "{:?}", found.walls);
+    for wall in &found.walls {
+        assert!((wall.thickness - 0.2).abs() < near, "{wall:?}");
+    }
+    let of = |kind: Kind| -> Vec<f64> {
+        let all = found.openings.iter().filter(|o| o.kind == kind);
+        all.map(|o| o.width).collect()
+    };
+    let (doors, windows) = (of(Kind::Door), of(Kind::Window));
+    assert_eq!((doors.len(), windows.len()), (1, 1), "{:?}", found.openings);
+    assert!((doors[0] - 0.9).abs() < near && (windows[0] - 1.2).abs() < near);
+}
+
+#[test]
+fn the_lines_and_texts_of_a_pdf_page_are_read_and_make_walls() {
+    let env = Env::new("underlay-trace-pdf");
+    let file = env.write("plan.pdf", page_of(&room("S")).as_bytes());
+    let made = env
+        .run("archbuilder.underlay.add", json!({"path": file}))
+        .unwrap();
+    let traced = env.run("archbuilder.underlay.trace", json!({})).unwrap();
+    assert_ne!(id_of(&traced), id_of(&made));
+    let layers = traced["layers"].as_array().unwrap();
+    assert!(layers.contains(&json!("A-DUVAR")), "{layers:?}");
+    let id = id_of(&traced);
+    near(env.corners(id)[2], [20.0, 10.0]);
+    let found = recognized(&env, id);
+    is_room(&found, 0.005);
+    let names: Vec<&str> = found.names.iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert_eq!(names[0].to_uppercase(), "SALON");
+
+    // Read again it keeps its size, and what has lines already is not read twice.
+    let again = env
+        .run(
+            "archbuilder.underlay.reload",
+            json!({"underlay": id.to_string()}),
+        )
+        .unwrap();
+    assert_eq!(again["changed"], json!(false));
+    let same = env
+        .run(
+            "archbuilder.underlay.trace",
+            json!({"underlay": id.to_string()}),
+        )
+        .unwrap();
+    assert_eq!((id_of(&same), &same["changed"]), (id, &json!(false)));
+}
+
+#[test]
+fn the_pixels_of_a_picture_are_read_and_make_walls() {
+    let env = Env::new("underlay-trace-picture");
+    let page = archbuilder_io::pdf_page::print_page(page_of(&room("f")).into_bytes(), 1).unwrap();
+    for (name, turn) in [("plan.png", 0.0_f32), ("askew.png", 0.02)] {
+        let picture = image::load_from_memory(&page.png).unwrap().into_luma8();
+        let (w, h) = picture.dimensions();
+        // A scan: gray at one side and not quite straight.
+        let scan = image::GrayImage::from_fn(w, h, |x, y| {
+            let (s, c) = turn.sin_cos();
+            let (dx, dy) = (x as f32 - w as f32 / 2.0, y as f32 - h as f32 / 2.0);
+            let from = (
+                dx * c - dy * s + w as f32 / 2.0,
+                dx * s + dy * c + h as f32 / 2.0,
+            );
+            let old = if from.0 >= 0.0 && from.1 >= 0.0 {
+                picture.get_pixel_checked(from.0.round() as u32, from.1.round() as u32)
+            } else {
+                None
+            };
+            let old = old.map_or(255.0, |p| f32::from(p.0[0]));
+            image::Luma([(old * (1.0 - 0.3 * x as f32 / w as f32)) as u8])
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        scan.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let file = env.write(name, png.get_ref());
+        let made = env
+            .run(
+                "archbuilder.underlay.add",
+                json!({"path": file, "width": 20.0}),
+            )
+            .unwrap();
+        // The picture is in the project: its file is not needed.
+        std::fs::remove_file(&file).unwrap();
+        let ask = json!({"underlay": made["underlay"]});
+        let traced = env.run("archbuilder.underlay.trace", ask).unwrap();
+        is_room(&recognized(&env, id_of(&traced)), 0.03);
+    }
 }
 
 #[test]

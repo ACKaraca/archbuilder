@@ -158,7 +158,11 @@ const REPEATED: [&str; 36] = [
 ];
 
 /// The commands that read the file of a record again, each with the kind of the record.
-const RELOADS: [(&str, &str); 5] = [
+const RELOADS: [(&str, &str); 6] = [
+    (
+        archbuilder_io::underlay::UNDERLAY_TRACE,
+        archbuilder_model::types::UNDERLAY,
+    ),
     (
         archbuilder_io::follow::FOLLOW,
         archbuilder_model::types::LINK,
@@ -5681,7 +5685,12 @@ impl WallInteraction {
             )
         {
             params.insert(param.to_owned(), object.id.to_string().into());
-            params.entry("path").or_insert_with(|| path.into());
+            // The lines of a picture are read without its file too, when that is gone.
+            if intent.command != archbuilder_io::underlay::UNDERLAY_TRACE
+                || Self::file_session(cx, path).is_ok_and(|(file, _)| file.is_file())
+            {
+                params.entry("path").or_insert_with(|| path.into());
+            }
         }
         let mut invocation =
             Invocation::new(intent.command.clone(), serde_json::Value::Object(params));

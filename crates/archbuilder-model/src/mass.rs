@@ -1,6 +1,7 @@
 //! Concept masses: an outline drawn up by a height from a storey, straight or with a top of
 //! another size, turned, moved aside or with a belly, and voids that are cut out of the masses they
-//! overlap. A mass is a study volume, not a building element; the floors it would hold are read from
+//! overlap. A place of its body can be pulled out or pushed in, which bends the body around it, and
+//! panels can lie on it ([`crate::panels`]). A mass is a study volume, not a building element; the floors it would hold are read from
 //! the storeys inside its height.
 
 use arc_base::math::Point3;
@@ -10,6 +11,7 @@ use arc_geom::{BooleanOp, Region};
 use arc_mesh::TriMesh;
 
 use crate::floor::Boundary;
+use crate::panels::Panels;
 use crate::spatial;
 use crate::types::{self, MASS, mass as field};
 
@@ -32,7 +34,46 @@ const POINT: f64 = 1.0e-6;
 /// The most voids cut from one mass.
 const MAX_VOIDS: usize = 64;
 
+/// The range of how far around a pull the body bends, in meters.
+pub const REACH_RANGE: (f64, f64) = (0.2, 500.0);
+/// The most places a mass is pulled at.
+pub const MAX_PULLS: usize = 200;
+/// The most places around a level a mass is taken at to pull it.
+const MAX_GRIPS: usize = 24;
+/// The most triangles a pulled body is drawn in.
+const MAX_TRIANGLES: usize = 24_000;
+/// How near the outlines of a pulled body are to it, in meters.
+const CLOSE: f64 = 0.005;
+
 type P = [f64; 2];
+type P3 = [f64; 3];
+
+/// A place of the body that is pulled out or pushed in, with the body around it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pull {
+    /// The place on the body as it is without pulls: in plan, and above the base.
+    pub at: P3,
+    /// How far it goes.
+    pub by: P3,
+    /// How far around it the body bends along.
+    pub reach: f64,
+}
+
+impl Pull {
+    /// How much of the pull a point that far from it takes: all at the place, nothing at the reach.
+    fn part(&self, p: P3) -> f64 {
+        let d2: f64 = (0..3).map(|k| (p[k] - self.at[k]).powi(2)).sum();
+        (1.0 - d2 / (self.reach * self.reach)).max(0.0).powi(2)
+    }
+
+    /// Whether every number of it can be.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        let inside = |v: &f64| v.is_finite() && v.abs() <= types::COORDINATE_RANGE.1;
+        self.at.iter().chain(&self.by).all(inside)
+            && (REACH_RANGE.0..=REACH_RANGE.1).contains(&self.reach)
+    }
+}
 
 /// The authored fields of a mass.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +98,10 @@ pub struct Mass {
     pub void: bool,
     /// Whether the 3D view draws only its edges.
     pub frame: bool,
+    /// Where the body is pulled out or pushed in.
+    pub pulls: Vec<Pull>,
+    /// The panels on the body.
+    pub panels: Option<Panels>,
 }
 
 /// The fields that came after the first format of the record.
@@ -86,6 +131,24 @@ pub(crate) fn late_fields() -> Vec<FieldDecl> {
     ]
 }
 
+/// The fields of a body bent by hand and the panels on it.
+pub(crate) fn free_fields() -> Vec<FieldDecl> {
+    let row = ["x", "y", "z", "by_x", "by_y", "by_z", "reach"]
+        .map(|name| types::length_field(name, Some(types::real(types::COORDINATE_RANGE))));
+    vec![
+        FieldDecl::new(
+            "pulls",
+            ValueType::List(Box::new(ValueType::Record(row.to_vec()))),
+        )
+        .optional()
+        .with_bound(arc_doc::Bound::Length {
+            max: MAX_PULLS as u64,
+        })
+        .in_aspect("geometry"),
+        types::text_field("panels", crate::panels::MAX_BYTES).in_aspect("geometry"),
+    ]
+}
+
 impl Mass {
     /// A straight mass.
     #[must_use]
@@ -101,6 +164,8 @@ impl Mass {
             belly: 0.0,
             void: false,
             frame: false,
+            pulls: Vec::new(),
+            panels: None,
         }
     }
 
@@ -130,13 +195,23 @@ impl Mass {
             void: on(field::VOID).unwrap_or(false),
             // A mass drawn before there were faces keeps the frame it was drawn as.
             frame: on(field::FRAME).unwrap_or(true),
+            pulls: crate::topo::rows::<7>(values, field::PULLS, MAX_PULLS)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|[x, y, z, a, b, c, reach]| Pull {
+                    at: [x, y, z],
+                    by: [a, b, c],
+                    reach,
+                })
+                .collect(),
+            panels: types::text(values, field::PANELS).and_then(|t| serde_json::from_str(t).ok()),
         })
     }
 
     /// The record's values.
     #[must_use]
     pub fn values(&self) -> Vec<Option<Value>> {
-        let mut out = vec![None; field::FRAME + 1];
+        let mut out = vec![None; field::PANELS + 1];
         out[field::NAME] = Some(Value::String(self.name.clone()));
         out[field::POINTS] = Some(crate::topo::list(&self.points));
         out[field::HEIGHT] = Some(types::length(self.height));
@@ -148,6 +223,8 @@ impl Mass {
         out[field::BELLY] = Some(Value::F64(self.belly));
         out[field::VOID] = Some(Value::Bool(self.void));
         out[field::FRAME] = Some(Value::Bool(self.frame));
+        out[field::PULLS] = pulls_value(&self.pulls);
+        out[field::PANELS] = self.panels.as_ref().and_then(Panels::value);
         out
     }
 
@@ -179,6 +256,36 @@ impl Mass {
         [o[0] + sum[0] / (3.0 * twice), o[1] + sum[1] / (3.0 * twice)]
     }
 
+    /// The mass moved, turned or mirrored in plan, named `name`.
+    #[must_use]
+    pub fn moved(&self, xf: &crate::transform::Xform, name: &str) -> Self {
+        let zero = xf.point([0.0; 2]);
+        let way = |v: P| {
+            let p = xf.point(v);
+            [p[0] - zero[0], p[1] - zero[1]]
+        };
+        Self {
+            name: name.to_owned(),
+            points: self.points.iter().map(|p| xf.point(*p)).collect(),
+            shift: way(self.shift),
+            turn: if xf.reflects() { -self.turn } else { self.turn },
+            pulls: self
+                .pulls
+                .iter()
+                .map(|pull| {
+                    let ([x, y, z], [a, b, c]) = (pull.at, pull.by);
+                    let ([x, y], [a, b]) = (xf.point([x, y]), way([a, b]));
+                    Pull {
+                        at: [x, y, z],
+                        by: [a, b, c],
+                        reach: pull.reach,
+                    }
+                })
+                .collect(),
+            ..self.clone()
+        }
+    }
+
     /// Whether every level has the outline of the base.
     #[must_use]
     pub fn is_straight(&self) -> bool {
@@ -191,24 +298,162 @@ impl Mass {
         if self.is_straight() {
             return self.points.clone();
         }
+        self.points.iter().map(self.at(t)).collect()
+    }
+
+    /// Where a point of the base is at `t` of the height, without the pulls.
+    pub(crate) fn at(&self, t: f64) -> impl Fn(&P) -> P + use<> {
         let c = self.center();
         let size = (1.0 + (self.top - 1.0) * t + self.belly * 4.0 * t * (1.0 - t)).max(0.0);
         let (sin, cos) = (self.turn * t).sin_cos();
-        self.points
+        let shift = self.shift.map(|v| v * t);
+        move |p| {
+            let (x, y) = ((p[0] - c[0]) * size, (p[1] - c[1]) * size);
+            [
+                c[0] + x * cos - y * sin + shift[0],
+                c[1] + x * sin + y * cos + shift[1],
+            ]
+        }
+    }
+
+    /// Where the pulls bring the point `p` of the body, in plan and above the base.
+    #[must_use]
+    pub fn bent(&self, p: P3) -> P3 {
+        self.pulls.iter().fold(p, |mut out, pull| {
+            let part = pull.part(p);
+            for (v, by) in out.iter_mut().zip(pull.by) {
+                *v += by * part;
+            }
+            out
+        })
+    }
+
+    /// The outline at `t` of the height as it goes around the bent body, above the base.
+    #[must_use]
+    pub fn bent_ring(&self, t: f64) -> Vec<P3> {
+        self.ring(t)
             .iter()
-            .map(|p| {
-                let (x, y) = ((p[0] - c[0]) * size, (p[1] - c[1]) * size);
-                [
-                    c[0] + x * cos - y * sin + self.shift[0] * t,
-                    c[1] + x * sin + y * cos + self.shift[1] * t,
-                ]
-            })
+            .map(|p| self.bent([p[0], p[1], self.height * t]))
             .collect()
+    }
+
+    /// [`Self::bent_ring`] with the sides in short pieces, so that they show their bend.
+    #[must_use]
+    pub fn bent_outline(&self, t: f64) -> Vec<P3> {
+        let ring = self.ring(t);
+        let pieces = if self.pulls.is_empty() { 1 } else { 8 };
+        let next = ring.iter().cycle().skip(1);
+        ring.iter()
+            .zip(next)
+            .flat_map(|(a, b)| {
+                (0..pieces).map(move |k| {
+                    let s = f64::from(k) / f64::from(pieces);
+                    [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s]
+                })
+            })
+            .map(|p| self.bent([p[0], p[1], self.height * t]))
+            .collect()
+    }
+
+    /// How far a pull bends the body around it when nothing says: half of its largest size.
+    #[must_use]
+    pub fn usual_reach(&self) -> f64 {
+        let size = |k: usize| {
+            let (lo, hi) = self
+                .points
+                .iter()
+                .fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+                    (lo.min(p[k]), hi.max(p[k]))
+                });
+            hi - lo
+        };
+        let reach = size(0).max(size(1)).max(self.height) / 2.0;
+        // Whole half meters read better than what a drawn outline gives.
+        ((reach * 2.0).round() / 2.0).clamp(REACH_RANGE.0.max(0.5), REACH_RANGE.1)
+    }
+
+    /// The places the body is taken at to pull it, each without the pulls and above the base, with
+    /// the direction it faces: the corners and middles of the sides below, half way and above, and
+    /// the middle of the top.
+    #[must_use]
+    pub fn grips(&self) -> Vec<(P3, P3)> {
+        let n = self.points.len();
+        // A round outline is taken at some of its many corners.
+        let step = n.div_ceil(MAX_GRIPS);
+        let turn = crate::floor::signed_area(&self.points).signum();
+        let mut out = Vec::new();
+        for t in [0.0, 0.5, 1.0] {
+            let ring = self.ring(t);
+            let z = self.height * t;
+            let normal = |k: usize| {
+                let (a, b) = (ring[k % n], ring[(k + 1) % n]);
+                let d = [(b[1] - a[1]) * turn, (a[0] - b[0]) * turn];
+                let length = d[0].hypot(d[1]).max(1.0e-9);
+                [d[0] / length, d[1] / length]
+            };
+            for k in (0..n).step_by(step.max(1)) {
+                let (before, after) = (normal(k + n - 1), normal(k));
+                let sum = [before[0] + after[0], before[1] + after[1]];
+                let length = sum[0].hypot(sum[1]);
+                if length > 1.0e-6 {
+                    let p = ring[k];
+                    out.push(([p[0], p[1], z], [sum[0] / length, sum[1] / length, 0.0]));
+                }
+                if step <= 1 && n <= MAX_GRIPS / 2 {
+                    let (a, b) = (ring[k], ring[(k + 1) % n]);
+                    let middle = [f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1])];
+                    out.push(([middle[0], middle[1], z], [after[0], after[1], 0.0]));
+                }
+            }
+        }
+        let c = self.at(1.0)(&self.center());
+        out.push(([c[0], c[1], self.height], [0.0, 0.0, 1.0]));
+        out
+    }
+
+    /// The lowest and the highest place of the body above the base.
+    #[must_use]
+    pub fn extent(&self) -> (f64, f64) {
+        match self.free_mesh(0.0) {
+            Some(Ok(mesh)) => (mesh.bounding_box().min().z, mesh.bounding_box().max().z),
+            _ => (0.0, self.height),
+        }
+    }
+
+    /// The outlines of a bent body at `z` above the base, those of its holes clockwise.
+    fn cuts(&self, z: f64) -> Vec<Vec<P>> {
+        match self.free_mesh(0.0) {
+            Some(Ok(mesh)) => slices(&mesh, z),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The bent body with its base at `base`; `None` when nothing is pulled.
+    fn free_mesh(&self, base: f64) -> Option<Result<TriMesh>> {
+        if self.pulls.is_empty() {
+            return None;
+        }
+        Some(self.plain_mesh(0.0).and_then(|mesh| {
+            let (points, triangles) = refined(&mesh, &self.pulls);
+            let points = points
+                .into_iter()
+                .map(|p| {
+                    let [x, y, z] = self.bent(p);
+                    Point3::new(x, y, base + z)
+                })
+                .collect();
+            TriMesh::new(points, triangles, &Limits::DEFAULT)
+        }))
     }
 
     /// The outline at `z` above the base; `None` outside of the height.
     #[must_use]
     pub fn section(&self, z: f64) -> Option<Vec<P>> {
+        if !self.pulls.is_empty() {
+            return self.cuts(z).into_iter().max_by(|a, b| {
+                crate::floor::signed_area(a).total_cmp(&crate::floor::signed_area(b))
+            });
+        }
         let near = 1.0e-6;
         (z >= -near && z <= self.height + near)
             .then(|| self.ring((z / self.height).clamp(0.0, 1.0)))
@@ -217,7 +462,7 @@ impl Mass {
     /// The levels the sides are drawn between, as parts of the height.
     #[must_use]
     pub fn levels(&self) -> Vec<f64> {
-        let steps = if self.turn == 0.0 && self.belly == 0.0 {
+        let steps = if self.turn == 0.0 && self.belly == 0.0 && self.pulls.is_empty() {
             1
         } else {
             STEPS
@@ -232,6 +477,12 @@ impl Mass {
     /// # Errors
     /// An outline that crosses itself or encloses nothing.
     pub fn mesh(&self, base: f64) -> Result<TriMesh> {
+        self.free_mesh(base)
+            .unwrap_or_else(|| self.plain_mesh(base))
+    }
+
+    /// The body without the pulls.
+    fn plain_mesh(&self, base: f64) -> Result<TriMesh> {
         let invalid = || arc_base::Error::new(crate::error::codes::BOUNDARY_INVALID);
         let mut outline = Self {
             points: self.points.clone(),
@@ -296,7 +547,15 @@ impl Mass {
     /// Whether the outline and the shape make a body.
     #[must_use]
     pub fn is_valid(&self) -> bool {
-        self.mesh(0.0).is_ok_and(|m| m.triangle_count() > 0)
+        self.pulls.iter().all(Pull::valid)
+            && self.panels.as_ref().is_none_or(Panels::valid)
+            && self.mesh(0.0).is_ok_and(|m| {
+                m.triangle_count() > 0
+                    // Pushed through its other side it turns inside out.
+                    && (self.pulls.is_empty()
+                        || arc_mesh::measure::volume(&m, &Limits::DEFAULT)
+                            .is_ok_and(|v| v > 0.0))
+            })
             // A belly inward does not close the middle.
             && self.levels().iter().all(|t| {
                 *t >= 1.0 || 1.0 + (self.top - 1.0) * t + self.belly * 4.0 * t * (1.0 - t) > 0.01
@@ -304,8 +563,150 @@ impl Mass {
     }
 }
 
+/// The stored list of `pulls`; none when there are none.
+#[must_use]
+pub fn pulls_value(pulls: &[Pull]) -> Option<Value> {
+    let rows: Vec<[f64; 7]> = pulls
+        .iter()
+        .map(|p| {
+            let ([x, y, z], [a, b, c]) = (p.at, p.by);
+            [x, y, z, a, b, c, p.reach]
+        })
+        .collect();
+    (!rows.is_empty()).then(|| crate::topo::list(&rows))
+}
+
+fn between(a: P3, b: P3) -> f64 {
+    (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+}
+
+/// The corners and triangles of `mesh` with the long edges around the pulls cut until the bend can
+/// be seen. Both sides of an edge cut it alike, so the body stays closed.
+fn refined(mesh: &TriMesh, pulls: &[Pull]) -> (Vec<P3>, Vec<[u32; 3]>) {
+    let mut points: Vec<P3> = mesh.positions().iter().map(|p| [p.x, p.y, p.z]).collect();
+    let mut triangles = mesh.triangles().to_vec();
+    let long = |a: P3, b: P3| {
+        let length = between(a, b);
+        pulls.iter().any(|pull| {
+            length > pull.reach / 5.0 && {
+                let t: f64 = (0..3).map(|k| (pull.at[k] - a[k]) * (b[k] - a[k])).sum();
+                let t = (t / (length * length)).clamp(0.0, 1.0);
+                let near = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
+                between(near, pull.at) < pull.reach
+            }
+        })
+    };
+    for _ in 0..24 {
+        let mut middles: std::collections::HashMap<(u32, u32), u32> =
+            std::collections::HashMap::new();
+        for t in &triangles {
+            // Of each triangle only its longest edge: thin pieces do not get thinner.
+            let edge = [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]
+                .into_iter()
+                .map(|[a, b]| {
+                    let (p, q) = (points[a as usize], points[b as usize]);
+                    (between(p, q), (a.min(b), a.max(b)), p, q)
+                })
+                .max_by(|x, y| x.0.total_cmp(&y.0));
+            if let Some((_, key, p, q)) = edge
+                && long(p, q)
+                && !middles.contains_key(&key)
+                && let Ok(at) = u32::try_from(points.len())
+            {
+                points.push([0, 1, 2].map(|k| f64::midpoint(p[k], q[k])));
+                middles.insert(key, at);
+            }
+        }
+        if middles.is_empty() || triangles.len() + 2 * middles.len() > MAX_TRIANGLES {
+            break;
+        }
+        triangles = triangles
+            .into_iter()
+            .flat_map(|t| split(t, &points, &middles))
+            .collect();
+    }
+    (points, triangles)
+}
+
+/// The triangle `t` in pieces that take the middles its edges got.
+fn split(
+    t: [u32; 3],
+    points: &[P3],
+    middles: &std::collections::HashMap<(u32, u32), u32>,
+) -> Vec<[u32; 3]> {
+    let mut out = Vec::with_capacity(4);
+    let mut open = vec![t];
+    while let Some(t) = open.pop() {
+        let cut = (0..3)
+            .filter_map(|k| {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                let middle = *middles.get(&(a.min(b), a.max(b)))?;
+                let far = between(points[a as usize], points[b as usize]);
+                Some((far, [a, b, t[(k + 2) % 3]], middle))
+            })
+            .max_by(|x, y| x.0.total_cmp(&y.0));
+        match cut {
+            Some((_, [a, b, c], m)) => open.extend([[a, m, c], [m, b, c]]),
+            None => out.push(t),
+        }
+    }
+    out
+}
+
+/// The outlines of the closed `mesh` at `z`, those of holes clockwise.
+fn slices(mesh: &TriMesh, z: f64) -> Vec<Vec<P>> {
+    let (low, high) = (mesh.bounding_box().min().z, mesh.bounding_box().max().z);
+    let near = 1.0e-6;
+    if z < low - near || z > high + near {
+        return Vec::new();
+    }
+    // A little inside of the lids, and never through a corner.
+    let z = z.clamp(low + 1.0e-5, high - 1.0e-5) + 1.234_5e-7;
+    let points = mesh.positions();
+    let above = |v: u32| points.get(v as usize).is_some_and(|p| p.z > z);
+    let cross = |(a, b): (u32, u32)| -> Option<P> {
+        let (a, b) = (points.get(a as usize)?, points.get(b as usize)?);
+        let t = (z - a.z) / (b.z - a.z);
+        Some([a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t])
+    };
+    let key = |a: u32, b: u32| (a.min(b), a.max(b));
+    // Each triangle leads from the edge that goes up to the one that goes down.
+    let mut next = std::collections::BTreeMap::new();
+    for t in mesh.triangles() {
+        let (mut up, mut down) = (None, None);
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            match (above(a), above(b)) {
+                (false, true) => up = Some(key(a, b)),
+                (true, false) => down = Some(key(a, b)),
+                _ => {}
+            }
+        }
+        if let (Some(up), Some(down)) = (up, down) {
+            next.insert(down, up);
+        }
+    }
+    let mut out = Vec::new();
+    while let Some((start, mut at)) = next.pop_first() {
+        let mut ring = vec![start];
+        while at != start {
+            ring.push(at);
+            match next.remove(&at) {
+                Some(on) => at = on,
+                None => break,
+            }
+        }
+        let ring: Vec<P> = ring.into_iter().filter_map(cross).collect();
+        let ring = crate::plan::presentation::straightened(&ring, CLOSE);
+        if ring.len() >= 3 && crate::floor::signed_area(&ring).abs() > 1.0e-4 {
+            out.push(ring);
+        }
+    }
+    out
+}
+
 /// The triangles that fill the simple counterclockwise outline `points`, by their corners.
-fn caps(points: &[P]) -> Option<Vec<[u32; 3]>> {
+pub(crate) fn caps(points: &[P]) -> Option<Vec<[u32; 3]>> {
     let solid = Boundary::polygons(vec![points.to_vec()])
         .solid(1.0, 1.0)
         .ok()?;
@@ -348,11 +749,13 @@ pub fn floors(snapshot: &Snapshot, object: &Object) -> Vec<(ObjectId, f64)> {
     let Some(building) = building else {
         return Vec::new();
     };
-    let low = base(snapshot, object, &mass);
+    let (low, high) = mass.extent();
+    let base = base(snapshot, object, &mass);
+    let (low, high) = (base + low, base + high);
     spatial::storeys(snapshot, building)
         .into_iter()
         .map(|s| (s.storey.id, spatial::storey_elevation(snapshot, &s.storey)))
-        .filter(|(_, e)| *e >= low - 1.0e-6 && *e < low + mass.height - LEAST_STOREY)
+        .filter(|(_, e)| *e >= low - 1.0e-6 && *e < high - LEAST_STOREY)
         .collect()
 }
 
@@ -418,6 +821,19 @@ fn combined(a: Option<Region>, b: Option<Region>, op: BooleanOp) -> Option<Regio
 }
 
 fn outline_at(mass: &Mass, low: f64, elevation: f64) -> Option<Region> {
+    if !mass.pulls.is_empty() {
+        let (outer, holes): (Vec<_>, Vec<_>) = mass
+            .cuts(elevation - low)
+            .into_iter()
+            .partition(|ring| crate::floor::signed_area(ring) > 0.0);
+        let region = |ring: Vec<P>| Boundary::polygons(vec![ring]).region().ok();
+        let whole = outer
+            .into_iter()
+            .fold(None, |a, ring| combined(a, region(ring), BooleanOp::Union));
+        return holes.into_iter().fold(whole, |a, ring| {
+            combined(a, region(ring), BooleanOp::Difference)
+        });
+    }
     let ring = mass.section(elevation - low)?;
     Boundary::polygons(vec![ring]).region().ok()
 }
@@ -437,7 +853,7 @@ pub fn plan_at(snapshot: &Snapshot, objects: &[&Object], elevation: f64) -> Opti
     let first = objects.first()?;
     for (void, low) in voids(snapshot, first) {
         // A void that ends at this level leaves the floor on it whole.
-        if elevation >= low + void.height - 1.0e-6 {
+        if elevation >= low + void.extent().1 - 1.0e-6 {
             continue;
         }
         plan = combined(

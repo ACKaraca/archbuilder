@@ -1700,6 +1700,7 @@ fn assemble(brief: &FullBrief, f: &Frame, g: &Layout, rows: &[Rows]) -> Building
     BuildingPlan {
         name: brief.name.clone(),
         origin: [0, 0],
+        turn: 0,
         footprint: Rect::new(0, 0, g.size[0], g.size[1]),
         stairs: stairs.collect(),
         storeys,

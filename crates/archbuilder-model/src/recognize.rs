@@ -1095,6 +1095,30 @@ fn walls_of(faces: &[Seg], others: &[Seg], swings: &[Swing], columns: &[Column])
     walls
 }
 
+/// The length of `walls`, those that lie on each other once: the lines of a hatch or of the
+/// layers of a wall are read as several.
+fn score(walls: &[Run]) -> f64 {
+    // Lines of dimensions and furniture are as far apart as thick walls.
+    let mut usual: Vec<&Run> = walls.iter().filter(|w| w.thickness < 0.45).collect();
+    usual.sort_by(|a, b| far(b.a, b.b).total_cmp(&far(a.a, a.b)));
+    let mut told: Vec<&Run> = Vec::new();
+    for wall in usual {
+        let middle = [0, 1].map(|k| f64::midpoint(wall.a[k], wall.b[k]));
+        let on = |o: &&Run| {
+            let ((s0, d), (s1, _), (s, here)) =
+                (o.view.see(o.a), o.view.see(o.b), o.view.see(middle));
+            let along = o.view.see(wall.b).1 - o.view.see(wall.a).1;
+            along.abs() < 0.1 * far(wall.a, wall.b)
+                && (s0.min(s1)..=s0.max(s1)).contains(&s)
+                && (here - d).abs() < o.thickness + wall.thickness
+        };
+        if !told.iter().any(on) {
+            told.push(wall);
+        }
+    }
+    told.iter().map(|w| far(w.a, w.b)).sum()
+}
+
 /// The walls of a drawing that names no layer for them, and the layer they are on: the one whose
 /// lines make the longest walls, or every line when it holds the most of them.
 fn likely(segments: &[Seg], built: &dyn Fn(Faces<'_>) -> Vec<Run>) -> (Vec<Run>, Option<u16>) {
@@ -1107,11 +1131,6 @@ fn likely(segments: &[Seg], built: &dyn Fn(Faces<'_>) -> Vec<Run>) -> (Vec<Run>,
     if layers.len() < 2 {
         return (built(&|s| s.role.is_none()), None);
     }
-    // Lines of dimensions and furniture are as far apart as thick walls.
-    let score = |walls: &[Run]| -> f64 {
-        let usual = walls.iter().filter(|w| w.thickness < 0.45);
-        usual.map(|w| far(w.a, w.b)).sum()
-    };
     let best = layers
         .iter()
         .take(MAX_LAYERS_TRIED)
@@ -1564,6 +1583,18 @@ mod tests {
         s.line("kapi", &arc);
         s.line("kapi", &[[4.4, 2.1], [5.3, 2.1]]);
         s
+    }
+
+    #[test]
+    fn lines_that_make_walls_on_each_other_do_not_hide_the_pen_of_the_walls() {
+        let mut s = house("0.62 mm", "0.25 mm");
+        for d in [0.0, 0.15, 0.3] {
+            let ([x, y], [u, v]) = ([d, d], [8.7 - d, 5.6 - d]);
+            s.line("0.22 mm", &[[x, y], [u, y], [u, v], [x, v], [x, y]]);
+        }
+        let found = s.found();
+        assert_eq!(found.guessed.as_deref(), Some("0.62 mm"));
+        is_house(&found);
     }
 
     fn is_house(found: &Found) {

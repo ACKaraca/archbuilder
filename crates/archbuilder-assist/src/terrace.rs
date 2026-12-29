@@ -175,6 +175,7 @@ impl Sketch {
         Some(BuildingPlan {
             name: brief.name.clone(),
             origin: [0, 0],
+            turn: 0,
             footprint: Rect::new(0, 0, width, depth),
             stairs: (0..count - 1)
                 .map(|k| f.fit.in_cell(k, cell, Side::South, true))

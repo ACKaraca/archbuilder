@@ -308,6 +308,13 @@ pub enum HandleKind {
         /// The point (the start of the edge of that number).
         vertex: usize,
     },
+    /// A place of a mass it is pulled at, by its number in the mass's own list.
+    Pull {
+        /// The mass.
+        mass: ObjectId,
+        /// The place.
+        grip: usize,
+    },
     /// An edge of a roof's footprint.
     RoofEdge {
         /// The roof.
@@ -447,6 +454,11 @@ enum What {
         roof: ObjectId,
         edge: usize,
     },
+    /// A place of a mass on its way out, or up with Ctrl.
+    Pull {
+        mass: ObjectId,
+        grip: usize,
+    },
     RampEnd {
         ramp: ObjectId,
         end: bool,
@@ -481,6 +493,8 @@ struct Out {
     /// The part of what is moved that was grabbed, and where the move puts it.
     grab: Option<(Grab, V2)>,
     label: Option<(Point3, String)>,
+    /// The place and the way of a pulled mass, as its command takes them.
+    pull: Option<[V3; 2]>,
     valid: bool,
     /// The present place of what is dragged, tinted so the preview stands out.
     origin: Vec<ProductOverlay>,
@@ -959,6 +973,77 @@ fn member_ends(snapshot: &Snapshot, id: ObjectId) -> Option<([V3; 2], bool)> {
     ))
 }
 
+/// A mass that has a body of its own, and the elevation of its base.
+fn mass_of(snapshot: &Snapshot, id: ObjectId) -> Option<(archbuilder_model::mass::Mass, f64)> {
+    let object = spatial::get(snapshot, id)?;
+    let mass = archbuilder_model::mass::Mass::from_values(&object.values)?;
+    let base = archbuilder_model::mass::base(snapshot, &object, &mass);
+    Some((mass, base))
+}
+
+/// How far along `way` from `p` the line there comes closest to the view ray.
+fn along_way(p: V3, way: V3, (o, d): Ray) -> Option<f64> {
+    let w = sub3(p, o);
+    let (b, c, e, f) = (dot3(way, d), dot3(d, d), dot3(d, w), dot3(way, w));
+    let denom = dot3(way, way) * c - b * b;
+    (denom.abs() >= 1.0e-9).then(|| (b * e - c * f) / denom)
+}
+
+/// A place of a mass on its way: out of the body, or up and down with Ctrl. The new pull takes in
+/// the one that was there.
+fn drag_pull(i: &Input<'_>, id: ObjectId, grip: usize) -> Option<Out> {
+    let (mut mass, base) = mass_of(i.snapshot, id)?;
+    let (at, out_of) = *mass.grips().get(grip)?;
+    let way = if i.ctrl { [0.0, 0.0, 1.0] } else { out_of };
+    let [x, y, z] = mass.bent(at);
+    let from = [x, y, z + base];
+    let step = if i.free { 0.001 } else { HEIGHT_STEP };
+    let far = (along_way(from, way, i.ray?)? / step).round() * step;
+    let near = |p: &archbuilder_model::mass::Pull| (0..3).all(|k| (p.at[k] - at[k]).abs() < 0.005);
+    let before = mass.pulls.iter().position(near);
+    let mut by = before.map_or([0.0; 3], |k| mass.pulls[k].by);
+    for (v, w) in by.iter_mut().zip(way) {
+        *v += w * far;
+    }
+    let reach = before.map_or_else(|| mass.usual_reach(), |k| mass.pulls[k].reach);
+    let pull = archbuilder_model::mass::Pull { at, by, reach };
+    match before {
+        Some(k) => mass.pulls[k] = pull,
+        None => mass.pulls.push(pull),
+    }
+    let mut out = Out {
+        pull: Some([[at[0], at[1], at[2] + base], by]),
+        valid: far.abs() > 1.0e-9,
+        ..Out::default()
+    };
+    let place = |[x, y, z]: [f64; 3]| Point3::new(x, y, z + base);
+    let levels = mass.levels();
+    // A bent body has many levels: a few of them show its form.
+    let few = levels.len().div_ceil(6).max(1);
+    let last = levels.len().saturating_sub(1);
+    for (_, t) in levels
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| k % few == 0 || *k == last)
+    {
+        let ring = mass.bent_outline(*t);
+        out.ghost.push(ProductOverlay::Path {
+            points: ring.iter().chain(ring.first()).map(|p| place(*p)).collect(),
+            dashed: true,
+        });
+    }
+    let to = [0, 1, 2].map(|k| from[k] + way[k] * far);
+    out.ghost.push(ProductOverlay::Line {
+        from: Point3::new(from[0], from[1], from[2]),
+        to: Point3::new(to[0], to[1], to[2]),
+    });
+    out.label = Some((
+        Point3::new(to[0], to[1], to[2]),
+        length_text(far, i.unit, i.separator),
+    ));
+    Some(out)
+}
+
 /// The elevation at which the upright line through `m` comes closest to the view ray.
 fn height_on([x, y]: V2, (o, d): Ray) -> Option<f64> {
     let w = sub3([x, y, 0.0], o);
@@ -1030,6 +1115,19 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
                 }
             }
             Some(RAMP) => out.extend(ramp_handles(snapshot, *id)),
+            // Beside the plan only: there most places lie on each other.
+            Some(types::MASS) if !frame.top => {
+                if let Some((mass, base)) = mass_of(snapshot, *id) {
+                    let grips = mass.grips();
+                    out.extend(grips.iter().enumerate().map(|(grip, (p, _))| {
+                        let [x, y, z] = mass.bent(*p);
+                        Handle {
+                            kind: HandleKind::Pull { mass: *id, grip },
+                            at: [x, y, z + base],
+                        }
+                    }));
+                }
+            }
             Some(types::COLUMN | types::BEAM) => {
                 if let Some((ends, upright)) = member_ends(snapshot, *id)
                     && !(upright && frame.top)
@@ -2506,6 +2604,7 @@ impl Direct {
         let what = match hit {
             Hit::Handle(HandleKind::End { wall, end }) => end_drag(i, wall, end),
             Hit::Handle(HandleKind::Top { wall }) => What::Top { wall },
+            Hit::Handle(HandleKind::Pull { mass, grip }) => What::Pull { mass, grip },
             Hit::Handle(HandleKind::MemberEnd { member, end }) => What::MemberEnd {
                 member,
                 end,
@@ -2952,6 +3051,12 @@ impl Direct {
                 out.ghost = vec![roof_ghost(&moved, drag.z)];
                 out.label = Some((p3(at, drag.z), length_text(distance, i.unit, i.separator)));
             }
+            What::Pull { mass, grip } => {
+                let Some(dragged) = drag_pull(i, *mass, *grip) else {
+                    return;
+                };
+                out = dragged;
+            }
             What::MemberEnd { member, end, .. } => {
                 let Some((ends, upright)) = member_ends(snapshot, *member) else {
                     return;
@@ -3307,6 +3412,13 @@ impl Direct {
                 name: WALL_SET_ARC,
                 params: json!({"walls": [wall.to_string()], "through": out.to}),
             },
+            What::Pull { mass, .. } => {
+                let [at, by] = out.pull?;
+                Command {
+                    name: archbuilder_commands::free_form::MASS_PULL,
+                    params: json!({"mass": mass.to_string(), "at": at, "by": by}),
+                }
+            }
             What::Top { wall } => Command {
                 name: PROPERTY_SET,
                 params: json!({
@@ -3564,6 +3676,7 @@ impl Direct {
             Some(
                 What::End { wall, .. }
                 | What::Bulge { wall }
+                | What::Pull { mass: wall, .. }
                 | What::Top { wall }
                 | What::RoofVertex { roof: wall, .. }
                 | What::RoofEdge { roof: wall, .. }
@@ -3858,6 +3971,7 @@ fn shape(frame: &Frame, h: &Handle) -> Vec<Point3> {
         | HandleKind::RampStart(_)
         | HandleKind::RampEnd(_)
         | HandleKind::MemberEnd { .. }
+        | HandleKind::Pull { .. }
         | HandleKind::RailingPoint { .. } => vec![[-r, -r], [r, -r], [r, r], [-r, r]],
         HandleKind::Cut {
             grip: Grip::Start | Grip::End,

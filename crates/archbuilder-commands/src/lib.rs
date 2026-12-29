@@ -72,6 +72,7 @@ mod followers;
 pub mod foreign;
 pub mod foundation;
 pub mod framing;
+pub mod free_form;
 pub mod graph;
 pub mod graphics;
 pub mod group;
@@ -275,6 +276,7 @@ pub fn registry() -> Result<Registry> {
     edit::register(&mut registry)?;
     room::register(&mut registry)?;
     mass::register(&mut registry)?;
+    free_form::register(&mut registry)?;
     in_place::register(&mut registry)?;
     spaces::register(&mut registry)?;
     sun::register(&mut registry)?;

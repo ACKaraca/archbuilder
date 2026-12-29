@@ -227,6 +227,7 @@ fn design(full: FullBrief, rules: &Rules) -> Result<Plan> {
         };
         *building = plan.facing(full.street);
     }
+    estate::lay(&mut buildings, &full, rules);
     for building in &buildings {
         plan::check_tiling(building)?;
     }

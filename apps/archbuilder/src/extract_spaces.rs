@@ -111,6 +111,13 @@ const MASS_FACE: Color = Color {
     b: 0.86,
     a: 1.0,
 };
+/// Panels without a material of the library.
+const PANEL_FACE: Color = Color {
+    r: 0.62,
+    g: 0.68,
+    b: 0.74,
+    a: 1.0,
+};
 const VOID_COLOR: Color = Color {
     r: 0.85,
     g: 0.35,
@@ -143,17 +150,13 @@ pub fn extract_mass(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
         }
     }
     if m.void || m.frame {
-        let rings: Vec<(f64, Vec<[f64; 2]>)> = m
-            .levels()
-            .iter()
-            .map(|t| (base + m.height * t, m.ring(*t)))
-            .collect();
+        let rings: Vec<Vec<[f64; 3]>> = m.levels().iter().map(|t| m.bent_ring(*t)).collect();
+        let place = |[x, y, z]: &[f64; 3]| point(&[*x, *y], base + z);
         paths.extend(
-            [rings.first(), rings.last()]
-                .into_iter()
-                .flatten()
-                .map(|(z, ring)| LinePath {
-                    points: ring.iter().map(|p| point(p, *z)).collect(),
+            [m.bent_outline(0.0), m.bent_outline(1.0)]
+                .iter()
+                .map(|ring| LinePath {
+                    points: ring.iter().map(place).collect(),
                     closed: true,
                 }),
         );
@@ -161,11 +164,22 @@ pub fn extract_mass(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
             LinePath {
                 points: rings
                     .iter()
-                    .filter_map(|(z, ring)| Some(point(ring.get(k)?, *z)))
+                    .filter_map(|ring| ring.get(k).map(place))
                     .collect(),
                 closed: false,
             }
         }));
+    } else if let Some((mesh, material)) = archbuilder_model::panels::mesh(snapshot, object) {
+        let low = mesh.bounding_box().min();
+        let origin = Point3::new(low.x, low.y, low.z);
+        crate::material_panel::cover(
+            &mut out,
+            snapshot,
+            &archbuilder_model::material::Library::of(snapshot),
+            &material,
+            PANEL_FACE,
+            (mesh, origin),
+        )?;
     } else if let Some((mesh, _)) =
         mass::body(snapshot, object).filter(|(b, _)| !b.triangles().is_empty())
     {

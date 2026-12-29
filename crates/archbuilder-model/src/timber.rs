@@ -17,7 +17,7 @@ use crate::framing::{MAX_CROSS, Piece, Role, scan};
 use crate::insert::Insert;
 use crate::profile::{Section, Shape};
 use crate::roof::Surface;
-use crate::types::{self, BEAM_SYSTEM, FLOOR, ROOF, WALL, beam_system as b};
+use crate::types::{self, BEAM_SYSTEM, FLOOR, MASS, ROOF, WALL, beam_system as b};
 use crate::wall::Wall;
 use crate::{floor, framing, insert, roof, spatial, structural};
 
@@ -202,11 +202,41 @@ pub fn pieces(snapshot: &Snapshot, object: &Object) -> Vec<Piece> {
                 floor_members(&mut members, &floor::Derived::of(snapshot, &host)?, &rules)
             }
             Some(WALL) => wall_members(snapshot, &mut members, &host, &rules)?,
+            Some(MASS) => mass_members(snapshot, &mut members, &host, &rules)?,
             _ => return None,
         }
         Some(members.out)
     };
     made().unwrap_or_default()
+}
+
+/// The members under the panels of a mass: uprights and those that go around, on the grid of its
+/// panels when the spacings are theirs. Their depth points out of the body.
+fn mass_members(
+    snapshot: &Snapshot,
+    m: &mut Members<'_>,
+    host: &Object,
+    rules: &Rules,
+) -> Option<()> {
+    let mass = crate::mass::Mass::from_values(&host.values).filter(|m| !m.void)?;
+    let base = crate::mass::base(snapshot, host, &mass);
+    let around = rules.purlins.unwrap_or(rules.spacing);
+    for (from, to, out, upright) in crate::panels::lines(&mass, base, rules.spacing, around) {
+        let section = usize::from(!upright);
+        let out = arc_base::math::Vector3::new(out[0], out[1], out[2]);
+        let down = out * (rules.offset + m.sections.sizes[section][1] / 2.0);
+        let point = |p: [f64; 3]| Point3::new(p[0], p[1], p[2]) - down;
+        let (from, to) = (point(from), point(to));
+        let way = to - from;
+        if way.norm() < SHORTEST {
+            continue;
+        }
+        let [_, _, side, deep] = structural::section_axes(way.normalize(), 0.0);
+        let roll = (-out.dot(&side)).atan2(out.dot(&deep));
+        let role = if upright { Role::Post } else { Role::Purlin };
+        m.add(from, to, section, role, roll);
+    }
+    Some(())
 }
 
 /// The places of members `width` wide from `lo` to `hi`, evenly and at most `most` apart, the

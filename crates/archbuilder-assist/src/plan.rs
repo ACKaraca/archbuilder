@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::brief::{FullBrief, RoofKind, Shape, UnitShare};
 use crate::error::codes;
-use crate::geom::{Mm, Rect, Side};
+use crate::geom::{Mm, Rect, Side, meters};
 use crate::walls::At;
 
 /// What a cell is for.
@@ -243,6 +243,8 @@ pub struct BuildingPlan {
     pub name: String,
     /// Where the footprint's own origin is on the site.
     pub origin: [Mm; 2],
+    /// How far it is turned about that point, in degrees counterclockwise.
+    pub turn: i32,
     /// The bounding rectangle of the storeys.
     pub footprint: Rect,
     /// The storeys, ground storey first.
@@ -265,6 +267,45 @@ pub struct BuildingPlan {
     pub grid_x: Vec<Mm>,
     /// The y coordinates of the grid lines.
     pub grid_y: Vec<Mm>,
+}
+
+impl BuildingPlan {
+    /// The cosine and the sine of its turn.
+    #[must_use]
+    pub fn direction(&self) -> [f64; 2] {
+        direction(self.turn)
+    }
+
+    /// Where the point `p` of the footprint is on the site, in meters.
+    #[must_use]
+    pub fn place(&self, p: [Mm; 2]) -> [f64; 2] {
+        let [x, y] = p.map(meters);
+        let [cos, sin] = self.direction();
+        let [ox, oy] = self.origin.map(meters);
+        [ox + x * cos - y * sin, oy + x * sin + y * cos]
+    }
+
+    /// The corners of its footprint on the site, in meters.
+    #[must_use]
+    pub fn corners(&self) -> [[f64; 2]; 4] {
+        let f = self.footprint;
+        [[f.x0, f.y0], [f.x1, f.y0], [f.x1, f.y1], [f.x0, f.y1]].map(|p| self.place(p))
+    }
+}
+
+/// The cosine and the sine of a turn in degrees; those of a quarter turn are whole.
+#[must_use]
+pub fn direction(degrees: i32) -> [f64; 2] {
+    match degrees.rem_euclid(360) {
+        0 => [1.0, 0.0],
+        90 => [0.0, 1.0],
+        180 => [-1.0, 0.0],
+        270 => [0.0, -1.0],
+        other => {
+            let (sin, cos) = f64::from(other).to_radians().sin_cos();
+            [cos, sin]
+        }
+    }
 }
 
 /// How much a finding weighs.

@@ -15,7 +15,7 @@ use archbuilder_model::framing::Role;
 use archbuilder_model::timber::{
     self, LONGEST_RANGE, MAX_PLATES, OFFSET_RANGE, Rules, SPACING_RANGE,
 };
-use archbuilder_model::types::{FLOOR, ROOF, WALL, beam_system as b};
+use archbuilder_model::types::{FLOOR, MASS, ROOF, WALL, beam_system as b};
 use archbuilder_model::{framing, spatial, structural, units};
 
 use crate::performance_window::{Message, Say};
@@ -115,6 +115,26 @@ const WALL_SECTIONS: [Message; 3] = [
         message_id: "ab-frame-headers",
     },
 ];
+const MASSES: Message = Message {
+    message_id: "ab-frame-masses",
+};
+const UPRIGHTS: Message = Message {
+    message_id: "ab-frame-uprights",
+};
+const AROUND: Message = Message {
+    message_id: "ab-frame-around",
+};
+const INSIDE: Message = Message {
+    message_id: "ab-frame-inside",
+};
+const MASS_SECTIONS: [Message; 2] = [
+    Message {
+        message_id: "ab-frame-upright-section",
+    },
+    Message {
+        message_id: "ab-frame-around-section",
+    },
+];
 const USUAL: Message = Message {
     message_id: "ab-frame-usual",
 };
@@ -140,6 +160,7 @@ enum Host {
     Roof,
     Wall,
     Floor,
+    Mass,
 }
 
 /// The roofs, walls or floors selected and the frames they have, read once for each state.
@@ -181,6 +202,28 @@ pub fn toggle() {
     });
 }
 
+/// Opens the window, whether it was open or not.
+pub fn open() {
+    if !WINDOW.with_borrow(|w| w.as_ref().is_some_and(|w| w.open)) {
+        toggle();
+    }
+}
+
+/// The rules that lay members under the joints of the panels of the mass `id`.
+fn under_panels(snapshot: &Snapshot, id: ObjectId) -> Option<Rules> {
+    let mass = spatial::get(snapshot, id).and_then(|o| {
+        let is = spatial::type_of(snapshot, id).as_deref() == Some(MASS);
+        archbuilder_model::mass::Mass::from_values(&o.values).filter(|_| is)
+    })?;
+    let panels = mass.panels.unwrap_or_default();
+    Some(Rules {
+        spacing: panels.width,
+        purlins: Some(panels.height),
+        offset: panels.depth,
+        ..Rules::default()
+    })
+}
+
 impl Window {
     fn read(&mut self, snapshot: &Snapshot, selected: &[ObjectId]) {
         if let Some(r) = &self.read
@@ -199,6 +242,7 @@ impl Window {
                     Some(WALL) => Some((host, Host::Wall)),
                     Some(ROOF) => Some((host, Host::Roof)),
                     Some(FLOOR) => Some((host, Host::Floor)),
+                    Some(MASS) => Some((host, Host::Mass)),
                     _ => None,
                 }
             })
@@ -225,6 +269,7 @@ impl Window {
             self.rules = first
                 .and_then(|f| timber::of(&f.values))
                 .map(|(_, rules)| rules)
+                .or_else(|| under_panels(snapshot, *hosts.first()?))
                 .unwrap_or_default();
             self.sections = [b::SECTION, b::SECOND_SECTION, b::THIRD_SECTION].map(|at| match first
                 .and_then(|f| f.values.get(at))
@@ -312,6 +357,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                     Host::Roof => &ROOFS,
                     Host::Wall => &WALLS,
                     Host::Floor => &FLOORS,
+                    Host::Mass => &MASSES,
                 };
                 kit::note(ui, &say.with(title, &count));
                 form(ui, read.kind, &mut w.rules, &mut w.sections, &say);
@@ -383,6 +429,12 @@ fn form(ui: &mut Ui, kind: Host, rules: &mut Rules, sections: &mut [String; 3], 
                 rules.posts = None;
             }
         }
+        Host::Mass => {
+            length(ui, &say.text(&UPRIGHTS), &mut rules.spacing, SPACING_RANGE);
+            let around = rules.purlins.get_or_insert(rules.spacing);
+            length(ui, &say.text(&AROUND), around, SPACING_RANGE);
+            length(ui, &say.text(&INSIDE), &mut rules.offset, OFFSET_RANGE);
+        }
         Host::Floor => under_floor(ui, rules, &mut sections[0], say),
     }
 }
@@ -444,6 +496,7 @@ fn sections(ui: &mut Ui, kind: Host, typed: &mut [String; 3], say: &Say<'_>) {
         let labels: &[Message] = match kind {
             Host::Roof => &ROOF_SECTIONS,
             Host::Wall => &WALL_SECTIONS,
+            Host::Mass => &MASS_SECTIONS,
             Host::Floor => std::slice::from_ref(&MEMBER_SECTION),
         };
         for (label, text) in labels.iter().zip(typed) {
@@ -499,13 +552,13 @@ fn buttons(
                 .with("hosts", ids(&read.hosts))
                 .with("spacing", rules.spacing);
             let (roof, wall, floor) = (
-                read.kind == Host::Roof,
+                matches!(read.kind, Host::Roof | Host::Mass),
                 read.kind == Host::Wall,
                 read.kind == Host::Floor,
             );
             intent = match read.kind {
                 Host::Wall => intent.with("plates", rules.plates),
-                Host::Roof => intent.with("offset", rules.offset),
+                Host::Roof | Host::Mass => intent.with("offset", rules.offset),
                 Host::Floor => intent.with("tight", rules.tight),
             };
             for (name, value) in [

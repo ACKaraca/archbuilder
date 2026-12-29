@@ -38,6 +38,7 @@ pub mod sheet_items;
 pub mod solar;
 pub mod standards;
 pub mod title_block;
+mod trace;
 pub mod underlay;
 pub use archbuilder_model::time;
 mod validate;

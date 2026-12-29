@@ -284,7 +284,7 @@ pub(crate) fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
 
 pub mod legend;
 pub mod pictorial;
-mod presentation;
+pub(crate) mod presentation;
 mod services;
 pub mod surface;
 pub mod symbols;
@@ -1388,7 +1388,12 @@ impl PlanSource<'_> {
     fn mass_object(&self, object: &Object) -> Option<SourceObject> {
         let mass = crate::mass::Mass::from_values(&object.values)?;
         let mut out = SourceObject::new(Category::Component.key(), styles(self.scale, self.tone));
-        let c = curve(&mass.points, true)?;
+        let ring: Vec<_> = mass
+            .bent_outline(0.0)
+            .iter()
+            .map(|p| [p[0], p[1]])
+            .collect();
+        let c = curve(&ring, true)?;
         out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY));
         Some(out)
     }
@@ -2146,6 +2151,10 @@ fn hide_structure(def: &mut ViewDef, view_type: &str, view: &Object) {
     }
 }
 
+/// The tests of what covers what in one drawing: a site of several blocks from above takes some
+/// times the default of `arc-view`, and past the bound the drawing would be empty.
+const MAX_OCCLUSION_TESTS: u64 = 1_000_000_000;
+
 fn definition(
     settings: &PlanView,
     range: (f64, f64, Option<f64>),
@@ -2155,6 +2164,7 @@ fn definition(
     let (bottom, cut, top) = range;
     let mut def = ViewDef::plan(PlanRange::new(cut, bottom, top));
     def.scale = settings.scale;
+    def.limits.max_occlusion_tests = MAX_OCCLUSION_TESTS;
     def.detail = match settings.detail {
         Detail::Coarse => DetailLevel::Coarse,
         Detail::Medium => DetailLevel::Medium,

@@ -1717,7 +1717,9 @@ ab-assist-new-conversation = Yeni konuşma
 ab-assist-design-form = Bina tasarla
 ab-assist-trace = Altlıktan model
 ab-assist-trace-hint = Duvarlar, kapılar, pencereler, kolonlar, merdivenler, mobilyalar ve mahaller planın çizgilerinden, bloklarından ve yazılarından okunur. Sonuç bir öneridir: siz uygulamadan hiçbir şey değişmez.
-ab-assist-trace-none = Planların altında henüz bir çizim yok. Önce Altlık ile bir DXF ya da DWG dosyası ekleyin; görüntülerde ve PDF sayfalarında okunacak çizgi yoktur.
+ab-assist-trace-none = Planların altında henüz bir çizim yok. Önce Altlık ile bir DXF, DWG ya da PDF dosyası veya bir görüntü ekleyin.
+ab-assist-trace-picture = Bu altlık bir görüntü. Önce Hizala ile gerçek ölçüsünü verin, sonra çizgilerini okutun. Çizgiler ayrı bir altlık olur; bir programla çizilmiş PDF sayfasının kendi çizgileri ve yazıları alınır.
+ab-assist-trace-read = Çizgileri oku
 ab-assist-trace-underlay = Altlık
 ab-assist-trace-storey = Kat
 ab-assist-trace-layers = Katmanlar neyi gösteriyor
@@ -2216,6 +2218,7 @@ cmd-prompt-param =
         [level] Seviyeyi girin.
         [line] Çizgiyi girin.
         [link] Bağlantıyı girin.
+        [mass] Kütleyi girin.
         [material] Malzemeyi girin.
         [title_block] Anteti girin.
         [member] Taşıyıcı öğeyi girin.
@@ -2420,6 +2423,8 @@ ab-tool-mass-build = Kütleden oluştur
 ab-tool-mass-build-hint = Seçili kütleden duvar, döşeme ve çatı
 ab-tool-mass-push = Yüzeyi it
 ab-tool-mass-push-hint = Kütlenin bir kenarına, sonra gideceği yere tıklayın
+ab-tool-mass-free = Serbest biçim
+ab-tool-mass-free-hint = Kütleyi tutamaklarından çekin ve yüzeyine panel döşeyin
 ab-tool-mass-wall = Kütleden duvar
 ab-tool-mass-wall-hint = Kütlenin bir kenarına tıklayın: her kata bir duvar
 ab-tool-mass-curtain = Kütleden giydirme
@@ -3202,6 +3207,7 @@ ab-numbering-along = Çizgi boyunca…
 ab-numbering-along-hint = Planda öğelerin üzerinden geçen noktalara tıklayın, sonra Enter'a basın. Kat seçilmediyse planın katı numaralanır. Çizgiye 5 m'den uzak olanlar numarasını korur.
 ab-schedules-new-tiles = Karo Metrajı
 ab-schedules-new-member-cuts = Karkas Kesim Listesi
+ab-schedules-new-panels = Kütle Panelleri
 ab-schedules-new-formwork = Kalıp ve İskele Metrajı
 ab-schedules-new-finishes = Mahal Bitiş Listesi
 ab-schedule-col-rooms = Mahaller
@@ -3672,6 +3678,9 @@ ab-schedule-col-bill-work = İş kalemi
 ab-schedule-col-room = Mahal
 ab-schedule-col-surface = Yüzey
 ab-schedule-col-tile-size = Karo (cm)
+ab-schedule-col-size = Kenarlar (mm)
+ab-schedule-col-warp = Burulma
+ab-schedule-col-total-area = Toplam alan
 ab-schedule-col-whole-tiles = Tam karo
 ab-schedule-col-cut-tiles = Kesilen karo
 ab-schedule-col-tiles = Alınacak karo
@@ -3816,6 +3825,12 @@ ab-prop-struct-deck = Trapez sac
 ab-prop-struct-cored = Boşluklu döşeme elemanı
 ab-programme-broken = Program hesaplanamıyor: işler birbirini döngüyle bekliyor ya da bir değer eksik.
 ab-frame-floors = Seçili döşeme: { $count }
+ab-frame-masses = Seçili kütle: { $count }
+ab-frame-uprights = Dikme aralığı (cm)
+ab-frame-around = Yatay eleman aralığı (cm)
+ab-frame-inside = Yüzeyin altında (cm)
+ab-frame-upright-section = Dikmeler
+ab-frame-around-section = Yatay elemanlar
 ab-frame-joists = Kiriş
 ab-frame-units = Hazır eleman
 ab-frame-sheets = Trapez sac
@@ -3974,3 +3989,31 @@ ab-lateral-finding-open = Döşemenin üçte birinden çoğu boşluk.
 ab-lateral-finding-notched = Döşemede iki yönde de beşte birden büyük çıkıntı ya da girinti var.
 ab-lateral-finding-hanging = Altında taşıyan olmadan bu katta başlayan kolon ya da duvar var.
 ab-lateral-finding-drift = Kat, alttaki kata göre izin verilenden çok ötelenir.
+
+## Free forms
+
+ab-free-title = Serbest biçim
+ab-free-select = Bir kütle seçin.
+ab-free-how = Kütleyi dışa çekmek veya içe itmek için 3B görünümde tutamaklarını sürükleyin. Ctrl ile yukarı aşağı, Alt ile 1 mm adımla gider.
+ab-free-pulls = Çekilen yerler
+ab-free-pull = { $number }: { $far } m, etki
+ab-free-reach = Yüzeyin bu yerin çevresinde ne kadar uzağa kadar büküldüğü, metre
+ab-free-take-off = Çekmeyi geri al
+ab-free-clear = Tüm çekmeleri geri al
+ab-free-panels = Paneller
+ab-free-grid = Izgara
+ab-free-shifted = Kaydırmalı
+ab-free-diamond = Baklava
+ab-free-triangle = Üçgen
+ab-free-width = En çok genişlik (cm)
+ab-free-height = En çok yükseklik (cm)
+ab-free-joint = Derz (cm)
+ab-free-depth = Kalınlık (cm)
+ab-free-material = Malzeme
+ab-free-top = Üst yüzeye de
+ab-free-now = { $count } panel, { $kinds } çeşit, { $area } m²
+ab-free-warp = En çok burulan panel düzleminden { $warp } mm sapıyor. Üçgenler her zaman düzdür.
+ab-free-lay = Panel döşe
+ab-free-remove = Panelleri kaldır
+ab-free-list = Panel listesi
+ab-free-frame = Arkasına karkas…

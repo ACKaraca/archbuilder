@@ -124,6 +124,8 @@ pub enum CategoryParam {
     Tiles,
     /// The members of frames, beam systems and trusses by length.
     MemberCuts,
+    /// The panels of masses.
+    Panels,
 }
 
 impl From<CategoryParam> for Category {
@@ -153,6 +155,7 @@ impl From<CategoryParam> for Category {
             CategoryParam::Views => Self::Views,
             CategoryParam::Revisions => Self::Revisions,
             CategoryParam::MemberCuts => Self::MemberCuts,
+            CategoryParam::Panels => Self::Panels,
             CategoryParam::BarList => Self::BarList,
             CategoryParam::Connections => Self::Connections,
             CategoryParam::Bill => Self::Bill,

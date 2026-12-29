@@ -356,12 +356,7 @@ pub(crate) fn moved_values(
     let bad = || Error::new(codes::KIND_MISMATCH);
     if key == MASS {
         let mass = Mass::from_values(values).ok_or_else(bad)?;
-        let mass = Mass {
-            name: name.to_owned(),
-            points: mass.points.iter().map(|p| xf.point(*p)).collect(),
-            ..mass
-        };
-        Ok(mass.values())
+        Ok(mass.moved(xf, name).values())
     } else if key == SEPARATION {
         let line = Separation::from_values(values).ok_or_else(bad)?;
         Ok(line.moved(xf).values(name))

@@ -1159,6 +1159,7 @@ fn building(
             [mm(p.x0), mm(p.y0), mm(p.x1), mm(p.y1)],
             [past * 100 + docs::EAVE; 4],
             mark * scale,
+            |p| p.map(crate::geom::meters),
         );
     }
     let seen = there

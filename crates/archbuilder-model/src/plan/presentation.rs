@@ -281,7 +281,7 @@ fn double_area(ring: &[P2]) -> f64 {
 }
 
 /// `ring` with the corners that lie within `within` of the line past them left out.
-fn straightened(ring: &[P2], within: f64) -> Vec<P2> {
+pub(crate) fn straightened(ring: &[P2], within: f64) -> Vec<P2> {
     let Some(first) = ring.first() else {
         return Vec::new();
     };

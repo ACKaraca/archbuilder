@@ -21,7 +21,7 @@ pub const MAX_ITEMS: usize = 5000;
 pub const AMOUNT_RANGE: (f64, f64) = (0.0, 1.0e12);
 
 /// What a work item measures, with its names in English and Turkish.
-pub const SOURCES: [(Category, &str, &str); 22] = [
+pub const SOURCES: [(Category, &str, &str); 23] = [
     (Category::Materials, "Materials", "Malzemeler"),
     (Category::Walls, "Walls", "Duvarlar"),
     (Category::Floors, "Floors", "Döşemeler"),
@@ -39,6 +39,7 @@ pub const SOURCES: [(Category, &str, &str); 22] = [
     (Category::Foundations, "Foundations", "Temeller"),
     (Category::Tiles, "Tiles", "Karolar"),
     (Category::MemberCuts, "Frame members", "Karkas elemanları"),
+    (Category::Panels, "Panels of masses", "Kütle panelleri"),
     (
         Category::Formwork,
         "Formwork and scaffolds",

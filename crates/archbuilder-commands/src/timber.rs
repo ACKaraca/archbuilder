@@ -7,8 +7,9 @@ use arc_command::error::codes::PARAMS_INVALID;
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Object, Value};
 use archbuilder_model::framing::{BeamSystem, MAX_CROSS, MAX_POINTS, SpacingRule};
+use archbuilder_model::mass::Mass;
 use archbuilder_model::timber::{self, Rules};
-use archbuilder_model::types::{self, BEAM_SYSTEM, FLOOR, ROOF, WALL, beam_system as b};
+use archbuilder_model::types::{self, BEAM_SYSTEM, FLOOR, MASS, ROOF, WALL, beam_system as b};
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{defaults, floor, roof, spatial};
 use schemars::JsonSchema;
@@ -31,6 +32,9 @@ pub const UNIT: &str = "HC200x1200";
 /// The section of posts without one.
 pub const POST: &str = "T100x100";
 
+/// The section of the members under the panels of a mass without one.
+pub const MULLION: &str = "T80x160";
+
 struct Message {
     message_id: &'static str,
 }
@@ -40,7 +44,7 @@ struct Message {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetFrame {
-    /// The roofs, walls and floors; the selected ones when absent.
+    /// The roofs, walls, floors and masses; the selected ones when absent.
     #[serde(default)]
     pub hosts: Option<Vec<IdParam>>,
     /// The most the rafters or studs stand apart, center to center; 0.6 m when absent.
@@ -111,7 +115,7 @@ fn hosts(ctx: &Context<'_>, given: Option<&Vec<IdParam>>) -> Result<Vec<ObjectId
     let is = |id: &ObjectId| {
         matches!(
             spatial::type_of(ctx.snapshot(), *id).as_deref(),
-            Some(ROOF | WALL | FLOOR)
+            Some(ROOF | WALL | FLOOR | MASS)
         )
     };
     let ids: Vec<ObjectId> = match given {
@@ -150,6 +154,10 @@ fn outline(ctx: &Context<'_>, host: &Object, tight: bool) -> Option<(Vec<[f64; 2
             .next()?;
         let joist = if tight { UNIT } else { JOIST };
         return Some((outline, [joist; 3].map(str::to_owned)));
+    }
+    if spatial::type_of(ctx.snapshot(), host.id).as_deref() == Some(MASS) {
+        let mass = Mass::from_values(&host.values).filter(|m| !m.void)?;
+        return Some((mass.points, [MULLION; 3].map(str::to_owned)));
     }
     let wall = Wall::of(ctx.snapshot(), host)?;
     let (low, high) = wall.core_extent();
@@ -198,12 +206,26 @@ fn set_frame(ctx: &mut Context<'_>, p: SetFrame) -> Result<SetFrameResult> {
     if !rules.valid() {
         return Err(invalid());
     }
-    let text = serde_json::to_string(&rules).map_err(|_| invalid())?;
     let given = [p.section, p.second_section, p.third_section];
     let mut frames = Vec::with_capacity(hosts.len());
     for host in hosts {
         let host = spatial::get(ctx.txn()?.snapshot(), host).ok_or_else(invalid)?;
         let storey = host.header.owner.ok_or_else(invalid)?;
+        // The members of a mass lie under the joints of its panels when nothing else is said.
+        let panels = Mass::from_values(&host.values)
+            .filter(|_| spatial::type_of(ctx.snapshot(), host.id).as_deref() == Some(MASS))
+            .and_then(|m| m.panels);
+        let mut rules = rules.clone();
+        if let Some(panels) = panels {
+            if p.spacing.is_none() {
+                rules.spacing = panels.width;
+            }
+            rules.purlins = rules.purlins.or(Some(panels.height));
+            if p.offset.is_none() {
+                rules.offset = panels.depth;
+            }
+        }
+        let text = serde_json::to_string(&rules).map_err(|_| invalid())?;
         let (mut points, usual) = outline(ctx, &host, rules.tight).ok_or_else(|| none(&host))?;
         points.truncate(MAX_POINTS);
         let mut sections = Vec::with_capacity(3);

@@ -247,8 +247,7 @@ fn all(plan: &Plan, target: &Target) -> Vec<Step> {
         plan.buildings.first(),
         matches!(target, Target::Existing { .. }),
     ) {
-        let [x, y] = building.origin;
-        let corner = |cx: Mm, cy: Mm| [meters(cx + x), meters(cy + y)];
+        let corner = |x: Mm, y: Mm| building.place([x, y]);
         let points = [
             corner(plot.x0, plot.y0),
             corner(plot.x1, plot.y0),
@@ -355,10 +354,7 @@ struct Facades {
 
 impl Emitter<'_> {
     fn point(&self, p: [Mm; 2]) -> Value {
-        json!([
-            meters(p[0] + self.building.origin[0]),
-            meters(p[1] + self.building.origin[1])
-        ])
+        json!(self.building.place(p))
     }
 
     fn points(&self, points: &[[Mm; 2]]) -> Value {
@@ -797,13 +793,15 @@ impl Emitter<'_> {
         let first = offset((away, if outer { along } else { 0 }));
         let chosen = places.into_iter().map(offset).find(free).unwrap_or(first);
         labels.push(space(chosen));
+        let [cos, sin] = self.building.direction();
+        let [dx, dy] = chosen.map(meters);
         self.tags.push(
             Step::new(
                 "archbuilder.annotation.tag",
                 json!({
                     "view": self.storey(k),
                     "element": reference(name),
-                    "offset": [meters(chosen[0]), meters(chosen[1])],
+                    "offset": [dx * cos - dy * sin, dx * sin + dy * cos],
                     "mark_only": true,
                 }),
             )
@@ -1247,6 +1245,7 @@ impl Emitter<'_> {
     }
 
     fn furniture(&mut self, k: usize, storey: &StoreyPlan) {
+        let turn = f64::from(self.building.turn).to_radians();
         for piece in self.pieces(k, storey) {
             let quarter = std::f64::consts::FRAC_PI_2;
             self.push(
@@ -1255,7 +1254,7 @@ impl Emitter<'_> {
                     "storey": self.storey(k),
                     "type": reference(family_name(piece.family)),
                     "point": self.point(piece.at),
-                    "rotation": f64::from(piece.turns) * quarter,
+                    "rotation": f64::from(piece.turns) * quarter + turn,
                 }),
             );
         }
@@ -1775,9 +1774,17 @@ pub fn inset(points: &[[Mm; 2]], by: Mm) -> Vec<[Mm; 2]> {
 /// The rectangle around everything a building has on the ground, on the site.
 #[must_use]
 pub fn site_rect(building: &BuildingPlan) -> Rect {
-    let [x, y] = building.origin;
-    let f = building.footprint;
-    Rect::new(f.x0 + x, f.y0 + y, f.x1 + x, f.y1 + y)
+    let corners = building.corners();
+    let end = |axis: usize, pick: fn(f64, f64) -> f64| {
+        let all = corners.iter().map(|c| c[axis]);
+        mm(all.reduce(pick).unwrap_or(0.0))
+    };
+    Rect::new(
+        end(0, f64::min),
+        end(1, f64::min),
+        end(0, f64::max),
+        end(1, f64::max),
+    )
 }
 
 #[cfg(test)]

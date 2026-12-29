@@ -295,6 +295,7 @@ fn corridor(
     Ok(BuildingPlan {
         name: brief.name.clone(),
         origin: [0, 0],
+        turn: 0,
         footprint: Rect::new(0, 0, floor.length, depth),
         storeys,
         stairs,
@@ -652,6 +653,7 @@ fn built(
     BuildingPlan {
         name: brief.name.clone(),
         origin: [0, 0],
+        turn: 0,
         footprint: Rect::new(0, 0, a, h),
         storeys,
         stairs: std::iter::once(&floors.core)

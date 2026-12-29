@@ -36,6 +36,12 @@ const LAYERS: Message = Message {
 const START: Message = Message {
     message_id: "ab-assist-trace-start",
 };
+const PICTURE: Message = Message {
+    message_id: "ab-assist-trace-picture",
+};
+const READ: Message = Message {
+    message_id: "ab-assist-trace-read",
+};
 const UNKNOWN: Message = Message {
     message_id: "ab-assist-trace-unknown",
 };
@@ -116,6 +122,10 @@ pub struct TraceForm {
     plans: Vec<String>,
     /// Whether each of them becomes its own storey.
     several: bool,
+    /// The picture whose lines are to be read, once a person asks for it.
+    pub picture: Option<ObjectId>,
+    /// The underlays there were before that: the new one is chosen when it comes.
+    before: Vec<ObjectId>,
 }
 
 impl TraceForm {
@@ -182,7 +192,16 @@ impl TraceForm {
         if !all.iter().any(|(id, _)| Some(*id) == self.underlay) {
             self.underlay = all.first().map(|(id, _)| *id);
         }
+        if !self.before.is_empty()
+            && let Some((id, _)) = all.iter().find(|(id, _)| !self.before.contains(id))
+        {
+            self.underlay = Some(*id);
+            self.before.clear();
+        }
         self.read_layers(snapshot);
+        let picture = self
+            .underlay
+            .filter(|id| spatial::get(snapshot, *id).is_some_and(|o| is_picture(&o)));
         let screen = ui.ctx().content_rect();
         let (mut open, mut start) = (true, false);
         egui::Window::new(say(localize, &TITLE, &[]))
@@ -199,6 +218,15 @@ impl TraceForm {
                 }
                 kit::note(ui, &say(localize, &HINT, &[]));
                 choice(ui, &say(localize, &UNDERLAY, &[]), &mut self.underlay, &all);
+                if picture.is_some() {
+                    kit::note(ui, &say(localize, &PICTURE, &[]));
+                    ui.add_space(gap);
+                    if kit::primary(ui, &say(localize, &READ, &[]), idle).clicked() {
+                        self.picture = picture;
+                        self.before = all.iter().map(|(id, _)| *id).collect();
+                    }
+                    return;
+                }
                 let storeys = storeys(snapshot);
                 choice(ui, &say(localize, &STOREY, &[]), &mut self.storey, &storeys);
                 if self.plans.len() > 1 {
@@ -238,14 +266,17 @@ impl TraceForm {
     }
 }
 
-/// The underlays that hold lines, with their names.
+/// Whether an underlay is a picture, whose lines are still to be read.
+fn is_picture(object: &arc_doc::Object) -> bool {
+    let kind = types::text(&object.values, types::underlay::KIND);
+    matches!(kind, Some("png" | "jpeg" | "pdf"))
+}
+
+/// The underlays with their names, those that hold lines first.
 fn drawings(snapshot: &Snapshot) -> Vec<(ObjectId, String)> {
-    spatial::objects(snapshot, types::UNDERLAY)
-        .iter()
-        .filter(|o| {
-            let kind = types::text(&o.values, types::underlay::KIND);
-            !matches!(kind, Some("png" | "jpeg" | "pdf"))
-        })
+    let mut all = spatial::objects(snapshot, types::UNDERLAY).to_vec();
+    all.sort_by_key(|o| is_picture(o));
+    all.iter()
         .map(|o| (o.id, name_of(&o.values, types::underlay::NAME)))
         .collect()
 }
