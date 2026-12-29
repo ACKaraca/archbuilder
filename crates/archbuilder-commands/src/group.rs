@@ -9,13 +9,16 @@
 //! writes it into the definition, then regenerates every instance. An element edited directly is
 //! not overwritten silently: its fingerprint no longer matches the instance's checks, so a
 //! regeneration that would overwrite it is refused. `separate` turns an instance into ordinary
-//! elements with new identifiers and returns the pairs.
+//! elements with new identifiers and returns the pairs. The move, copy, rotate and mirror commands
+//! take an instance as one thing ([`move_instances`], [`copy_instances`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::id::Identifier;
 use arc_base::{Error, ObjectId, Result};
-use arc_command::prompt::{Accept, PointDims, PromptSequence, PromptStep};
+use arc_command::prompt::{
+    Accept, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
+};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Header, Snapshot, Value};
 use archbuilder_model::group::{self, Definition, Instance, Member};
@@ -48,6 +51,8 @@ pub const GROUP_EXCLUDE: &str = "archbuilder.group.exclude";
 pub const GROUP_SET_EXCEPTION: &str = "archbuilder.group.set_exception";
 /// The identifier of the command that separates an instance into ordinary elements.
 pub const GROUP_SEPARATE: &str = "archbuilder.group.separate";
+/// Selects the whole instance that the selected element belongs to.
+pub const GROUP_SELECT: &str = "archbuilder.group.select";
 /// The identifier of the command that deletes an unused group definition.
 pub const GROUP_DELETE: &str = "archbuilder.group.delete";
 
@@ -178,11 +183,114 @@ fn instance_in(ctx: &Context<'_>, given: Option<IdParam>) -> Result<ObjectId> {
     if let Some(IdParam(id)) = given {
         return Ok(id);
     }
-    ctx.selection()
+    let snapshot = ctx.snapshot();
+    let is_instance =
+        |id: &ObjectId| spatial::type_of(snapshot, *id).as_deref() == Some(GROUP_INSTANCE);
+    if let Some(id) = ctx.selection().iter().copied().find(is_instance) {
+        return Ok(id);
+    }
+    // An element that an instance made stands for the instance.
+    group::instances(snapshot)
         .iter()
-        .copied()
-        .find(|id| spatial::type_of(ctx.snapshot(), *id).as_deref() == Some(GROUP_INSTANCE))
+        .find(|i| {
+            let mut children = i.checks.keys().map(|m| group::member_id(i.id, *m));
+            children.any(|c| ctx.selection().contains(&c))
+        })
+        .map(|i| i.id)
         .ok_or_else(|| Error::new(codes::NOTHING_SELECTED))
+}
+
+/// Selects every element of the instance the selection has an element of; the move, copy, rotate
+/// and mirror commands then take it as one thing.
+fn select_group(ctx: &mut Context<'_>, p: InstanceParam) -> Result<()> {
+    let instance = instance_in(ctx, p.instance)?;
+    let (inst, _) = load(ctx.snapshot(), instance)?;
+    let objects = inst
+        .checks
+        .keys()
+        .map(|m| IdParam(group::member_id(instance, *m)))
+        .collect();
+    crate::structure::select_objects(
+        ctx,
+        crate::structure::SelectObjects {
+            objects,
+            mode: crate::structure::SelectMode::default(),
+            gesture: None,
+        },
+    )
+}
+
+/// The prompts of `archbuilder.group.place`: which group, by name, and where. The only group there
+/// is needs no question.
+#[derive(Debug)]
+pub struct PlacePrompts;
+
+impl PromptMachine for PlacePrompts {
+    fn next(&self, state: &PromptState<'_>) -> Result<Step> {
+        let mut names: Vec<String> = group::definitions(state.snapshot)
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        names.sort_by_key(|n| names::fold(n));
+        let first = names
+            .first()
+            .ok_or_else(|| Error::new(archbuilder_model::error::codes::GROUP_DEFINITION_MISSING))?;
+        let mut group = (names.len() == 1).then(|| first.clone());
+        let mut origin = None;
+        for answer in state.answers {
+            match &answer.input {
+                PromptInput::Text(name) => group = Some(name.clone()),
+                PromptInput::Point(p) => origin = Some([p.x, p.y]),
+                _ => {}
+            }
+        }
+        let Some(group) = group else {
+            return Ok(Step::Ask(
+                Prompt::new(
+                    "group",
+                    MessageId {
+                        message_id: "ab-prompt-group",
+                    }
+                    .message_id,
+                    Accept::Text {
+                        min_chars: 1,
+                        max_chars: Some(256),
+                    },
+                )
+                .with_default(PromptInput::Text(first.clone()))
+                .with_arg("names", names.join(", ")),
+            ));
+        };
+        let Some(origin) = origin else {
+            return Ok(Step::Ask(
+                Prompt::new(
+                    "origin",
+                    MessageId {
+                        message_id: "ab-prompt-group-origin",
+                    }
+                    .message_id,
+                    Accept::Point {
+                        dims: PointDims::Two,
+                    },
+                )
+                .with_arg("name", group),
+            ));
+        };
+        let mut params = serde_json::Map::new();
+        params.insert("group".into(), group.into());
+        params.insert("origin".into(), serde_json::json!(origin));
+        if let Some(storey) = state.preset.get("storey") {
+            params.insert("storey".into(), storey.clone());
+        }
+        Ok(Step::Done(params))
+    }
+
+    fn check(&self, state: &PromptState<'_>, _: &Prompt, input: &PromptInput) -> Result<()> {
+        match input {
+            PromptInput::Text(name) => definition_named(state.snapshot, name).map(|_| ()),
+            _ => Ok(()),
+        }
+    }
 }
 
 fn load(snapshot: &Snapshot, instance: ObjectId) -> Result<(Instance, Definition)> {
@@ -391,6 +499,12 @@ fn regenerate(
             group::placed_values(m.kind, &m.object.values, &chain, inst.mirror, wall_length)
                 .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         group::relink(&mut values, &children);
+        if m.kind == types::WALL && Wall::top_level(&values).is_some() {
+            let above = spatial::get(&snap, owner)
+                .and_then(|s| spatial::level_above(&snap, &s))
+                .map(|level| Value::Reference(level.id));
+            set_opt(&mut values, types::wall::TOP_LEVEL, above);
+        }
         apply_exceptions(&mut values, m, &inst);
         ctx.txn()?.create(
             m.kind,
@@ -697,6 +811,10 @@ fn capture(ctx: &mut Context<'_>, instance: ObjectId) -> Result<BTreeSet<ObjectI
         };
         accepted.insert(m.id);
         let mut source = object.values.clone();
+        slab_as_seen(&snap, m.kind, &mut source);
+        if m.kind == types::WALL {
+            wall_as_seen(&snap, &object, &mut source, object.header.owner);
+        }
         let mut wall_length = 0.0;
         if group::is_insert_kind(m.kind) {
             // The owner of a generated door is the generated wall already.
@@ -827,7 +945,19 @@ struct Closure {
     rooms: BTreeSet<ObjectId>,
     runs: BTreeSet<ObjectId>,
     structure: BTreeSet<ObjectId>,
+    /// Floors, ceilings, stairs, ramps, railings and separation lines.
+    others: BTreeSet<ObjectId>,
 }
+
+/// The kinds of [`Closure::others`].
+const OTHERS: [&str; 6] = [
+    types::FLOOR,
+    types::CEILING,
+    types::STAIR,
+    types::RAMP,
+    types::RAILING,
+    types::SEPARATION,
+];
 
 fn closure(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<Closure> {
     let mut c = Closure {
@@ -837,6 +967,7 @@ fn closure(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<Closure> {
         rooms: BTreeSet::new(),
         runs: BTreeSet::new(),
         structure: BTreeSet::new(),
+        others: BTreeSet::new(),
     };
     let take_wall = |c: &mut Closure, wall: ObjectId| -> Result<()> {
         if c.walls.insert(wall) {
@@ -871,6 +1002,9 @@ fn closure(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<Closure> {
             types::RUN => {
                 c.runs.insert(*id);
             }
+            other if OTHERS.contains(&other) => {
+                c.others.insert(*id);
+            }
             other if archbuilder_model::structural::KINDS.contains(&other) => {
                 take_structure(snapshot, &mut c, *id)?;
             }
@@ -879,6 +1013,7 @@ fn closure(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<Closure> {
             }
         }
     }
+    take_railings(snapshot, &mut c);
     // Bars and strips hosted by a wall travel with it; a taken host of another host is followed.
     let walls: Vec<ObjectId> = c.walls.iter().copied().collect();
     for object in spatial::objects(snapshot, types::REBAR) {
@@ -902,10 +1037,32 @@ fn closure(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<Closure> {
         && c.rooms.is_empty()
         && c.runs.is_empty()
         && c.structure.is_empty()
+        && c.others.is_empty()
     {
         return Err(Error::new(codes::NOTHING_SELECTED));
     }
     Ok(c)
+}
+
+/// A stair, a ramp or a floor takes the railings on it; a railing takes what it stands on.
+fn take_railings(snapshot: &Snapshot, c: &mut Closure) {
+    let railings: Vec<(ObjectId, ObjectId)> = spatial::objects(snapshot, types::RAILING)
+        .iter()
+        .filter_map(|o| match o.values.get(types::railing::HOST) {
+            Some(Some(Value::Reference(host))) => Some((o.id, *host)),
+            _ => None,
+        })
+        .collect();
+    for (railing, host) in &railings {
+        if c.others.contains(railing) {
+            c.others.insert(*host);
+        }
+    }
+    for (railing, host) in railings {
+        if c.others.contains(&host) {
+            c.others.insert(railing);
+        }
+    }
 }
 
 fn references(values: &[Option<Value>]) -> impl Iterator<Item = ObjectId> {
@@ -966,7 +1123,55 @@ fn standalone(snapshot: &Snapshot, id: ObjectId, key: &str) -> Result<Vec<Option
             *slot = value;
         }
     }
+    slab_as_seen(snapshot, key, &mut values);
+    // A railing continues only to a railing of the same storey, which may be no member.
+    if key == types::RAILING {
+        set_opt(&mut values, types::railing::CONTINUES_TO, None);
+    }
     Ok(values)
+}
+
+/// The top of the wall `values` that stands on `storey`: the level above stays, and means the
+/// level above wherever the group stands; another level becomes the height the wall has now.
+fn wall_as_seen(
+    snapshot: &Snapshot,
+    object: &arc_doc::Object,
+    values: &mut [Option<Value>],
+    storey: Option<ObjectId>,
+) {
+    let Some(top) = Wall::top_level(values) else {
+        return;
+    };
+    if let Some(wall) = Wall::of(snapshot, object) {
+        set(values, types::wall::HEIGHT, types::length(wall.height));
+    }
+    let above = storey
+        .and_then(|s| spatial::get(snapshot, s))
+        .and_then(|s| spatial::level_above(snapshot, &s));
+    if above.is_none_or(|level| level.id != top) {
+        set_opt(values, types::wall::TOP_LEVEL, None);
+    }
+}
+
+/// The corners of a floor or a ceiling that follow walls, stored where they are now.
+fn slab_as_seen(snapshot: &Snapshot, key: &str, values: &mut [Option<Value>]) {
+    use archbuilder_model::ceiling::Ceiling;
+    use archbuilder_model::floor::Floor;
+    let (shape, at) = match key {
+        types::FLOOR => (Floor::from_values(values), types::floor::VERTICES),
+        types::CEILING => (
+            Ceiling::from_values(values).map(|c| c.shape),
+            types::ceiling::VERTICES,
+        ),
+        _ => return,
+    };
+    if let Some(shape) = shape {
+        let boundary = shape.boundary_in(snapshot);
+        let still = archbuilder_model::transform::Xform::Translate([0.0, 0.0]);
+        let (vertices, _) =
+            crate::modify::floor_vertices(&shape, boundary.as_ref(), &still, &|_| None);
+        set(values, at, Floor::vertex_values(&vertices));
+    }
 }
 
 /// The level index as a stored value; a level that is none is stored as the first.
@@ -980,7 +1185,7 @@ fn levels_of(snapshot: &Snapshot, c: &Closure) -> Result<(Vec<ObjectId>, Vec<f64
     let mut storeys: Vec<ObjectId> = Vec::new();
     let mut owners: BTreeSet<Option<ObjectId>> = BTreeSet::new();
     let members = c.walls.iter().chain(&c.components).chain(&c.rooms);
-    for id in members.chain(&c.runs).chain(&c.structure) {
+    for id in members.chain(&c.runs).chain(&c.structure).chain(&c.others) {
         let storey = spatial::get(snapshot, *id).and_then(|o| o.header.owner);
         owners.insert(
             storey
@@ -1030,6 +1235,13 @@ fn origin_of(snapshot: &Snapshot, c: &Closure, given: Option<[f64; 2]>) -> [f64;
                 Some([body.frame.0.x, body.frame.0.y])
             })
         })
+        .or_else(|| {
+            let object = c.others.iter().find_map(|id| spatial::get(snapshot, *id))?;
+            let values = &object.values;
+            archbuilder_model::floor::Floor::from_values(values)
+                .and_then(|f| f.vertices.first().map(|v| v.point))
+                .or_else(|| archbuilder_model::stair::Stair::from_values(values).map(|s| s.start))
+        })
         .unwrap_or([0.0, 0.0])
 }
 
@@ -1056,7 +1268,9 @@ fn copy_members(
         let object = expect(snapshot, *id, WALL)?;
         let wall =
             Wall::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-        let mut values = group::placed_values(WALL, &object.values, &unplace, false, wall.length())
+        let mut own = object.values.clone();
+        wall_as_seen(snapshot, &object, &mut own, object.header.owner);
+        let mut values = group::placed_values(WALL, &own, &unplace, false, wall.length())
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         let base = types::text(&object.values, 0)
             .unwrap_or_default()
@@ -1109,14 +1323,27 @@ fn copy_members(
     let mut structure: Vec<(ObjectId, String)> = c
         .structure
         .iter()
+        .chain(&c.others)
         .filter_map(|id| Some((*id, spatial::type_of(snapshot, *id)?)))
         .collect();
     structure.sort_by_key(|(_, key)| group::depth(key));
+    // Elements of two storeys may share a name; in the group each has its own.
+    let mut taken: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (id, key) in structure {
         let own = standalone(snapshot, id, &key)?;
         let mut values = group::placed_values(&key, &own, &unplace, false, 0.0)
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         group::relink(&mut values, &made);
+        if let Some(name) = types::text(&values, 0).map(str::to_owned) {
+            let used = taken.entry(key.clone()).or_default();
+            let name = if used.contains(&names::fold(&name)) {
+                crate::transfer::free_name(used, &name)
+            } else {
+                name
+            };
+            used.push(names::fold(&name));
+            set(&mut values, 0, Value::String(name));
+        }
         let new = create(ctx, &key, Some(group_id), values)?;
         made.insert(id, new);
         let storey = spatial::get(snapshot, id).and_then(|o| o.header.owner);
@@ -1198,8 +1425,84 @@ fn definition_named(snapshot: &Snapshot, text: &str) -> Result<Definition> {
         .ok_or_else(|| Error::new(archbuilder_model::error::codes::GROUP_DEFINITION_MISSING))
 }
 
+/// Moves the instances `ids` by `xf`, each as one thing: its place, turn and mirror change and its
+/// elements are made again there.
+///
+/// # Errors
+/// `GROUP_EDITED` when an element was changed directly.
+pub(crate) fn move_instances(
+    ctx: &mut Context<'_>,
+    ids: &[ObjectId],
+    xf: &archbuilder_model::transform::Xform,
+) -> Result<()> {
+    for id in ids {
+        let (inst, _) = load(ctx.txn()?.snapshot(), *id)?;
+        refuse_other_bonds(ctx.txn()?.snapshot(), *id)?;
+        let (at, angle, mirror) = group::moved_placing(inst.origin, inst.rotation, inst.mirror, xf);
+        for (field, value) in [
+            ("origin_x", types::length(at[0])),
+            ("origin_y", types::length(at[1])),
+            ("rotation", types::angle(angle)),
+            ("mirror", Value::Bool(mirror)),
+        ] {
+            ctx.txn()?.modify(*id, FieldPath::new(field), Some(value))?;
+        }
+        regenerate(ctx, *id, &BTreeSet::new())?;
+    }
+    Ok(())
+}
+
+/// Places the instances `ids` again where `xf` puts them, on the storey `target` when named. What
+/// an instance leaves out and the offsets of its elements are kept; its texts are its own.
+/// Returns the elements made.
+///
+/// # Errors
+/// `GROUP_LEVELS_UNMAPPED` when the building has no storeys for the levels of the group.
+pub(crate) fn copy_instances(
+    ctx: &mut Context<'_>,
+    ids: &[ObjectId],
+    xf: &archbuilder_model::transform::Xform,
+    target: Option<ObjectId>,
+) -> Result<Vec<ObjectId>> {
+    let mut out = Vec::new();
+    for id in ids {
+        let source = expect(ctx.txn()?.snapshot(), *id, GROUP_INSTANCE)?;
+        let (inst, def) = load(ctx.txn()?.snapshot(), *id)?;
+        let (at, angle, mirror) = group::moved_placing(inst.origin, inst.rotation, inst.mirror, xf);
+        let placed = place_group(
+            ctx,
+            PlaceGroup {
+                group: def.id.to_string(),
+                storey: target.or(inst.storey).map(IdParam),
+                levels: target
+                    .is_none()
+                    .then(|| inst.level_map.iter().copied().map(IdParam).collect()),
+                origin: at,
+                rotation: Some(angle),
+                mirror,
+                name: None,
+            },
+        )?;
+        let new = placed.instance.0;
+        for (field, slot) in [
+            ("exclusions", types::group_instance::EXCLUSIONS),
+            (
+                "offset_exceptions",
+                types::group_instance::OFFSET_EXCEPTIONS,
+            ),
+        ] {
+            let value = source.values.get(slot).cloned().flatten();
+            ctx.txn()?.modify(new, FieldPath::new(field), value)?;
+        }
+        regenerate(ctx, new, &BTreeSet::new())?;
+        let (inst, _) = load(ctx.txn()?.snapshot(), new)?;
+        out.extend(inst.checks.keys().map(|m| group::member_id(new, *m)));
+    }
+    Ok(out)
+}
+
 fn place_group(ctx: &mut Context<'_>, p: PlaceGroup) -> Result<GroupPlaced> {
-    let snap = ctx.snapshot().clone();
+    let snap = ctx.txn()?.snapshot().clone();
     let def = definition_named(&snap, &p.group)?;
     let first = match p.storey {
         Some(IdParam(id)) => expect(&snap, id, types::STOREY)?,
@@ -1595,30 +1898,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             .message_id,
             place_group,
         )
-        .with_prompts(
-            PromptSequence::new()
-                .step(PromptStep::new(
-                    "group",
-                    MessageId {
-                        message_id: "ab-prompt-group",
-                    }
-                    .message_id,
-                    Accept::Text {
-                        min_chars: 1,
-                        max_chars: Some(256),
-                    },
-                ))
-                .step(PromptStep::new(
-                    "origin",
-                    MessageId {
-                        message_id: "ab-prompt-group-origin",
-                    }
-                    .message_id,
-                    Accept::Point {
-                        dims: PointDims::Two,
-                    },
-                )),
-        ),
+        .with_prompt(std::sync::Arc::new(PlacePrompts)),
     )?;
     registry.register(CommandSpec::new(
         GROUP_EDIT,
@@ -1668,6 +1948,22 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         .message_id,
         separate,
     ))?;
+    registry.register(
+        CommandSpec::new(
+            GROUP_SELECT,
+            MessageId {
+                message_id: "ab-cmd-group-select-label",
+            }
+            .message_id,
+            MessageId {
+                message_id: "ab-cmd-group-select-description",
+            }
+            .message_id,
+            select_group,
+        )
+        .with_undo(arc_command::UndoBehavior::NotUndoable)
+        .with_permissions([arc_command::Permission::Read]),
+    )?;
     registry.register(CommandSpec::new(
         GROUP_DELETE,
         MessageId {

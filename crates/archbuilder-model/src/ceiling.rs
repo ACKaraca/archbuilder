@@ -448,3 +448,46 @@ pub fn of_storey(snapshot: &Snapshot, storey: ObjectId) -> Vec<Arc<Derived>> {
         .filter_map(|o| derived(snapshot, o))
         .collect()
 }
+
+/// The grid origin and rotation and the slope arrow of the ceiling values `values` under `xf`.
+pub fn moved_values(values: &mut [Option<Value>], xf: &crate::transform::Xform) {
+    use types::ceiling as c;
+    let m = |values: &[Option<Value>], at| types::meters(values, at);
+    let angle = |values: &[Option<Value>], at| match values.get(at) {
+        Some(Some(Value::Quantity(q))) => q.value(),
+        _ => 0.0,
+    };
+    let toward = |from: [f64; 2], theta: f64| {
+        let (a, b) = (
+            xf.point(from),
+            xf.point([from[0] + theta.cos(), from[1] + theta.sin()]),
+        );
+        (b[1] - a[1]).atan2(b[0] - a[0])
+    };
+    let origin = [
+        m(values, c::GRID_X).unwrap_or(0.0),
+        m(values, c::GRID_Y).unwrap_or(0.0),
+    ];
+    let rotation = toward(origin, angle(values, c::GRID_ROTATION));
+    let at = xf.point(origin);
+    let slope = match (m(values, c::SLOPE_X), m(values, c::SLOPE_Y)) {
+        (Some(x), Some(y)) => {
+            let direction = toward([x, y], angle(values, c::SLOPE_DIRECTION));
+            Some((xf.point([x, y]), direction))
+        }
+        _ => None,
+    };
+    let mut put = |slot: usize, value: Value| {
+        if let Some(v) = values.get_mut(slot) {
+            *v = Some(value);
+        }
+    };
+    put(c::GRID_X, types::length(at[0]));
+    put(c::GRID_Y, types::length(at[1]));
+    put(c::GRID_ROTATION, types::angle(rotation));
+    if let Some((p, direction)) = slope {
+        put(c::SLOPE_X, types::length(p[0]));
+        put(c::SLOPE_Y, types::length(p[1]));
+        put(c::SLOPE_DIRECTION, types::angle(direction));
+    }
+}

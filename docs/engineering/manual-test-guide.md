@@ -1993,8 +1993,8 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
   report counts them, `ab-io-loss-mesh-hosted-family`); their openings are cut in the walls and
   they are in IFC.
 - **Curved family forms** (blend, revolve, sweep) wait for `arc-brep`.
-- **Groups:** nested groups and group packages are not built; moving or copying an instance as a
-  unit is not built; floors, stairs, shafts and family inserts are refused as members.
+- **Groups:** nested groups and group packages are not built; roofs, shafts and family inserts are
+  refused as members; the floors of a group do not follow its walls.
 - **Hosts other than walls** for doors and windows are specifications only.
 - **Rafters** are not elements; only the rafter cut at the eave exists.
 - **IFC4 and IFC2X3 files are read through the IFC4X3 tables** in a build without their own

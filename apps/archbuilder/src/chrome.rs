@@ -3622,6 +3622,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-group-select",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-group-select-hint",
+                            }),
+                            archbuilder_commands::group::GROUP_SELECT,
+                            "select",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-group-edit",
                             },
                             Some(Message {

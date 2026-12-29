@@ -1,7 +1,8 @@
 //! Model groups (AB-PHASE-010 to AB-PHASE-013): a repeated unit defined once and placed many times.
 //!
 //! A group definition (`archbuilder.group`) owns its member records: walls, doors, windows,
-//! wall openings, family components and rooms, copied with new identifiers and kept in
+//! wall openings, floors, ceilings, stairs, ramps, railings, family components, structure and
+//! rooms, copied with new identifiers and kept in
 //! definition-local coordinates (the plan point of the definition's reference point is the
 //! origin, no rotation). The members are not part of the building: [`crate::spatial::objects`]
 //! leaves them out, so every reader, view, schedule and export sees only what the instances
@@ -27,13 +28,19 @@ use arc_base::id::Identifier;
 use arc_base::{Error, ObjectId};
 use arc_doc::{Object, Snapshot, Value};
 
+use crate::ceiling::Ceiling;
 use crate::curtain::child_id;
 use crate::error::codes;
 use crate::family::loaded::Component;
+use crate::floor::Floor;
 use crate::foundation::Foundation;
 use crate::insert::Hand;
+use crate::railing::Railing;
+use crate::ramp::Ramp;
 use crate::run::Run;
+use crate::separation::Separation;
 use crate::spatial;
+use crate::stair::Stair;
 use crate::transform::Xform;
 use crate::types::{self, GROUP, GROUP_INSTANCE, STOREY, group, group_instance};
 use crate::wall::Wall;
@@ -46,7 +53,7 @@ pub const MAX_LEVELS: usize = 16;
 pub const MEMBER_ROLE: u32 = 0x4752_5550;
 /// The element kinds a definition may hold. Hosted kinds (doors, windows and wall openings) are
 /// members with their wall as owner.
-pub const MEMBER_KINDS: [&str; 14] = [
+pub const MEMBER_KINDS: [&str; 20] = [
     types::WALL,
     types::DOOR,
     types::WINDOW,
@@ -61,6 +68,12 @@ pub const MEMBER_KINDS: [&str; 14] = [
     types::TRUSS,
     types::REBAR,
     types::CONNECTION,
+    types::FLOOR,
+    types::CEILING,
+    types::STAIR,
+    types::RAMP,
+    types::RAILING,
+    types::SEPARATION,
 ];
 /// The text exception kinds: the name of an element, and the number of a room.
 pub const TEXT_KINDS: [&str; 2] = ["name", "number"];
@@ -83,7 +96,7 @@ pub fn is_insert_kind(key: &str) -> bool {
 pub fn depth(key: &str) -> u8 {
     match key {
         types::REBAR | types::CONNECTION => 2,
-        types::FOUNDATION => 1,
+        types::FOUNDATION | types::RAILING => 1,
         k if is_insert_kind(k) => 1,
         _ => 0,
     }
@@ -433,6 +446,43 @@ pub fn placing(origin: [f64; 2], rotation: f64, mirror: bool) -> Vec<Xform> {
     chain
 }
 
+/// Where an instance at `origin`, turned by `rotation` and perhaps mirrored, stands after `xf`.
+#[must_use]
+pub fn moved_placing(
+    origin: [f64; 2],
+    rotation: f64,
+    mirror: bool,
+    xf: &Xform,
+) -> ([f64; 2], f64, bool) {
+    let at = xf.point(origin);
+    // The heading of the x axis of the definition; a mirrored one looks the other way.
+    let sign = if mirror { -1.0 } else { 1.0 };
+    let ahead = xf.point([
+        origin[0] + sign * rotation.cos(),
+        origin[1] + sign * rotation.sin(),
+    ]);
+    let mirror = mirror != xf.reflects();
+    let sign = if mirror { -1.0 } else { 1.0 };
+    let heading = (sign * (ahead[1] - at[1])).atan2(sign * (ahead[0] - at[0]));
+    (at, heading, mirror)
+}
+
+/// The instances of which every element that they generate is in `elements`.
+#[must_use]
+pub fn whole_instances(
+    snapshot: &Snapshot,
+    elements: &std::collections::BTreeSet<ObjectId>,
+) -> Vec<(ObjectId, Vec<ObjectId>)> {
+    instances(snapshot)
+        .into_iter()
+        .filter_map(|i| {
+            let children: Vec<ObjectId> = i.checks.keys().map(|m| member_id(i.id, *m)).collect();
+            (!children.is_empty() && children.iter().all(|c| elements.contains(c)))
+                .then_some((i.id, children))
+        })
+        .collect()
+}
+
 /// The inverse of [`placing`]: from the plan back to definition-local coordinates.
 #[must_use]
 pub fn unplacing(origin: [f64; 2], rotation: f64, mirror: bool) -> Vec<Xform> {
@@ -515,6 +565,80 @@ fn placed_room(values: &[Option<Value>], chain: &[Xform]) -> Vec<(usize, Value)>
     out
 }
 
+/// The values `new` over `values`; what `new` does not reach stays.
+fn over(values: &[Option<Value>], new: Vec<Option<Value>>) -> Vec<Option<Value>> {
+    let mut out = values.to_vec();
+    out.resize(out.len().max(new.len()), None);
+    for (slot, value) in out.iter_mut().zip(new) {
+        *slot = value;
+    }
+    out
+}
+
+/// [`placed_values`] of a floor or a ceiling: its corners, its slope and the grid of a ceiling.
+/// Edges that follow a wall keep to the points stored.
+fn placed_slab(
+    kind: &str,
+    values: &[Option<Value>],
+    chain: &[Xform],
+) -> Option<Vec<Option<Value>>> {
+    use types::{ceiling, floor};
+    let slab = kind == types::FLOOR;
+    let mut vertices = if slab {
+        Floor::from_values(values)?.vertices
+    } else {
+        Ceiling::from_values(values)?.shape.vertices
+    };
+    let mut out = values.to_vec();
+    for xf in chain {
+        for v in &mut vertices {
+            v.point = xf.point(v.point);
+            v.edge = None;
+            if xf.reflects() {
+                v.bulge = -v.bulge;
+            }
+        }
+        if slab {
+            crate::floor::moved_slope(&mut out, xf);
+        } else {
+            crate::ceiling::moved_values(&mut out, xf);
+        }
+    }
+    let (corners, arcs) = if slab {
+        (floor::VERTICES, floor::ARCS)
+    } else {
+        (ceiling::VERTICES, ceiling::ARCS)
+    };
+    out.resize(out.len().max(arcs + 1), None);
+    out[corners] = Some(Floor::vertex_values(&vertices));
+    out[arcs] = Floor::arc_values(&vertices);
+    Some(out)
+}
+
+/// [`placed_values`] of a stair, a ramp, a railing or a room separation line.
+fn placed_way(kind: &str, values: &[Option<Value>], chain: &[Xform]) -> Option<Vec<Option<Value>>> {
+    let name = types::text(values, 0).unwrap_or_default();
+    let mut out = values.to_vec();
+    for xf in chain {
+        let new = match kind {
+            // The top is the level above the storey the stair is placed on.
+            types::STAIR => Stair::moved_values(&out, name, xf, true)?,
+            types::RAMP => {
+                let moved = Ramp::from_values(&out)?.moved(xf);
+                Ramp {
+                    top_level: None,
+                    ..moved
+                }
+                .values(name)
+            }
+            types::RAILING => Railing::from_values(&out)?.moved(xf).values(name),
+            _ => Separation::from_values(&out)?.moved(xf).values(name),
+        };
+        out = over(&out, new);
+    }
+    Some(out)
+}
+
 /// The values of a member under `chain`, which maps definition-local coordinates to the plan.
 /// `wall_length` is the length of the member's host wall, for a hosted member; `mirrored` says
 /// whether the chain reflects. `None` when the values do not hold a member of `kind`.
@@ -528,6 +652,13 @@ pub fn placed_values(
 ) -> Option<Vec<Option<Value>>> {
     if crate::structural::KINDS.contains(&kind) {
         return placed_structure(kind, values, chain, mirrored);
+    }
+    match kind {
+        types::FLOOR | types::CEILING => return placed_slab(kind, values, chain),
+        types::STAIR | types::RAMP | types::RAILING | types::SEPARATION => {
+            return placed_way(kind, values, chain);
+        }
+        _ => {}
     }
     let mut out = values.to_vec();
     let mut put = |at: usize, value: Value| {
@@ -731,6 +862,25 @@ mod tests {
             placed[types::insert::HAND],
             Some(Value::Enum(Hand::Left.flipped().code()))
         );
+    }
+
+    #[test]
+    fn a_moved_instance_stands_where_its_members_went() {
+        let mirrors = Xform::mirror([1.0, 2.0], [4.0, 3.0]).unwrap();
+        let turns = Xform::Rotate {
+            base: [2.0, -1.0],
+            angle: 1.1,
+        };
+        for mirror in [false, true] {
+            for xf in [mirrors, turns, Xform::Translate([3.0, 4.0])] {
+                let (at, angle, flipped) = moved_placing([5.0, 6.0], 0.7, mirror, &xf);
+                for p in [[1.0, 2.0], [-4.5, 0.25]] {
+                    let old = xf.point(through(&placing([5.0, 6.0], 0.7, mirror), p));
+                    let new = through(&placing(at, angle, flipped), p);
+                    assert!((old[0] - new[0]).abs() < 1e-9 && (old[1] - new[1]).abs() < 1e-9);
+                }
+            }
+        }
     }
 
     #[test]
