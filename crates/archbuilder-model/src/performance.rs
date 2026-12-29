@@ -101,6 +101,14 @@ pub struct Settings {
     pub night: f64,
     /// The share of the sun the blinds keep out when it is strong; the hourly figures only.
     pub blinds: f64,
+    /// The times an hour open windows change the air of a room; the comfort only.
+    pub open_air: f64,
+    /// What people do, in met; the comfort only.
+    pub activity: f64,
+    /// What people wear on cold days, in clo; the comfort only.
+    pub winter_clothes: f64,
+    /// What people wear on warm days, in clo; the comfort only.
+    pub summer_clothes: f64,
 }
 
 /// A mild climate by the sea and a gas boiler, until a value is given.
@@ -129,6 +137,10 @@ impl Default for Settings {
             bridge_edge: 0.15,
             night: 0.0,
             blinds: 0.0,
+            open_air: 3.0,
+            activity: 1.2,
+            winter_clothes: 1.0,
+            summer_clothes: 0.5,
         }
     }
 }
@@ -184,6 +196,11 @@ impl Settings {
                 .iter()
                 .all(|v| within(*v, 0.0, 2.0))
             && within(self.night, 0.0, 15.0)
+            && within(self.open_air, 0.0, 50.0)
+            && within(self.activity, 0.8, 4.0)
+            && [self.winter_clothes, self.summer_clothes]
+                .iter()
+                .all(|v| within(*v, 0.0, 2.0))
     }
 
     /// `low` in January, `high` in July and a wave between them, in month `month` from 0; south of

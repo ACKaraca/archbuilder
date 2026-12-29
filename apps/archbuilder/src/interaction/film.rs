@@ -18,8 +18,10 @@ use archbuilder_commands::error::codes;
 use archbuilder_commands::walk::VIEW_SET_WALK;
 use archbuilder_io::photo::{self as traced, Paths, Progress};
 use archbuilder_io::picture::{
-    Background, Horizon, SaveImage, SaveVideo, Video, jpeg, lay_behind, write_image,
+    Background, Horizon, Rendering, SaveImage, SavePresentation, SaveVideo, Video, jpeg,
+    lay_behind, write_image,
 };
+use archbuilder_io::presentation::{self, Way};
 use archbuilder_model::model_view::{self as mv, Camera, ModelView};
 use archbuilder_model::spatial;
 use archbuilder_model::types::MODEL_VIEW;
@@ -59,6 +61,18 @@ const TRACING: Message = Message {
     message_id: "ab-film-tracing",
 };
 
+const TURNS: Message = Message {
+    message_id: "ab-film-page-around",
+};
+const WALKS: Message = Message {
+    message_id: "ab-film-page-walk",
+};
+const HOW: Message = Message {
+    message_id: "ab-film-page-hint",
+};
+
+/// The pictures of a turn around the model, and of a walk through it, in a page.
+const STOPS: usize = 36;
 /// The pictures drawn ahead of the thread that writes them.
 const AHEAD: usize = 3;
 
@@ -74,6 +88,13 @@ impl Route {
             walk: view.walk.clone()?,
             fov: view.camera.map_or(mv::DEFAULT_FOV, |c| c.fov),
         })
+    }
+
+    /// The cameras of `count` pictures from the start to the end of the way.
+    fn stops(&self, count: usize) -> Vec<ViewFrame> {
+        #[allow(clippy::cast_precision_loss, reason = "at most 36 000 frames")]
+        let at = |k: usize| self.at(k as f64 / (count.max(2) - 1) as f64);
+        (0..count).filter_map(at).collect()
     }
 
     /// The camera at `t` of the way, from 0 to 1.
@@ -101,8 +122,8 @@ type Drawn = (Result<arc_gpu::Image>, Horizon);
 
 /// A picture or a video that is being saved.
 struct Film {
-    /// The cameras: one picture of a view, or the frames of a walk.
-    route: std::result::Result<Route, ViewFrame>,
+    /// The camera of each picture asked of the viewport; none for a photorealistic one.
+    cameras: Vec<ViewFrame>,
     size: (u32, u32),
     /// The frames asked for, written and wanted.
     next: usize,
@@ -149,7 +170,56 @@ fn write_picture(pictures: &Receiver<Drawn>, path: &Path, background: Background
     };
     let mut image = image?;
     lay_behind(&mut image.rgba8, image.width, background, horizon);
-    write_image(path, &image.rgba8, image.width, image.height)
+    write_image(path, &image.rgba8, (image.width, image.height), false)
+}
+
+/// Waits for the pictures of `names`, [`STOPS`] for each, and writes them as a page.
+fn write_presentation(
+    pictures: &Receiver<Drawn>,
+    p: &SavePresentation,
+    (language, title, hint): (&str, &str, &str),
+    names: Vec<String>,
+    written: &Progress,
+) -> Result<()> {
+    let mut ways = Vec::new();
+    for name in names {
+        let mut way = Way {
+            name,
+            pictures: Vec::new(),
+        };
+        for _ in 0..STOPS {
+            let Ok((image, horizon)) = pictures.recv() else {
+                return Err(stopped());
+            };
+            let mut image = image?;
+            lay_behind(&mut image.rgba8, image.width, p.background, horizon);
+            way.pictures
+                .push(jpeg(&image.rgba8, image.width, image.height)?);
+            written.rows.fetch_add(1, Ordering::Relaxed);
+        }
+        ways.push(way);
+    }
+    let page = presentation::page((language, title, hint), (p.width, p.height), &ways);
+    archbuilder_commands::export_file::write_path(Path::new(&p.path), page.as_bytes())
+}
+
+/// The cameras of a turn around what `camera` looks at, the first where it stands.
+fn turn(camera: &Camera) -> Vec<ViewFrame> {
+    let [x, y] = [0, 1].map(|k: usize| camera.eye[k] - camera.target[k]);
+    (0..STOPS)
+        .filter_map(|k| {
+            #[allow(clippy::cast_precision_loss, reason = "a few dozen")]
+            let (sin, cos) = (std::f64::consts::TAU * k as f64 / STOPS as f64).sin_cos();
+            frame_of(&Camera {
+                eye: [
+                    camera.target[0] + x * cos - y * sin,
+                    camera.target[1] + x * sin + y * cos,
+                    camera.eye[2],
+                ],
+                ..*camera
+            })
+        })
+        .collect()
 }
 
 /// Writes the pictures as they come as the frames of a video, beside the file first, so that a
@@ -197,6 +267,23 @@ fn on_white(rgba: &mut [u8]) {
 
 fn stopped() -> Error {
     Error::new(arc_base::error::codes::CANCELLED)
+}
+
+/// The parameters of `intent`. The command line gives every value as text: numbers and yes or no
+/// are read out of it.
+fn read<T: serde::de::DeserializeOwned>(intent: &Intent) -> Result<T> {
+    let mut params = intent.params.clone();
+    for (key, value) in &mut params {
+        let read = value
+            .as_str()
+            .filter(|_| key != "path")
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+            .filter(|v| v.is_number() || v.is_boolean());
+        if let Some(read) = read {
+            *value = read;
+        }
+    }
+    serde_json::from_value(params.into()).map_err(|e| Error::new(PARAMS_INVALID).with_source(e))
 }
 
 impl WallInteraction {
@@ -306,8 +393,13 @@ impl WallInteraction {
         cx: &InteractionContext<'_>,
         intent: &Intent,
     ) -> Result<()> {
-        let p: SaveImage = serde_json::from_value(intent.params.clone().into())
-            .map_err(|e| Error::new(PARAMS_INVALID).with_source(e))?;
+        let mut p: SaveImage = read(intent)?;
+        if p.around {
+            p.height = p.width / 2;
+            if p.rendering == Rendering::View {
+                p.rendering = Rendering::Draft;
+            }
+        }
         p.check()?;
         let height = p.height;
         let Some(view) = self.view_3d(cx) else {
@@ -319,7 +411,7 @@ impl WallInteraction {
             let write = self.traced(cx, p, paths)?;
             // Rows of the picture take the place of frames; the viewport draws none of them.
             self.film(
-                Err(*cx.camera()),
+                Vec::new(),
                 ((0, 0), usize::try_from(height).unwrap_or(1), view),
                 path,
                 write,
@@ -330,7 +422,7 @@ impl WallInteraction {
             return Ok(());
         }
         self.film(
-            Err(*cx.camera()),
+            vec![*cx.camera()],
             ((p.width, p.height), 1, view),
             path,
             move |pictures, _| write_picture(pictures, &to, p.background),
@@ -357,7 +449,10 @@ impl WallInteraction {
                 .map(|b| [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]]),
             sky: p.background == Background::Sky,
         };
-        let camera = photo::view(cx.camera());
+        let camera = traced::View {
+            around: p.around,
+            ..photo::view(cx.camera())
+        };
         Ok(move |_: &Receiver<Drawn>, progress: &Progress| {
             let scene = photo::scene(&snapshot, &shown, &progress.stop)?;
             let size = (p.width, p.height);
@@ -365,7 +460,7 @@ impl WallInteraction {
             if p.background == Background::White {
                 on_white(&mut rgba);
             }
-            write_image(Path::new(&p.path), &rgba, p.width, p.height)
+            write_image(Path::new(&p.path), &rgba, size, p.around)
         })
     }
 
@@ -375,8 +470,7 @@ impl WallInteraction {
         cx: &InteractionContext<'_>,
         intent: &Intent,
     ) -> Result<()> {
-        let p: SaveVideo = serde_json::from_value(intent.params.clone().into())
-            .map_err(|e| Error::new(PARAMS_INVALID).with_source(e))?;
+        let p: SaveVideo = read(intent)?;
         p.check()?;
         let Some(view) = self.view_3d(cx) else {
             return Ok(());
@@ -398,7 +492,7 @@ impl WallInteraction {
         let path = PathBuf::from(&p.path);
         let to = path.clone();
         self.film(
-            Ok(route),
+            route.stops(total),
             ((p.width, p.height), total, view),
             path,
             move |pictures, written| write_video(pictures, &to, &p, (total, written)),
@@ -406,9 +500,52 @@ impl WallInteraction {
         Ok(())
     }
 
+    /// Saves the open 3D view as a page for the browser, with its walk when it has one.
+    pub(super) fn save_presentation(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        intent: &Intent,
+    ) -> Result<()> {
+        let p: SavePresentation = read(intent)?;
+        p.check()?;
+        let Some(view) = self.view_3d(cx) else {
+            return Ok(());
+        };
+        let snapshot = cx.document()?.snapshot();
+        let route = view
+            .and_then(|id| mv::settings(&snapshot, id))
+            .and_then(|v| Route::of(&v));
+        let language = cx.language().to_owned();
+        let mut say = |m: &Message| {
+            self.localizer(&language)
+                .map_or_else(String::new, |l| l.format(m.message_id, &[]).text)
+        };
+        let hint = say(&HOW);
+        let mut names = vec![say(&TURNS)];
+        let mut cameras = turn(&camera_of(cx.camera()));
+        if let Some(route) = route {
+            names.push(say(&WALKS));
+            cameras.extend(route.stops(STOPS));
+        }
+        let path = PathBuf::from(&p.path);
+        let title = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.film(
+            cameras,
+            ((p.width, p.height), names.len() * STOPS, view),
+            path,
+            move |pictures, written| {
+                write_presentation(pictures, &p, (&language, &title, &hint), names, written)
+            },
+        );
+        Ok(())
+    }
+
     fn film(
         &mut self,
-        route: std::result::Result<Route, ViewFrame>,
+        cameras: Vec<ViewFrame>,
         (size, total, view): ((u32, u32), usize, Option<ObjectId>),
         path: PathBuf,
         write: impl FnOnce(&Receiver<Drawn>, &Progress) -> Result<()> + Send + 'static,
@@ -423,7 +560,7 @@ impl WallInteraction {
             let _ = finished.send(write(&drawn, &count));
         });
         self.habits.filming.film = Some(Film {
-            route,
+            cameras,
             size,
             next: 0,
             written,
@@ -482,13 +619,7 @@ impl WallInteraction {
         let Some(pictures) = film.pictures.clone() else {
             return;
         };
-        #[allow(clippy::cast_precision_loss, reason = "at most 36 000 frames")]
-        let t = film.next as f64 / (film.total.max(2) - 1) as f64;
-        let frame = match &film.route {
-            Ok(route) => route.at(t),
-            Err(frame) => Some(*frame),
-        };
-        let Some(frame) = frame else {
+        let Some(frame) = film.cameras.get(film.next).copied() else {
             self.habits.filming.film = None;
             return;
         };

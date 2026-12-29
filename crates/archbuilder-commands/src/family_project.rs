@@ -2017,12 +2017,12 @@ pub(crate) fn copy_components(
         let moved = Component::of(&object)
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?
             .moved(xf);
-        out.push(create(
-            ctx,
-            COMPONENT,
-            Some(storey),
-            moved_values(&object, &moved),
-        )?);
+        let mut values = moved_values(&object, &moved);
+        // The copy is another device: it has no serial number and no services yet.
+        if let Some(upkeep) = values.get_mut(types::component::UPKEEP) {
+            *upkeep = None;
+        }
+        out.push(create(ctx, COMPONENT, Some(storey), values)?);
     }
     Ok(out)
 }

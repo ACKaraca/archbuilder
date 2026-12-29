@@ -247,18 +247,16 @@ fn ground(
     }
 }
 
-fn from_scan(ctx: &mut Context<'_>, p: FromScan) -> Result<Surveyed> {
-    if p.spacing
-        .is_some_and(|s| !(CELL_RANGE.0..=CELL_RANGE.1).contains(&s))
-    {
-        return Err(
-            Error::new(archbuilder_commands::error::codes::VALUE_INVALID)
-                .with_arg("field", "spacing"),
-        );
-    }
+/// The points of the linked scan `link` in project coordinates, read from its file: the selected
+/// one, or the only one, when absent; `path` when the file is not where the link names it.
+pub(crate) fn points_of(
+    ctx: &mut Context<'_>,
+    link: Option<IdParam>,
+    path: Option<String>,
+) -> Result<Vec<[f64; 3]>> {
     let mut scans = spatial::objects(ctx.snapshot(), LINK);
     scans.retain(|o| is_scan(&o.values));
-    let wanted = p.link.map(|id| id.0).or_else(|| {
+    let wanted = link.map(|id| id.0).or_else(|| {
         let selected = |id: &&ObjectId| scans.iter().any(|o| o.id == **id);
         ctx.selection().iter().find(selected).copied()
     });
@@ -268,8 +266,7 @@ fn from_scan(ctx: &mut Context<'_>, p: FromScan) -> Result<Surveyed> {
     }
     .ok_or_else(|| Error::new(codes::LINK_NONE))?;
     let (Some(path), Some(shift)) = (
-        p.path
-            .or_else(|| text(&link.values, field::PATH).map(str::to_owned)),
+        path.or_else(|| text(&link.values, field::PATH).map(str::to_owned)),
         scan_shift(&link.values),
     ) else {
         return Err(Error::new(codes::SCAN_UNREADABLE));
@@ -289,7 +286,7 @@ fn from_scan(ctx: &mut Context<'_>, p: FromScan) -> Result<Surveyed> {
         &mut check,
     )?;
     let place = placement(&link.values);
-    let points: Vec<[f64; 3]> = cloud
+    Ok(cloud
         .points
         .iter()
         .map(|p| {
@@ -297,7 +294,19 @@ fn from_scan(ctx: &mut Context<'_>, p: FromScan) -> Result<Surveyed> {
             let p = place.transform_point(&Point3::new(x, y, z));
             [p.x, p.y, p.z]
         })
-        .collect();
+        .collect())
+}
+
+fn from_scan(ctx: &mut Context<'_>, p: FromScan) -> Result<Surveyed> {
+    if p.spacing
+        .is_some_and(|s| !(CELL_RANGE.0..=CELL_RANGE.1).contains(&s))
+    {
+        return Err(
+            Error::new(archbuilder_commands::error::codes::VALUE_INVALID)
+                .with_arg("field", "spacing"),
+        );
+    }
+    let points = points_of(ctx, p.link, p.path)?;
     let (points, spacing, left_out) =
         ground(&points, p.spacing, p.everything).ok_or_else(|| Error::new(codes::SCAN_EMPTY))?;
     let count = points.len();

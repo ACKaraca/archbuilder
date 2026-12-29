@@ -69,6 +69,7 @@ pub fn view(frame: &ViewFrame) -> View {
         axes: [axis(frame.forward()), axis(frame.right()), axis(frame.up())],
         half,
         perspective,
+        around: false,
     }
 }
 

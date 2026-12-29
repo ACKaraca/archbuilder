@@ -6,6 +6,9 @@
 //! members in it and every floor stiff in its plane. The forces follow the equivalent static
 //! method of the usual codes (spectrum by its short and one second values, a force of
 //! mass by height, five percent eccentricity) and the wind the peak pressure of EN 1991-1-4.
+//! The vibration modes of the same frame give the response of the spectrum ([`modes`]), and what
+//! stands on the foundations their pressure on the ground ([`ground`]). Snow lies after
+//! EN 1991-1-3.
 //! It is a first check while designing and not the calculation of an engineer. Only [`Rules`]
 //! are kept.
 
@@ -27,12 +30,17 @@ use crate::types::{self, COLUMN, DOOR, FLOOR, ROOF, STOREY, WALL, WINDOW, projec
 use crate::wall::Wall;
 use crate::{bodies, floor, phase, roof, spatial, structural};
 
+pub mod ground;
+pub mod modes;
+
 /// The longest text the rules are kept as.
 pub const MAX_BYTES: u64 = 1024;
 /// The acceleration of gravity, in m/s².
 const GRAVITY: f64 = 9.81;
 /// The weight of a roof with its covering, in N/m² of plan.
 const ROOF_WEIGHT: f64 = 1000.0;
+/// The share of the snow that swings with the building.
+const SNOW_SHARE: f64 = 0.3;
 /// Slab tops closer than this are one floor, in meters.
 const NEAR: f64 = 0.6;
 /// The part of the width by which the mass may lie off its middle.
@@ -75,6 +83,12 @@ pub struct Rules {
     pub drift: f64,
     /// The basic wind speed, in m/s.
     pub wind: f64,
+    /// The snow on the ground, in N/m².
+    pub snow: f64,
+    /// The pressure the ground takes from the standing loads, in N/m².
+    pub bearing: f64,
+    /// The same with an earthquake.
+    pub bearing_quake: f64,
     /// The terrain: 0 open sea, 1 lakes, 2 open country, 3 suburbs, 4 city.
     pub terrain: u8,
     /// Whether concrete counts as cracked.
@@ -94,6 +108,9 @@ impl Default for Rules {
             finishes: 1500.0,
             drift: 0.016,
             wind: 28.0,
+            snow: 750.0,
+            bearing: 200_000.0,
+            bearing_quake: 300_000.0,
             terrain: 3,
             cracked: true,
         }
@@ -115,6 +132,9 @@ impl Rules {
             (self.finishes, 0.0, 50_000.0),
             (self.drift, 0.001, 0.1),
             (self.wind, 0.0, 100.0),
+            (self.snow, 0.0, 50_000.0),
+            (self.bearing, 1_000.0, 1.0e8),
+            (self.bearing_quake, 1_000.0, 1.0e8),
         ]
         .into_iter()
         .all(|(v, low, high)| (low..=high).contains(&v))
@@ -144,6 +164,11 @@ impl Rules {
     /// takes away, but not less than the least of the code.
     #[must_use]
     pub fn coefficient(&self, t: f64) -> f64 {
+        self.reduced(t).max(0.04 * self.importance * self.short)
+    }
+
+    /// The spectrum at the period `t` over what the yielding takes away, in g.
+    fn reduced(&self, t: f64) -> f64 {
         let corner = if self.short > 0.0 {
             self.long / self.short
         } else {
@@ -155,7 +180,7 @@ impl Rules {
         } else {
             whole
         };
-        (self.spectrum(t) / less).max(0.04 * self.importance * self.short)
+        self.spectrum(t) / less
     }
 
     /// The peak pressure of the wind at the height `z` over the ground, in N/m².
@@ -172,6 +197,12 @@ impl Rules {
         let speed = 0.19 * (rough / 0.05_f64).powf(0.07) * slowed * self.wind;
         (1.0 + 7.0 / slowed) * 0.5 * 1.25 * speed * speed
     }
+}
+
+/// The part of the snow on the ground that lies on a roof with the slope `rise` (its tangent).
+#[must_use]
+pub fn snow_shape(rise: f64) -> f64 {
+    0.8 * ((60.0 - rise.atan().to_degrees()) / 30.0).clamp(0.0, 1.0)
 }
 
 /// The rules of the project; the usual ones when it has none.
@@ -241,6 +272,10 @@ pub struct Level {
     pub torsion: P,
     /// What is wrong.
     pub findings: Vec<Finding>,
+    /// The force that passes to the level below in the response of the modes, in newtons.
+    pub shear: P,
+    /// The most it moves against the level below in that response, over the height.
+    pub swing: P,
     /// The columns and walls that begin here with nothing under them.
     pub hanging: Vec<ObjectId>,
 }
@@ -258,6 +293,16 @@ pub struct Check {
     pub wind: P,
     /// The walls that stand in the frame.
     pub walls: usize,
+    /// The vibration modes from the slowest.
+    pub modes: Vec<modes::Mode>,
+    /// The force at the ground in the response of the modes, in newtons.
+    pub response: P,
+    /// What that response was multiplied by to reach the least of the code.
+    pub raised: P,
+    /// The snow on the roofs and the open floors, in newtons.
+    pub snow: f64,
+    /// The foundations and the ground under them.
+    pub ground: Vec<ground::Bearing>,
 }
 
 impl Check {
@@ -266,6 +311,17 @@ impl Check {
     pub fn weight(&self) -> f64 {
         self.levels.iter().map(|l| l.weight).sum()
     }
+
+    /// The modes from the slowest until 95 percent of the mass moves in them, both ways.
+    #[must_use]
+    pub fn main_modes(&self) -> &[modes::Mode] {
+        let mut held = [0.0; 2];
+        let enough = self.modes.iter().position(|m| {
+            held = [held[0] + m.mass[0], held[1] + m.mass[1]];
+            held.iter().all(|v| *v >= 0.95)
+        });
+        &self.modes[..enough.map_or(self.modes.len(), |k| k + 1)]
+    }
 }
 
 /// A slab at a level.
@@ -273,6 +329,20 @@ struct Slab {
     level: usize,
     region: Region,
     outer: Vec<P>,
+    /// The outer loop and those of its openings.
+    loops: Vec<Vec<P>>,
+    /// Its own weight and its finishes, in N/m².
+    dead: f64,
+}
+
+/// A load that a floor, a roof or a wall puts down at a place of a level, in newtons.
+#[derive(Debug, Clone, Copy)]
+struct Load {
+    at: P,
+    level: usize,
+    dead: f64,
+    live: f64,
+    snow: f64,
 }
 
 /// A wall that carries, as an upright member.
@@ -284,6 +354,16 @@ struct Pier {
     thickness: f64,
     modulus: f64,
     /// Bottom and top.
+    z: P,
+    /// The whole weight, in newtons.
+    weight: f64,
+}
+
+/// A wall, as a pier when it carries.
+struct Standing {
+    pier: Option<Pier>,
+    middle: P,
+    weight: f64,
     z: P,
 }
 
@@ -317,6 +397,9 @@ struct Building {
     slabs: Vec<Slab>,
     piers: Vec<Pier>,
     weights: Vec<f64>,
+    loads: Vec<Load>,
+    /// The walls that carry nothing and stand on the ground: their middle, bottom and weight.
+    resting: Vec<(P, f64, f64)>,
 }
 
 /// The level of `levels` nearest to `z`.
@@ -329,8 +412,8 @@ fn level_at(levels: &[f64], z: f64) -> Option<usize> {
     nearest(levels, z).filter(|k| (levels[*k] - z).abs() < NEAR)
 }
 
-/// The walls of the building with their bearing part, their weight and their bottom and top.
-fn walls(snapshot: &Snapshot, library: &Library) -> Vec<(Option<Pier>, f64, P)> {
+/// The walls of the building.
+fn walls(snapshot: &Snapshot, library: &Library) -> Vec<Standing> {
     let inserts: Vec<(Option<ObjectId>, f64)> = [DOOR, WINDOW]
         .iter()
         .flat_map(|key| spatial::objects(snapshot, key))
@@ -379,25 +462,31 @@ fn walls(snapshot: &Snapshot, library: &Library) -> Vec<(Option<Pier>, f64, P)> 
                 .sum();
             let left = length - open;
             let z = [base, base + w.height];
+            let weight = per_area * length * w.height * GRAVITY;
+            let middle = middle_of([w.start, w.end]);
             let pier =
                 (thickness > 0.0 && left > 0.5 && !w.is_arc() && w.height > 1.5).then(|| Pier {
                     id: o.id,
-                    middle: [
-                        f64::midpoint(w.start[0], w.end[0]),
-                        f64::midpoint(w.start[1], w.end[1]),
-                    ],
+                    middle,
                     along: d.map(|v| v / length),
                     length: left,
                     thickness,
                     modulus,
                     z,
+                    weight,
                 });
-            Some((pier, per_area * length * w.height * GRAVITY, z))
+            Some(Standing {
+                pier,
+                middle,
+                weight,
+                z,
+            })
         })
         .collect()
 }
 
 /// Reads the floors, the walls and the weights; `None` without a floor or anything upright.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn building(snapshot: &Snapshot, rules: &Rules, model: &analytical::Model) -> Option<Building> {
     let library = Library::of(snapshot);
     let walls = walls(snapshot, &library);
@@ -405,11 +494,7 @@ fn building(snapshot: &Snapshot, rules: &Rules, model: &analytical::Model) -> Op
         .supports
         .iter()
         .filter_map(|s| model.nodes.get(s.node).map(|p| p.z))
-        .chain(
-            walls
-                .iter()
-                .filter_map(|(p, ..)| p.as_ref().map(|p| p.z[0])),
-        )
+        .chain(walls.iter().filter_map(|w| w.pier.as_ref().map(|p| p.z[0])))
         .fold(f64::MAX, f64::min);
     // Footings a little under the ground: the slab on the ground is no floor that sways.
     let base = if (-2.0..0.0).contains(&base) {
@@ -434,11 +519,7 @@ fn building(snapshot: &Snapshot, rules: &Rules, model: &analytical::Model) -> Op
         .iter()
         .flat_map(|m| [m.a, m.b])
         .filter_map(|n| model.nodes.get(n).map(|p| p.z))
-        .chain(
-            walls
-                .iter()
-                .filter_map(|(p, ..)| p.as_ref().map(|p| p.z[1])),
-        )
+        .chain(walls.iter().filter_map(|w| w.pier.as_ref().map(|p| p.z[1])))
         .fold(f64::MIN, f64::max);
     if heads > tops.iter().copied().fold(base, f64::max) + 1.5 {
         tops.push(heads);
@@ -464,10 +545,13 @@ fn building(snapshot: &Snapshot, rules: &Rules, model: &analytical::Model) -> Op
     for (d, region) in floors {
         let own = d.floor.thickness * Grade::Concrete.density() * GRAVITY;
         add(d.top, bodies::area(&region) * (own + on_slab));
+        let loops = d.boundary.flattened(0.05);
         slabs.push(Slab {
             level: nearest(&levels, d.top)?,
             region,
-            outer: d.boundary.flattened(0.05).into_iter().next()?,
+            outer: loops.first()?.clone(),
+            loops,
+            dead: own + rules.finishes,
         });
     }
     // Half of what stands between two floors hangs on each; the half at the base rests.
@@ -483,20 +567,45 @@ fn building(snapshot: &Snapshot, rules: &Rules, model: &analytical::Model) -> Op
             }
         }
     }
-    for (_, weight, z) in &walls {
-        for z in z {
-            if *z > base + NEAR {
-                add(*z, weight / 2.0);
+    for w in &walls {
+        for z in w.z {
+            if z > base + NEAR {
+                add(z, w.weight / 2.0);
             }
         }
     }
-    for object in spatial::objects(snapshot, ROOF) {
-        if let Ok(r) = roof::Derived::of(snapshot, &object) {
-            add(r.surface.base, r.surface.plan_area() * ROOF_WEIGHT);
+    let roofs: Vec<roof::Derived> = spatial::objects(snapshot, ROOF)
+        .iter()
+        .filter(|o| !phase::is_demolished(snapshot, o.id))
+        .filter_map(|o| roof::Derived::of(snapshot, o).ok())
+        .collect();
+    for r in &roofs {
+        add(r.surface.base, r.surface.plan_area() * ROOF_WEIGHT);
+    }
+    let mut loads = ground::loads(&levels, &slabs, &roofs, rules);
+    for load in &loads {
+        if let Some(slot) = weights.get_mut(load.level) {
+            *slot += SNOW_SHARE * load.snow;
+        }
+    }
+    // A wall that carries nothing loads the floor or the foundation it stands on.
+    let mut resting = Vec::new();
+    for w in walls.iter().filter(|w| w.pier.is_none()) {
+        match level_at(&levels, w.z[0]) {
+            Some(level) => loads.push(Load {
+                at: w.middle,
+                level,
+                dead: w.weight,
+                live: 0.0,
+                snow: 0.0,
+            }),
+            None => resting.push((w.middle, w.z[0], w.weight)),
         }
     }
     Some(Building {
-        piers: walls.into_iter().filter_map(|(p, ..)| p).collect(),
+        piers: walls.into_iter().filter_map(|w| w.pier).collect(),
+        loads,
+        resting,
         levels,
         base,
         slabs,
@@ -706,18 +815,18 @@ impl Motion {
 }
 
 impl Swaying {
-    /// The motion of every floor under `push` on each and `twist` about each.
-    fn motions(&mut self, push: &[P], twist: &[f64]) -> Option<Vec<Motion>> {
-        self.frame.forces.clear();
+    /// The forces on the nodes of `push` on each floor and `twist` about each.
+    fn forces(&self, push: &[P], twist: &[f64]) -> Option<Vec<(usize, Vector3)>> {
+        let mut out = Vec::new();
         for ((master, held), (f, m)) in self
             .masters
             .iter()
             .zip(&self.held)
             .zip(push.iter().zip(twist))
         {
-            self.frame
-                .forces
-                .push((*master, Vector3::new(f[0], f[1], 0.0)));
+            if *f != [0.0; 2] {
+                out.push((*master, Vector3::new(f[0], f[1], 0.0)));
+            }
             if *m == 0.0 {
                 continue;
             }
@@ -731,30 +840,87 @@ impl Swaying {
             let r = reach(far);
             let d = self.frame.nodes[far] - c;
             let f = Vector3::new(-d.y, d.x, 0.0) * (m / (r * r));
-            self.frame.forces.push((far, f));
-            self.frame.forces.push((*master, -f));
+            out.push((far, f));
+            out.push((*master, -f));
         }
-        let solution = frame::solve(&self.frame)?;
-        let motions = self.masters.iter().zip(&self.held).map(|(master, held)| {
-            let c = self.frame.nodes[*master];
-            let u = solution.displacements[*master];
-            let (mut turned, mut whole) = (0.0, 0.0);
-            for n in held {
-                let (d, v) = (self.frame.nodes[*n] - c, solution.displacements[*n] - u);
-                turned += d.x * v.y - d.y * v.x;
-                whole += d.x * d.x + d.y * d.y;
-            }
-            Motion {
-                at: [c.x, c.y],
-                moved: [u.x, u.y],
-                turn: turned / whole.max(1.0e-9),
-            }
-        });
-        let motions: Vec<Motion> = motions.collect();
-        motions
+        Some(out)
+    }
+
+    /// How every floor moves under a force of one along x, along y and a moment of one on each
+    /// floor in turn, so that any load is a sum of them.
+    fn answers(&self) -> Option<Answers> {
+        let n = self.masters.len();
+        let cases: Option<Vec<_>> = (0..3 * n)
+            .map(|c| {
+                let (mut push, mut twist) = (vec![[0.0; 2]; n], vec![0.0; n]);
+                match c % 3 {
+                    2 => twist[c / 3] = 1.0,
+                    axis => push[c / 3][axis] = 1.0,
+                }
+                self.forces(&push, &twist)
+            })
+            .collect();
+        let asked: Vec<usize> = self
+            .masters
             .iter()
-            .all(|m| m.moved.iter().all(|v| v.is_finite() && v.abs() < 1.0e3))
-            .then_some(motions)
+            .zip(&self.held)
+            .flat_map(|(m, held)| std::iter::once(*m).chain(held.iter().copied()))
+            .collect();
+        let moved = frame::displacements(&self.frame, &cases?, &asked)?;
+        let out: Vec<Vec<Motion>> = moved.iter().map(|u| self.read(u)).collect();
+        out.iter()
+            .flatten()
+            .all(|m| {
+                m.moved
+                    .iter()
+                    .chain([&m.turn])
+                    .all(|v| v.is_finite() && v.abs() < 1.0e-3)
+            })
+            .then_some(Answers(out))
+    }
+
+    /// The motion of each floor from the displacements of its middle and the nodes it holds.
+    fn read(&self, moved: &[Vector3]) -> Vec<Motion> {
+        let mut rest = moved.iter();
+        self.masters
+            .iter()
+            .zip(&self.held)
+            .map(|(master, held)| {
+                let c = self.frame.nodes[*master];
+                let u = rest.next().copied().unwrap_or_default();
+                let (mut turned, mut whole) = (0.0, 0.0);
+                for (n, v) in held.iter().zip(rest.by_ref().take(held.len())) {
+                    let (d, v) = (self.frame.nodes[*n] - c, v - u);
+                    turned += d.x * v.y - d.y * v.x;
+                    whole += d.x * d.x + d.y * d.y;
+                }
+                Motion {
+                    at: [c.x, c.y],
+                    moved: [u.x, u.y],
+                    turn: turned / whole.max(1.0e-9),
+                }
+            })
+            .collect()
+    }
+}
+
+/// The motions of the floors under one unit of load each: along x, along y and about each floor.
+struct Answers(Vec<Vec<Motion>>);
+
+impl Answers {
+    /// The motion of every floor under `push` on each and `twist` about each.
+    fn motions(&self, push: &[P], twist: &[f64]) -> Vec<Motion> {
+        let mut out: Vec<Motion> = self.0[0].iter().map(|m| m.scaled(0.0)).collect();
+        for (k, (f, m)) in push.iter().zip(twist).enumerate() {
+            for (case, by) in self.0[3 * k..].iter().zip([f[0], f[1], *m]) {
+                if by != 0.0 {
+                    for (sum, one) in out.iter_mut().zip(case) {
+                        *sum = sum.with(one, by);
+                    }
+                }
+            }
+        }
+        out
     }
 }
 
@@ -812,23 +978,29 @@ fn shear_areas(snapshot: &Snapshot, b: &Building) -> Vec<P> {
     out
 }
 
-/// The columns and walls that begin on each level over the base with nothing upright under them.
-fn hanging(snapshot: &Snapshot, b: &Building) -> Vec<Vec<ObjectId>> {
-    struct Upright {
-        id: ObjectId,
-        ends: [P; 2],
-        z: P,
-    }
+/// A column or a wall that carries.
+struct Upright {
+    id: ObjectId,
+    ends: [P; 2],
+    z: P,
+    weight: f64,
+}
+
+/// The columns and the walls that carry.
+fn uprights(snapshot: &Snapshot, b: &Building) -> Vec<Upright> {
     let columns = spatial::objects(snapshot, COLUMN);
     let columns = columns
         .iter()
         .filter(|o| !phase::is_demolished(snapshot, o.id))
         .filter_map(|o| {
-            let (from, to, _) = structural::body(snapshot, o)?.frame;
+            let body = structural::body(snapshot, o)?;
+            let (from, to, _) = body.frame;
+            let heavy = body.section.properties().area * body.section.class.density() * GRAVITY;
             Some(Upright {
                 id: o.id,
                 ends: [[from.x, from.y]; 2],
                 z: [from.z, to.z],
+                weight: heavy * (to - from).norm(),
             })
         });
     let walls = b.piers.iter().map(|p| {
@@ -840,19 +1012,28 @@ fn hanging(snapshot: &Snapshot, b: &Building) -> Vec<Vec<ObjectId>> {
                 [p.middle[0] + half[0], p.middle[1] + half[1]],
             ],
             z: p.z,
+            weight: p.weight,
         }
     });
-    let all: Vec<Upright> = columns.chain(walls).collect();
-    let near = |p: P, [a, z]: [P; 2]| {
-        let d = [z[0] - a[0], z[1] - a[1]];
-        let whole = d[0] * d[0] + d[1] * d[1];
-        let t = if whole > 0.0 {
-            (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / whole).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        (p[0] - a[0] - t * d[0]).hypot(p[1] - a[1] - t * d[1]) < 0.4
+    columns.chain(walls).collect()
+}
+
+/// How far `p` is from the line between `a` and `z`.
+fn away(p: P, [a, z]: [P; 2]) -> f64 {
+    let d = [z[0] - a[0], z[1] - a[1]];
+    let whole = d[0] * d[0] + d[1] * d[1];
+    let t = if whole > 0.0 {
+        (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / whole).clamp(0.0, 1.0)
+    } else {
+        0.0
     };
+    (p[0] - a[0] - t * d[0]).hypot(p[1] - a[1] - t * d[1])
+}
+
+/// The columns and walls that begin on each level over the base with nothing upright under them.
+fn hanging(snapshot: &Snapshot, b: &Building) -> Vec<Vec<ObjectId>> {
+    let all = uprights(snapshot, b);
+    let near = |p: P, ends: [P; 2]| away(p, ends) < 0.4;
     let mut out = vec![Vec::new(); b.levels.len()];
     for u in &all {
         let Some(k) = level_at(&b.levels, u.z[0]) else {
@@ -943,11 +1124,13 @@ fn wind(b: &Building, rules: &Rules, bounds: &[[P; 2]]) -> Vec<P> {
 
 /// Checks the building; `None` when it has no floor on columns or walls, or its frame is too
 /// large or cannot stand.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 #[must_use]
 pub fn check(snapshot: &Snapshot) -> Option<Check> {
     let rules = of(snapshot);
     let b = building(snapshot, &rules, &analytical::model(snapshot))?;
-    let mut s = swaying(snapshot, &b, &rules)?;
+    let s = swaying(snapshot, &b, &rules)?;
+    let answers = s.answers()?;
     let n = b.levels.len();
     let bounds: Vec<[P; 2]> = (0..n)
         .map(|k| extent(&b, k, &s.frame.nodes, &s.held[k]).1)
@@ -987,6 +1170,8 @@ pub fn check(snapshot: &Snapshot) -> Option<Check> {
             sway: [0.0; 2],
             torsion: [1.0; 2],
             findings: Vec::new(),
+            shear: [0.0; 2],
+            swing: [0.0; 2],
             hanging: Vec::new(),
         })
         .collect();
@@ -1002,8 +1187,8 @@ pub fn check(snapshot: &Snapshot) -> Option<Check> {
                 parts[k] * weight * ECCENTRICITY * (hi[1 - axis] - lo[1 - axis])
             })
             .collect();
-        let straight = s.motions(&push, &still)?;
-        let turned = s.motions(&vec![[0.0; 2]; n], &twist)?;
+        let straight = answers.motions(&push, &still);
+        let turned = answers.motions(&vec![[0.0; 2]; n], &twist);
         let (mut kinetic, mut work) = (0.0, 0.0);
         for k in 0..n {
             let u = straight[k].moved[axis];
@@ -1030,14 +1215,23 @@ pub fn check(snapshot: &Snapshot) -> Option<Check> {
             level.quake[axis] = part * quake[axis];
         }
         let push: Vec<P> = blown.iter().map(|f| along(f[axis])).collect();
-        let motions = s.motions(&push, &still)?;
+        let motions = answers.motions(&push, &still);
         let found = drifts(&motions, &bounds, &heights, axis);
         for (level, [sway, _]) in levels.iter_mut().zip(found) {
             level.sway[axis] = sway;
         }
     }
     judge(snapshot, &b, &rules, &mut levels);
+    let found = modes::of(&answers, &b.weights, &bounds);
+    let (response, raised) = modes::respond(&found, &rules, quake, &bounds, &mut levels);
+    let pushes: Vec<P> = levels.iter().map(|l| l.quake).collect();
+    let ground = ground::check(snapshot, &b, &s, &rules, &pushes);
     Some(Check {
+        modes: found.into_iter().map(|f| f.mode).collect(),
+        response,
+        raised,
+        snow: b.loads.iter().map(|l| l.snow).sum(),
+        ground,
         period,
         quake,
         wind: [0, 1].map(|i| blown.iter().map(|f| f[i]).sum()),

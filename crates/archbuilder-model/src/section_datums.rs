@@ -304,7 +304,9 @@ pub fn datums(
     let radius = BUBBLE * m;
     let stretches = cuts(settings);
     for object in datum::grids(snapshot, building).iter().take(MAX_DATUMS) {
-        let Some(grid) = datum::Grid::from_values(&object.values) else {
+        let Some(grid) = datum::Grid::from_values(&object.values)
+            .filter(|_| !settings.hidden.contains(&object.id))
+        else {
             continue;
         };
         let line = grid.polyline();
@@ -317,7 +319,10 @@ pub fn datums(
             continue;
         };
         let (low, high) = datum::grid_extent(snapshot, object);
-        let (low, high) = (low - m, high.max(top) + 2.0 * m);
+        // A view of a part of the height shows that part of the grid.
+        let low = settings.bottom.map_or(low, |b| low.max(b));
+        let high = settings.top.map_or(high, |t| high.min(t)).max(top);
+        let (low, high) = (low - m, high + 2.0 * m);
         out.primitives
             .extend(dash_dot(object.id, [x, low], [x, high], m));
         let center = [x, high + radius];

@@ -22,6 +22,8 @@ use crate::error::codes;
 pub const SAVE_IMAGE: &str = "archbuilder.view.save_image";
 /// The identifier of the command that saves the walk of the 3D view as a video.
 pub const SAVE_VIDEO: &str = "archbuilder.view.save_video";
+/// The identifier of the command that saves the 3D view as a page for the browser.
+pub const SAVE_PRESENTATION: &str = "archbuilder.view.save_presentation";
 
 /// The range of a side of a picture, in pixels.
 pub const SIDE_RANGE: (u32, u32) = (16, 8192);
@@ -93,6 +95,36 @@ pub struct SaveImage {
     /// sky and the lamps.
     #[serde(default)]
     pub rendering: Rendering,
+    /// Whether the picture shows everything around the eye, for viewers of 360° pictures. Such a
+    /// picture is photorealistic and half as high as wide.
+    #[serde(default)]
+    pub around: bool,
+}
+
+/// Parameters of `archbuilder.view.save_presentation`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SavePresentation {
+    /// The file to write (`.html`).
+    #[schemars(length(min = 1, max = 4095))]
+    pub path: String,
+    /// The width of the pictures in pixels; 1280 by default.
+    #[serde(default = "page_width")]
+    pub width: u32,
+    /// The height of the pictures in pixels; 720 by default.
+    #[serde(default = "page_height")]
+    pub height: u32,
+    /// What is behind the model; a page has no transparency, so that is white.
+    #[serde(default)]
+    pub background: Background,
+}
+
+fn page_width() -> u32 {
+    1280
+}
+
+fn page_height() -> u32 {
+    720
 }
 
 /// Parameters of `archbuilder.view.save_video`.
@@ -154,6 +186,18 @@ impl SaveImage {
     /// `ab.io.picture_invalid`.
     pub fn check(&self) -> Result<()> {
         (sides_fit(self.width, self.height) && has_extension(&self.path, &["png", "jpg", "jpeg"]))
+            .then_some(())
+            .ok_or_else(invalid)
+    }
+}
+
+impl SavePresentation {
+    /// Refuses what no page can have.
+    ///
+    /// # Errors
+    /// `ab.io.picture_invalid`.
+    pub fn check(&self) -> Result<()> {
+        (sides_fit(self.width, self.height) && has_extension(&self.path, &["html", "htm"]))
             .then_some(())
             .ok_or_else(invalid)
     }
@@ -264,6 +308,32 @@ pub fn jpeg(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Marks the JPEG file `jpeg` as a picture all around, `width` pixels wide, for the viewers that
+/// turn in it: the Photo Sphere properties as XMP, right after the start of the file.
+#[must_use]
+pub fn marked_around(jpeg: &[u8], width: u32) -> Vec<u8> {
+    let height = width / 2;
+    let xmp = format!(
+        "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+         rdf:about=\"\" xmlns:GPano=\"http://ns.google.com/photos/1.0/panorama/\" \
+         GPano:ProjectionType=\"equirectangular\" GPano:UsePanoramaViewer=\"True\" \
+         GPano:CroppedAreaImageWidthPixels=\"{width}\" \
+         GPano:CroppedAreaImageHeightPixels=\"{height}\" \
+         GPano:FullPanoWidthPixels=\"{width}\" GPano:FullPanoHeightPixels=\"{height}\" \
+         GPano:CroppedAreaLeftPixels=\"0\" GPano:CroppedAreaTopPixels=\"0\"/></rdf:RDF></x:xmpmeta>"
+    );
+    // The length counts itself; the text is far shorter than its limit.
+    let length = u16::try_from(xmp.len() + 2).unwrap_or(u16::MAX);
+    let (start, rest) = jpeg.split_at(jpeg.len().min(2));
+    let mut out = start.to_vec();
+    out.extend([0xff, 0xe1]);
+    out.extend(length.to_be_bytes());
+    out.extend(xmp.as_bytes());
+    out.extend(rest);
+    out
+}
+
 /// The picture (plain RGBA, 8 bits) as a PNG file.
 pub(crate) fn png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     let mut out = Vec::new();
@@ -273,16 +343,24 @@ pub(crate) fn png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Writes the picture (plain RGBA, 8 bits) to `path`, as JPEG or PNG by its extension.
+/// Writes the picture (plain RGBA, 8 bits) to `path`, as JPEG or PNG by its extension; a JPEG
+/// picture `around` the eye is marked as one.
 ///
 /// # Errors
 /// As [`jpeg`], and those of [`export_file::write_path`].
-pub fn write_image(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<()> {
+pub fn write_image(
+    path: &Path,
+    rgba: &[u8],
+    (width, height): (u32, u32),
+    around: bool,
+) -> Result<()> {
     let bytes = if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("png"))
     {
         png(rgba, width, height)?
+    } else if around {
+        marked_around(&jpeg(rgba, width, height)?, width)
     } else {
         jpeg(rgba, width, height)?
     };
@@ -475,6 +553,22 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         )
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read, Permission::FileWrite]),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            SAVE_PRESENTATION,
+            Msg {
+                message_id: "ab-io-command-save-presentation-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-io-command-save-presentation-description",
+            }
+            .message_id,
+            needs_window::<SavePresentation>,
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read, Permission::FileWrite]),
     )
 }
 
@@ -483,6 +577,18 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "test code")]
 
     use super::*;
+
+    #[test]
+    fn a_picture_all_around_stays_a_picture_and_says_what_it_is() {
+        let plain = jpeg(&[200, 100, 50, 255].repeat(32 * 16), 32, 16).unwrap();
+        let marked = marked_around(&plain, 32);
+        let read = image::load_from_memory(&marked).unwrap();
+        assert_eq!((read.width(), read.height()), (32, 16));
+        let length = usize::from(u16::from_be_bytes([marked[4], marked[5]]));
+        assert_eq!(marked[4 + length..], plain[2..]);
+        let text = String::from_utf8_lossy(&marked[6..4 + length]).into_owned();
+        assert!(text.contains("GPano:FullPanoHeightPixels=\"16\""), "{text}");
+    }
 
     #[test]
     fn a_video_has_its_frames_where_the_index_says() {

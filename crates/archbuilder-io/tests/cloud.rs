@@ -20,6 +20,7 @@ use arc_command::{Invocation, Invoker, Permission, Registry, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
 use archbuilder_io::cloud::{self, Cloud};
+use archbuilder_model::types::{STOREY, WALL};
 use archbuilder_model::{link, spatial};
 use serde_json::{Value as Json, json};
 
@@ -377,6 +378,60 @@ fn a_linked_scan_keeps_its_place_and_bounds_only() {
     )
     .unwrap();
     assert_eq!(again["changed"], json!(true));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_building_is_made_from_what_a_scan_shows_of_it() {
+    let dir = folder("cloud-building");
+    // One room of 6 x 4 m inside, scanned from the inside, with its floor at 4 m.
+    let mut points = Vec::new();
+    let mut face = |u: usize, v: usize, at: &dyn Fn(f64, f64) -> [f64; 3]| {
+        for i in 0..=u * 20 {
+            for j in 0..=v * 20 {
+                points.push(at(i as f64 * 0.05, j as f64 * 0.05));
+            }
+        }
+    };
+    for side in [0.0, 6.0] {
+        face(4, 3, &|a, b| [side, a, 4.0 + b]);
+    }
+    for side in [0.0, 4.0] {
+        face(6, 3, &|a, b| [a, side, 4.0 + b]);
+    }
+    for level in [4.0, 7.0] {
+        face(6, 4, &|a, b| [a, b, level]);
+    }
+    let path = write(&dir, "room.ply", &ply(&points, "binary_little_endian"));
+    let (document, registry, session) = project(&dir);
+    let run = |command: &str, params: Json| {
+        Invoker::new(&registry)
+            .invoke(&document, &session, Invocation::new(command, params))
+            .map(|o| o.value)
+    };
+    run("archbuilder.link.add", json!({"path": path})).unwrap();
+    let found = run("archbuilder.scan.find", json!({})).unwrap();
+    assert_eq!(found["storeys"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["assumed"], json!(4));
+    let before = spatial::objects(&document.snapshot(), STOREY).len();
+    let made = run("archbuilder.scan.build", found["build"].clone()).unwrap();
+    assert_eq!(made["elements"].as_array().unwrap().len(), 5, "{found}");
+    let snapshot = document.snapshot();
+    let added = made["storeys"].as_u64().unwrap();
+    assert_eq!(
+        spatial::objects(&snapshot, STOREY).len() as u64,
+        before as u64 + added
+    );
+    // The walls close a room of the size inside.
+    let storey = spatial::objects(&snapshot, WALL)[0].header.owner.unwrap();
+    run(
+        "archbuilder.room.place",
+        json!({"points": [[3.0, 2.0]], "storey": storey.to_string()}),
+    )
+    .unwrap();
+    let rooms = archbuilder_model::room::of_storey(&document.snapshot(), storey);
+    let area = rooms[0].area().unwrap();
+    assert!((area - 24.0).abs() < 0.3, "{area}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

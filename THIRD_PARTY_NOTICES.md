@@ -9411,6 +9411,7 @@ Used by:
 - brotli-decompressor 5.0.3 (https://github.com/dropbox/rust-brotli-decompressor)
 - dpi 0.1.2 (https://github.com/rust-windowing/winit)
 - libm 0.2.16 (https://github.com/rust-lang/compiler-builtins)
+- qrcodegen 1.8.0 (https://github.com/nayuki/QR-Code-generator)
 
 ```text
 MIT License

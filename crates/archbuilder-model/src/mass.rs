@@ -211,7 +211,7 @@ impl Mass {
     /// The record's values.
     #[must_use]
     pub fn values(&self) -> Vec<Option<Value>> {
-        let mut out = vec![None; field::PANELS + 1];
+        let mut out = vec![None; field::OPTION + 1];
         out[field::NAME] = Some(Value::String(self.name.clone()));
         out[field::POINTS] = Some(crate::topo::list(&self.points));
         out[field::HEIGHT] = Some(types::length(self.height));

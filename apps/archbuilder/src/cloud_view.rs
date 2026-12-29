@@ -179,6 +179,22 @@ fn relative(p: [f64; 3], origin: Point3) -> [f32; 3] {
     ]
 }
 
+/// The points of every scan of `snapshot` in project coordinates; `None` until all are read, and
+/// when a file is not there.
+pub fn all_points(snapshot: &Snapshot) -> Option<Vec<[f64; 3]>> {
+    // Every scan is asked for, so that they are read together.
+    let clouds: Vec<_> = spatial::objects(snapshot, LINK)
+        .into_iter()
+        .filter(|o| link::is_scan(&o.values))
+        .map(|o| (matrix(&o), points(&o.values)))
+        .collect();
+    let mut out = Vec::new();
+    for (m, cloud) in clouds {
+        out.extend(cloud?.points.iter().map(|p| put(&m, *p)));
+    }
+    Some(out)
+}
+
 /// Adds the points of the scan `object` where the link places them.
 pub fn draw(object: &Object, extraction: &mut Extraction) {
     let Some(cloud) = points(&object.values) else {

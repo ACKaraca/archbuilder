@@ -81,7 +81,7 @@ impl From<FaceParam> for Face {
 }
 
 /// Parameters of `archbuilder.floor.create`.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateFloor {
     /// The work plane the sketch is made on, stored with the element; it must belong to the

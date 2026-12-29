@@ -168,7 +168,7 @@ impl Frame {
 }
 
 /// The first of [`SCALES`] at which every drawing `(size in meters, room in millimeters)` fits.
-fn scale_for(drawings: &[(f64, f64)]) -> f64 {
+pub(crate) fn scale_for(drawings: &[(f64, f64)]) -> f64 {
     SCALES
         .into_iter()
         .find(|s| {

@@ -314,6 +314,9 @@ const HIGHLIGHT: Message = Message {
 const ELEMENTS_RESET: Message = Message {
     message_id: "ab-graphics-element-clear",
 };
+const ROOM_SHEET: Message = Message {
+    message_id: "ab-maintenance-room-sheet-hint",
+};
 const INTERIOR: Message = Message {
     message_id: "ab-graphics-interior",
 };
@@ -858,6 +861,14 @@ fn parts(
                 Intent::new(archbuilder_commands::crop::VIEW_CREATE_DEPENDENT)
                     .with("view", view.id.to_string())
             });
+        }
+        if button(ui, room.is_some(), "maintenance", &ROOM_SHEET)
+            && let Some(room) = room
+        {
+            actions.push(
+                Intent::new(archbuilder_commands::room_sheet::ROOM_DRAW_SHEET)
+                    .with("rooms", vec![room.to_string()]),
+            );
         }
         if button(ui, room.is_some(), "elevation", &INTERIOR)
             && let Some(room) = room

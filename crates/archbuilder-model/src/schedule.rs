@@ -548,10 +548,25 @@ impl Source<'_> {
     }
 
     fn type_name(&self) -> Cell {
+        // The type of a component is often only a size: its family says what it is.
+        if let Some(Some(arc_doc::Value::Reference(id))) = self
+            .object
+            .values
+            .get(types::component::FAMILY_TYPE)
+            .filter(|_| self.is(types::COMPONENT))
+        {
+            return crate::maintenance::full_type(self.snapshot, *id)
+                .map_or(Cell::Empty, Cell::Text);
+        }
         et::type_of_object(self.snapshot, self.object)
             .map(|(_, t)| et::name(&t).to_owned())
             .filter(|n| !n.is_empty())
             .map_or(Cell::Empty, Cell::Text)
+    }
+
+    /// A text of the upkeep of a component.
+    fn upkeep(&self, of: impl FnOnce(crate::maintenance::Upkeep) -> Option<String>) -> Cell {
+        of(crate::maintenance::Upkeep::of(self.object)).map_or(Cell::Empty, Cell::Text)
     }
 
     /// The name of the storey the element stands on.
@@ -1531,13 +1546,28 @@ const PATH_COLUMNS: [Column; 8] = [
     COUNT_COLUMN,
 ];
 
-const COMPONENT_COLUMNS: [Column; 4] = [
+const COMPONENT_COLUMNS: [Column; 9] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
     col("type", Measure::Text, Edit::Read, false, |s| s.type_name()),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
+    col("serial", Measure::Text, Edit::Read, false, |s| {
+        s.upkeep(|u| Some(u.serial).filter(|t| !t.is_empty()))
+    }),
+    col("installed", Measure::Text, Edit::Read, false, |s| {
+        s.upkeep(|u| u.installed)
+    }),
+    col("warranty", Measure::Text, Edit::Read, false, |s| {
+        s.upkeep(|u| u.warranty)
+    }),
+    col("last_service", Measure::Text, Edit::Read, false, |s| {
+        s.upkeep(|u| u.last)
+    }),
+    col("next_service", Measure::Text, Edit::Read, false, |s| {
+        s.upkeep(|u| u.next_text())
+    }),
 ];
 
 const RUN_COLUMNS: [Column; 8] = [

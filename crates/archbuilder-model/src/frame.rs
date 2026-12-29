@@ -87,6 +87,8 @@ pub struct Solution {
     pub displacements: Vec<Vector3>,
     /// The force each support exerts, N, in the order of the supports.
     pub reactions: Vec<Vector3>,
+    /// The moment each support exerts, N m, in the order of the supports; none at pinned ones.
+    pub moments: Vec<Vector3>,
     /// The forces of each member, in the order of the members.
     pub members: Vec<MemberForces>,
     /// The forces along each member, in the order of the members.
@@ -237,9 +239,9 @@ impl Skyline {
             .unwrap_or(0.0)
     }
 
-    /// Solves in place by Cholesky factorization; `None` when a pivot vanishes (a mechanism).
-    fn solve(mut self, mut b: Vec<f64>) -> Option<Vec<f64>> {
-        let n = b.len();
+    /// Factors in place after Cholesky; `None` when a pivot vanishes (a mechanism).
+    fn factored(mut self) -> Option<Self> {
+        let n = self.rows.len();
         for i in 0..n {
             let first = self.first[i];
             let diagonal = self.get(i, i);
@@ -258,6 +260,12 @@ impl Skyline {
                 self.rows[i][j - first] = value;
             }
         }
+        Some(self)
+    }
+
+    /// What the loads `b` give once the matrix is factored.
+    fn solve(&self, mut b: Vec<f64>) -> Vec<f64> {
+        let n = b.len();
         for i in 0..n {
             let done: f64 = (self.first[i]..i).map(|k| self.get(i, k) * b[k]).sum();
             b[i] = (b[i] - done) / self.get(i, i);
@@ -269,7 +277,7 @@ impl Skyline {
                 *value -= self.get(i, k) * x;
             }
         }
-        Some(b)
+        b
     }
 }
 
@@ -364,9 +372,40 @@ fn member_forces(
     (internal, members, lines)
 }
 
-/// Solves `frame`; `None` when it is empty, too large, or can move as a mechanism.
-#[must_use]
-pub fn solve(frame: &Frame) -> Option<Solution> {
+/// A frame ready to be solved for any loads.
+struct Ready {
+    /// The place of each node in the matrix.
+    order: Vec<usize>,
+    elements: Vec<Element>,
+    fixed: Vec<bool>,
+    matrix: Skyline,
+    /// The loads of the members.
+    load: Vec<f64>,
+}
+
+impl Ready {
+    /// What the loads `right` move, with what is held left where it is.
+    fn moved(&self, mut right: Vec<f64>) -> Vec<f64> {
+        for (value, held) in right.iter_mut().zip(&self.fixed) {
+            if *held {
+                *value = 0.0;
+            }
+        }
+        self.matrix.solve(right)
+    }
+
+    fn add(&self, load: &mut [f64], forces: &[(usize, Vector3)]) -> Option<()> {
+        for (node, f) in forces {
+            let base = self.order.get(*node)? * 6;
+            for (value, f) in load.get_mut(base..base + 3)?.iter_mut().zip(f.iter()) {
+                *value += f;
+            }
+        }
+        Some(())
+    }
+}
+
+fn ready(frame: &Frame) -> Option<Ready> {
     let n = frame.nodes.len();
     if n == 0 || n > MAX_NODES || frame.members.is_empty() {
         return None;
@@ -417,23 +456,58 @@ pub fn solve(frame: &Frame) -> Option<Solution> {
             load[*d] += f;
         }
     }
-    for (node, f) in &frame.forces {
-        let base = order.get(*node)? * 6;
-        load[base] += f.x;
-        load[base + 1] += f.y;
-        load[base + 2] += f.z;
-    }
     // A held degree of freedom is an identity row; its load goes straight into the support.
-    let mut right = load.clone();
-    for i in 0..size {
-        if fixed[i] {
+    for (i, held) in fixed.iter().enumerate() {
+        if *held {
             let k = i - matrix.first[i];
             matrix.rows[i][k] = 1.0;
-            right[i] = 0.0;
         }
     }
-    let u = matrix.solve(right)?;
-    let (internal, members, along) = member_forces(&elements, &u, size);
+    Some(Ready {
+        order,
+        elements,
+        fixed,
+        matrix: matrix.factored()?,
+        load,
+    })
+}
+
+/// How far the nodes `asked` of `frame` move under each of `cases` alone, without the loads of the
+/// members and the forces of the frame.
+pub(crate) fn displacements(
+    frame: &Frame,
+    cases: &[Vec<(usize, Vector3)>],
+    asked: &[usize],
+) -> Option<Vec<Vec<Vector3>>> {
+    let ready = ready(frame)?;
+    cases
+        .iter()
+        .map(|forces| {
+            let mut load = vec![0.0; ready.load.len()];
+            ready.add(&mut load, forces)?;
+            let u = ready.moved(load);
+            asked
+                .iter()
+                .map(|node| {
+                    let base = ready.order.get(*node)? * 6;
+                    let v = u.get(base..base + 3)?;
+                    Some(Vector3::new(v[0], v[1], v[2]))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Solves `frame`; `None` when it is empty, too large, or can move as a mechanism.
+#[must_use]
+pub fn solve(frame: &Frame) -> Option<Solution> {
+    let n = frame.nodes.len();
+    let ready = ready(frame)?;
+    let mut load = ready.load.clone();
+    ready.add(&mut load, &frame.forces)?;
+    let u = ready.moved(load.clone());
+    let (order, elements, size) = (&ready.order, &ready.elements, load.len());
+    let (internal, members, along) = member_forces(elements, &u, size);
     let at = |v: &[f64], node: usize| {
         let base = order[node] * 6;
         Vector3::new(v[base], v[base + 1], v[base + 2])
@@ -452,6 +526,18 @@ pub fn solve(frame: &Frame) -> Option<Solution> {
             .supports
             .iter()
             .map(|(node, _)| at(&internal, *node) - at(&applied, *node))
+            .collect(),
+        moments: frame
+            .supports
+            .iter()
+            .map(|(node, held)| {
+                let base = order[*node] * 6 + 3;
+                if *held < 6 {
+                    Vector3::zeros()
+                } else {
+                    Vector3::new(internal[base], internal[base + 1], internal[base + 2])
+                }
+            })
             .collect(),
         members,
         along,

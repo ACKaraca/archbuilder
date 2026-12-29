@@ -348,3 +348,7 @@ archbuilder.work_item 0 name description unit price chapter source measure filte
 archbuilder.work_plane 0 name source target p1_x p1_y p1_z p2_x p2_y p2_z p3_x p3_y p3_z active shown
 archbuilder.work_plane 1 face_element face
 archbuilder.mass 2 pulls panels
+archbuilder.link 6 scale y_up
+archbuilder.project 16 fire_water
+archbuilder.wall 13 precast
+archbuilder.floor 10 precast

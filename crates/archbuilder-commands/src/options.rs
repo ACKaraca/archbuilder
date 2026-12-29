@@ -6,9 +6,7 @@ use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Value};
 use archbuilder_model::design_option::{self as options, FIELD};
 use archbuilder_model::spatial;
-use archbuilder_model::types::{
-    self, OPTION, OPTION_SET, PARAMETER_HOSTS, design_option as field, option_set,
-};
+use archbuilder_model::types::{self, OPTION, OPTION_SET, design_option as field, option_set};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -141,7 +139,12 @@ fn name_or(given: Option<String>, fallback: String) -> String {
         .unwrap_or(fallback)
 }
 
-fn write(ctx: &mut Context<'_>, id: ObjectId, name: &str, value: Option<Value>) -> Result<()> {
+pub(crate) fn write(
+    ctx: &mut Context<'_>,
+    id: ObjectId,
+    name: &str,
+    value: Option<Value>,
+) -> Result<()> {
     ctx.txn()?.modify(id, FieldPath::new(name), value)
 }
 
@@ -162,7 +165,7 @@ fn new_option(
     crate::structure::create(ctx, OPTION, Some(project), values)
 }
 
-fn create_set(ctx: &mut Context<'_>, p: CreateSet) -> Result<Changed> {
+pub(crate) fn create_set(ctx: &mut Context<'_>, p: CreateSet) -> Result<Changed> {
     ctx.checkpoint()?;
     let project = spatial::project(ctx.snapshot())
         .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?
@@ -175,7 +178,7 @@ fn create_set(ctx: &mut Context<'_>, p: CreateSet) -> Result<Changed> {
     Ok(changed(Some(set), Some(option), 0))
 }
 
-fn create_option(ctx: &mut Context<'_>, p: CreateOption) -> Result<Changed> {
+pub(crate) fn create_option(ctx: &mut Context<'_>, p: CreateOption) -> Result<Changed> {
     ctx.checkpoint()?;
     let set = record_of(ctx, p.set.0, OPTION_SET)?.id;
     let n = options::of_set(ctx.snapshot(), set).len() + 1;
@@ -183,7 +186,7 @@ fn create_option(ctx: &mut Context<'_>, p: CreateOption) -> Result<Changed> {
     Ok(changed(Some(set), Some(option), 0))
 }
 
-fn rename(ctx: &mut Context<'_>, p: Rename) -> Result<Changed> {
+pub(crate) fn rename(ctx: &mut Context<'_>, p: Rename) -> Result<Changed> {
     ctx.checkpoint()?;
     let id = p.target.0;
     let kind = spatial::type_of(ctx.snapshot(), id);
@@ -279,8 +282,7 @@ fn make_primary(ctx: &mut Context<'_>, p: OptionRef) -> Result<Changed> {
 /// The elements that name one of `of`, hosted parts first.
 fn members(ctx: &Context<'_>, of: &[ObjectId]) -> Vec<ObjectId> {
     let snapshot = ctx.snapshot();
-    let named: Vec<ObjectId> = PARAMETER_HOSTS
-        .iter()
+    let named: Vec<ObjectId> = options::hosts()
         .flat_map(|k| spatial::objects_raw(snapshot, k))
         .filter(|o| options::own(snapshot, o).is_some_and(|id| of.contains(&id)))
         .map(|o| o.id)

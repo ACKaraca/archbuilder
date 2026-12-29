@@ -11,10 +11,11 @@ use arc_ui::Intent;
 use arc_ui::egui::{self, Pos2, Sense, Stroke, Ui, Vec2};
 use archbuilder_commands::lateral::LATERAL_SET;
 use archbuilder_commands::structure::OBJECT_SELECT;
+use archbuilder_model::lateral::ground::Verdict;
 use archbuilder_model::lateral::{self, Check, Finding, Level, Rules};
 use archbuilder_model::units;
 
-use crate::performance_window::{Message, Say};
+use crate::performance_window::{Message, Say, tall};
 use crate::properties::kit;
 
 const TITLE: Message = Message {
@@ -86,6 +87,45 @@ const COPY: Message = Message {
 const LIMITS: Message = Message {
     message_id: "ab-lateral-limits",
 };
+const MODES: Message = Message {
+    message_id: "ab-lateral-modes",
+};
+const MODE: Message = Message {
+    message_id: "ab-lateral-mode",
+};
+const MODE_LINE: Message = Message {
+    message_id: "ab-lateral-mode-line",
+};
+const RESPONSE: Message = Message {
+    message_id: "ab-lateral-response",
+};
+const RAISED: Message = Message {
+    message_id: "ab-lateral-raised",
+};
+const SHEAR: Message = Message {
+    message_id: "ab-lateral-shear",
+};
+const SWING: Message = Message {
+    message_id: "ab-lateral-swing",
+};
+const SNOW: Message = Message {
+    message_id: "ab-lateral-snow-load",
+};
+const GROUND: Message = Message {
+    message_id: "ab-lateral-ground",
+};
+const GROUND_NONE: Message = Message {
+    message_id: "ab-lateral-ground-none",
+};
+const GROUND_LINE: Message = Message {
+    message_id: "ab-lateral-ground-line",
+};
+const GROUND_PILES: Message = Message {
+    message_id: "ab-lateral-ground-piles",
+};
+const GROUND_NOTE: Message = Message {
+    message_id: "ab-lateral-ground-note",
+};
 /// The terrains, by their number.
 const TERRAINS: [Message; 5] = [
     Message {
@@ -114,7 +154,7 @@ type Rule = (
     fn(&mut Rules) -> &mut f64,
 );
 
-const FIELDS: [Rule; 10] = [
+const FIELDS: [Rule; 13] = [
     (
         Message {
             message_id: "ab-lateral-short",
@@ -205,6 +245,33 @@ const FIELDS: [Rule; 10] = [
         1,
         |r| &mut r.wind,
     ),
+    (
+        Message {
+            message_id: "ab-lateral-snow",
+        },
+        "snow",
+        0.001,
+        2,
+        |r| &mut r.snow,
+    ),
+    (
+        Message {
+            message_id: "ab-lateral-bearing",
+        },
+        "bearing",
+        0.001,
+        0,
+        |r| &mut r.bearing,
+    ),
+    (
+        Message {
+            message_id: "ab-lateral-bearing-quake",
+        },
+        "bearing_quake",
+        0.001,
+        0,
+        |r| &mut r.bearing_quake,
+    ),
 ];
 
 /// What is said of a finding.
@@ -230,6 +297,24 @@ const fn told(finding: Finding) -> Message {
         },
         Finding::Drift => Message {
             message_id: "ab-lateral-finding-drift",
+        },
+    }
+}
+
+/// What is said of a foundation.
+const fn borne(verdict: Verdict) -> Message {
+    match verdict {
+        Verdict::Good => Message {
+            message_id: "ab-lateral-ground-good",
+        },
+        Verdict::Pressed => Message {
+            message_id: "ab-lateral-ground-pressed",
+        },
+        Verdict::Tips => Message {
+            message_id: "ab-lateral-ground-tips",
+        },
+        Verdict::Piles => Message {
+            message_id: "ab-lateral-ground-on-piles",
         },
     }
 }
@@ -331,24 +416,26 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_width(row * 16.0)
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
-                w.follow(&snapshot, ui.ctx());
-                let Some(outcome) = &w.outcome else {
-                    kit::note(ui, &say.text(&RUNNING));
-                    return;
-                };
-                let Some(read) = &outcome.read else {
-                    kit::note(ui, &say.text(&FAILED));
-                    return;
-                };
-                match &read.check {
-                    None => {
-                        kit::note(ui, &say.text(&NONE));
+                tall(ui, |ui| {
+                    w.follow(&snapshot, ui.ctx());
+                    let Some(outcome) = &w.outcome else {
+                        kit::note(ui, &say.text(&RUNNING));
+                        return;
+                    };
+                    let Some(read) = &outcome.read else {
+                        kit::note(ui, &say.text(&FAILED));
+                        return;
+                    };
+                    match &read.check {
+                        None => {
+                            kit::note(ui, &say.text(&NONE));
+                        }
+                        Some(check) => results(ui, check, &mut w.shown, &say, &mut started),
                     }
-                    Some(check) => results(ui, check, &mut w.shown, &say, &mut started),
-                }
-                ui.separator();
-                rules(ui, &mut w.typed, read.rules, &say, &mut started);
-                kit::note(ui, &say.text(&LIMITS));
+                    ui.separator();
+                    rules(ui, &mut w.typed, read.rules, &say, &mut started);
+                    kit::note(ui, &say.text(&LIMITS));
+                })
             });
         if !stays {
             *w = Window::default();
@@ -387,6 +474,8 @@ fn results(
     kit::muted(ui, say.with(&PERIOD, &pair(check.period, 1.0, 2, say)));
     kit::muted(ui, say.with(&QUAKE, &pair(check.quake, 0.001, 0, say)));
     kit::muted(ui, say.with(&WIND, &pair(check.wind, 0.001, 0, say)));
+    let snow = say.number(check.snow / 1000.0, 0);
+    kit::muted(ui, say.with(&SNOW, &[("snow", snow)]));
     *shown = (*shown).min(check.levels.len().saturating_sub(1));
     building(ui, check, *shown);
     kit::muted(ui, say.text(&LEVELS));
@@ -422,6 +511,8 @@ fn results(
     kit::muted(ui, say.with(&DRIFT, &pair(level.drift, 1000.0, 1, say)));
     kit::muted(ui, say.with(&SWAY, &pair(level.sway, 1000.0, 2, say)));
     kit::muted(ui, say.with(&TORSION, &pair(level.torsion, 1.0, 2, say)));
+    kit::muted(ui, say.with(&SHEAR, &pair(level.shear, 0.001, 0, say)));
+    kit::muted(ui, say.with(&SWING, &pair(level.swing, 1000.0, 1, say)));
     if level.findings.is_empty() {
         kit::note(ui, &say.text(&GOOD));
     }
@@ -435,6 +526,93 @@ fn results(
         let ids: Vec<String> = level.hanging.iter().map(ToString::to_string).collect();
         started.push(Intent::new(OBJECT_SELECT).with("objects", ids));
     }
+    modes(ui, check, say);
+    ground(ui, check, say, started);
+}
+
+/// The vibration modes and the response of the spectrum.
+fn modes(ui: &mut Ui, check: &Check, say: &Say<'_>) {
+    kit::fold(ui, "lateral-modes", &say.text(&MODES), false, |ui| {
+        kit::muted(
+            ui,
+            say.with(&RESPONSE, &pair(check.response, 0.001, 0, say)),
+        );
+        if check.raised.iter().any(|v| *v > 1.0) {
+            kit::muted(ui, say.with(&RAISED, &pair(check.raised, 1.0, 2, say)));
+        }
+        let height = arc_ui::theme::tokens(ui).metrics.row_height;
+        egui::ScrollArea::vertical()
+            .id_salt("lateral-modes")
+            .max_height(height * 6.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for (k, mode) in (1..).zip(check.main_modes()) {
+                    let [x, y, turn] = mode.mass.map(|v| say.number(v * 100.0, 0));
+                    let row = kit::Row {
+                        label: &say.with(
+                            &MODE,
+                            &[
+                                ("number", format!("{k}")),
+                                ("period", say.number(mode.period, 3)),
+                            ],
+                        ),
+                        note: &say.with(&MODE_LINE, &[("x", x), ("y", y), ("turn", turn)]),
+                        ..kit::Row::default()
+                    };
+                    kit::row(ui, &row, |_| {});
+                }
+            });
+    });
+}
+
+/// The foundations, those that fail first; a click selects one.
+fn ground(ui: &mut Ui, check: &Check, say: &Say<'_>, started: &mut Vec<Intent>) {
+    kit::fold(ui, "lateral-ground", &say.text(&GROUND), false, |ui| {
+        if check.ground.is_empty() {
+            kit::note(ui, &say.text(&GROUND_NONE));
+            return;
+        }
+        let mut all: Vec<_> = check.ground.iter().collect();
+        all.sort_by(|a, b| {
+            let well = |v| matches!(v, Verdict::Good | Verdict::Piles);
+            well(a.verdict)
+                .cmp(&well(b.verdict))
+                .then(b.pressure.total_cmp(&a.pressure))
+        });
+        let height = arc_ui::theme::tokens(ui).metrics.row_height;
+        egui::ScrollArea::vertical()
+            .id_salt("lateral-ground")
+            .max_height(height * 6.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for base in all {
+                    let load = say.number(base.load.iter().sum::<f64>() / 1000.0, 0);
+                    let note = if base.verdict == Verdict::Piles {
+                        say.with(&GROUND_PILES, &[("load", load)])
+                    } else {
+                        let numbers = [
+                            ("load", load),
+                            ("pressure", say.number(base.pressure / 1000.0, 0)),
+                            ("quake", say.number(base.quake / 1000.0, 0)),
+                        ];
+                        say.with(&GROUND_LINE, &numbers)
+                    };
+                    let bad = matches!(base.verdict, Verdict::Pressed | Verdict::Tips);
+                    let row = kit::Row {
+                        label: &base.name,
+                        icon: bad.then_some("warnings"),
+                        note: &note,
+                        ..kit::Row::default()
+                    };
+                    let row = kit::row(ui, &row, |_| {});
+                    if row.on_hover_text(say.text(&borne(base.verdict))).clicked() {
+                        let ids = vec![base.foundation.to_string()];
+                        started.push(Intent::new(OBJECT_SELECT).with("objects", ids));
+                    }
+                }
+            });
+        kit::note(ui, &say.text(&GROUND_NOTE));
+    });
 }
 
 /// The building as it leans in the earthquake, much enlarged, from the side it moves most.
@@ -541,6 +719,8 @@ fn table(check: &Check, say: &Say<'_>) -> String {
             (l.drift, 1000.0, 2),
             (l.sway, 1000.0, 2),
             (l.torsion, 1.0, 2),
+            (l.shear, 0.001, 1),
+            (l.swing, 1000.0, 2),
         ] {
             cells.extend(values.map(|v| say.number(v * by, decimals)));
         }

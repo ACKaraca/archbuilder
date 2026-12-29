@@ -49,6 +49,8 @@ pub mod circ_types;
 pub mod clipboard;
 mod cloud_view;
 pub mod color_legend;
+mod comfort_window;
+mod compare_window;
 pub mod component_picker;
 pub mod corner_tool;
 pub mod datum_tool;
@@ -105,6 +107,7 @@ mod library_window;
 pub mod line_tool;
 mod low_voltage_window;
 mod macro_window;
+mod maintenance_window;
 pub mod material_panel;
 pub mod menu;
 pub mod modify_tool;
@@ -133,6 +136,7 @@ mod results_window;
 pub mod roof_view;
 pub mod room_tool;
 pub mod room_view;
+mod scan_window;
 pub mod schedule_panel;
 mod schedule_settings;
 pub mod section_view;
@@ -424,6 +428,27 @@ fn save_picture_dialog() -> PathDialog {
             extensions: ["png", "jpg"].map(Into::into).into(),
         }],
         default_name: Some("{document}.png".into()),
+    }
+}
+
+/// The save dialog of the page for the browser.
+fn save_presentation_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-film-page-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-film-page-filter",
+            }
+            .message_id
+            .into(),
+            extensions: ["html"].map(Into::into).into(),
+        }],
+        default_name: Some("{document}.html".into()),
     }
 }
 
@@ -780,6 +805,26 @@ fn steel_dialog() -> PathDialog {
     }
 }
 
+fn labels_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-labels-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-labels-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["html".into()],
+        }],
+        default_name: Some("{document}-labels.html".into()),
+    }
+}
+
 fn precast_dialog() -> PathDialog {
     PathDialog {
         mode: PathMode::Save,
@@ -920,6 +965,7 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
         archbuilder_io::precast_file::EXPORT_PRECAST,
         precast_dialog(),
     );
+    add(archbuilder_io::labels::EXPORT_LABELS, labels_dialog());
     add(archbuilder_commands::bvbs::EXPORT_BVBS, bvbs_dialog());
     add(
         archbuilder_io::material::MATERIAL_SET_PICTURE,
@@ -931,6 +977,10 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     );
     add(archbuilder_io::picture::SAVE_IMAGE, save_picture_dialog());
     add(archbuilder_io::picture::SAVE_VIDEO, save_video_dialog());
+    add(
+        archbuilder_io::picture::SAVE_PRESENTATION,
+        save_presentation_dialog(),
+    );
     add(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
     add(
         archbuilder_io::ids::EXPORT_IDS,
@@ -1768,6 +1818,17 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                 out.extend(performance_window::overlays(
                     &snapshot,
                     room_view::shared().active(),
+                ));
+                out.extend(compare_window::overlays(planned));
+                out.extend(scan_window::overlays(
+                    &snapshot,
+                    room_view::shared().active(),
+                    planned,
+                ));
+                out.extend(comfort_window::overlays(
+                    &snapshot,
+                    room_view::shared().active(),
+                    planned,
                 ));
                 out.extend(electric_window::overlays(
                     &snapshot,

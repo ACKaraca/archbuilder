@@ -15,6 +15,8 @@ use crate::loads::{self, Load, Opening};
 use crate::performance::{self, Hidden, Settings, Year};
 use crate::weather::{HOURS, Weather, month_of};
 
+pub mod comfort;
+
 /// The mass per square meter of floor: its surface and the heat it keeps, in joules per kelvin.
 const MASS: (f64, f64) = (2.5, 165_000.0);
 /// The surfaces of a room per square meter of floor.
@@ -216,7 +218,45 @@ impl Sun {
     }
 }
 
+/// The sun of every hour of `weather`.
+fn suns(weather: &Weather) -> Vec<Sun> {
+    weather
+        .hours
+        .iter()
+        .enumerate()
+        .map(|(k, h)| {
+            let (height, azimuth) = weather.sun_at(k);
+            Sun {
+                height,
+                azimuth,
+                straight: h.sun,
+                sky: h.sky,
+                level: h.sun * height.sin().max(0.0) + h.sky,
+            }
+        })
+        .collect()
+}
+
+/// A room after an hour.
+#[derive(Debug, Clone, Copy)]
+struct State {
+    air: f64,
+    /// The mean of its surfaces.
+    surface: f64,
+    mass: f64,
+    /// The heat given, below zero when taken away, in watts.
+    power: f64,
+}
+
+impl State {
+    /// What people feel, between the air and the surfaces.
+    fn felt(&self) -> f64 {
+        0.3 * self.air + 0.7 * self.surface
+    }
+}
+
 /// The five ways of the heat of one room.
+#[derive(Debug, Clone, Copy)]
 struct Room {
     area: f64,
     /// The mass that takes part, as a share of the surfaces.
@@ -261,9 +301,9 @@ impl Room {
         }
     }
 
-    /// The air and the mass after an hour that starts with the mass at `mass`, with `power` from
+    /// The room after an hour that starts with the mass at `mass`, with `power` from
     /// the heating (or taken by the cooling), `gains` from inside and `sun`.
-    fn after(&self, mass: f64, outside: f64, gains: f64, sun: f64, power: f64) -> (f64, f64) {
+    fn after(&self, mass: f64, outside: f64, gains: f64, sun: f64, power: f64) -> State {
         let free = 0.5 * gains;
         let into_mass = self.share * (free + sun);
         let rest = (1.0 - self.share - self.glass / (TO_MASS * SURFACES * self.area)).max(0.0);
@@ -282,25 +322,30 @@ impl Room {
             / (self.to_mass + self.glass + h1);
         let air =
             (self.to_air * surface + self.air * outside + free + power) / (self.to_air + self.air);
-        (air, next)
+        State {
+            air,
+            surface,
+            mass: next,
+            power,
+        }
     }
 
-    /// The power that keeps the air between `low` and `high`, above zero for heat, and the mass
-    /// after the hour.
-    fn hold(&self, mass: f64, outside: f64, inner: (f64, f64), wanted: (f64, f64)) -> (f64, f64) {
+    /// The room after an hour in which heating and cooling keep the air between the two of
+    /// `wanted`.
+    fn settle(&self, mass: f64, outside: f64, inner: (f64, f64), wanted: (f64, f64)) -> State {
         let (gains, sun) = inner;
-        let (idle, next) = self.after(mass, outside, gains, sun, 0.0);
-        let goal = if idle < wanted.0 {
+        let idle = self.after(mass, outside, gains, sun, 0.0);
+        let goal = if idle.air < wanted.0 {
             wanted.0
-        } else if idle > wanted.1 {
+        } else if idle.air > wanted.1 {
             wanted.1
         } else {
-            return (0.0, next);
+            return idle;
         };
         let probe = 10.0 * self.area;
-        let (moved, _) = self.after(mass, outside, gains, sun, probe);
-        let power = probe * (goal - idle) / (moved - idle);
-        (power, self.after(mass, outside, gains, sun, power).1)
+        let moved = self.after(mass, outside, gains, sun, probe);
+        let power = probe * (goal - idle.air) / (moved.air - idle.air);
+        self.after(mass, outside, gains, sun, power)
     }
 }
 
@@ -322,21 +367,7 @@ pub fn building(
 ) -> Option<Building> {
     let north = Coordinates::of(snapshot).true_north;
     let spaces = loads::spaces(snapshot);
-    let suns: Vec<Sun> = weather
-        .hours
-        .iter()
-        .enumerate()
-        .map(|(k, h)| {
-            let (height, azimuth) = weather.sun_at(k);
-            Sun {
-                height,
-                azimuth,
-                straight: h.sun,
-                sky: h.sky,
-                level: h.sun * height.sin().max(0.0) + h.sky,
-            }
-        })
-        .collect();
+    let suns = suns(weather);
     let mut out = Building {
         load: vec![[0.0; 2]; HOURS],
         ..Building::default()
@@ -384,7 +415,9 @@ pub fn building(
             }
             let low = space.heating - if at_night(k) { settings.night } else { 0.0 };
             let wanted = (low, space.cooling.max(low));
-            let (power, next) = room.hold(mass, hour.temperature, in_room, wanted);
+            let State {
+                power, mass: next, ..
+            } = room.settle(mass, hour.temperature, in_room, wanted);
             mass = next;
             if step < HOURS {
                 continue;

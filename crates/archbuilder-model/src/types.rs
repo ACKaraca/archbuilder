@@ -667,6 +667,8 @@ pub mod component {
     pub const MATERIAL: usize = 12;
     /// The materials of its parts ([`crate::material::parts_of`]); a late field.
     pub const PART_MATERIALS: usize = 13;
+    /// Its upkeep as a text ([`crate::maintenance::Upkeep`]); a late field.
+    pub const UPKEEP: usize = 14;
 }
 
 /// Field positions of `archbuilder.family_insert`; the host is the header owner.
@@ -816,6 +818,8 @@ pub mod project {
     pub const LATERAL: usize = 60;
     /// What the water against fire goes by ([`crate::fire_water::Rules`]), as JSON.
     pub const FIRE_WATER: usize = 61;
+    /// The wind and the damp of the place ([`crate::climate::Air`]), as JSON.
+    pub const AIR: usize = 62;
 }
 
 /// The longest project information text, in bytes.
@@ -2378,6 +2382,8 @@ pub mod mass {
     pub const PULLS: usize = PINNED + 8;
     /// The panels on its body, as text ([`crate::panels::Panels`]).
     pub const PANELS: usize = PINNED + 9;
+    /// The design option it belongs to.
+    pub const OPTION: usize = PINNED + 10;
 }
 
 /// Field positions of `archbuilder.body_join`.
@@ -5217,6 +5223,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![text_field("envelope", crate::envelope::MAX_BYTES)],
             vec![text_field("lateral", crate::lateral::MAX_BYTES)],
             vec![text_field("fire_water", crate::fire_water::MAX_BYTES)],
+            vec![text_field("air", crate::climate::MAX_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5315,6 +5322,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         COMPONENT => vec![
             material_field(),
             vec![text_field("part_materials", crate::material::PARTS_BYTES)],
+            vec![text_field("upkeep", crate::maintenance::MAX_BYTES)],
         ],
         COLUMN => vec![
             vec![
@@ -5331,7 +5339,11 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![crate::structural::kinks_field()],
         ],
         FOUNDATION => vec![crate::foundation::stem_fields(), material_field()],
-        MASS => vec![crate::mass::late_fields(), crate::mass::free_fields()],
+        MASS => vec![
+            crate::mass::late_fields(),
+            crate::mass::free_fields(),
+            vec![option_ref(crate::design_option::FIELD, OPTION)],
+        ],
         CIRCUIT => vec![vec![
             text_field("curve", 1),
             FieldDecl::new("residual", ValueType::F64)
@@ -5978,6 +5990,7 @@ mod tests {
                     ("frame", mass::FRAME),
                     ("pulls", mass::PULLS),
                     ("panels", mass::PANELS),
+                    ("option", mass::OPTION),
                 ],
             ),
             (
@@ -6314,6 +6327,7 @@ mod tests {
                     ("envelope", project::ENVELOPE),
                     ("lateral", project::LATERAL),
                     ("fire_water", project::FIRE_WATER),
+                    ("air", project::AIR),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

@@ -647,6 +647,15 @@ pub fn settings(snapshot: &Snapshot, id: ObjectId) -> Option<ModelView> {
 /// a site plan.
 const MARKER_SCALE: f64 = 200.0;
 
+/// Whether the drawn heights of a view hold the cut plane of a plan at `cut`: the elevations of a
+/// room are not marked in the plans of the other storeys.
+fn reaches(values: &[Option<Value>], cut: Option<f64>) -> bool {
+    let (Some(z), Some(view)) = (cut, ModelView::from_values(values)) else {
+        return true;
+    };
+    view.bottom.is_none_or(|b| b <= z) && view.top.is_none_or(|t| z <= t)
+}
+
 /// The sections and elevations of `building` shown in the plan view `plan`: a plan of a selection
 /// set marks the views of its set, every other plan those of the whole model.  A plan of a small scale
 /// has no marks.
@@ -656,18 +665,25 @@ pub fn markers(
     building: ObjectId,
     plan: Option<ObjectId>,
 ) -> Vec<Arc<Object>> {
-    let scale = plan
-        .and_then(|p| spatial::get(snapshot, p))
-        .and_then(|p| crate::view::PlanView::from_values(&p.values))
-        .map_or(0.0, |p| p.scale);
-    if scale > MARKER_SCALE {
+    let record = plan.and_then(|p| spatial::get(snapshot, p));
+    let drawn = record.as_ref().and_then(|p| {
+        let view = crate::view::PlanView::from_values(&p.values)?;
+        let storey = p.header.owner?;
+        let storeys = spatial::storeys(snapshot, building);
+        let base = storeys.iter().find(|s| s.storey.id == storey);
+        Some((view.scale, base.map(|s| s.elevation() + view.cut)))
+    });
+    if drawn.is_some_and(|(scale, _)| scale > MARKER_SCALE) {
         return Vec::new();
     }
+    let cut = drawn.and_then(|(_, z)| z);
     let set_of = |view| crate::selection::of_view(snapshot, view).map(|(set, _)| set);
     let set = plan.and_then(set_of);
     let mut views = spatial::children(snapshot, MODEL_VIEW, building);
     // The part of a section that is drawn larger is marked in that section.
-    views.retain(|v| set_of(v.id) == set && callout_of(snapshot, v.id).is_none());
+    views.retain(|v| {
+        set_of(v.id) == set && callout_of(snapshot, v.id).is_none() && reaches(&v.values, cut)
+    });
     views
 }
 

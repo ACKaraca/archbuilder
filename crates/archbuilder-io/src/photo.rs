@@ -118,6 +118,17 @@ pub struct View {
     pub half: f64,
     /// Whether what is farther is smaller.
     pub perspective: bool,
+    /// Whether the picture shows everything around the eye: the way ahead in the middle, straight
+    /// up and down along the edges (equirectangular).
+    pub around: bool,
+}
+
+/// The way from the eye at a part `x` from the left and `y` from the top of a picture all around
+/// that has the way `ahead` in the middle.
+fn all_around(ahead: V, x: f64, y: f64) -> V {
+    let turn = ahead[1].atan2(ahead[0]) - (x - 0.5) * TAU;
+    let (up, level) = ((0.5 - y) * PI).sin_cos();
+    [level * turn.cos(), level * turn.sin(), up]
 }
 
 /// How much work a picture is worth: the paths of each pixel.
@@ -947,14 +958,22 @@ fn trace_row(
                 let across = (shift(x, dice.roll()) - f64::from(width)) / f64::from(height);
                 let down = 1.0 - shift(y, dice.roll()) / f64::from(height);
                 let aside = add(mul(right, across * view.half), mul(up, down * view.half));
-                let (from, d) = if view.perspective {
+                let (from, d) = if view.around {
+                    let part = |v: f64, of: u32| v / f64::from(of);
+                    let x = part(
+                        f64::midpoint(across * f64::from(height), f64::from(width)),
+                        width,
+                    );
+                    (view.eye, all_around(forward, x, f64::midpoint(1.0, -down)))
+                } else if view.perspective {
                     (view.eye, unit(add(forward, aside)))
                 } else {
                     (add(view.eye, aside), forward)
                 };
                 // Without perspective the sky runs over the picture from the horizon up.
                 let rise = f64::midpoint(down, 1.0).clamp(0.0, 1.0);
-                let behind = (!view.perspective).then(|| [0.0, (1.0 - rise * rise).sqrt(), rise]);
+                let behind = (!view.perspective && !view.around)
+                    .then(|| [0.0, (1.0 - rise * rise).sqrt(), rise]);
                 let (light, first) = tracer.path(from, d, behind, &mut dice);
                 // Without the color of the face the filter keeps its texture sharp.
                 let bare = [0, 1, 2].map(|k: usize| light[k] / first.color[k].max(0.02));
@@ -1230,7 +1249,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_picture_all_around_has_the_way_ahead_in_the_middle() {
+        let close = |a: V, b: V| (0..3).all(|k| (a[k] - b[k]).abs() < 1.0e-9);
+        let ahead = [0.0, 1.0, 0.0];
+        assert!(close(all_around(ahead, 0.5, 0.5), ahead));
+        // To the right of north is east.
+        assert!(close(all_around(ahead, 0.75, 0.5), [1.0, 0.0, 0.0]));
+        assert!(close(all_around(ahead, 0.5, 0.0), [0.0, 0.0, 1.0]));
+    }
+
     const FRONT: View = View {
+        around: false,
         eye: [2.0, -3.5, 1.5],
         axes: [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
         half: 0.6,

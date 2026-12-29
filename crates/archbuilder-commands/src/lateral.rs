@@ -42,6 +42,12 @@ pub struct SetLateral {
     pub drift: Option<f64>,
     /// The basic wind speed, in m/s.
     pub wind: Option<f64>,
+    /// The snow on the ground, in kN/m².
+    pub snow: Option<f64>,
+    /// The pressure the ground takes from the standing loads, in kN/m².
+    pub bearing: Option<f64>,
+    /// The same with an earthquake.
+    pub bearing_quake: Option<f64>,
     /// The terrain: 0 open sea, 1 lakes, 2 open country, 3 suburbs, 4 city.
     pub terrain: Option<u8>,
     /// Whether concrete counts as cracked.
@@ -84,8 +90,40 @@ pub struct LevelReport {
     /// `drift`, `torsion`, `soft_storey`, `weak_storey`, `openings`, `projections`,
     /// `discontinuous`.
     pub findings: Vec<&'static str>,
+    /// The force that passes to the floor below in the response of the modes, in kN.
+    pub shear: [f64; 2],
+    /// How far it moves against the floor below in that response, over the height.
+    pub swing: [f64; 2],
     /// The columns and walls that begin here with nothing under them.
     pub hanging: Vec<IdParam>,
+}
+
+/// A vibration mode.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ModeReport {
+    /// The period, in seconds.
+    pub period: f64,
+    /// The part of the mass that moves along x, along y and turns with it.
+    pub mass: [f64; 3],
+}
+
+/// A foundation and the ground under it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BearingReport {
+    /// The foundation.
+    pub foundation: IdParam,
+    /// Its name.
+    pub name: String,
+    /// The area on the ground, in m².
+    pub area: f64,
+    /// The dead load with its own weight, the live load and the snow, in kN.
+    pub load: [f64; 3],
+    /// The most pressure of the standing loads, in kN/m².
+    pub pressure: f64,
+    /// The most pressure with the earthquake, in kN/m².
+    pub quake: f64,
+    /// `good`, `pressed`, `tips` or `piles` (only the load is told).
+    pub verdict: &'static str,
 }
 
 /// What `archbuilder.lateral.report` returns; pairs are along x and along y.
@@ -103,6 +141,16 @@ pub struct LateralReport {
     pub wind: [f64; 2],
     /// The walls that stand in the frame.
     pub walls: usize,
+    /// The vibration modes from the slowest, until they hold 95 percent of the mass.
+    pub modes: Vec<ModeReport>,
+    /// The force at the ground in the response of all modes, in kN.
+    pub response: [f64; 2],
+    /// What that response was multiplied by to reach the least of the code.
+    pub raised: [f64; 2],
+    /// The snow on the roofs and the open floors, in kN.
+    pub snow: f64,
+    /// The foundations that carry the building.
+    pub ground: Vec<BearingReport>,
 }
 
 fn set(ctx: &mut Context<'_>, p: SetLateral) -> Result<LateralSet> {
@@ -119,6 +167,9 @@ fn set(ctx: &mut Context<'_>, p: SetLateral) -> Result<LateralSet> {
         finishes: loaded(p.finishes, old.finishes),
         drift: p.drift.unwrap_or(old.drift),
         wind: p.wind.unwrap_or(old.wind),
+        snow: loaded(p.snow, old.snow),
+        bearing: loaded(p.bearing, old.bearing),
+        bearing_quake: loaded(p.bearing_quake, old.bearing_quake),
         terrain: p.terrain.unwrap_or(old.terrain),
         cracked: p.cracked.unwrap_or(old.cracked),
     };
@@ -145,6 +196,30 @@ fn report(snapshot: &Snapshot) -> Result<LateralReport> {
         quake: kilo(check.quake),
         wind: kilo(check.wind),
         walls: check.walls,
+        modes: check
+            .main_modes()
+            .iter()
+            .map(|m| ModeReport {
+                period: m.period,
+                mass: m.mass,
+            })
+            .collect(),
+        response: kilo(check.response),
+        raised: check.raised,
+        snow: check.snow / 1000.0,
+        ground: check
+            .ground
+            .into_iter()
+            .map(|b| BearingReport {
+                foundation: IdParam(b.foundation),
+                name: b.name,
+                area: b.area,
+                load: b.load.map(|v| v / 1000.0),
+                pressure: b.pressure / 1000.0,
+                quake: b.quake / 1000.0,
+                verdict: b.verdict.name(),
+            })
+            .collect(),
         levels: check
             .levels
             .into_iter()
@@ -158,6 +233,8 @@ fn report(snapshot: &Snapshot) -> Result<LateralReport> {
                 drift: l.drift,
                 sway: l.sway,
                 torsion: l.torsion,
+                shear: kilo(l.shear),
+                swing: l.swing,
                 findings: l.findings.into_iter().map(Finding::name).collect(),
                 hanging: l.hanging.into_iter().map(IdParam).collect(),
             })

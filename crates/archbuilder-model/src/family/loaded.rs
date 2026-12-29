@@ -309,6 +309,8 @@ impl Component {
             // The material of the whole and those of the parts.
             None,
             None,
+            // Its upkeep.
+            None,
         ]
     }
 }

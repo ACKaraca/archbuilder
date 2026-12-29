@@ -81,6 +81,14 @@ pub mod ui {
     pub const RESULTS: &str = "archbuilder.view.results";
     /// Opens the window with the energy, the carbon and the daylight of the building.
     pub const PERFORMANCE: &str = "archbuilder.view.performance";
+    /// Opens the window that finds a building in the linked scans.
+    pub const SCAN: &str = "archbuilder.scan.window";
+    /// Opens the window that holds the design options and volumes for the site against each other.
+    pub const COMPARE: &str = "archbuilder.view.compare";
+    /// Opens the window with the upkeep of the equipment and the data sheets of the rooms.
+    pub const MAINTENANCE: &str = "archbuilder.view.maintenance";
+    /// Opens the window with the comfort of the rooms, the wind and the sun on the facades.
+    pub const COMFORT: &str = "archbuilder.view.comfort";
     /// Opens or closes the window that publishes sets of files and prints.
     pub const PUBLISH: &str = "archbuilder.file.publish_window";
     /// Opens or closes the window with the light of the rooms and the loads of the panels.
