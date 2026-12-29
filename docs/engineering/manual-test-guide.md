@@ -1724,7 +1724,7 @@ dashed where one side only was seen. Leave some out and make the rest. **Expect:
 
 ### 5.108 Heat insulation by TS 825
 
-1. Open **Building envelope** and go to the heat insulation part. Give the project an address with a province, or choose a zone.
+1. Click **Damp and Noise** and go to the heat insulation part. Give the project an address with a province, or choose a zone.
    **Expect:** the zone, the U-value of each part beside its limit, and the yearly energy beside the limit of the use.
 2. Press **Save report** and open the page in a browser. **Expect:** the same values in Turkish and English, ready to print.
 
