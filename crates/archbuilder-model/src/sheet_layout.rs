@@ -697,6 +697,7 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
                     i.kind,
                     ItemKind::Schedule
                         | ItemKind::SingleLine
+                        | ItemKind::Risers
                         | ItemKind::Figures
                         | ItemKind::Payment
                         | ItemKind::Columns
@@ -795,8 +796,12 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             [item.x, item.y - TITLE - ROW * rows, item.x + w, item.y]
         }
         ItemKind::ScaleBar => point,
-        ItemKind::SingleLine => {
-            let d = crate::circuit::diagram(snapshot);
+        ItemKind::SingleLine | ItemKind::Risers => {
+            let d = if item.kind == ItemKind::Risers {
+                crate::riser::diagram(snapshot)
+            } else {
+                crate::circuit::diagram(snapshot)
+            };
             [item.x, item.y - d.height, item.x + d.width, item.y]
         }
         ItemKind::Keynotes => {

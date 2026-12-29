@@ -817,6 +817,17 @@ fn services_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-run-draw-risers",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-run-draw-risers-hint",
+                        }),
+                        archbuilder_commands::run_drawings::RUN_DRAW_RISERS,
+                        "circuit",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-share-hangers",
                         },
                         Some(Message {

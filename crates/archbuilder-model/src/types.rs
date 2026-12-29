@@ -1758,7 +1758,7 @@ pub mod sheet_viewport {
 
 /// Field positions of `archbuilder.sheet_item`.
 pub mod sheet_item {
-    /// What it is: `schedule`, `north_arrow`, `scale_bar`, `single_line`, `legend` or `keynotes`.
+    /// What it is: `schedule`, `north_arrow`, `scale_bar`, `single_line`, `risers`, `legend` or `keynotes`.
     pub const KIND: usize = 0;
     /// The x on the sheet, in millimeters: the left of a schedule, else the center of the symbol.
     pub const X: usize = 1;

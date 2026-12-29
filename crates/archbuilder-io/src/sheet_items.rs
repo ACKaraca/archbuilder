@@ -278,7 +278,7 @@ pub(crate) fn north_arrow_items(
     Ok(items)
 }
 
-/// The single-line diagram with its top left corner at `item.x, item.y`.
+/// The single-line diagram or the riser diagram with its top left corner at `item.x, item.y`.
 fn single_line_items(
     snapshot: &Snapshot,
     fonts: &Letters,
@@ -286,7 +286,11 @@ fn single_line_items(
     item: &sheet::Item,
     notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
-    let diagram = archbuilder_model::circuit::diagram(snapshot);
+    let diagram = if item.kind == Kind::Risers {
+        archbuilder_model::riser::diagram(snapshot)
+    } else {
+        archbuilder_model::circuit::diagram(snapshot)
+    };
     let at = |p: [f64; 2]| (item.x + p[0], item.y + p[1]);
     let mut items = Vec::new();
     for [a, b] in diagram.lines {
@@ -614,7 +618,7 @@ fn items_of(
         Kind::Schedule => schedule_items(snapshot, fonts, id, item, separator, texts, notes),
         Kind::NorthArrow => north_arrow_items(snapshot, fonts, id, item, notes),
         Kind::ScaleBar => scale_bar_items(snapshot, fonts, id, item, separator, notes),
-        Kind::SingleLine => single_line_items(snapshot, fonts, id, item, notes),
+        Kind::SingleLine | Kind::Risers => single_line_items(snapshot, fonts, id, item, notes),
         Kind::Keynotes => keynote_items(snapshot, fonts, id, item, texts.0, notes),
         Kind::Legend => legend_items(snapshot, fonts, id, item, texts.0, notes),
         Kind::Columns | Kind::Road => column_items(snapshot, fonts, id, item, texts.0, notes),
@@ -707,9 +711,12 @@ pub fn default_position(
             width - BORDER - 15.0,
             BORDER + BLOCK_HEIGHT + sheet::DEFAULT_ARROW_HEIGHT,
         ),
-        Kind::SingleLine | Kind::Figures | Kind::Columns | Kind::Road | Kind::Payment => {
-            (BORDER + 5.0, height - BORDER - 5.0)
-        }
+        Kind::SingleLine
+        | Kind::Risers
+        | Kind::Figures
+        | Kind::Columns
+        | Kind::Road
+        | Kind::Payment => (BORDER + 5.0, height - BORDER - 5.0),
         Kind::Keynotes => (
             width - BORDER - 5.0 - archbuilder_model::keynote::DEFAULT_WIDTH,
             height - BORDER - 5.0,

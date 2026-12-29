@@ -334,6 +334,8 @@ pub enum ItemKind {
     ScaleBar,
     /// The single-line diagram of the panels and their circuits.
     SingleLine,
+    /// The riser diagram of the services ([`crate::riser`]).
+    Risers,
     /// The keynotes the views on the sheet show, with their texts.
     Keynotes,
     /// The symbols and systems of the service plans on the sheet.
@@ -357,6 +359,7 @@ impl ItemKind {
             Self::NorthArrow => "north_arrow",
             Self::ScaleBar => "scale_bar",
             Self::SingleLine => "single_line",
+            Self::Risers => "risers",
             Self::Keynotes => "keynotes",
             Self::Legend => "legend",
             Self::Figures => "figures",
@@ -374,6 +377,7 @@ impl ItemKind {
             Self::NorthArrow,
             Self::ScaleBar,
             Self::SingleLine,
+            Self::Risers,
             Self::Keynotes,
             Self::Legend,
             Self::Figures,
@@ -491,6 +495,7 @@ pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error
         }
         ItemKind::NorthArrow
         | ItemKind::SingleLine
+        | ItemKind::Risers
         | ItemKind::Figures
         | ItemKind::Payment
         | ItemKind::Columns => true,

@@ -357,7 +357,7 @@ pub struct RemoveView {
 pub struct PlaceItem {
     /// The sheet.
     pub sheet: IdParam,
-    /// `schedule`, `north_arrow`, `scale_bar`, `single_line`, `legend`, `keynotes`,
+    /// `schedule`, `north_arrow`, `scale_bar`, `single_line`, `risers`, `legend`, `keynotes`,
     /// `figures` (the development ratios and the areas of the project), `columns` (the setting
     /// out of the columns), `payment` (the last interim payment) or `road` (the long section and
     /// the cross sections of a road).

@@ -2,6 +2,8 @@
 //! the marks of their parts and the parts list; sheets with the flat patterns of the ducts; and one
 //! with the cut list of the pipes, trays and conduits. All of it is derived from the runs and
 //! follows them.
+//!
+//! `archbuilder.run.draw_risers`: a sheet with the riser diagram of the pipes, ducts and panels.
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
@@ -29,6 +31,9 @@ use crate::structure::{create, ensure_valid, expect, language};
 /// The identifier of the command that draws the parts of runs.
 pub const RUN_DRAW_PARTS: &str = "archbuilder.run.draw_parts";
 
+/// The identifier of the command that draws the riser diagram.
+pub const RUN_DRAW_RISERS: &str = "archbuilder.run.draw_risers";
+
 /// The scales of the flat patterns, the largest that fits.
 const SCALES: [f64; 6] = [5.0, 10.0, 20.0, 25.0, 50.0, 100.0];
 /// The most sheets of flat patterns before a smaller scale is taken.
@@ -46,6 +51,18 @@ pub struct DrawParts {
     /// none is selected.
     #[serde(default)]
     pub set: Option<IdParam>,
+}
+
+/// Parameters of `archbuilder.run.draw_risers`: none.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawRisers {}
+
+/// What `archbuilder.run.draw_risers` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RisersDrawn {
+    /// The sheet.
+    pub sheet: IdParam,
 }
 
 /// What `archbuilder.run.draw_parts` returns.
@@ -237,6 +254,39 @@ fn patterns(
     Ok(sheets)
 }
 
+/// A sheet, as large as it takes, with the riser diagram.
+fn draw_risers(ctx: &mut Context<'_>, _: DrawRisers) -> Result<RisersDrawn> {
+    let diagram = archbuilder_model::riser::diagram(ctx.snapshot());
+    if diagram.lines.is_empty() {
+        return Err(Error::new(codes::NO_RISERS));
+    }
+    let [largest, .., smallest, _] = sheet::PAPERS;
+    let edge = 2.0 * BORDER + 10.0;
+    let paper = sheet::PAPERS
+        .iter()
+        .rev()
+        .filter(|p| p.1 >= smallest.1)
+        .find(|p| diagram.width + edge <= p.1 && diagram.height + edge + BLOCK_HEIGHT <= p.2)
+        .unwrap_or(&largest);
+    let tongue = language(ctx);
+    let sheet = sheet_of(ctx, &tongue, defaults::risers(&tongue), paper.0)?;
+    let item = crate::sheet::PlaceItem {
+        sheet: IdParam(sheet),
+        kind: "risers".to_owned(),
+        schedule: None,
+        road: None,
+        viewport: None,
+        x: None,
+        y: None,
+        size: None,
+    };
+    crate::sheet::place_item(ctx, item)?;
+    ensure_valid(ctx)?;
+    Ok(RisersDrawn {
+        sheet: IdParam(sheet),
+    })
+}
+
 /// Registers the command of this module.
 ///
 /// # Errors
@@ -253,5 +303,17 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         }
         .message_id,
         draw,
+    ))?;
+    registry.register(CommandSpec::new(
+        RUN_DRAW_RISERS,
+        MessageId {
+            message_id: "ab-cmd-run-draw-risers-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-run-draw-risers-description",
+        }
+        .message_id,
+        draw_risers,
     ))
 }

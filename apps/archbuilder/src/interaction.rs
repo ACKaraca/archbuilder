@@ -2835,6 +2835,7 @@ impl Interaction for WallInteraction {
                     || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
                     || text.trim() == archbuilder_commands::set_drawings::SET_DRAW
                     || text.trim() == archbuilder_commands::run_drawings::RUN_DRAW_PARTS
+                    || text.trim() == archbuilder_commands::run_drawings::RUN_DRAW_RISERS
                     || text.trim() == archbuilder_commands::sun::SUN_STUDY
                     || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
                     || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE

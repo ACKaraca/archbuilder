@@ -181,6 +181,7 @@ pub mod recognize;
 pub mod register;
 pub mod requirement;
 pub mod revision;
+pub mod riser;
 pub mod road;
 pub mod road_profile;
 pub mod roof;
@@ -476,6 +477,16 @@ pub mod defaults {
             "Fabrication"
         };
         format!("{word} {n}")
+    }
+
+    /// The name of the sheet with the riser diagram.
+    #[must_use]
+    pub fn risers(language: &str) -> &'static str {
+        if turkish(language) {
+            "Kolon Şeması"
+        } else {
+            "Riser Diagram"
+        }
     }
 
     /// The name of the plan of a shadow study at a day and time; from `n` = 2 on with the number.

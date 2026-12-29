@@ -77,9 +77,12 @@ struct Page {
 
 impl Page {
     fn has_table(&self) -> bool {
-        self.items
-            .iter()
-            .any(|(_, i)| matches!(i.kind, ItemKind::Schedule | ItemKind::SingleLine))
+        self.items.iter().any(|(_, i)| {
+            matches!(
+                i.kind,
+                ItemKind::Schedule | ItemKind::SingleLine | ItemKind::Risers
+            )
+        })
     }
 
     /// The title block and the items a drawing keeps clear of: a legend moves out of its way.

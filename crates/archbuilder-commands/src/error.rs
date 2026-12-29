@@ -245,6 +245,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-runs",
     };
+    /// No pipe or duct goes up and no panel has a circuit.
+    pub const NO_RISERS: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_risers",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-risers",
+    };
     /// Fewer than two runs are selected for shared hangers.
     pub const TWO_RUNS: ErrorCode = ErrorCode {
         code: "ab.cmd.two_runs",

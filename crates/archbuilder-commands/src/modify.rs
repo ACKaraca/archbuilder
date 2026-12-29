@@ -385,6 +385,10 @@ fn raise(ctx: &mut Context<'_>, objects: Option<&[IdParam]>, up: f64) -> Result<
 }
 
 /// The objects a command works on: `given`, else the selection; each once, sorted into kinds.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one step per kind of element that goes along"
+)]
 pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<Set> {
     let explicit = given.is_some();
     let ids: Vec<ObjectId> = match given {
