@@ -1524,3 +1524,7 @@ ab-cmd-bill-compare-description = Sets the bill beside price lists and kept bill
 ab-cmd-share-hangers-label = Shared Hangers
 ab-cmd-share-hangers-description = Hangs runs beside each other on channels they share, or gives them hangers of their own again.
 ab-cmd-two-runs = Select two or more ducts, pipes or trays that run beside each other.
+ab-cmd-panel-protection-label = Check of the Breakers
+ab-cmd-panel-protection-description = Works out the current of a short circuit at every panel and circuit and checks the breakers and conductors with it.
+ab-cmd-panel-protect-label = Protect Circuits
+ab-cmd-panel-protect-description = Gives circuits the devices for residual current and the conductors that the check of the breakers asks for.

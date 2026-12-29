@@ -1523,3 +1523,7 @@ ab-cmd-bill-compare-description = Keşfi fiyat listeleri ve saklanan keşiflerle
 ab-cmd-share-hangers-label = Ortak Askılar
 ab-cmd-share-hangers-description = Yan yana giden hatları ortak profillere asar ya da onlara yeniden kendi askılarını verir.
 ab-cmd-two-runs = Yan yana giden iki veya daha çok kanal, boru ya da tava seçin.
+ab-cmd-panel-protection-label = Sigorta Denetimi
+ab-cmd-panel-protection-description = Her panoda ve hatta kısa devre akımını hesaplar, sigortaları ve iletkenleri onunla denetler.
+ab-cmd-panel-protect-label = Hatları Koru
+ab-cmd-panel-protect-description = Hatlara, sigorta denetiminin istediği kaçak akım korumalarını ve iletken kesitlerini verir.

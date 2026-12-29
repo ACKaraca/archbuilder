@@ -10,6 +10,7 @@ use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehav
 use arc_doc::{FieldPath, Snapshot};
 use archbuilder_model::circuit::{self, BREAKER_RANGE, Circuit, SLOTS, WIRE_RANGE};
 use archbuilder_model::family::loaded::Component;
+use archbuilder_model::protection::{Curve, RESIDUAL_RANGE};
 use archbuilder_model::types::{CIRCUIT, COMPONENT};
 use archbuilder_model::{defaults, spatial};
 use schemars::JsonSchema;
@@ -55,6 +56,12 @@ pub struct CreateCircuit {
     /// The conductor cross section in square millimeters, 2.5 without it.
     #[serde(default)]
     pub wire_size: Option<f64>,
+    /// The curve of the breaker, `B`, `C` or `D`.
+    #[serde(default)]
+    pub curve: Option<String>,
+    /// The current of its device for residual current in milliamperes, 0 for none.
+    #[serde(default)]
+    pub residual: Option<f64>,
     /// The name; else the first free `Circuit <n>`.
     #[serde(default)]
     pub name: Option<String>,
@@ -92,6 +99,12 @@ fn result(snapshot: &Snapshot, c: &Circuit) -> CircuitResult {
     }
 }
 
+/// The curve a parameter names.
+fn curve(text: Option<&str>) -> Result<Option<Curve>> {
+    text.map(|t| Curve::parse(t).ok_or_else(invalid))
+        .transpose()
+}
+
 /// The slots a circuit of `poles` takes from `slot` down its column.
 fn taken(slot: u32, poles: u32) -> impl Iterator<Item = u32> {
     (0..poles.max(1)).map(move |k| slot + 2 * k)
@@ -109,6 +122,7 @@ pub(crate) fn check(snapshot: &Snapshot, c: &Circuit) -> Result<()> {
         || !(1..=SLOTS).contains(&c.slot)
         || !(BREAKER_RANGE.0..=BREAKER_RANGE.1).contains(&c.breaker)
         || !(WIRE_RANGE.0..=WIRE_RANGE.1).contains(&c.wire)
+        || !(RESIDUAL_RANGE.0..=RESIDUAL_RANGE.1).contains(&c.residual)
     {
         return Err(invalid());
     }
@@ -169,6 +183,8 @@ fn create_circuit(ctx: &mut Context<'_>, p: CreateCircuit) -> Result<CircuitResu
         breaker: p.breaker.unwrap_or(16.0),
         wire: p.wire_size.unwrap_or(2.5),
         loads,
+        curve: curve(p.curve.as_deref())?.unwrap_or_default(),
+        residual: p.residual.unwrap_or(0.0),
     };
     let poles = circuit::totals(snapshot, &new).poles;
     new.slot = match p.slot {
@@ -201,6 +217,12 @@ pub struct SetCircuit {
     /// The conductor cross section in square millimeters.
     #[serde(default)]
     pub wire_size: Option<f64>,
+    /// The curve of the breaker, `B`, `C` or `D`.
+    #[serde(default)]
+    pub curve: Option<String>,
+    /// The current of its device for residual current in milliamperes, 0 for none.
+    #[serde(default)]
+    pub residual: Option<f64>,
 }
 
 fn set_circuit(ctx: &mut Context<'_>, p: SetCircuit) -> Result<CircuitResult> {
@@ -216,8 +238,19 @@ fn set_circuit(ctx: &mut Context<'_>, p: SetCircuit) -> Result<CircuitResult> {
     new.slot = p.slot.unwrap_or(new.slot);
     new.breaker = p.breaker.unwrap_or(new.breaker);
     new.wire = p.wire_size.unwrap_or(new.wire);
+    new.curve = curve(p.curve.as_deref())?.unwrap_or(new.curve);
+    new.residual = p.residual.unwrap_or(new.residual);
     check(snapshot, &new)?;
-    let names = ["name", "panel", "slot", "breaker", "wire_size", "loads"];
+    let names = [
+        "name",
+        "panel",
+        "slot",
+        "breaker",
+        "wire_size",
+        "loads",
+        "curve",
+        "residual",
+    ];
     for ((name, value), old) in names.into_iter().zip(new.values()).zip(before.values()) {
         if value != old {
             ctx.txn()?.modify(id, FieldPath::new(name), value)?;

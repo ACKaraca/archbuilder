@@ -1540,6 +1540,22 @@ does not show the inner layers.
 4. Excavate a pit and choose **Shoring** with it selected. **Expect:** bored piles with capping beams and anchors stand around the pit.
    The sizes are a start and no design.
 
+### 5.79 Branches, tapers and shared hangers
+
+1. Draw a duct, a smaller one that starts at its end, and one that starts on its middle. **Expect:** a taper and a collar stand between them in 3D,
+   and **Fabrication** lists them as Transition and Branch.
+2. Draw two pipes beside each other, select both and choose **Shared hangers**. **Expect:** channels on two rods hold both.
+3. Add the schedule **Hangers**. **Expect:** a row for equal hangers with the rod (M8 and up), its length, the channel and the load in kN.
+4. Give a pipe that passes a floor a hanger spacing. **Expect:** a clamp stands on the floor around it.
+
+### 5.80 Protection of the circuits
+
+1. Open **Electrical** and choose **Protection**. **Expect:** each panel with its short-circuit current, and the circuits, those with
+   something to put right first.
+2. Click a circuit of sockets. **Expect:** its figures and, in words, that it needs a device for residual current.
+3. Choose **Add 30 mA where needed**, then **Fit the conductors**. **Expect:** the list gets shorter; Undo takes each back in one step.
+4. Under the settings, make the service cable longer. **Expect:** the short-circuit currents fall.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

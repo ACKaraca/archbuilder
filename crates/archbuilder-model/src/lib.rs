@@ -139,6 +139,7 @@ pub mod plan;
 pub mod pressure;
 pub mod price_list;
 pub mod profile;
+pub mod protection;
 pub mod publish_setup;
 pub mod quantity;
 pub mod railing;

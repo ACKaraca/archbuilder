@@ -4,6 +4,10 @@
 //!   wanted in single rooms and the boards on one phase.
 //! - `archbuilder.panel.report`: the connected load, the demand, the phases and the main breaker
 //!   of every panel, also as CSV.
+//! - `archbuilder.panel.protection`: the current of a short circuit at every panel and circuit, and
+//!   whether the breakers open on it, one after the other, also as CSV.
+//! - `archbuilder.panel.protect`: gives circuits the devices for residual current and the
+//!   conductors the check asks for.
 //! - `archbuilder.panel.balance`: spreads the circuits of a panel over its phases.
 //! - `archbuilder.light.report`: the light of every room against the light wanted, also as CSV.
 //! - `archbuilder.light.layout`: gives rooms the rows of lamps that light them.
@@ -17,7 +21,7 @@ use archbuilder_model::circuit::{self, Circuit};
 use archbuilder_model::electric::{self, Light, Place, Settings};
 use archbuilder_model::family::loaded::{self, Component, FamilyType};
 use archbuilder_model::types::{CIRCUIT, COMPONENT, ROOM};
-use archbuilder_model::{ceiling, selection, spatial};
+use archbuilder_model::{ceiling, protection, selection, spatial};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +35,10 @@ use crate::structure::{create, ensure_valid};
 pub const ELECTRIC_SETTINGS: &str = "archbuilder.electric.settings";
 /// The identifier of the report on the panels.
 pub const PANEL_REPORT: &str = "archbuilder.panel.report";
+/// The identifier of the check of the breakers.
+pub const PANEL_PROTECTION: &str = "archbuilder.panel.protection";
+/// The identifier of the command that gives circuits what the check asks for.
+pub const PANEL_PROTECT: &str = "archbuilder.panel.protect";
 /// The identifier of the command that evens out the phases of a panel.
 pub const PANEL_BALANCE: &str = "archbuilder.panel.balance";
 /// The identifier of the report on the light of the rooms.
@@ -67,6 +75,24 @@ pub struct SetElectric {
     /// The height the light is wanted at, over the floor, in meters.
     #[serde(default)]
     pub desk: Option<f64>,
+    /// The power of the transformer in kVA.
+    #[serde(default)]
+    pub transformer: Option<f64>,
+    /// The short circuit voltage of the transformer in percent.
+    #[serde(default)]
+    pub impedance: Option<f64>,
+    /// The length of the cable that feeds the building, in meters.
+    #[serde(default)]
+    pub service_length: Option<f64>,
+    /// The cross section of that cable in square millimeters.
+    #[serde(default)]
+    pub service_wire: Option<f64>,
+    /// Whether the building has an earth of its own (TT) instead of that of the network (TN).
+    #[serde(default)]
+    pub own_earth: Option<bool>,
+    /// The resistance of that earth in ohms.
+    #[serde(default)]
+    pub earth: Option<f64>,
     /// The rooms `lux` is for.
     #[serde(default)]
     pub rooms: Vec<IdParam>,
@@ -108,9 +134,15 @@ fn set(ctx: &mut Context<'_>, p: &SetElectric) -> Result<ElectricDone> {
         (&mut new.reserve, p.reserve),
         (&mut new.upkeep, p.upkeep),
         (&mut new.desk, p.desk),
+        (&mut new.supply.transformer, p.transformer),
+        (&mut new.supply.impedance, p.impedance),
+        (&mut new.supply.length, p.service_length),
+        (&mut new.supply.wire, p.service_wire),
+        (&mut new.supply.earth, p.earth),
     ] {
         *value = given.unwrap_or(*value);
     }
+    new.supply.own_earth = p.own_earth.unwrap_or(new.supply.own_earth);
     if p.rooms.is_empty() != p.lux.is_none() || p.panels.is_empty() != p.phases.is_none() {
         return Err(invalid());
     }
@@ -230,6 +262,194 @@ fn panel_report(snapshot: &Snapshot) -> PanelReport {
         })
         .collect();
     PanelReport { panels, csv }
+}
+
+/// A panel in the check of the breakers.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PanelProtection {
+    /// The panel.
+    pub panel: IdParam,
+    /// Its name on the drawings.
+    pub name: String,
+    /// The breaker in front of it in amperes.
+    pub breaker: Option<f64>,
+    /// The largest current of a short circuit at it, in amperes.
+    pub short_circuit: f64,
+    /// The breaking capacity its breakers need, in kiloamperes; none above 100.
+    pub breaking: Option<f64>,
+    /// The drop of the voltage up to it, in percent.
+    pub drop_percent: f64,
+    /// The cross section the service cable needs, for a panel at the service.
+    pub service_wire: Option<f64>,
+    /// What is wrong: `service` or `main`.
+    pub findings: Vec<String>,
+}
+
+/// A circuit in the check of the breakers.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CircuitProtection {
+    /// The circuit.
+    pub circuit: IdParam,
+    /// Its name.
+    pub name: String,
+    /// Its panel.
+    pub panel: IdParam,
+    /// Its breaker as written: `C16`.
+    pub breaker: String,
+    /// The current of its device for residual current in milliamperes; 0 without one.
+    pub residual: f64,
+    /// The smallest current of a short circuit at its end, in amperes.
+    pub short_circuit: f64,
+    /// The current that surely opens its breaker at once, in amperes.
+    pub opens: f64,
+    /// The drop of the voltage from the service to its end, in percent.
+    pub drop_percent: f64,
+    /// Up to which current the breaker in front stays closed; none when it always does.
+    pub selective_to: Option<f64>,
+    /// The smallest cross section that passes, when there is one.
+    pub wire: Option<f64>,
+    /// What is wrong: `overload`, `conductor`, `disconnection`, `energy`, `residual`,
+    /// `selectivity`, `residual_selectivity` or `drop`.
+    pub findings: Vec<String>,
+}
+
+/// What `archbuilder.panel.protection` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProtectionReport {
+    /// The panels.
+    pub panels: Vec<PanelProtection>,
+    /// The circuits by panel and slot.
+    pub circuits: Vec<CircuitProtection>,
+    /// The circuits as a table.
+    pub csv: String,
+}
+
+fn protection_report(snapshot: &Snapshot) -> ProtectionReport {
+    let found = protection::of(snapshot);
+    let names = |f: &[protection::Finding]| f.iter().map(|f| f.name().to_owned()).collect();
+    let mut csv = String::from(
+        "panel,circuit,breaker,residual_ma,short_circuit_a,opens_a,drop_percent,findings\n",
+    );
+    for c in &found.circuits {
+        let panel = found.panels.iter().find(|p| p.id == c.panel);
+        let findings: Vec<&str> = c.findings.iter().map(|f| f.name()).collect();
+        csv.push_str(&format!(
+            "{},{},{},{},{:.0},{:.0},{:.2},{}\n",
+            quoted(panel.map_or("", |p| &p.name)),
+            quoted(&c.name),
+            c.breaker,
+            c.residual,
+            c.least,
+            c.opens,
+            c.drop,
+            findings.join(" ")
+        ));
+    }
+    ProtectionReport {
+        panels: found
+            .panels
+            .into_iter()
+            .map(|p| PanelProtection {
+                panel: IdParam(p.id),
+                name: p.name,
+                breaker: p.front,
+                short_circuit: p.most,
+                breaking: p.breaking,
+                drop_percent: p.drop,
+                service_wire: p.service,
+                findings: names(&p.findings),
+            })
+            .collect(),
+        circuits: found
+            .circuits
+            .into_iter()
+            .map(|c| CircuitProtection {
+                circuit: IdParam(c.id),
+                name: c.name,
+                panel: IdParam(c.panel),
+                breaker: c.breaker,
+                residual: c.residual,
+                short_circuit: c.least,
+                opens: c.opens,
+                drop_percent: c.drop,
+                selective_to: c.selective,
+                wire: c.wire,
+                findings: names(&c.findings),
+            })
+            .collect(),
+        csv,
+    }
+}
+
+/// Parameters of `archbuilder.panel.protect`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProtectPanels {
+    /// The circuits; every one without them.
+    #[serde(default)]
+    pub circuits: Option<Vec<IdParam>>,
+    /// Gives those that need it a device for residual current of 30 mA.
+    #[serde(default)]
+    pub residual: bool,
+    /// Gives those whose conductor is too small the smallest that passes.
+    #[serde(default)]
+    pub wires: bool,
+}
+
+fn protect(ctx: &mut Context<'_>, p: &ProtectPanels) -> Result<ElectricDone> {
+    use protection::Finding;
+    if !p.residual && !p.wires {
+        return Err(invalid());
+    }
+    let mut changed = std::collections::BTreeSet::new();
+    let wanted = |id: ObjectId| {
+        p.circuits
+            .as_ref()
+            .is_none_or(|c| c.iter().any(|i| i.0 == id))
+    };
+    if p.residual {
+        let found = protection::of(ctx.snapshot());
+        for c in found.circuits.iter().filter(|c| wanted(c.id)) {
+            if c.findings.contains(&Finding::Residual) {
+                let value = Some(Value::F64(protection::PEOPLE));
+                ctx.txn()?.modify(c.id, FieldPath::new("residual"), value)?;
+                changed.insert(c.id);
+            }
+        }
+    }
+    let mut sized = std::collections::BTreeSet::new();
+    if p.wires {
+        // With the devices in place some conductors need not grow. A larger feeder helps those
+        // behind it, so the circuits come in the order the current reaches them.
+        loop {
+            let found = protection::of(ctx.snapshot());
+            let next = found.circuits.iter().find(|c| {
+                wanted(c.id)
+                    && c.findings.iter().any(|f| {
+                        matches!(
+                            f,
+                            Finding::Conductor
+                                | Finding::Disconnection
+                                | Finding::Energy
+                                | Finding::Drop
+                        )
+                    })
+                    && c.wire.is_some()
+                    && !sized.contains(&c.id)
+            });
+            let Some((id, wire)) = next.and_then(|c| Some((c.id, c.wire?))) else {
+                break;
+            };
+            sized.insert(id);
+            changed.insert(id);
+            ctx.txn()?
+                .modify(id, FieldPath::new("wire_size"), Some(Value::F64(wire)))?;
+        }
+    }
+    ensure_valid(ctx)?;
+    Ok(ElectricDone {
+        changed: changed.len(),
+    })
 }
 
 /// Parameters of `archbuilder.panel.balance`.
@@ -588,6 +808,34 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read]),
     )?;
+    let name = Msg {
+        message_id: "ab-cmd-panel-protection-label",
+    };
+    let text = Msg {
+        message_id: "ab-cmd-panel-protection-description",
+    };
+    registry.register(
+        CommandSpec::new(
+            PANEL_PROTECTION,
+            name.message_id,
+            text.message_id,
+            |ctx: &mut Context<'_>, _: ReportParams| Ok(protection_report(ctx.snapshot())),
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read]),
+    )?;
+    let name = Msg {
+        message_id: "ab-cmd-panel-protect-label",
+    };
+    let text = Msg {
+        message_id: "ab-cmd-panel-protect-description",
+    };
+    registry.register(CommandSpec::new(
+        PANEL_PROTECT,
+        name.message_id,
+        text.message_id,
+        |ctx: &mut Context<'_>, p: ProtectPanels| protect(ctx, &p),
+    ))?;
     let name = Msg {
         message_id: "ab-cmd-light-report-label",
     };

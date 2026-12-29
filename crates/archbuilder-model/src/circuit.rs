@@ -10,6 +10,7 @@ use arc_doc::{Object, Snapshot, Value};
 use crate::electric::{Class, Settings};
 use crate::family::def::Category;
 use crate::family::loaded::{self, Component};
+use crate::protection::Curve;
 use crate::types::{self, CIRCUIT, circuit as slot};
 use crate::{mep_calc, selection, spatial};
 
@@ -37,6 +38,10 @@ pub struct Circuit {
     pub wire: f64,
     /// The device components.
     pub loads: Vec<ObjectId>,
+    /// The curve of the breaker.
+    pub curve: Curve,
+    /// The current of its device for residual current in milliamperes; 0 without one.
+    pub residual: f64,
 }
 
 impl Circuit {
@@ -74,6 +79,10 @@ impl Circuit {
                     .collect(),
                 _ => Vec::new(),
             },
+            curve: types::text(v, slot::CURVE)
+                .and_then(Curve::parse)
+                .unwrap_or_default(),
+            residual: number(slot::RESIDUAL, 0.0),
         })
     }
 
@@ -87,6 +96,8 @@ impl Circuit {
             Some(Value::F64(self.breaker)),
             Some(Value::F64(self.wire)),
             selection::members_value(&self.loads),
+            (self.curve != Curve::default()).then(|| Value::String(self.curve.name().to_owned())),
+            (self.residual > 0.0).then_some(Value::F64(self.residual)),
         ]
     }
 }
@@ -119,13 +130,13 @@ pub struct Totals {
 }
 
 /// Where a device or panel stands, with its evaluated numbers and its category.
-struct Placed {
-    point: [f64; 3],
+pub(crate) struct Placed {
+    pub(crate) point: [f64; 3],
     numbers: BTreeMap<String, f64>,
-    category: Category,
+    pub(crate) category: Category,
 }
 
-fn placed(snapshot: &Snapshot, id: ObjectId) -> Option<Placed> {
+pub(crate) fn placed(snapshot: &Snapshot, id: ObjectId) -> Option<Placed> {
     let object =
         spatial::get(snapshot, id).filter(|_| !crate::phase::is_demolished(snapshot, id))?;
     let component = Component::of(&object)?;
@@ -401,6 +412,19 @@ struct Sums {
 #[must_use]
 pub fn totals(snapshot: &Snapshot, circuit: &Circuit) -> Totals {
     Net::new(snapshot).totals(circuit)
+}
+
+/// Every circuit with its totals, by panel and slot.
+#[must_use]
+pub fn every(snapshot: &Snapshot) -> Vec<(Circuit, Totals)> {
+    let mut net = Net::new(snapshot);
+    all(snapshot)
+        .into_iter()
+        .map(|c| {
+            let totals = net.totals(&c);
+            (c, totals)
+        })
+        .collect()
 }
 
 /// Every panel with circuits and what it draws: those no other panel feeds first, by name.
@@ -691,8 +715,12 @@ impl Drawing {
         }
         for (k, text) in [
             c.name.clone(),
-            format!("{} A  {}", c.breaker, t.phase),
-            format!("{} mm2", c.wire),
+            format!("{}{} A  {}", c.curve.name(), c.breaker, t.phase),
+            if c.residual > 0.0 {
+                format!("{} mm2  {} mA", c.wire, c.residual)
+            } else {
+                format!("{} mm2", c.wire)
+            },
             format!("{:.0} VA", t.va),
         ]
         .into_iter()

@@ -5223,6 +5223,13 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         ],
         FOUNDATION => vec![crate::foundation::stem_fields(), material_field()],
         MASS => vec![crate::mass::late_fields()],
+        CIRCUIT => vec![vec![
+            text_field("curve", 1),
+            FieldDecl::new("residual", ValueType::F64)
+                .optional()
+                .with_bound(real(crate::protection::RESIDUAL_RANGE))
+                .in_aspect("data"),
+        ]],
         RUN => vec![vec![text_field("hanger_group", NAME_BYTES)]],
         ANNOTATION => vec![crate::annotation::late_fields()],
         BEAM_SYSTEM => vec![vec![
@@ -5485,6 +5492,10 @@ pub mod circuit {
     pub const WIRE: usize = 4;
     /// The devices.
     pub const LOADS: usize = 5;
+    /// The curve of the breaker, `B`, `C` or `D`; `C` without it.
+    pub const CURVE: usize = 6;
+    /// The residual current that opens it, in milliamperes; no device without it.
+    pub const RESIDUAL: usize = 7;
 }
 
 fn system_fields() -> Vec<FieldDecl> {
@@ -5767,7 +5778,20 @@ mod tests {
             ("pinned", insert::PINNED),
             ("fire_rating", insert::FIRE_RATING),
         ];
-        let expect: [(&str, &[(&str, usize)]); 34] = [
+        let expect: [(&str, &[(&str, usize)]); 35] = [
+            (
+                CIRCUIT,
+                &[
+                    ("name", circuit::NAME),
+                    ("panel", circuit::PANEL),
+                    ("slot", circuit::SLOT),
+                    ("breaker", circuit::BREAKER),
+                    ("wire_size", circuit::WIRE),
+                    ("loads", circuit::LOADS),
+                    ("curve", circuit::CURVE),
+                    ("residual", circuit::RESIDUAL),
+                ],
+            ),
             (
                 RUN,
                 &[

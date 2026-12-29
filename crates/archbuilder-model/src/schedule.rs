@@ -1092,7 +1092,7 @@ const AREA_COLUMNS: [Column; 7] = [
     COUNT_COLUMN,
 ];
 
-const CIRCUIT_COLUMNS: [Column; 13] = [
+const CIRCUIT_COLUMNS: [Column; 15] = [
     col("panel", Measure::Text, Edit::Read, false, |s| {
         s.circuit(|c, _, panel| Cell::Text(panel(c)))
     }),
@@ -1119,6 +1119,18 @@ const CIRCUIT_COLUMNS: [Column; 13] = [
     }),
     col("breaker", Measure::Number, Edit::Read, false, |s| {
         s.circuit(|c, _, _| Cell::Number(c.breaker))
+    }),
+    col("curve", Measure::Text, Edit::Read, false, |s| {
+        s.circuit(|c, _, _| Cell::Text(c.curve.name().to_owned()))
+    }),
+    col("residual", Measure::Number, Edit::Read, false, |s| {
+        s.circuit(|c, _, _| {
+            if c.residual > 0.0 {
+                Cell::Number(c.residual)
+            } else {
+                Cell::Empty
+            }
+        })
     }),
     col("wire", Measure::Number, Edit::Read, false, |s| {
         s.circuit(|c, _, _| Cell::Number(c.wire))
