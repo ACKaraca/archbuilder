@@ -353,6 +353,7 @@ impl Words {
 }
 
 /// The long section with the rows of its numbers under it; the drawing grows down by it.
+#[allow(clippy::too_many_lines, reason = "one drawing from top to bottom")]
 fn long_section(out: &mut Drawn, p: &Profile, wide: f64, w: Words) {
     let (step, scale) = stations(p.length, wide);
     let (low, high) = p

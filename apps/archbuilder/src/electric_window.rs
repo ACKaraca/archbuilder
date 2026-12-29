@@ -962,7 +962,7 @@ fn protect(
             ),
             ("drop", say.number(p.drop, 1)),
         ];
-        kit::line(ui, say.with(&PANEL_SHORT, &numbers));
+        ui.add(egui::Label::new(say.with(&PANEL_SHORT, &numbers)).wrap());
         for finding in &p.findings {
             kit::note(ui, &words(*finding, say));
         }
@@ -1065,14 +1065,15 @@ fn one_circuit(ui: &mut Ui, c: &Check, (say, started): Out<'_>) {
         ("drop", say.number(c.drop, 1)),
     ];
     kit::muted(ui, say.with(&END_LINE, &numbers));
-    kit::muted(
-        ui,
-        match c.selective {
+    // The finding says it with its reason.
+    if !c.findings.contains(&Finding::Selectivity) {
+        let text = match c.selective {
             None => say.text(&SELECTIVE_ALL),
             Some(to) if to > 0.0 => say.with(&SELECTIVE_TO, &[("value", say.number(to, 0))]),
             Some(_) => say.text(&SELECTIVE_NOT),
-        },
-    );
+        };
+        kit::muted(ui, text);
+    }
     if c.findings.is_empty() {
         kit::muted(ui, say.text(&ALL_GOOD));
     }

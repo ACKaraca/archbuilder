@@ -309,7 +309,7 @@ impl LineTool {
                 .lines
                 .iter()
                 .map(|l| {
-                    let hit = under.iter().any(|u| *u == l);
+                    let hit = under.contains(&l);
                     let color = if hit {
                         OverlayColor::Selection
                     } else {

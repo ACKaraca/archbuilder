@@ -2294,6 +2294,7 @@ impl Direct {
     }
 
     /// A press of the primary button. Whether the engine claims it.
+    #[allow(clippy::too_many_lines, reason = "one step after the other")]
     pub fn press(&mut self, i: &Input<'_>) -> bool {
         self.drag = None;
         self.edit = None;

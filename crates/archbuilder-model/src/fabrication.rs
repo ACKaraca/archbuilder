@@ -312,6 +312,7 @@ pub fn parts(snapshot: &Snapshot, set: Option<ObjectId>) -> Vec<Part> {
 
 /// The parts as [`parts`] gives them, and where each one is.
 #[must_use]
+#[allow(clippy::too_many_lines, reason = "one list of parts, kind by kind")]
 pub fn parts_in_place(snapshot: &Snapshot, set: Option<ObjectId>) -> (Vec<Part>, Vec<Place>) {
     #[allow(clippy::cast_possible_truncation, reason = "sizes are a few meters")]
     let mm = |v: f64| (v * 1000.0).round() as i64;

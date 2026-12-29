@@ -77,6 +77,7 @@ pub fn width(size: f64) -> f64 {
 
 /// The table of the project of `snapshot` in `language`, as wide as [`width`] says for `size`.
 #[must_use]
+#[allow(clippy::too_many_lines, reason = "one table from top to bottom")]
 pub fn table(snapshot: &Snapshot, size: f64, language: &str) -> Drawn {
     let turkish = turkish(language);
     let t = |en: &'static str, tr: &'static str| if turkish { tr } else { en };

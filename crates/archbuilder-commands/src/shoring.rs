@@ -200,6 +200,7 @@ fn top_of(ctx: &Context<'_>, ring: &[[f64; 2]]) -> Option<f64> {
         .reduce(f64::max)
 }
 
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn shore(ctx: &mut Context<'_>, p: Shore) -> Result<Shored> {
     let diameter = p.diameter.unwrap_or(0.6);
     let spacing = p.spacing.unwrap_or(diameter + 0.2);

@@ -1250,6 +1250,7 @@ fn under_key(
     })
 }
 
+#[allow(clippy::too_many_lines, reason = "the steps share their numbers")]
 fn make_pieces_under(
     snapshot: &Snapshot,
     object: &Object,

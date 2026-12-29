@@ -314,6 +314,7 @@ fn key(stack: &Stack) -> Vec<(usize, Field)> {
 /// The table of the columns of `snapshot` in `language`, not wider than [`width`] says for `size`.
 /// Without a column it has its title only.
 #[must_use]
+#[allow(clippy::too_many_lines, reason = "one drawing from top to bottom")]
 pub fn table(snapshot: &Snapshot, size: f64, language: &str) -> Drawn {
     let turkish = turkish(language);
     let t = |en: &'static str, tr: &'static str| if turkish { tr } else { en };

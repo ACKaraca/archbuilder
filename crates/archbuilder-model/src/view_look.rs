@@ -382,7 +382,6 @@ impl Drawn {
     }
 
     /// Every key with the value a view stores: none for a default.
-    #[must_use]
     pub fn changes(&self) -> impl Iterator<Item = (&'static str, Option<String>)> + use<> {
         let sun = self.sun.map(|s| s.to_text());
         self.look()

@@ -1205,7 +1205,7 @@ pub struct HangersShared {
 fn share_hangers(ctx: &mut Context<'_>, p: ShareHangers) -> Result<HangersShared> {
     let mut ids: Vec<ObjectId> = match p.runs {
         Some(runs) => runs.into_iter().map(|r| r.0).collect(),
-        None => ctx.selection().iter().copied().collect(),
+        None => ctx.selection().to_vec(),
     };
     ids.retain(|id| spatial::type_of(ctx.snapshot(), *id).as_deref() == Some(RUN));
     ids.sort_unstable();
