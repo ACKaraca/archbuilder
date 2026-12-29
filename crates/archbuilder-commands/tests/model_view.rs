@@ -796,3 +796,38 @@ fn an_elevation_is_presented_with_shadows_an_outline_and_far_lines_that_fade() {
     env.undo();
     assert_eq!(draw().list.primitives.len(), plain.list.primitives.len());
 }
+
+/// A section is cut open in 3D where it runs, and its light and its people are its settings.
+#[test]
+fn a_section_is_presented_cut_open_in_perspective() {
+    let env = Env::new();
+    env.room();
+    let section = |start: [f64; 2], end: [f64; 2]| {
+        env.id(
+            "archbuilder.view.create_section",
+            json!({"start": start, "end": end, "depth": 9.0}),
+            "view",
+        )
+    };
+    let straight = section([-1.0, 1.0], [7.0, 1.0]);
+    let made = env.id(
+        "archbuilder.view.present",
+        json!({"view": straight}),
+        "view",
+    );
+    let s = env.document.snapshot();
+    let object = spatial::get(&s, made).unwrap();
+    let view = ModelView::from_values(&object.values).unwrap();
+    let camera = view.camera.unwrap();
+    assert!(camera.perspective && camera.eye[1] < 1.0 && camera.target[1] == 1.0);
+    let (lo, hi) = view.corners.unwrap();
+    assert!(view.section_box && lo[0] == -1.0 && lo[1] == 1.0);
+    assert!(hi[0] == 7.0 && hi[1] == 10.0);
+    let (_, look) = archbuilder_model::view_look::of_view(&s, &object).unwrap();
+    assert!(look.entourage && look.shadows && look.sunlight);
+    let askew = section([-1.0, 1.0], [7.0, 3.0]);
+    let refused = env
+        .run("archbuilder.view.present", json!({"view": askew}))
+        .unwrap_err();
+    assert_eq!(refused.code(), "ab.cmd.view_skewed");
+}

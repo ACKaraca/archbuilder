@@ -93,6 +93,8 @@ pub const TYPED_WORDS: &[&str] = &[
     "firewater",
     "lowvoltage",
     "cables",
+    "kitchen",
+    "bilingual",
     "precast",
     "envelope",
     "solar",
@@ -1597,6 +1599,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::family_project::COMPONENT_PLACE,
                             "component",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-kitchen",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-kitchen-hint",
+                            }),
+                            "kitchen",
+                            "kitchen",
                             ButtonSize::Large,
                         ),
                         icon_button(
@@ -4009,6 +4022,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-bilingual",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-bilingual-hint",
+                            }),
+                            "bilingual",
+                            "bilingual",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-publish-window",
                             },
                             Some(Message {
@@ -4428,6 +4452,8 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "bilingual",
+        "kitchen",
         "designs",
         "scan-build",
         "maintenance",

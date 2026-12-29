@@ -163,6 +163,9 @@ const PRESET_DIAGRAM: Message = Message {
 const WHITE: Message = Message {
     message_id: "ab-display-white",
 };
+const ENTOURAGE: Message = Message {
+    message_id: "ab-display-entourage",
+};
 const HAND: Message = Message {
     message_id: "ab-display-hand",
 };
@@ -347,6 +350,7 @@ fn intent(style: VisualStyle, look: &Look) -> Intent {
         .with("hand", look.hand)
         .with("explode_storeys", look.explode.storeys)
         .with("explode_tops", look.explode.tops)
+        .with("entourage", look.entourage)
 }
 
 /// Draws the window while it is open. `shown` is the 3D view of the viewport: another view, or a
@@ -810,6 +814,7 @@ fn options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) {
     }
     check(ui, say, &mut draft.look.smooth, &SMOOTH, Ok(()));
     check(ui, say, &mut draft.look.white, &WHITE, faces);
+    check(ui, say, &mut draft.look.entourage, &ENTOURAGE, faces);
     let hand = match draft.style {
         VisualStyle::Wireframe => Err(&NO_HAND),
         _ => Ok(()),

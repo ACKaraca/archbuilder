@@ -624,6 +624,12 @@ pub fn instances_raw(snapshot: &Snapshot, kind: TypeKind, id: ObjectId) -> Vec<A
         .collect()
 }
 
+/// Whether a value a type decides stands for a field without a value: an empty text.
+#[must_use]
+pub fn is_blank(value: &Value) -> bool {
+    matches!(value, Value::String(s) if s.is_empty())
+}
+
 /// The values a type of `kind` (its record values `values`) decides on its instances: the field
 /// position, the field name and the value. Empty when the record cannot be read.
 #[must_use]
@@ -687,6 +693,15 @@ pub fn copies(kind: TypeKind, values: &[Option<Value>]) -> Vec<(usize, &'static 
                     (i::FRAME_WIDTH, "frame_width", types::length(t.frame_width)),
                     (i::FRAME_DEPTH, "frame_depth", types::length(t.frame_depth)),
                     (i::OPERATION, "operation", Value::Enum(t.operation.code())),
+                    (
+                        i::SASHES,
+                        "sashes",
+                        Value::String(
+                            types::text(values, insert_type::SASHES)
+                                .unwrap_or_default()
+                                .to_owned(),
+                        ),
+                    ),
                 ]
             })
             .unwrap_or_default(),
@@ -703,7 +718,7 @@ pub fn is_copied(kind: TypeKind, field: &str) -> bool {
         TypeKind::Floor | TypeKind::Roof | TypeKind::Ceiling => field == "thickness",
         TypeKind::Door | TypeKind::Window => matches!(
             field,
-            "width" | "height" | "frame_width" | "frame_depth" | "operation"
+            "width" | "height" | "frame_width" | "frame_depth" | "operation" | "sashes"
         ),
         TypeKind::Family => false,
     }
@@ -726,7 +741,7 @@ pub fn mismatch(
                     (a.value() - b.value()).abs() > SAME
                 }
                 (Some(a), b) => a != b,
-                (None, _) => true,
+                (None, want) => !is_blank(want),
             }
         })
         .map(|(_, name, _)| name)

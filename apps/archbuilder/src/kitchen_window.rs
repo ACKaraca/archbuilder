@@ -1,0 +1,191 @@
+//! The window that puts a fitted kitchen along the walls of the selected room.
+
+use std::cell::RefCell;
+
+use arc_app::shell::{Action, PanelContext};
+use arc_base::ObjectId;
+use arc_ui::Intent;
+use arc_ui::egui::{self, Ui, Vec2};
+use archbuilder_commands::kitchen::KITCHEN_LAY_OUT;
+use archbuilder_commands::room_sheet::ROOM_DRAW_SHEET;
+use archbuilder_model::types::ROOM;
+use archbuilder_model::{spatial, types, units};
+
+use crate::performance_window::{Message, Say};
+use crate::properties::kit;
+
+const TITLE: Message = Message {
+    message_id: "ab-kitchen-title",
+};
+const SELECT: Message = Message {
+    message_id: "ab-kitchen-select",
+};
+const ROOM_NAME: Message = Message {
+    message_id: "ab-kitchen-room",
+};
+const REFRIGERATOR: Message = Message {
+    message_id: "ab-kitchen-refrigerator",
+};
+const DISHWASHER: Message = Message {
+    message_id: "ab-kitchen-dishwasher",
+};
+const TALL_OVEN: Message = Message {
+    message_id: "ab-kitchen-tall-oven",
+};
+const WALL_CABINETS: Message = Message {
+    message_id: "ab-kitchen-wall-cabinets",
+};
+const APPLY: Message = Message {
+    message_id: "ab-kitchen-apply",
+};
+const SHEET: Message = Message {
+    message_id: "ab-kitchen-sheet",
+};
+const REPLACES: Message = Message {
+    message_id: "ab-kitchen-replaces",
+};
+
+/// The shapes with their names in the command.
+const SHAPES: [(&str, Message); 4] = [
+    (
+        "auto",
+        Message {
+            message_id: "ab-kitchen-auto",
+        },
+    ),
+    (
+        "line",
+        Message {
+            message_id: "ab-kitchen-line",
+        },
+    ),
+    (
+        "corner",
+        Message {
+            message_id: "ab-kitchen-corner",
+        },
+    ),
+    (
+        "two_corners",
+        Message {
+            message_id: "ab-kitchen-two-corners",
+        },
+    ),
+];
+
+struct Window {
+    open: bool,
+    /// The room selected last.
+    room: Option<ObjectId>,
+    shape: &'static str,
+    /// The refrigerator, the dishwasher, the tall oven and the wall cabinets.
+    wishes: [bool; 4],
+}
+
+impl Window {
+    const fn new() -> Self {
+        Self {
+            open: false,
+            room: None,
+            shape: "auto",
+            wishes: [true, true, false, true],
+        }
+    }
+}
+
+thread_local! {
+    static WINDOW: RefCell<Window> = const { RefCell::new(Window::new()) };
+}
+
+/// Opens the window, or closes it when it is open.
+pub fn toggle() {
+    WINDOW.with_borrow_mut(|w| w.open = !w.open);
+}
+
+/// Draws the window while it is open.
+pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
+    WINDOW.with_borrow_mut(|w| {
+        if !w.open {
+            return;
+        }
+        let snapshot = cx
+            .tab
+            .and_then(|tab| Some(cx.app.tab(tab).ok()?.document().snapshot()));
+        let Some(snapshot) = snapshot else {
+            *w = Window::new();
+            return;
+        };
+        let localize = cx.localize;
+        let say = Say {
+            message: &|id, args| localize.message(id, args).unwrap_or_else(|| id.to_owned()),
+            separator: units::decimal_separator(cx.language),
+        };
+        let is = |id: &ObjectId| spatial::type_of(&snapshot, *id).as_deref() == Some(ROOM);
+        let selected = cx
+            .view
+            .as_ref()
+            .and_then(|v| v.selection().iter().copied().find(is));
+        // The room stays chosen when the new units are selected.
+        w.room = selected.or(w.room.filter(is));
+        let name = w
+            .room
+            .and_then(|id| spatial::get(&snapshot, id))
+            .map(|o| types::text(&o.values, 0).unwrap_or_default().to_owned());
+        let mut made = None;
+        let mut stays = true;
+        let row = arc_ui::theme::tokens(ui).metrics.row_height;
+        egui::Window::new(say.text(&TITLE))
+            .id(egui::Id::unique("ab-kitchen"))
+            .open(&mut stays)
+            .collapsible(true)
+            .resizable(false)
+            .default_width(row * 14.0)
+            .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
+            .show(ui.ctx(), |ui| made = form(ui, w, name, &say));
+        if !stays {
+            *w = Window::new();
+        }
+        cx.actions.extend(made.map(Action::Intent));
+    });
+}
+
+fn form(ui: &mut Ui, w: &mut Window, name: Option<String>, say: &Say<'_>) -> Option<Intent> {
+    match name {
+        Some(name) => drop(kit::note(ui, &say.with(&ROOM_NAME, &[("name", name)]))),
+        None => drop(kit::note(ui, &say.text(&SELECT))),
+    }
+    for (shape, label) in &SHAPES {
+        ui.radio_value(&mut w.shape, *shape, say.text(label));
+    }
+    ui.separator();
+    let labels = [&REFRIGERATOR, &DISHWASHER, &TALL_OVEN, &WALL_CABINETS];
+    for (wish, label) in w.wishes.iter_mut().zip(labels) {
+        ui.checkbox(wish, say.text(label));
+    }
+    let room = w.room.map(|id| id.to_string());
+    let mut made = None;
+    ui.horizontal(|ui| {
+        if kit::primary(ui, &say.text(&APPLY), room.is_some()).clicked()
+            && let Some(room) = &room
+        {
+            let [refrigerator, dishwasher, tall_oven, wall_cabinets] = w.wishes;
+            made = Some(
+                Intent::new(KITCHEN_LAY_OUT)
+                    .with("room", room.clone())
+                    .with("shape", w.shape)
+                    .with("refrigerator", refrigerator)
+                    .with("dishwasher", dishwasher)
+                    .with("tall_oven", tall_oven)
+                    .with("wall_cabinets", wall_cabinets),
+            );
+        }
+        let sheet = egui::Button::new(say.text(&SHEET));
+        if ui.add_enabled(room.is_some(), sheet).clicked()
+            && let Some(room) = &room
+        {
+            made = Some(Intent::new(ROOM_DRAW_SHEET).with("rooms", vec![room.clone()]));
+        }
+    });
+    kit::note(ui, &say.text(&REPLACES));
+    made
+}

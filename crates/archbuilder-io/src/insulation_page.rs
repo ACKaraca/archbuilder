@@ -122,6 +122,18 @@ impl Page {
         format!("<b class=\"{class}\">{}</b>", self.say(words))
     }
 
+    /// The verdict of a part; without the conductivity of every layer there is none.
+    fn held(&self, part: &Held) -> String {
+        if part.u.is_some() {
+            return self.verdict(part.enough());
+        }
+        let words = [
+            "Not known: a layer has no conductivity",
+            "Bilinmiyor: bir katmanın ısı iletkenliği yok",
+        ];
+        format!("<b class=\"no\">{}</b>", self.say(words))
+    }
+
     /// The values that are held against a limit.
     fn summary(&mut self, check: &Check) {
         self.add("<table>");
@@ -137,7 +149,7 @@ impl Page {
                 format!("{}: {}", self.part(p.part), escaped(&p.figures.name)),
                 format!("U = {} W/m²K", self.known(p.u, 2)),
                 format!("≤ {}", self.number(p.limit, 2)),
-                self.verdict(p.enough()),
+                self.held(p),
             ];
             self.row("td", &cells, usize::MAX);
         }
@@ -231,7 +243,7 @@ impl Page {
             self.known(p.u, 2),
             self.say(["recommended at most", "tavsiye edilen en çok"]),
             self.number(p.limit, 2),
-            self.verdict(p.enough())
+            self.held(p)
         );
         if let Some(missing) = p.missing() {
             let thick = self.number((missing * 100.0).ceil(), 0);

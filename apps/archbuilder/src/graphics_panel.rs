@@ -302,6 +302,12 @@ const CROP_REMOVE: Message = Message {
 const CALLOUT: Message = Message {
     message_id: "ab-graphics-callout",
 };
+const PRESENT: Message = Message {
+    message_id: "ab-graphics-present",
+};
+const PRESENT_HINT: Message = Message {
+    message_id: "ab-graphics-present-hint",
+};
 const DEPENDENT: Message = Message {
     message_id: "ab-graphics-dependent",
 };
@@ -808,6 +814,19 @@ fn parts(
         let label = say(localize, CALLOUT.message_id);
         if kit::action(ui, "search", &label, !elements.is_empty()).clicked() {
             actions.push(fitted(archbuilder_commands::crop::VIEW_CREATE_CALLOUT));
+        }
+        let drawn = archbuilder_model::model_view::ModelView::from_values(&view.values)
+            .is_some_and(|v| v.is_drawing());
+        let label = say(localize, PRESENT.message_id);
+        if drawn
+            && kit::action(ui, "sun-study", &label, true)
+                .on_hover_text(say(localize, PRESENT_HINT.message_id))
+                .clicked()
+        {
+            actions.push(
+                Intent::new(archbuilder_commands::model_view::VIEW_PRESENT)
+                    .with("view", view.id.to_string()),
+            );
         }
         return;
     }

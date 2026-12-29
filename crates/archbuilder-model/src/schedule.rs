@@ -1745,6 +1745,8 @@ pub struct Takeoff {
     pub area: f64,
     /// The volume of its layers in cubic meters.
     pub volume: f64,
+    /// The face area and the volume each element adds.
+    pub shares: BTreeMap<ObjectId, [f64; 2]>,
 }
 
 /// The row of `material` in a takeoff, made at its first use.
@@ -1763,7 +1765,19 @@ fn row_of<'a>(
             elements: Vec::new(),
             area: 0.0,
             volume: 0.0,
+            shares: BTreeMap::new(),
         })
+}
+
+impl Takeoff {
+    /// Adds `area` and `volume` of the element `id`.
+    fn add(&mut self, id: ObjectId, area: f64, volume: f64) {
+        self.area += area;
+        self.volume += volume;
+        let share = self.shares.entry(id).or_default();
+        share[0] += area;
+        share[1] += volume;
+    }
 }
 
 /// The regions of the sides of the wall `object` that have a material of their own: their area
@@ -1796,13 +1810,13 @@ fn paint(
             let off = area.min(*left).max(0.0);
             *left -= off;
             if let Some(row) = out.get_mut(&key) {
-                row.area -= off;
+                row.add(object.id, -off, 0.0);
             }
             let row = row_of(out, library, &material);
             if row.elements.last() != Some(&object.id) {
                 row.elements.push(object.id);
             }
-            row.area += area;
+            row.add(object.id, area, 0.0);
         }
     }
 }
@@ -1856,9 +1870,9 @@ pub fn takeoff(snapshot: &Snapshot) -> Vec<Takeoff> {
                 let row = row_of(&mut out, &library, name);
                 if row.elements.last() != Some(&object.id) {
                     row.elements.push(object.id);
-                    row.area += face;
+                    row.add(object.id, face, 0.0);
                 }
-                row.volume += volume * thickness / total;
+                row.add(object.id, 0.0, volume * thickness / total);
             }
             if key == WALL {
                 paint(snapshot, &object, &layers, face, &library, &mut out);

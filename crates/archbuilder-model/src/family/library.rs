@@ -42,7 +42,7 @@ pub const GROUPS: [&str; 9] = [
 ];
 
 /// The families: key, group, English name, Turkish name.
-pub const FAMILIES: [(&str, &str, &str, &str); 107] = [
+pub const FAMILIES: [(&str, &str, &str, &str); 121] = [
     ("bed_single", "furniture", "Single bed", "Tek kişilik yatak"),
     (
         "bed_double",
@@ -96,6 +96,65 @@ pub const FAMILIES: [(&str, &str, &str, &str); 107] = [
         "Kitchen island",
         "Mutfak adası",
     ),
+    ("kitchen_base", "kitchen", "Base unit", "Alt modül"),
+    (
+        "kitchen_base_double",
+        "kitchen",
+        "Base unit, two doors",
+        "Alt modül, çift kapak",
+    ),
+    (
+        "kitchen_drawers",
+        "kitchen",
+        "Drawer unit",
+        "Çekmeceli modül",
+    ),
+    ("kitchen_filler", "kitchen", "Filler panel", "Dolgu paneli"),
+    ("kitchen_corner", "kitchen", "Corner unit", "Köşe modülü"),
+    (
+        "kitchen_sink",
+        "kitchen",
+        "Sink unit, fitted",
+        "Evye modülü",
+    ),
+    (
+        "kitchen_dishwasher",
+        "kitchen",
+        "Fitted dishwasher",
+        "Ankastre bulaşık makinesi",
+    ),
+    (
+        "kitchen_hob_oven",
+        "kitchen",
+        "Hob with oven",
+        "Ocak ve fırın modülü",
+    ),
+    (
+        "kitchen_hob",
+        "kitchen",
+        "Hob with drawers",
+        "Ocak ve çekmece modülü",
+    ),
+    (
+        "kitchen_tall_oven",
+        "kitchen",
+        "Tall oven unit",
+        "Boy fırın dolabı",
+    ),
+    ("kitchen_wall", "kitchen", "Wall unit", "Üst modül"),
+    (
+        "kitchen_wall_double",
+        "kitchen",
+        "Wall unit, two doors",
+        "Üst modül, çift kapak",
+    ),
+    (
+        "kitchen_wall_corner",
+        "kitchen",
+        "Corner wall unit",
+        "Üst köşe modülü",
+    ),
+    ("kitchen_hood", "kitchen", "Cooker hood", "Davlumbaz"),
     ("door_single", "door", "Single door", "Tek kanatlı kapı"),
     ("door_double", "door", "Double door", "Çift kanatlı kapı"),
     ("door_sliding", "door", "Sliding door", "Sürme kapı"),
@@ -487,6 +546,119 @@ fn cabinet(z0: C, z1: C, doors: u32) -> Vec<Part> {
             )
             .of(DOORS),
         );
+    }
+    out
+}
+
+/// The doors of a fitted base unit.
+fn front(doors: u32) -> Vec<Part> {
+    cabinet(l(0.1), h(1.0, -0.04), doors).split_off(1)
+}
+
+/// The three drawers of a fitted base unit.
+fn drawers() -> Vec<Part> {
+    [(0.105, 0.40), (0.405, 0.70), (0.705, 0.855)]
+        .map(|(a, b)| bx((l(0.003), w(1.0, -0.003)), (l(0.0), l(0.02)), (l(a), l(b))).of(DOORS))
+        .to_vec()
+}
+
+/// The front of an oven from `z0` to `z1`.
+fn oven(z0: C, z1: C) -> Vec<Part> {
+    vec![
+        bx((l(0.003), w(1.0, -0.003)), (l(0.0), l(0.02)), (z0, z1)).of(METAL),
+        bx(
+            (l(0.06), w(1.0, -0.06)),
+            (l(-0.03), l(-0.015)),
+            (z1.shifted(-0.13), z1.shifted(-0.115)),
+        )
+        .of(METAL),
+        bx(
+            (l(0.06), w(1.0, -0.06)),
+            (l(-0.003), l(0.0)),
+            (z0.shifted(0.06), z1.shifted(-0.16)),
+        )
+        .of(GLASS),
+    ]
+}
+
+/// A hob let into the worktop, with four rings.
+fn hob() -> Vec<Part> {
+    let top = h(1.0, 0.0);
+    let mut out = vec![
+        bx(
+            (l(0.03), w(1.0, -0.03)),
+            (l(0.05), d(1.0, -0.06)),
+            (top, top.shifted(0.006)),
+        )
+        .of(GLASS),
+    ];
+    for x in [w(0.29, 0.0), w(0.71, 0.0)] {
+        for y in [d(0.29, 0.0), d(0.68, 0.0)] {
+            out.push(
+                disc(
+                    about(x, 0.08),
+                    about(y, 0.08),
+                    (top.shifted(0.006), top.shifted(0.012)),
+                )
+                .of(METAL),
+            );
+        }
+    }
+    out
+}
+
+/// A fitted unit of the depth and height of the worktop with these `fronts`, `width` wide or of
+/// one of the `others`: a carcass on a plinth under its part of the worktop.
+fn fitted(others: &'static [[f64; 3]], width: f64, fronts: Vec<Part>) -> Spec {
+    let mut parts = vec![
+        bx(FW, (l(0.02), d(1.0, 0.0)), (l(0.1), h(1.0, -0.04))),
+        bx(FW, (l(0.06), d(1.0, 0.0)), (l(0.0), l(0.1))),
+        bx(FW, FD, (h(1.0, -0.04), h(1.0, 0.0))).of(TOP),
+    ];
+    parts.extend(fronts);
+    Spec {
+        category: Category::Casework,
+        sizes: [s(width, 0.05, 1.2), s(0.6, 0.55, 0.7), s(0.9, 0.82, 0.95)],
+        types: others,
+        parts,
+    }
+}
+
+/// A unit in a corner, `t` deep along the back and along the right side, with a plinth and a
+/// worktop when it stands on the floor.
+fn around(t: f64, (z0, z1): (C, C), floor: bool) -> Vec<Part> {
+    let (back, side) = (
+        (FW, (d(1.0, -t), d(1.0, 0.0))),
+        ((w(1.0, -t), w(1.0, 0.0)), (l(0.0), d(1.0, -t))),
+    );
+    let (low, high) = if floor {
+        (z0.shifted(0.1), z1.shifted(-0.04))
+    } else {
+        (z0, z1)
+    };
+    let mut out = vec![
+        bx(back.0, (d(1.0, -t + 0.02), d(1.0, 0.0)), (low, high)),
+        bx((w(1.0, -t + 0.02), w(1.0, 0.0)), side.1, (low, high)),
+        bx(
+            (l(0.003), w(1.0, -t - 0.003)),
+            (d(1.0, -t), d(1.0, -t + 0.02)),
+            (low.shifted(0.005), high.shifted(-0.005)),
+        )
+        .of(DOORS),
+        bx(
+            (w(1.0, -t), w(1.0, -t + 0.02)),
+            (l(0.003), d(1.0, -t - 0.003)),
+            (low.shifted(0.005), high.shifted(-0.005)),
+        )
+        .of(DOORS),
+    ];
+    if floor {
+        out.extend([
+            bx(back.0, (d(1.0, -t + 0.06), d(1.0, 0.0)), (z0, low)),
+            bx((w(1.0, -t + 0.06), w(1.0, 0.0)), side.1, (z0, low)),
+            bx(back.0, back.1, (high, z1)).of(TOP),
+            bx(side.0, side.1, (high, z1)).of(TOP),
+        ]);
     }
     out
 }
@@ -1400,6 +1572,125 @@ fn of(key: &str) -> Option<Spec> {
                 ),
             ],
         ),
+        "kitchen_base" => fitted(
+            &[
+                [0.15, 0.6, 0.9],
+                [0.2, 0.6, 0.9],
+                [0.3, 0.6, 0.9],
+                [0.4, 0.6, 0.9],
+                [0.45, 0.6, 0.9],
+                [0.5, 0.6, 0.9],
+            ],
+            0.6,
+            front(1),
+        ),
+        "kitchen_base_double" => fitted(
+            &[[0.7, 0.6, 0.9], [0.9, 0.6, 0.9], [1.0, 0.6, 0.9]],
+            0.8,
+            front(2),
+        ),
+        "kitchen_drawers" => fitted(
+            &[
+                [0.4, 0.6, 0.9],
+                [0.45, 0.6, 0.9],
+                [0.5, 0.6, 0.9],
+                [0.7, 0.6, 0.9],
+                [0.8, 0.6, 0.9],
+                [0.9, 0.6, 0.9],
+                [1.0, 0.6, 0.9],
+            ],
+            0.6,
+            drawers(),
+        ),
+        "kitchen_filler" => fitted(&[[0.1, 0.6, 0.9]], 0.05, front(1)),
+        "kitchen_dishwasher" => fitted(&[[0.45, 0.6, 0.9]], 0.6, front(1)),
+        "kitchen_hob" => {
+            let mut p = drawers();
+            p.extend(hob());
+            fitted(&[[0.8, 0.6, 0.9], [0.9, 0.6, 0.9]], 0.6, p)
+        }
+        "kitchen_hob_oven" => {
+            let mut p = oven(l(0.14), l(0.74));
+            p.extend(hob());
+            fitted(&[[0.9, 0.6, 0.9]], 0.6, p)
+        }
+        "kitchen_sink" => {
+            // The basin is let into the worktop.
+            let (x, y) = ((l(0.12), w(1.0, -0.12)), (l(0.1), d(1.0, -0.12)));
+            let mut p = front(2);
+            p.push(bx(x, y, (h(1.0, 0.0), h(1.0, 0.004))).of(METAL));
+            p.extend(walls(x, y, 0.02, (h(1.0, 0.0), h(1.0, 0.012))).map(|w| w.of(METAL)));
+            p.extend(tap(h(1.0, 0.0)));
+            fitted(&[[0.6, 0.6, 0.9], [1.0, 0.6, 0.9]], 0.8, p)
+        }
+        "kitchen_corner" => spec(
+            Casework,
+            both(s(0.9, 0.8, 1.1), s(0.9, 0.8, 1.1), s(0.9, 0.82, 0.95)),
+            around(0.6, (l(0.0), h(1.0, 0.0)), true),
+        ),
+        "kitchen_wall_corner" => spec(
+            Casework,
+            both(s(0.65, 0.6, 0.8), s(0.65, 0.6, 0.8), s(0.7, 0.4, 1.0)),
+            around(0.35, (l(1.45), h(1.0, 1.45)), false),
+        ),
+        "kitchen_wall" | "kitchen_wall_double" => {
+            let double = key == "kitchen_wall_double";
+            Spec {
+                types: if double {
+                    &[[0.7, 0.35, 0.7], [0.9, 0.35, 0.7], [1.0, 0.35, 0.7]]
+                } else {
+                    &[
+                        [0.15, 0.35, 0.7],
+                        [0.2, 0.35, 0.7],
+                        [0.3, 0.35, 0.7],
+                        [0.4, 0.35, 0.7],
+                        [0.45, 0.35, 0.7],
+                        [0.5, 0.35, 0.7],
+                    ]
+                },
+                ..spec(
+                    Casework,
+                    both(
+                        s(if double { 0.8 } else { 0.6 }, 0.1, 1.2),
+                        s(0.35, 0.28, 0.42),
+                        s(0.7, 0.4, 1.0),
+                    ),
+                    cabinet(l(1.45), h(1.0, 1.45), if double { 2 } else { 1 }),
+                )
+            }
+        }
+        "kitchen_tall_oven" => {
+            let mut p = vec![
+                bx(FW, (l(0.02), d(1.0, 0.0)), (l(0.1), h(1.0, 0.0))),
+                bx(FW, (l(0.06), d(1.0, 0.0)), (l(0.0), l(0.1))),
+            ];
+            let x = (l(0.003), w(1.0, -0.003));
+            for z in [(l(0.105), l(0.745)), (l(1.355), h(1.0, -0.005))] {
+                p.push(bx(x, (l(0.0), l(0.02)), z).of(DOORS));
+            }
+            p.extend(oven(l(0.75), l(1.35)));
+            spec(
+                Casework,
+                both(s(0.6, 0.55, 0.65), s(0.6, 0.55, 0.65), s(2.15, 1.9, 2.4)),
+                p,
+            )
+        }
+        "kitchen_hood" => Spec {
+            types: &[[0.9, 0.5, 0.7]],
+            ..spec(
+                SpecialtyEquipment,
+                both(s(0.6, 0.5, 1.2), s(0.5, 0.4, 0.6), s(0.7, 0.4, 1.2)),
+                vec![
+                    bx(FW, FD, (l(1.55), l(1.62))).of(METAL),
+                    bx(
+                        about(w(0.5, 0.0), 0.15),
+                        (d(1.0, -0.3), d(1.0, 0.0)),
+                        (l(1.62), h(1.0, 1.45)),
+                    )
+                    .of(METAL),
+                ],
+            )
+        },
         "kitchen_island" => spec(
             Casework,
             both(s(1.8, 1.2, 3.0), s(0.9, 0.7, 1.2), s(0.9, 0.82, 0.95)),

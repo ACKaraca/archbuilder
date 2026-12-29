@@ -263,3 +263,14 @@ ab-cmd-export-labels-label = QR kodlu etiketler
 ab-cmd-export-labels-description = Her bileşen için etiketi olan, yazdırılacak bir sayfa yazar: QR kod, işaret, tip, mahal ve seri numarası. Kod aynı metni ya da bir adresle bileşenin kimliğini taşır.
 ab-cmd-scan-find-label = Taramada bina bul
 ab-cmd-scan-find-description = Bağlı bir taramanın noktalarında kat, duvar, kolon ve döşeme arar ve bunları oluşturan komutun parametreleri olarak verir.
+
+# The second language of the sheets.
+ab-cmd-sheet-second-language-label = Paftaların ikinci dili
+ab-cmd-sheet-second-language-description = Paftaları ikinci bir dilde de veya yalnız o dilde yazar; bilinmeyen sözcükler için kendi çevirileriniz kullanılır.
+ab-cmd-sheet-texts-label = Paftalardaki metinler
+ab-cmd-sheet-texts-description = Paftalardaki her metni ikinci dildeki karşılığıyla listeler.
+
+# The measurement book.
+ab-cmd-bill-export-register-label = Metraj cetvelini yaz
+ab-cmd-bill-export-register-description = Her iş kaleminin miktarının elemanlardan nasıl çıktığını bir elektronik tablo dosyasına yazar.
+ab-io-register-empty = Projede iş kalemi yok. Önce keşif listesini oluşturun.

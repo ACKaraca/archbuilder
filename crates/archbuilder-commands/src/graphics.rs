@@ -484,6 +484,9 @@ pub struct SetDisplay {
     #[serde(default)]
     #[schemars(range(min = 0.0, max = 50.0))]
     pub explode_tops: Option<f64>,
+    /// Whether people and trees stand in the pictures of the view, also on sheets.
+    #[serde(default)]
+    pub entourage: Option<bool>,
 }
 
 impl SetDisplay {
@@ -551,6 +554,7 @@ impl SetDisplay {
         if look.hand > 100 {
             return Err(bad("hand"));
         }
+        look.entourage = self.entourage.unwrap_or(look.entourage);
         let explode = &mut look.explode;
         explode.storeys = self.explode_storeys.unwrap_or(explode.storeys);
         explode.tops = self.explode_tops.unwrap_or(explode.tops);
@@ -685,6 +689,7 @@ fn set_presentation(ctx: &mut Context<'_>, p: SetPresentation) -> Result<Written
         hand: None,
         explode_storeys: None,
         explode_tops: None,
+        entourage: None,
     };
     let (_, look) = set.apply(VisualStyle::default(), old.look())?;
     let new = view_look::Drawn::of(&look);

@@ -820,6 +820,8 @@ pub mod project {
     pub const FIRE_WATER: usize = 61;
     /// The wind and the damp of the place ([`crate::climate::Air`]), as JSON.
     pub const AIR: usize = 62;
+    /// The second language of the sheets ([`crate::bilingual::Second`]), as JSON.
+    pub const SECOND_LANGUAGE: usize = 63;
 }
 
 /// The longest project information text, in bytes.
@@ -974,6 +976,8 @@ pub mod insert {
     /// How long the door or window withstands a fire, in minutes; it comes after the four fields
     /// that every element has.
     pub const FIRE_RATING: usize = 16;
+    /// The division into panes, as its type has it ([`crate::sash::Sashes`]).
+    pub const SASHES: usize = 17;
 }
 
 /// Field positions of `archbuilder.wall_type` and `archbuilder.floor_type` (a floor type has the
@@ -3983,6 +3987,10 @@ pub(crate) fn optional_length(name: &str, range: (f64, f64)) -> FieldDecl {
         .in_aspect("geometry")
 }
 
+fn sashes_field() -> FieldDecl {
+    text_field("sashes", crate::sash::MAX_BYTES).in_aspect("geometry")
+}
+
 fn fire_rating_field() -> FieldDecl {
     let (min, max) = crate::egress::RATING_RANGE;
     FieldDecl::new("fire_rating", ValueType::I64)
@@ -5200,9 +5208,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             "conditions",
             crate::filter_rule::MAX_BYTES,
         )]],
-        DOOR_TYPE | WINDOW_TYPE => vec![vec![
-            text_field("sashes", crate::sash::MAX_BYTES).in_aspect("geometry"),
-        ]],
+        DOOR_TYPE | WINDOW_TYPE => vec![vec![sashes_field()]],
         FAMILY_TYPE => vec![vec![text_field("photometry", crate::photometry::MAX_BYTES)]],
         PROJECT => vec![
             vec![text_field("performance", 1024)],
@@ -5229,6 +5235,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![text_field("lateral", crate::lateral::MAX_BYTES)],
             vec![text_field("fire_water", crate::fire_water::MAX_BYTES)],
             vec![text_field("air", crate::climate::MAX_BYTES)],
+            vec![text_field("second_language", crate::bilingual::MAX_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5386,7 +5393,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![precast_field()],
         ],
         FLOOR => vec![vec![precast_field()]],
-        DOOR | WINDOW => vec![vec![fire_rating_field()]],
+        DOOR | WINDOW => vec![vec![fire_rating_field()], vec![sashes_field()]],
         _ => Vec::new(),
     }
 }
@@ -5908,6 +5915,7 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
             ("fire_rating", insert::FIRE_RATING),
+            ("sashes", insert::SASHES),
         ];
         let expect: [(&str, &[(&str, usize)]); 35] = [
             (
@@ -6333,6 +6341,7 @@ mod tests {
                     ("lateral", project::LATERAL),
                     ("fire_water", project::FIRE_WATER),
                     ("air", project::AIR),
+                    ("second_language", project::SECOND_LANGUAGE),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

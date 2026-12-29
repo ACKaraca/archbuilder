@@ -24,7 +24,6 @@ use arc_geom::{
     Region, RegionPart, Segment2, prism,
 };
 
-use crate::element_type::{self, TypeKind};
 use crate::error::codes;
 use crate::sash::{self, Sash, Sashes};
 use crate::spatial;
@@ -356,7 +355,7 @@ impl Insert {
             facing: Facing::of_field(values, insert::FACING),
             rise: 0.0,
             profile: None,
-            sashes: None,
+            sashes: types::text(values, insert::SASHES).and_then(Sashes::parse),
         })
     }
 
@@ -367,11 +366,7 @@ impl Insert {
         if key == types::FAMILY_INSERT {
             return crate::family::loaded::insert_of(snapshot, object);
         }
-        let item = Self::from_values(Kind::of_key(&key)?, &object.values)?;
-        Some(Self {
-            sashes: sashes_of(snapshot, item.kind, object),
-            ..item
-        })
+        Self::from_values(Kind::of_key(&key)?, &object.values)
     }
 
     /// The distance a hosted object stores for its insertion point, given the distance of its
@@ -417,17 +412,6 @@ impl Insert {
         };
         hand * side
     }
-}
-
-/// The division into panes of the type of the door or window `object`.
-fn sashes_of(snapshot: &Snapshot, kind: Kind, object: &Object) -> Option<Sashes> {
-    let kind = match kind {
-        Kind::Door => TypeKind::Door,
-        Kind::Window => TypeKind::Window,
-        Kind::Opening => return None,
-    };
-    let of = element_type::type_of(snapshot, kind, &object.values)?;
-    Sashes::parse(types::text(&of.values, types::insert_type::SASHES)?)
 }
 
 /// The types of the records a wall hosts.

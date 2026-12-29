@@ -697,6 +697,7 @@ pub fn generic(kind: TypeKind) -> Vec<(usize, Value)> {
                 (types::insert::FRAME_WIDTH, types::length(0.05)),
                 (types::insert::FRAME_DEPTH, types::length(0.1)),
                 (types::insert::OPERATION, Value::Enum(operation.code())),
+                (types::insert::SASHES, Value::String(String::new())),
             ]
         }
     }
@@ -956,7 +957,11 @@ pub fn assign(
     }
     let txn = ctx.txn()?;
     for (field, value) in fields {
-        txn.modify(id, FieldPath::new(field), Some(value))?;
+        txn.modify(
+            id,
+            FieldPath::new(field),
+            Some(value).filter(|v| !et::is_blank(v)),
+        )?;
     }
     Ok(())
 }
@@ -979,12 +984,16 @@ fn wanted(kind: TypeKind, values: &[Option<Value>]) -> Vec<(usize, Value)> {
             types::insert::FRAME_WIDTH,
             types::insert::FRAME_DEPTH,
             types::insert::OPERATION,
+            types::insert::SASHES,
         ],
     };
     fields
         .iter()
         .map(|&at| {
             let value = values.get(at).cloned().flatten().unwrap_or_else(|| {
+                if kind.insert().is_some() && at == types::insert::SASHES {
+                    return Value::String(String::new());
+                }
                 // A missing core thickness is a wall that is all core.
                 types::length(0.0)
             });
@@ -1113,7 +1122,14 @@ pub fn ensure(
             t.values(&free_name(&snapshot, kind, &name, &n))
         }
     };
-    create_type(ctx, kind, values)
+    let id = create_type(ctx, kind, values)?;
+    if kind.insert().is_some()
+        && let Some(sashes) = get(types::insert::SASHES).filter(|v| !et::is_blank(v))
+    {
+        ctx.txn()?
+            .modify(id, FieldPath::new("sashes"), Some(sashes))?;
+    }
+    Ok(id)
 }
 
 /// Makes the type reference in `values` (an instance of `kind` about to be created, such as a
@@ -1150,7 +1166,7 @@ pub fn rebind(ctx: &mut Context<'_>, key: &str, values: &mut Vec<Option<Value>>)
         .unwrap_or_default()
     {
         if let Some(slot) = values.get_mut(at) {
-            *slot = Some(value);
+            *slot = Some(value).filter(|v| !et::is_blank(v));
         }
     }
     Ok(())
@@ -1555,10 +1571,13 @@ pub(crate) fn propagate(ctx: &mut Context<'_>, kind: TypeKind, id: ObjectId) -> 
                 .values
                 .get(*at)
                 .and_then(Option::as_ref)
-                .is_none_or(|have| !same(have, value));
+                .map_or(!et::is_blank(value), |have| !same(have, value));
             if differs {
-                ctx.txn()?
-                    .modify(instance.id, FieldPath::new(*name), Some(value.clone()))?;
+                ctx.txn()?.modify(
+                    instance.id,
+                    FieldPath::new(*name),
+                    Some(value.clone()).filter(|v| !et::is_blank(v)),
+                )?;
                 touched = true;
             }
         }

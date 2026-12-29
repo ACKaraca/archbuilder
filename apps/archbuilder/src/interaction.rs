@@ -4652,6 +4652,10 @@ impl WallInteraction {
             self.stop_all();
             return self.reload_file(cx, intent);
         }
+        if command == archbuilder_commands::model_view::VIEW_PRESENT {
+            self.stop_all();
+            return self.present(cx, intent);
+        }
         if command == archbuilder_io::command::EXPORT_MESH {
             self.stop_all();
             let path = intent

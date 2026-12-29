@@ -14,7 +14,9 @@ use arc_gpu::display::{Section, SectionBox};
 use arc_ui::Intent;
 use archbuilder_commands::error::codes;
 use archbuilder_commands::graphics::SET_DISPLAY;
-use archbuilder_commands::model_view::{VIEW_CREATE_3D, VIEW_SET_CAMERA, VIEW_SET_SECTION_BOX};
+use archbuilder_commands::model_view::{
+    VIEW_CREATE_3D, VIEW_PRESENT, VIEW_SET_CAMERA, VIEW_SET_SECTION_BOX,
+};
 use archbuilder_model::model_view::{self as mv, ModelView, VisualStyle};
 use archbuilder_model::phase::{Display, Phasing};
 use archbuilder_model::spatial;
@@ -469,11 +471,21 @@ impl WallInteraction {
                 "fov": camera.fov,
             }),
         )?;
+        self.open_made(cx, &made)
+    }
+
+    /// Makes the presentation view `intent` asks for and opens it.
+    pub(super) fn present(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
+        let params = intent.params.clone().into();
+        let made = self.run(cx, VIEW_PRESENT, params)?;
+        self.open_made(cx, &made)
+    }
+
+    fn open_made(&mut self, cx: &InteractionContext<'_>, made: &serde_json::Value) -> Result<()> {
         let id = made
             .get("view")
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?
-            .to_owned();
+            .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         self.open_view(cx, &Intent::new(ui::OPEN_VIEW).with("view", id))
     }
 

@@ -100,6 +100,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-no-wind",
     };
+    /// The project has no work items to write a measurement book of.
+    pub const REGISTER_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.io.register_empty",
+        category: Category::InvalidInput,
+        message_id: "ab-io-register-empty",
+    };
     /// The month or the day is none of the year.
     pub const NO_SUCH_DAY: ErrorCode = ErrorCode {
         code: "ab.io.no_such_day",

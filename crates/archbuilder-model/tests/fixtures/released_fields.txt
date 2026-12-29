@@ -352,3 +352,6 @@ archbuilder.link 6 scale y_up
 archbuilder.project 16 fire_water
 archbuilder.wall 13 precast
 archbuilder.floor 10 precast
+archbuilder.project 17 air
+archbuilder.component 7 upkeep
+archbuilder.mass 3 option

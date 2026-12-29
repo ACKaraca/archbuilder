@@ -1728,6 +1728,37 @@ dashed where one side only was seen. Leave some out and make the rest. **Expect:
    **Expect:** the zone, the U-value of each part beside its limit, and the yearly energy beside the limit of the use.
 2. Press **Save report** and open the page in a browser. **Expect:** the same values in Turkish and English, ready to print.
 
+### 5.109 Laying out a kitchen
+
+1. Select a room with a door and a window and click **Kitchen**. **Expect:** the units stand in a small plan of the room with the sink
+   under the window, away from the hob, and the refrigerator at an end. Change the shape and the appliances and watch it follow.
+2. Press **Lay Out**. **Expect:** base units, wall units, worktop and appliances stand along the walls in the plan and in 3D, none before
+   the door and no wall unit before the window. Lay out again: the old units are replaced. Undo takes each back in one step.
+3. Press **Plan and Elevations**. **Expect:** a sheet with the plan, the elevations and the list of units.
+
+### 5.110 Sheets in two languages
+
+1. Click **Two Languages** beside publishing, choose English beside Turkish and save. **Expect:** titles, table headers and notes show both
+   languages, such as "Pafta / Sheet"; what has no translation stays as it is.
+2. Type an own translation for a view title. **Expect:** the sheet uses it. Choose **In its place**. **Expect:** the sheet is in one
+   language again. Publish the set as PDF and look at the same texts.
+
+### 5.111 Presentation views
+
+1. Open a section that runs along x or y, open **View graphics** and press **Presentation view**. **Expect:** a new 3D view opens, cut open
+   where the section runs and in perspective. A section that runs askew is refused with a message.
+2. Do the same on an elevation. **Expect:** a 3D view that looks straight at that side, with sun and shadows.
+3. Place both views on a sheet. **Expect:** they are in color, with a person in the larger rooms, a few before the building and trees beside
+   and behind it. The viewport of the 3D view itself does not show them.
+4. Save a photoreal picture of one of the views. **Expect:** people and trees are in it. Switch **People and trees** off in the display
+   settings. **Expect:** they are gone from the sheet and the picture.
+
+### 5.112 The measurement book
+
+1. Open the unit price window with a few work items, choose the page **Measurements** and pick a work. **Expect:** the elements with their
+   storey, count and sizes, and doors and windows taken off as negative entries; the sum times the factor is the quantity of the work.
+2. Press **Save Measurement Book**. **Expect:** a spreadsheet with a sheet of all entries and a summary, with the same sums.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

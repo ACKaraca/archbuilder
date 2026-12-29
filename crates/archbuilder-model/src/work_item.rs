@@ -237,9 +237,17 @@ impl Line {
     }
 }
 
-type Rows = Vec<(ObjectId, BTreeMap<&'static str, Cell>, Vec<ObjectId>)>;
+pub(crate) type Rows = Vec<(ObjectId, BTreeMap<&'static str, Cell>, Vec<ObjectId>)>;
 
-fn measured(item: &WorkItem, category: Category, rows: &Rows) -> Result<(f64, Vec<ObjectId>)> {
+/// A row an item measures: what it adds, its values and its elements.
+pub(crate) type Chosen<'a> = (f64, &'a BTreeMap<&'static str, Cell>, &'a [ObjectId]);
+
+/// The rows of `category` that `item` measures.
+pub(crate) fn chosen<'a>(
+    item: &WorkItem,
+    category: Category,
+    rows: &'a Rows,
+) -> Result<Vec<Chosen<'a>>> {
     let filter = item
         .filter
         .as_deref()
@@ -250,7 +258,7 @@ fn measured(item: &WorkItem, category: Category, rows: &Rows) -> Result<(f64, Ve
         .iter()
         .map(|c| (c.key, c.measure))
         .collect();
-    let (mut sum, mut elements) = (0.0, Vec::new());
+    let mut out: Vec<Chosen<'a>> = Vec::new();
     for (_, values, used) in rows {
         if let Some(filter) = &filter
             && !matches!(
@@ -260,13 +268,20 @@ fn measured(item: &WorkItem, category: Category, rows: &Rows) -> Result<(f64, Ve
         {
             continue;
         }
-        sum += match values.get(item.measure.as_str()) {
+        let value = match values.get(item.measure.as_str()) {
             Some(Cell::Number(v)) => *v,
             _ if item.measure == schedule::COUNT => 1.0,
             _ => 0.0,
         };
-        elements.extend(used);
+        out.push((value, values, used));
     }
+    Ok(out)
+}
+
+fn measured(item: &WorkItem, category: Category, rows: &Rows) -> Result<(f64, Vec<ObjectId>)> {
+    let rows = chosen(item, category, rows)?;
+    let sum: f64 = rows.iter().map(|r| r.0).sum();
+    let elements = rows.iter().flat_map(|r| r.2).copied().collect();
     Ok((sum * item.factor, elements))
 }
 
