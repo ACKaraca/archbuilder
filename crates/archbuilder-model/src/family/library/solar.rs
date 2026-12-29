@@ -1,6 +1,8 @@
 //! The solar panel of the starter library: a plate that leans back about its lower front edge, so
 //! the same family lies on a slope and stands in rows on a flat roof.
 
+use std::f64::consts::FRAC_PI_2;
+
 use super::super::def::Definition;
 use super::stable_id;
 use arc_base::Result;
@@ -37,18 +39,47 @@ pub(super) fn definition(turkish: bool) -> Result<Definition> {
         super::family_id(KEY),
         say("Güneş paneli", "Solar panel"),
     );
-    for (order, (name, data, scope, group, default)) in [
-        (say("Genişlik", "Width"), "length", "type", sizes, 1.134),
-        (say("Uzunluk", "Length"), "length", "type", sizes, 1.722),
-        (say("Kalınlık", "Thickness"), "length", "type", sizes, 0.03),
+    for (order, (name, data, scope, group, default, [min, max])) in [
+        (
+            say("Genişlik", "Width"),
+            "length",
+            "type",
+            sizes,
+            1.134,
+            [0.2, 3.0],
+        ),
+        (
+            say("Uzunluk", "Length"),
+            "length",
+            "type",
+            sizes,
+            1.722,
+            [0.2, 3.0],
+        ),
+        (
+            say("Kalınlık", "Thickness"),
+            "length",
+            "type",
+            sizes,
+            0.03,
+            [0.002, 0.2],
+        ),
         (
             say("Tepe gücü (W)", "Peak power (W)"),
             "number",
             "type",
             power,
             440.0,
+            [1.0, 2000.0],
         ),
-        (say("Eğim", "Tilt"), "angle", "instance", sizes, 0.0),
+        (
+            say("Eğim", "Tilt"),
+            "angle",
+            "instance",
+            sizes,
+            0.0,
+            [0.0, FRAC_PI_2],
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -56,7 +87,7 @@ pub(super) fn definition(turkish: bool) -> Result<Definition> {
         let key = PARAMETERS[order];
         text.push_str(&format!(
             "parameter key={key} id={} name=\"{name}\" data={data} scope={scope} role=driving \
-             group=\"{group}\" order={order} default={default}\n",
+             group=\"{group}\" order={order} min={min} max={max} default={default}\n",
             stable_id(KEY, key),
         ));
     }
