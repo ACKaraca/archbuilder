@@ -235,3 +235,5 @@ ab-cmd-price-list-import-label = Fiyat dosyası al…
 ab-cmd-price-list-import-description = Bir çalışma kitabından ya da metin tablosundan birim fiyat listesini kitaplığa alır ya da var olan listeyi günceller.
 ab-cmd-issue-from-code-label = Yönetmelik denetimi
 ab-cmd-issue-from-code-description = Planlı Alanlar İmar Yönetmeliğine uymayan her mahal, yükseklik, hol, merdiven, kapı, korkuluk ve asansör için bir konu kaydeder. Tasarıma yardımdır, uygunluk belgesi değildir.
+ab-cmd-solar-report-label = Güneş elektriği raporu
+ab-cmd-solar-report-description = Panellerin yılda ne kadar elektrik üreteceğini, modelin gölgesini düşerek binanın tüketimiyle karşılaştırır.

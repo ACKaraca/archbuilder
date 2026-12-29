@@ -551,6 +551,7 @@ fn plans(sheet: &Sheet, meanings: &BTreeMap<String, Meaning>) -> Vec<(Plan, Foun
 /// # Errors
 /// `ab.assist.underlay_has_no_lines` for a picture, `ab.assist.no_walls_found` when no two lines
 /// make a wall; `base.cancelled`.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 pub fn from_underlay(
     registry: &Registry,
     snapshot: &Snapshot,

@@ -419,10 +419,9 @@ fn drawing(ui: &mut Ui, w: &mut Window, say: &Say<'_>) {
     let t = arc_ui::theme::tokens(ui);
     let size = vec2(ui.available_width(), t.metrics.row_height * 8.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, say.text(&TITLE)));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, say.text(&TITLE)));
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    painter.rect_filled(rect, 4.0, t.colors.input);
+    painter.rect_filled(rect, 4.0, t.colors.field);
     let (Some(sheet), Some(lines)) = (d.sheets.get(w.sheet), d.lines.get(w.sheet)) else {
         kit::note(ui, &say.text(&NOTHING));
         return;

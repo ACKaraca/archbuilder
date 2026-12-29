@@ -3610,6 +3610,18 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "second_section",
+        Message {
+            message_id: "ab-prop-struct-second-section",
+        },
+    ),
+    (
+        "third_section",
+        Message {
+            message_id: "ab-prop-struct-third-section",
+        },
+    ),
+    (
         "web_section",
         Message {
             message_id: "ab-prop-struct-web-section",
@@ -3919,6 +3931,18 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
         "chs",
         Message {
             message_id: "ab-prop-struct-chs",
+        },
+    ),
+    (
+        "deck",
+        Message {
+            message_id: "ab-prop-struct-deck",
+        },
+    ),
+    (
+        "cored",
+        Message {
+            message_id: "ab-prop-struct-cored",
         },
     ),
     (
@@ -4314,7 +4338,11 @@ const KEPT: &[(&str, &str)] = &[
     (types::PROJECT, "payments"),
     (types::PROJECT, "contacts"),
     (types::PROJECT, "programme"),
+    (types::PROJECT, "drainage"),
+    (types::PROJECT, "envelope"),
+    (types::PROJECT, "lateral"),
     (types::ROOM, "tiling"),
+    (types::BEAM_SYSTEM, "frame"),
     (types::WORK_ITEM, "analysis"),
     (types::PROJECT, "performance"),
     (types::PROJECT, "publishing"),
@@ -6314,10 +6342,32 @@ fn structure_rows(
         }
         _ => None,
     };
+    if spatial::type_of(snapshot, object.id).as_deref() == Some(types::BEAM_SYSTEM) {
+        // The frame of a roof or a wall follows it; other beam systems have a boundary.
+        let framed = archbuilder_model::timber::of(&object.values).is_some();
+        let left_out: &[&str] = if framed {
+            &[
+                "boundary",
+                "direction",
+                "rule",
+                "spacing",
+                "count",
+                "z",
+                "both_ways",
+            ]
+        } else {
+            &["host", "second_section", "third_section"]
+        };
+        let mut kept = fields.iter().map(|f| !left_out.contains(&f.name.as_str()));
+        values.retain(|_| kept.next().unwrap_or(true));
+        fields.retain(|f| !left_out.contains(&f.name.as_str()));
+    }
     for (field, value) in fields.iter_mut().zip(values.iter_mut()) {
         if matches!(
             field.name.as_str(),
             "section"
+                | "second_section"
+                | "third_section"
                 | "host"
                 | "web_section"
                 | "top_level"

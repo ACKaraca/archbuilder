@@ -378,6 +378,24 @@ fn sides(loops: &[&Vec<[f64; 2]>], walls: &[(ObjectId, Wall)]) -> Vec<Side> {
     out
 }
 
+/// The walls along the boundary of the room `print`: each with the length of the stretch and a
+/// point just past the wall.
+pub(crate) fn beyond(
+    print: &room::Footprint,
+    walls: &[(ObjectId, Wall)],
+) -> Vec<(ObjectId, f64, [f64; 2])> {
+    let loops: Vec<&Vec<[f64; 2]>> = std::iter::once(&print.polygon)
+        .chain(print.holes.iter())
+        .collect();
+    sides(&loops, walls)
+        .into_iter()
+        .map(|s| {
+            let length = (s.to[0] - s.from[0]).hypot(s.to[1] - s.from[1]);
+            (s.wall, length, s.beyond)
+        })
+        .collect()
+}
+
 /// What the outside walls of one storey are made of.
 struct Shell<'a> {
     snapshot: &'a Snapshot,

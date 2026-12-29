@@ -53,7 +53,7 @@ const ITEM_DELETE: Message = Message {
 const ADD: Message = Message {
     message_id: "ab-schedules-add",
 };
-const NEW: [(Category, Message); 36] = [
+const NEW: [(Category, Message); 37] = [
     (
         Category::PriceAnalysis,
         Message {
@@ -82,6 +82,12 @@ const NEW: [(Category, Message); 36] = [
         Category::Tiles,
         Message {
             message_id: "ab-schedules-new-tiles",
+        },
+    ),
+    (
+        Category::MemberCuts,
+        Message {
+            message_id: "ab-schedules-new-member-cuts",
         },
     ),
     (

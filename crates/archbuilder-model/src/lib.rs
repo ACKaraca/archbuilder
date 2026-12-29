@@ -79,11 +79,13 @@ pub mod detail_part;
 pub mod detail_set;
 pub mod detail_shape;
 pub mod dormer;
+pub mod drainage;
 pub mod drawing;
 pub mod egress;
 pub mod electric;
 pub mod element_type;
 pub mod elevator;
+pub mod envelope;
 pub mod error;
 pub mod explode;
 pub mod expr;
@@ -117,6 +119,7 @@ pub mod insert;
 pub mod join;
 pub mod key_table;
 pub mod keynote;
+pub mod lateral;
 pub mod layered;
 pub mod leaves;
 pub mod linework;
@@ -175,6 +178,7 @@ pub mod site_region;
 pub mod sizing;
 pub mod sketch;
 pub mod skin;
+pub mod solar;
 pub mod spatial;
 pub mod stair;
 mod stair_winding;
@@ -186,6 +190,7 @@ pub mod terrain;
 pub mod texture;
 mod tidy;
 pub mod tiling;
+pub mod timber;
 pub mod time;
 pub mod title_block;
 pub mod topo;
@@ -925,6 +930,16 @@ pub mod defaults {
             format!("Kiriş sistemi {n}")
         } else {
             format!("Beam system {n}")
+        }
+    }
+
+    /// The name of the frame of the roof or wall `host` in `language`.
+    #[must_use]
+    pub fn frame(language: &str, host: &str) -> String {
+        if turkish(language) {
+            format!("{host} karkası")
+        } else {
+            format!("Frame of {host}")
         }
     }
 

@@ -364,6 +364,8 @@ pub struct Input<'a> {
     pub free: bool,
     /// The snap settings and memory.
     pub session: snap::Session<'a>,
+    /// In a section or elevation, the elevation of the pointer on its plane.
+    pub side: Option<f64>,
     /// The project's length unit.
     pub unit: UnitSettings,
     /// The decimal separator of the interface language.
@@ -391,6 +393,16 @@ enum Hit {
 enum What {
     Move {
         objects: Vec<ObjectId>,
+    },
+    /// In a section or elevation: up and down, and along the view where the kinds allow it.
+    Lift {
+        objects: Vec<ObjectId>,
+        /// Whether they go along the view too.
+        along: bool,
+        /// The elevation of the press.
+        from: f64,
+        /// How high the first one stands: what is put on whole steps.
+        stands: f64,
     },
     /// A press on a selection of rooms only: claimed, so no box starts. In a plan view the drag
     /// moves the pressed room's label, from the place it is drawn at.
@@ -565,6 +577,8 @@ pub struct Direct {
     chosen: Chosen,
     /// Where the last press off the selection was: the click that selected an element.
     clicked: Option<V2>,
+    /// Whether a section or elevation is shown.
+    side: bool,
     /// The plan view shown, and what the view hides (sorted), which is not measured.
     view: Option<ObjectId>,
     unseen: Vec<ObjectId>,
@@ -649,6 +663,31 @@ fn movable(snapshot: &Snapshot, ids: &[ObjectId]) -> Vec<ObjectId> {
         })
         .take(archbuilder_commands::modify::MAX_OBJECTS)
         .collect()
+}
+
+/// What a drag in a section or elevation raises of the selection: everything, when every element
+/// of it can go up and down there and none is a wall or column, which go along the view.
+fn lift(snapshot: &Snapshot, ids: &[ObjectId], from: f64) -> Option<What> {
+    let mut along = true;
+    for id in ids {
+        match kind_of(snapshot, *id)?.as_str() {
+            types::LEVEL | FLOOR | CEILING | ROOF => along = false,
+            WALL | types::COLUMN => return None,
+            k if archbuilder_commands::modify::heights(k).is_empty() => return None,
+            _ => {}
+        }
+    }
+    let first = spatial::get(snapshot, *ids.first()?)?;
+    let key = kind_of(snapshot, first.id)?;
+    let field = archbuilder_commands::modify::heights(&key).first()?;
+    let fields = &snapshot.registry().get(&key)?.schema.fields;
+    let at = fields.iter().position(|f| f.name == *field)?;
+    Some(What::Lift {
+        objects: ids.to_vec(),
+        along,
+        from,
+        stands: types::meters(&first.values, at).unwrap_or(0.0),
+    })
 }
 
 /// `objects` without the rooms whose walls stay: a room's point goes along with other elements
@@ -1065,6 +1104,13 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
     out
 }
 
+/// The handles that can be taken in a section or elevation: the tops of walls.
+fn side_handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Vec<Handle> {
+    let mut found = handles(snapshot, selection, frame);
+    found.retain(|h| matches!(h.kind, HandleKind::Top { .. }));
+    found
+}
+
 fn same_corner(a: [f64; 3], b: [f64; 3]) -> bool {
     (0..3).all(|k| (a[k] - b[k]).abs() < 1.0e-6)
 }
@@ -1368,6 +1414,86 @@ pub fn grabbed(i: &Input<'_>) -> Option<ObjectId> {
         Some(top) => selected(top).then_some(*top),
         None => found.into_iter().find(selected),
     }
+}
+
+/// The preview of `objects` dragged in a section or elevation, from the press at `start` and the
+/// elevation `from` to `at` and `z`: up and down in whole steps of where the first one `stands`,
+/// and along the view when they go `along`. A drag that is nearly level or upright is made so.
+fn lift_drag(
+    i: &Input<'_>,
+    start: V2,
+    (at, z): (V2, f64),
+    (objects, along, from, stands): (&[ObjectId], bool, f64, f64),
+    out: &mut Out,
+) {
+    let step = if i.shift { 0.001 } else { HEIGHT_STEP };
+    let (mut far, mut up) = ([at[0] - start[0], at[1] - start[1]], z - from);
+    let level = far[0].hypot(far[1]);
+    if !along || level < 0.25 * up.abs() {
+        far = [0.0, 0.0];
+    } else if up.abs() < 0.25 * level {
+        up = 0.0;
+    }
+    if up != 0.0 {
+        up = ((stands + up) / step).round() * step - stands;
+    }
+    let single = match objects {
+        [one] if is_insert(i.snapshot, *one) => slide_of(i.snapshot, *one),
+        _ => None,
+    };
+    if let Some(mut slide) = single {
+        let distance = if far == [0.0, 0.0] {
+            slide.item.distance
+        } else {
+            slide.distance_after(far)
+        };
+        out.delta = slide.displacement_to(distance);
+        slide.item.sill += up;
+        out.ghost = slide.outline(distance);
+    } else {
+        let long = far[0].hypot(far[1]);
+        let whole = (long / step).round() * step;
+        out.delta = far.map(|v| if long > 0.0 { v / long * whole } else { 0.0 });
+        let right = i.frame.right;
+        for id in objects.iter().take(MAX_DRAWN) {
+            let level = spatial::get(i.snapshot, *id)
+                .filter(|_| kind_of(i.snapshot, *id).as_deref() == Some(types::LEVEL))
+                .and_then(|o| types::meters(&o.values, types::level::ELEVATION));
+            let (lo, hi) = match (level, drawn_box(i.snapshot, *id)) {
+                // A level runs across the whole view.
+                (Some(z), _) => (
+                    [start[0] - 500.0 * right[0], start[1] - 500.0 * right[1], z],
+                    [start[0] + 500.0 * right[0], start[1] + 500.0 * right[1], z],
+                ),
+                (None, Some(found)) => found,
+                (None, None) => continue,
+            };
+            let [x, y] = out.delta;
+            let corner = |p: V3, z: f64| Point3::new(p[0] + x, p[1] + y, z + up);
+            out.ghost.push(ProductOverlay::Path {
+                points: vec![
+                    corner(lo, lo[2]),
+                    corner(hi, lo[2]),
+                    corner(hi, hi[2]),
+                    corner(lo, hi[2]),
+                    corner(lo, lo[2]),
+                ],
+                dashed: true,
+            });
+        }
+    }
+    out.height = up;
+    let moved = out.delta[0].hypot(out.delta[1]);
+    out.valid = moved > 1.0e-9 || up.abs() > 1.0e-9;
+    let said = |v: f64| length_text(v, i.unit, i.separator);
+    let text = if moved > 1.0e-9 && up != 0.0 {
+        format!("↔ {}  ↕ {}", said(moved), said(up))
+    } else if up == 0.0 {
+        said(moved)
+    } else {
+        said(up)
+    };
+    out.label = Some((p3(at, z), text));
 }
 
 /// The preview of a dragged wall end: what the plan of the gesture leaves.
@@ -2142,8 +2268,9 @@ impl Direct {
     }
 
     /// Takes the plan view shown, if one is, and the elements the view hides.
-    pub fn set_references(&mut self, view: Option<ObjectId>, unseen: &[ObjectId]) {
+    pub fn set_references(&mut self, view: Option<ObjectId>, side: bool, unseen: &[ObjectId]) {
         self.view = view;
+        self.side = side;
         if self.unseen != unseen {
             self.unseen = unseen.to_vec();
         }
@@ -2175,6 +2302,10 @@ impl Direct {
             pin: chosen.and_then(|c| c.pin),
             click: self.clicked,
         };
+        // They lie in plan and would be seen on edge.
+        if self.side {
+            return Vec::new();
+        }
         let selection = &shown(selection, &self.unseen)[..];
         let mut found = dims::dims_with(snapshot, selection, &hint, &self.unseen);
         if let (Some(chosen), [id]) = (chosen.filter(|c| !c.picks.is_empty()), selection) {
@@ -2214,7 +2345,9 @@ impl Direct {
                 _ if d.out.refused.is_some() => CursorIcon::NotAllowed,
                 What::Top { .. } => CursorIcon::ResizeVertical,
                 What::Move { .. } if d.out.copy => CursorIcon::Copy,
-                What::Move { .. } | What::Label(Some(_)) => CursorIcon::Grabbing,
+                What::Move { .. } | What::Lift { .. } | What::Label(Some(_)) => {
+                    CursorIcon::Grabbing
+                }
                 _ => CursorIcon::Crosshair,
             });
         }
@@ -2230,9 +2363,28 @@ impl Direct {
     }
 
     fn hit(&self, i: &Input<'_>) -> Option<Hit> {
-        // A section or elevation gives no ray: there only the elements themselves are held.
+        // A section or elevation gives no ray: there the elements themselves are held, the tops
+        // of walls and the lines of levels.
         let Some(ray) = i.ray else {
-            return grabbed(i).map(Hit::Body);
+            let (Some(at), Some(z)) = (i.at, i.side) else {
+                return grabbed(i).map(Hit::Body);
+            };
+            let here = i.frame.screen([at[0], at[1], z]);
+            let top = side_handles(i.snapshot, &shown(i.selection, &self.unseen), &i.frame);
+            if let Some(h) = top
+                .iter()
+                .find(|h| dist2(i.frame.screen(h.at), here) <= HIT_PIXELS)
+            {
+                return Some(Hit::Handle(h.kind));
+            }
+            let reach = HIT_PIXELS * i.frame.px([at[0], at[1], z]);
+            let level = i.selection.iter().copied().find(|id| {
+                kind_of(i.snapshot, *id).as_deref() == Some(types::LEVEL)
+                    && spatial::get(i.snapshot, *id)
+                        .and_then(|o| types::meters(&o.values, types::level::ELEVATION))
+                        .is_some_and(|e| (e - z).abs() <= reach)
+            });
+            return level.or_else(|| grabbed(i)).map(Hit::Body);
         };
         let selection = shown(i.selection, &self.unseen);
         for h in handles(i.snapshot, &selection, &i.frame) {
@@ -2358,6 +2510,15 @@ impl Direct {
             Hit::Dim(k) => What::Click(Hit::Dim(k)),
             Hit::Keep(k) => What::Click(Hit::Keep(k)),
             Hit::Dot(k, end) => self.dot_press(i, k, end),
+            Hit::Body(_)
+                if i.side
+                    .is_some_and(|z| lift(i.snapshot, i.selection, z).is_some()) =>
+            {
+                match i.side.and_then(|z| lift(i.snapshot, i.selection, z)) {
+                    Some(what) => what,
+                    None => return false,
+                }
+            }
             Hit::Body(body) => {
                 if movable(i.snapshot, i.selection).is_empty() {
                     return false;
@@ -2435,6 +2596,7 @@ impl Direct {
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of drag")]
+    #[allow(clippy::cognitive_complexity, reason = "one step after the other")]
     fn update(drag: &mut Drag, i: &Input<'_>) {
         let Some(at) = i.at else {
             return;
@@ -2618,6 +2780,23 @@ impl Direct {
                 let shown = length_text(real[0].hypot(real[1]), i.unit, i.separator);
                 out.label = Some((p3(at, drag.z), shown));
             }
+            What::Lift {
+                objects,
+                along,
+                from,
+                stands,
+            } => {
+                let Some(z) = i.side else {
+                    return;
+                };
+                lift_drag(
+                    i,
+                    drag.start_at,
+                    (at, z),
+                    (objects, *along, *from, *stands),
+                    &mut out,
+                );
+            }
             What::End {
                 wall, end, with, ..
             } => {
@@ -2634,14 +2813,16 @@ impl Direct {
                 out = dragged;
             }
             What::Top { wall } => {
-                let (Some(w), Some(ray)) = (wall_of(snapshot, *wall), i.ray) else {
+                let Some(w) = wall_of(snapshot, *wall) else {
                     return;
                 };
                 let m = at_wall(&w.wall, w.wall.length() / 2.0, middle(&w.wall));
-                let Some(z) = height_on(m, ray) else {
+                let Some(z) = i.side.or_else(|| height_on(m, i.ray?)) else {
                     return;
                 };
-                let step = if i.free { 0.001 } else { HEIGHT_STEP };
+                // Snapping is always off beside the plan; there Shift asks for fine steps.
+                let fine = if i.side.is_some() { i.shift } else { i.free };
+                let step = if fine { 0.001 } else { HEIGHT_STEP };
                 let height = (((z - w.base) / step).round() * step)
                     .clamp(types::HEIGHT_RANGE.0, types::HEIGHT_RANGE.1);
                 out.height = height;
@@ -2999,7 +3180,7 @@ impl Direct {
                     }
                     None
                 }
-                What::Move { .. } | What::Label(_) => {
+                What::Move { .. } | What::Lift { .. } | What::Label(_) => {
                     self.click = dist2(i.pixel, drag.start_px) > VIEWPORT_CLICK_PIXELS;
                     None
                 }
@@ -3067,6 +3248,12 @@ impl Direct {
                 }
                 Command { name, params }
             }
+            What::Lift { objects, .. } => Command {
+                name: MODIFY_MOVE,
+                params: json!({
+                    "displacement": out.delta, "up": out.height, "objects": ids_of(objects)
+                }),
+            },
             What::End {
                 wall, end, with, ..
             } => {
@@ -3472,7 +3659,12 @@ impl Direct {
             out.extend(drag_marker(d));
         }
         let seen = shown(selection, &self.unseen);
-        for h in handles(snapshot, &seen, frame) {
+        let handles = if self.side {
+            side_handles(snapshot, &seen, frame)
+        } else {
+            handles(snapshot, &seen, frame)
+        };
+        for h in handles {
             let hovered = self.hover == Some(Hit::Handle(h.kind));
             let color = if hovered {
                 OverlayColor::Warning

@@ -808,6 +808,12 @@ pub mod project {
     pub const CONTACTS: usize = 56;
     /// The construction programme ([`crate::programme`]), as JSON.
     pub const PROGRAMME: usize = 57;
+    /// What the rain and waste water go by ([`crate::drainage::Rules`]), as JSON.
+    pub const DRAINAGE: usize = 58;
+    /// What the figures of the envelope are held against ([`crate::envelope::Rules`]), as JSON.
+    pub const ENVELOPE: usize = 59;
+    /// What the check for earthquake and wind goes by ([`crate::lateral::Rules`]), as JSON.
+    pub const LATERAL: usize = 60;
 }
 
 /// The longest project information text, in bytes.
@@ -1542,6 +1548,14 @@ pub mod beam_system {
     pub const PINNED: usize = 8;
     /// Whether members run across the first ones as well.
     pub const BOTH_WAYS: usize = 13;
+    /// The roof, wall or floor the members carry; then they follow it.
+    pub const HOST: usize = 14;
+    /// How they are laid out, as text ([`crate::timber::Rules`]).
+    pub const FRAME: usize = 15;
+    /// The section of the beams of a roof or the plates of a wall.
+    pub const SECOND_SECTION: usize = 16;
+    /// The section of the posts of a roof or the headers of a wall.
+    pub const THIRD_SECTION: usize = 17;
 }
 
 /// Field positions of `archbuilder.truss`.
@@ -5095,6 +5109,32 @@ pub const MATERIAL_KEYS: [&str; 9] = [
     COMPONENT,
 ];
 
+/// What makes a beam system the frame of a roof, a wall or a floor.
+fn frame_fields() -> Vec<FieldDecl> {
+    let mut host = reference_to(ROOF);
+    host.targets = [ROOF, WALL, FLOOR]
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    host.rule.cardinality = Cardinality::Optional;
+    host.rule.on_delete = OnDelete::Cascade;
+    let section = |name: &str| {
+        let mut of = reference_to(SECTION_TYPE);
+        of.rule.cardinality = Cardinality::Optional;
+        FieldDecl::new(name, ValueType::Reference(of))
+            .optional()
+            .in_aspect("identity")
+    };
+    vec![
+        FieldDecl::new("host", ValueType::Reference(host))
+            .optional()
+            .in_aspect("geometry"),
+        text_field("frame", crate::timber::MAX_BYTES).in_aspect("geometry"),
+        section("second_section"),
+        section("third_section"),
+    ]
+}
+
 /// The fields a type got after the fields every element has, in the order they were added:
 /// each batch is appended behind everything the type had, with the next minor version, so that
 /// no field a document already holds changes its place or its version. A new field of an
@@ -5155,6 +5195,9 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 text_field("contacts", crate::contact::MAX_BYTES),
             ],
             vec![text_field("programme", crate::programme::MAX_BYTES)],
+            vec![text_field("drainage", crate::drainage::MAX_BYTES)],
+            vec![text_field("envelope", crate::envelope::MAX_BYTES)],
+            vec![text_field("lateral", crate::lateral::MAX_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5265,11 +5308,14 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         ]],
         RUN => vec![vec![text_field("hanger_group", NAME_BYTES)]],
         ANNOTATION => vec![crate::annotation::late_fields()],
-        BEAM_SYSTEM => vec![vec![
-            FieldDecl::new("both_ways", ValueType::Bool)
-                .optional()
-                .in_aspect("geometry"),
-        ]],
+        BEAM_SYSTEM => vec![
+            vec![
+                FieldDecl::new("both_ways", ValueType::Bool)
+                    .optional()
+                    .in_aspect("geometry"),
+            ],
+            frame_fields(),
+        ],
         REBAR => vec![crate::rebar::late_fields()],
         CONNECTION => vec![crate::connection::late_fields()],
         ROOF_EXTRUSION => vec![
@@ -6224,6 +6270,9 @@ mod tests {
                     ("payments", project::PAYMENTS),
                     ("contacts", project::CONTACTS),
                     ("programme", project::PROGRAMME),
+                    ("drainage", project::DRAINAGE),
+                    ("envelope", project::ENVELOPE),
+                    ("lateral", project::LATERAL),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

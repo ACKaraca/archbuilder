@@ -216,6 +216,18 @@ pub(crate) const DETAILS: [&str; 16] = [
     archbuilder_commands::detail::DETAIL_BREAK,
 ];
 
+/// The commands of the path tool that also take their points in a section or elevation.
+const SIDE_PATHS: [&str; 8] = [
+    archbuilder_commands::measure::MEASURE,
+    archbuilder_commands::detail_set::DETAIL_INSERT,
+    archbuilder_commands::detail::DETAIL_COMPONENT,
+    archbuilder_commands::detail::DETAIL_LINE,
+    archbuilder_commands::detail::DETAIL_REGION,
+    archbuilder_commands::detail::DETAIL_MASK,
+    archbuilder_commands::detail::DETAIL_INSULATION,
+    archbuilder_commands::detail::DETAIL_BREAK,
+];
+
 /// The commands whose button starts the datum tool: its points are clicked in the plan.
 const DATUM_COMMANDS: [&str; 3] = [
     archbuilder_commands::datum::GRID_CREATE,
@@ -3745,7 +3757,8 @@ impl WallInteraction {
         let plan = crate::plan_state::current_in(cx.tab(), &snapshot)
             .filter(|_| crate::plan_state::model_in(cx.tab(), &snapshot).is_none());
         let unseen = self.unseen(cx);
-        self.direct.set_references(plan, &unseen);
+        let side = side_plane(cx.tab(), &snapshot).is_some();
+        self.direct.set_references(plan, side, &unseen);
         self.direct.refresh_input(
             &snapshot,
             cx.selection(),
@@ -4474,6 +4487,7 @@ impl WallInteraction {
                 skip: self.snap_skip,
                 unseen: &unseen,
             },
+            side: side.map(|m| m.z),
             unit: archbuilder_model::spatial::unit_settings(&snapshot),
             separator: cx.decimal_separator(),
             plan: candidates.as_deref(),
@@ -6737,6 +6751,9 @@ impl WallInteraction {
             self.annotate.set_view(Some(view));
             return Some(self.annotate_pointer(cx, &drawn));
         }
+        if self.stairs.running() && SIDE_PATHS.contains(&self.stairs.command()) {
+            return Some(self.side_path(cx, &drawn, view));
+        }
         let still = (event.kind == PointerKind::Release)
             .then_some(self.annotate_drag)
             .flatten()
@@ -6747,6 +6764,85 @@ impl WallInteraction {
             cx.ask(band::select(&[id], "replace", "click"));
         }
         Some(taken)
+    }
+
+    /// The pointer while a detail item is drawn in the section or elevation `view`: it takes the
+    /// corners of the drawing, sills, heads and levels, and what is level with or over the last
+    /// point.
+    fn side_path(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        event: &PointerEvent,
+        view: ObjectId,
+    ) -> bool {
+        let (Some(model), Ok(document)) = (event.model, cx.document()) else {
+            return false;
+        };
+        let snapshot = document.snapshot();
+        let Some(side) = crate::annotation_view::Side::of(&snapshot, view) else {
+            return false;
+        };
+        let mut at = [model.x, model.y];
+        if self.habits.snap_on && !event.modifiers.alt {
+            let reach = PICK_PIXELS / self.ppu.max(1.0e-6);
+            let corner = spatial::get(&snapshot, view)
+                .and_then(|object| {
+                    archbuilder_model::plan::build_vertical(
+                        &snapshot,
+                        &object,
+                        &crate::plan_state::filter(view),
+                        &arc_base::Cancel::new(),
+                    )
+                })
+                .and_then(|d| archbuilder_model::plan::corner_near(&d, at, reach));
+            at = corner.unwrap_or_else(|| {
+                let mut at =
+                    archbuilder_model::annotation::side_snap(&snapshot, view, at, reach).at;
+                if let Some(last) = self.stairs.points().last() {
+                    for k in 0..2 {
+                        if (at[k] - last[k]).abs() <= reach {
+                            at[k] = last[k];
+                        }
+                    }
+                }
+                at
+            });
+        }
+        self.cursor = Some(at);
+        match event.kind {
+            PointerKind::Move => {
+                let r = 0.4 * PICK_PIXELS / self.ppu.max(1.0e-6);
+                let mut lines = vec![vec![
+                    [at[0] - r, at[1] - r],
+                    [at[0] + r, at[1] - r],
+                    [at[0] + r, at[1] + r],
+                    [at[0] - r, at[1] + r],
+                    [at[0] - r, at[1] - r],
+                ]];
+                lines.extend(
+                    self.stairs
+                        .sketch(&snapshot, at)
+                        .map_or_else(Vec::new, |s| s.lines),
+                );
+                self.stair_ghost = lines
+                    .iter()
+                    .map(|line| ProductOverlay::Path {
+                        points: line.iter().map(|p| side.model(*p)).collect(),
+                        dashed: true,
+                    })
+                    .collect();
+                false
+            }
+            PointerKind::Click if event.button == Some(PointerButton::Primary) => {
+                let ran = self.with_stairs(cx, |tool, env, run| tool.click(env, run, at));
+                if let Some(error) = ran.err().or_else(|| self.stairs.take_error()) {
+                    self.notice_error(cx, &error);
+                }
+                self.stair_ghost.clear();
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The pointer while the annotation tool runs: it highlights what a click would take, a click

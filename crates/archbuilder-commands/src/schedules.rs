@@ -122,6 +122,8 @@ pub enum CategoryParam {
     Formwork,
     /// The tiles of rooms and the panels of ceilings.
     Tiles,
+    /// The members of frames, beam systems and trusses by length.
+    MemberCuts,
 }
 
 impl From<CategoryParam> for Category {
@@ -150,7 +152,7 @@ impl From<CategoryParam> for Category {
             CategoryParam::Sheets => Self::Sheets,
             CategoryParam::Views => Self::Views,
             CategoryParam::Revisions => Self::Revisions,
-            CategoryParam::Members => Self::Members,
+            CategoryParam::MemberCuts => Self::MemberCuts,
             CategoryParam::BarList => Self::BarList,
             CategoryParam::Connections => Self::Connections,
             CategoryParam::Bill => Self::Bill,
@@ -163,6 +165,7 @@ impl From<CategoryParam> for Category {
             CategoryParam::Payments => Self::Payments,
             CategoryParam::Formwork => Self::Formwork,
             CategoryParam::Tiles => Self::Tiles,
+            CategoryParam::Members => Self::Members,
         }
     }
 }

@@ -3357,6 +3357,28 @@ pub fn in_band(
         .collect()
 }
 
+/// The end or corner of a line of the drawing `result` nearest to `at`, within `reach`.
+#[must_use]
+pub fn corner_near(result: &ViewResult, at: [f64; 2], reach: f64) -> Option<[f64; 2]> {
+    use arc_draft::display::Shape;
+    let far = |p: &[f64; 2]| (p[0] - at[0]).hypot(p[1] - at[1]);
+    result
+        .list
+        .primitives
+        .iter()
+        .flat_map(|p| match &p.shape {
+            Shape::Stroke { curve, .. } => flatten(curve),
+            Shape::Region(region) => cleanup::flatten_parts(region)
+                .into_iter()
+                .flat_map(|(outer, holes)| std::iter::once(outer).chain(holes))
+                .flatten()
+                .collect(),
+            _ => Vec::new(),
+        })
+        .filter(|p| far(p) <= reach)
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+}
+
 /// Whether a band from `lo` to `hi` takes a polyline: touches it when `crossing`, else holds it.
 #[must_use]
 pub fn band_takes(line: &[[f64; 2]], (lo, hi): ([f64; 2], [f64; 2]), crossing: bool) -> bool {

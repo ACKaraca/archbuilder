@@ -433,11 +433,35 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-typical-count",
     };
+    /// No gutter lacks a downpipe, or none can be given one.
+    pub const NO_DOWNPIPE: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_downpipe",
+        category: Category::Conflict,
+        message_id: "ab-cmd-no-downpipe",
+    };
+    /// The building has no floor on columns or walls that carry, or its frame cannot stand.
+    pub const NO_LATERAL_FRAME: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_lateral_frame",
+        category: Category::Conflict,
+        message_id: "ab-cmd-no-lateral-frame",
+    };
+    /// No panel fits on the roofs.
+    pub const NO_SOLAR: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_solar",
+        category: Category::Conflict,
+        message_id: "ab-cmd-no-solar",
+    };
     /// No ceiling has a grid.
     pub const NO_CEILING_GRID: ErrorCode = ErrorCode {
         code: "ab.cmd.no_ceiling_grid",
         category: Category::Conflict,
         message_id: "ab-cmd-no-ceiling-grid",
+    };
+    /// A roof or a wall cannot be framed.
+    pub const NO_FRAME: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_frame",
+        category: Category::Conflict,
+        message_id: "ab-cmd-no-frame",
     };
     /// A storey that walls stand on is deleted. The walls are not deleted with it.
     pub const STOREY_HAS_WALLS: ErrorCode = ErrorCode {

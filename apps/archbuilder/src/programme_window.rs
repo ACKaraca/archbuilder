@@ -50,7 +50,7 @@ const EXPORT: Message = Message {
     message_id: "ab-programme-export",
 };
 const UNSOUND: Message = Message {
-    message_id: "ab-programme-unsound",
+    message_id: "ab-programme-broken",
 };
 const LEFT: Message = Message {
     message_id: "ab-programme-left",
@@ -448,6 +448,7 @@ fn ends(derived: &Derived) -> Option<(i64, i64)> {
 
 /// The tasks one under the other, each with its bar over the days.
 #[allow(clippy::cast_precision_loss, reason = "days of a calendar on a screen")]
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn chart(ui: &mut Ui, w: &mut Window, say: &Say<'_>) {
     let Some(derived) = &w.derived else {
         return;
@@ -499,7 +500,7 @@ fn chart(ui: &mut Ui, w: &mut Window, say: &Say<'_>) {
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(names + width, row), Sense::click());
                 response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::SelectableLabel, true, &task.name)
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, &task.name)
                 });
                 if response.clicked() {
                     picked = Some(task.id);
@@ -545,6 +546,10 @@ fn chart(ui: &mut Ui, w: &mut Window, say: &Say<'_>) {
                     painter.rect_filled(bar, 2.0, color);
                 }
                 if let Some(day) = day {
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "days on a chart a few meters wide"
+                    )]
                     let at = from + (day - first as f64) as f32 * scale;
                     painter.vline(at, rect.y_range(), (1.0, t.colors.text));
                 }
@@ -631,6 +636,7 @@ fn days(ui: &mut Ui, w: &mut Window, say: &Say<'_>) {
 }
 
 /// The fields of the chosen task.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn form(ui: &mut Ui, w: &mut Window, selected: &[ObjectId], say: &Say<'_>) {
     let Some(at) = w.typed.tasks.iter().position(|t| Some(t.id) == w.shown) else {
         return;

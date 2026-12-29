@@ -359,6 +359,14 @@ pub fn check(ctx: &Context<'_>, snapshot: &Snapshot, p: &CheckParams) -> Result<
     };
     let mut order: Vec<&Body> = bodies.iter().collect();
     order.sort_by(|a, b| low(a).total_cmp(&low(b)));
+    let framed: std::collections::BTreeSet<ObjectId> =
+        archbuilder_model::spatial::objects(snapshot, archbuilder_model::types::BEAM_SYSTEM)
+            .iter()
+            .filter(|o| archbuilder_model::timber::of(&o.values).is_some())
+            .map(|o| o.id)
+            .collect();
+    let frames = |id: &ObjectId| framed.contains(id);
+    let holds = |kind: &str| matches!(kind, "wall" | "roof" | "floor");
     let mut clashes = Vec::new();
     let mut truncated = false;
     'all: for (i, a) in order.iter().enumerate() {
@@ -367,6 +375,10 @@ pub fn check(ctx: &Context<'_>, snapshot: &Snapshot, p: &CheckParams) -> Result<
         for b in order.iter().skip(i + 1).take_while(|b| low(b) <= end) {
             // A door or window belongs in its wall.
             if !p.covers(&a.kind, &b.kind) || a.owner == Some(b.id) || b.owner == Some(a.id) {
+                continue;
+            }
+            // The frame of a roof or a wall lies in walls and roofs.
+            if frames(&a.id) && holds(&b.kind) || frames(&b.id) && holds(&a.kind) {
                 continue;
             }
             let pairs = || {

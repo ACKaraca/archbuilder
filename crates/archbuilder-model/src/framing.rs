@@ -58,6 +58,7 @@ coded! {
 
 /// What a derived member is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
 pub enum Role {
     /// A member of a beam system.
     Joist,
@@ -65,6 +66,48 @@ pub enum Role {
     Chord,
     /// A vertical or diagonal.
     Web,
+    /// A sloping member under a roof.
+    Rafter,
+    /// A level member under the rafters.
+    Purlin,
+    /// The beam under a ridge.
+    Ridge,
+    /// The beam under a hip or a valley.
+    Hip,
+    /// A post under a purlin or a ridge beam.
+    Post,
+    /// An upright member of a wall.
+    Stud,
+    /// A flat member below or above the studs, or under a window.
+    Plate,
+    /// A short member between two studs.
+    Nogging,
+    /// The beam over an opening of a wall, or beside one of a roof.
+    Header,
+    /// A slab unit laid beside others under a floor.
+    Plank,
+    /// A profiled sheet under a floor.
+    Sheet,
+}
+
+impl Role {
+    /// Every role.
+    pub const ALL: [Self; 14] = [
+        Self::Joist,
+        Self::Chord,
+        Self::Web,
+        Self::Rafter,
+        Self::Purlin,
+        Self::Ridge,
+        Self::Hip,
+        Self::Post,
+        Self::Stud,
+        Self::Plate,
+        Self::Nogging,
+        Self::Header,
+        Self::Plank,
+        Self::Sheet,
+    ];
 }
 
 /// One derived member: the ends of its axis, its section and what it is.
@@ -78,6 +121,8 @@ pub struct Piece {
     pub section: ObjectId,
     /// What it is.
     pub role: Role,
+    /// How far the section is turned around the axis, in radians.
+    pub roll: f64,
 }
 
 /// The authored data of a beam system.
@@ -401,12 +446,14 @@ impl Truss {
             to,
             section: self.section,
             role: Role::Chord,
+            roll: 0.0,
         };
         let web = |from, to| Piece {
             from,
             to,
             section: self.web_section,
             role: Role::Web,
+            roll: 0.0,
         };
         let mut out: Vec<Piece> = (0..n).map(|i| chord(low(i), low(i + 1))).collect();
         if self.kind == TrussKind::Warren {
@@ -465,7 +512,7 @@ pub(crate) fn scan(loops: &[Vec<[f64; 2]>], v: f64) -> Vec<[f64; 2]> {
         .collect()
 }
 
-/// The derived members of the beam system or truss `object`.
+/// The derived members of the beam system, frame or truss `object`.
 #[must_use]
 pub fn pieces(snapshot: &Snapshot, object: &Object) -> Vec<Piece> {
     let Some(level) = structural::level_of(snapshot, object) else {
@@ -481,6 +528,9 @@ pub fn pieces(snapshot: &Snapshot, object: &Object) -> Vec<Piece> {
             Vec::new()
         };
     }
+    if crate::timber::of(&object.values).is_some() {
+        return crate::timber::pieces(snapshot, object);
+    }
     BeamSystem::from_values(&object.values)
         .filter(BeamSystem::sizes_ok)
         .map(|d| {
@@ -492,6 +542,7 @@ pub fn pieces(snapshot: &Snapshot, object: &Object) -> Vec<Piece> {
                     to: Point3::new(z[0], z[1], level + d.z),
                     section: d.section,
                     role: Role::Joist,
+                    roll: 0.0,
                 })
                 .collect()
         })
@@ -511,7 +562,7 @@ pub fn piece_body(snapshot: &Snapshot, piece: &Piece) -> Option<Body> {
         &section,
         piece.from,
         piece.to,
-        0.0,
+        piece.roll,
         (vertical, LateralJustification::Center),
     )
 }
@@ -531,9 +582,10 @@ pub(crate) fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
         out.volume += m.volume;
     }
     // The direction of a beam system, at the middle of its boundary.
-    if let Some(d) = (crate::spatial::type_of(snapshot, object.id).as_deref() == Some(BEAM_SYSTEM))
-        .then(|| BeamSystem::from_values(&object.values))
-        .flatten()
+    if let Some(d) = (crate::spatial::type_of(snapshot, object.id).as_deref() == Some(BEAM_SYSTEM)
+        && crate::timber::of(&object.values).is_none())
+    .then(|| BeamSystem::from_values(&object.values))
+    .flatten()
     {
         #[allow(clippy::cast_precision_loss, reason = "at most two hundred points")]
         let n = d.points.len().max(1) as f64;

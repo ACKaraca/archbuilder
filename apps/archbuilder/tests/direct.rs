@@ -202,6 +202,7 @@ impl Pointer {
             },
             unit: LengthUnit::Meter.into(),
             separator: '.',
+            side: None,
             plan: None,
         }
     }
@@ -278,6 +279,7 @@ fn a18_a_press_takes_hold_of_a_selected_element_only_and_areas_last() {
     let mut press = |selection: &[ObjectId], at: [f64; 2], shift: bool| {
         let pointer = Pointer::plan(selection);
         let claimed = direct.press(&Input {
+            side: None,
             plan: Some(if at[1] > 1.0 { &drawn[1..] } else { &drawn }),
             shift,
             ..pointer.at(&rig, &snapshot, at, 0.0)
@@ -516,6 +518,7 @@ fn a13_a_selected_column_drags_with_its_distances_to_the_nearest_faces() {
     let selection = [column];
     let pointer = Pointer::plan(&selection);
     let at = |p: [f64; 2]| Input {
+        side: None,
         plan: Some(&drawn),
         ..pointer.at(&rig, &snapshot, p, 0.0)
     };
@@ -557,6 +560,7 @@ fn a18_a_diagonal_drag_moves_both_axes_by_whole_grid_steps() {
     let (drawn, selection) = ([column], [column]);
     let pointer = Pointer::plan(&selection);
     let at = |p: [f64; 2]| Input {
+        side: None,
         plan: Some(&drawn),
         ..pointer.at(&rig, &snapshot, p, 0.0)
     };
@@ -932,7 +936,7 @@ fn the_keep_mark_makes_the_dimension_permanent_in_the_plan_view() {
     let room = rig.room();
     let mut ui = Dimensions::of(&rig, room[0]);
     let storey = spatial::objects(&ui.snapshot, "archbuilder.storey")[0].id;
-    ui.direct.set_references(Some(storey), &[]);
+    ui.direct.set_references(Some(storey), false, &[]);
     let clear = ui.one(gap);
     let at = clear.anchor(&plan());
     // Right of the value's plate, level with it.
@@ -1245,6 +1249,7 @@ fn in_a_plan_view_a_drag_takes_the_wall_the_drawing_shows_not_the_one_above_it()
     // A plan view of the ground storey picks from its drawing, which has only the ground wall.
     let drawn = [ground];
     let in_plan = Input {
+        side: None,
         plan: Some(&drawn),
         ..pointer.at(&rig, &snapshot, [5.0, 3.0], 0.0)
     };
@@ -1252,6 +1257,7 @@ fn in_a_plan_view_a_drag_takes_the_wall_the_drawing_shows_not_the_one_above_it()
     let mut direct = Direct::new();
     assert!(direct.press(&in_plan));
     let to = Input {
+        side: None,
         plan: Some(&drawn),
         ..pointer.at(&rig, &snapshot, [5.6, 3.0], 0.0)
     };
@@ -1440,4 +1446,60 @@ fn a_curved_wall_shows_radius_angle_and_arc_length_and_takes_a_typed_radius() {
     rig.execute(&done, &[a]);
     let arc = rig.wall_now(a).arc().unwrap();
     assert!((arc.radius - 5.0).abs() < 1.0e-9, "{}", arc.radius);
+}
+
+#[test]
+fn windows_and_levels_are_dragged_up_and_along_in_a_section() {
+    let rig = Rig::new();
+    let wall = rig.wall([0.0, 0.0], [6.0, 0.0]);
+    let window = create(
+        &rig,
+        "archbuilder.window.place",
+        json!({"wall": wall, "distance": 2.0, "sill": 0.9}),
+        "insert",
+    );
+    let level = spatial::objects(&rig.document.snapshot(), archbuilder_model::types::LEVEL)[0].id;
+    let drag = |id: ObjectId, from: [f64; 2], to: [f64; 2]| {
+        let mut direct = Direct::new();
+        let pointer = Pointer {
+            frame: side(),
+            selection: vec![id],
+            ctrl: false,
+        };
+        let snapshot = rig.document.snapshot();
+        let found = [id];
+        let at = |p: [f64; 2]| Input {
+            pixel: [p[0] * PPU, -p[1] * PPU],
+            ray: None,
+            free: true,
+            side: Some(p[1]),
+            plan: Some(&found),
+            ..pointer.at(&rig, &snapshot, [p[0], 0.0], p[1])
+        };
+        assert!(direct.press(&at(from)));
+        assert!(direct.moved(&at(to)));
+        let done = direct.release(&at(to)).unwrap();
+        assert_eq!(done.commands[0].name, "archbuilder.modify.move");
+        rig.execute(&done, &[id]);
+    };
+    let now = || {
+        let snapshot = rig.document.snapshot();
+        Insert::of(&snapshot, &spatial::get(&snapshot, window).unwrap()).unwrap()
+    };
+    // To the right and up at once, on steps of five centimeters; one undo takes both back.
+    drag(window, [2.0, 1.5], [3.0, 1.82]);
+    assert!((now().distance - 3.0).abs() < 1e-9, "{:?}", now());
+    assert!((now().sill - 1.2).abs() < 1e-9, "{:?}", now());
+    rig.undo();
+    assert!((now().distance - 2.0).abs() < 1e-9 && (now().sill - 0.9).abs() < 1e-9);
+    // Nearly upright is upright.
+    drag(window, [2.0, 1.5], [2.05, 1.8]);
+    assert!((now().distance - 2.0).abs() < 1e-9, "{:?}", now());
+    // The line of a level is no part of the drawing and is still taken.
+    drag(level, [5.0, 0.0], [5.0, 0.31]);
+    let snapshot = rig.document.snapshot();
+    let level = spatial::get(&snapshot, level).unwrap();
+    let up =
+        archbuilder_model::types::meters(&level.values, archbuilder_model::types::level::ELEVATION);
+    assert!((up.unwrap() - 0.3).abs() < 1e-9, "{up:?}");
 }

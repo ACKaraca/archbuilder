@@ -381,3 +381,90 @@ fn a_lamp_shines_and_dazzles_by_the_file_of_its_maker() {
     env.run("archbuilder.light.clear_file", json!({"objects": [lamp]}));
     assert!((light(&env).0 - own).abs() < 1.0e-9);
 }
+
+#[test]
+fn solar_panels_lie_on_the_sunny_slope_and_lose_what_stands_around() {
+    let env = Env::new().0;
+    // Eaves to the south and the north, 10 by 8 m in plan.
+    let roof = env.run(
+        "archbuilder.roof.create",
+        json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "gables": [1, 3],
+               "slope": "30 deg", "overhang": 0.0, "base_offset": 3.0}),
+    )["roof"]
+        .clone();
+    let placed = env.run("archbuilder.solar.place", json!({"hosts": [roof]}));
+    let count = placed["panels"].as_array().unwrap().len();
+    let power = placed["power"].as_f64().unwrap();
+    // 9.4 by 4 m of slope takes 16 upright or 15 lying panels of 0.44 kW.
+    assert_eq!(count, 16, "{placed}");
+    assert!((power - 16.0 * 0.44).abs() < 1.0e-9);
+    let report = env.run("archbuilder.solar.report", json!({}));
+    let fields = report["fields"].as_array().unwrap();
+    assert_eq!(fields.len(), 1, "{report}");
+    let number = |v: &Json| v.as_f64().unwrap();
+    assert!((number(&fields[0]["azimuth"]) - 180.0).abs() < 0.01);
+    assert!((number(&fields[0]["tilt"]) - 30.0).abs() < 0.01);
+    assert!(number(&fields[0]["shade"]) < 0.5, "{report}");
+    let made = number(&report["made"]);
+    // 1100 to 1500 kWh a year for each kilowatt at this place.
+    assert!((1100.0..1500.0).contains(&(made / power)), "{made}");
+    assert!(number(&report["used"]) > 0.0 && number(&report["carbon"]) > 0.0);
+
+    // A tower to the south takes some of it.
+    env.run(
+        "archbuilder.mass.create",
+        json!({"points": [[0.0, -8.0], [10.0, -8.0], [10.0, -4.0], [0.0, -4.0]], "height": 15.0}),
+    );
+    let shaded = env.run("archbuilder.solar.report", json!({}));
+    assert!(number(&shaded["fields"][0]["shade"]) > 10.0, "{shaded}");
+    assert!(number(&shaded["made"]) < 0.9 * made);
+
+    // Again lays them anew, not on top; the north slope only when it is asked for.
+    let less = env.run(
+        "archbuilder.solar.place",
+        json!({"hosts": [roof], "least": 0, "orientation": "lying"}),
+    );
+    let less = less["panels"].as_array().unwrap().len();
+    let report = env.run("archbuilder.solar.report", json!({}));
+    let fields = report["fields"].as_array().unwrap();
+    assert_eq!(fields.len(), 2);
+    let all: usize = fields
+        .iter()
+        .map(|f| f["panels"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(all, less);
+    env.run(
+        "archbuilder.solar.place",
+        json!({"hosts": [roof], "remove": true}),
+    );
+    let none = env.run("archbuilder.solar.report", json!({}));
+    assert!(none["fields"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn rows_on_a_flat_roof_keep_out_of_each_others_shade() {
+    let env = Env::new().0;
+    let slab = env.run(
+        "archbuilder.floor.create",
+        json!({"points": [[0.0, 0.0], [12.0, 0.0], [12.0, 10.0], [0.0, 10.0]], "offset": 3.2}),
+    )["floor"]
+        .clone();
+    let lay = |more: Json| {
+        let mut p = json!({"hosts": [slab], "tilt": "20 deg", "orientation": "lying"});
+        for (k, v) in more.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        let n = env.run("archbuilder.solar.place", p)["panels"]
+            .as_array()
+            .unwrap()
+            .len();
+        let report = env.run("archbuilder.solar.report", json!({}));
+        (n, report["fields"][0]["shade"].as_f64().unwrap())
+    };
+    let (apart, little) = lay(json!({}));
+    let (close, much) = lay(json!({"rows": 0.02}));
+    assert!(close > apart, "{close} {apart}");
+    assert!(little < 5.0 && much > little + 1.0, "{little} {much}");
+    // No more than asked for.
+    assert_eq!(lay(json!({"most": 2.0})).0, 4);
+}

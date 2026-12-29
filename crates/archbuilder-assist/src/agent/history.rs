@@ -21,6 +21,14 @@ pub struct UndoStep {
     pub(super) last: TransactionId,
 }
 
+impl UndoStep {
+    /// The last transaction of the step, which names it on the undo stack.
+    #[must_use]
+    pub fn last(&self) -> TransactionId {
+        self.last
+    }
+}
+
 /// An applied proposal that is still on the undo stack.
 #[derive(Debug, Clone)]
 pub(super) struct Kept {

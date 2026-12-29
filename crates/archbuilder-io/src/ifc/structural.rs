@@ -59,12 +59,15 @@ fn shape(s: &Section) -> ProfileShape {
             radius: s.width / 2.0,
             wall: s.web,
         },
-        Shape::Channel | Shape::Angle | Shape::Tee => ProfileShape::Outline(
-            s.loops()
-                .first()
-                .map(|ring| ring.iter().map(|p| Point2::new(p[0], p[1])).collect())
-                .unwrap_or_default(),
-        ),
+        // The holes of a slab unit are in the bodies, not in its named profile.
+        Shape::Channel | Shape::Angle | Shape::Tee | Shape::Deck | Shape::Cored => {
+            ProfileShape::Outline(
+                s.loops()
+                    .first()
+                    .map(|ring| ring.iter().map(|p| Point2::new(p[0], p[1])).collect())
+                    .unwrap_or_default(),
+            )
+        }
     }
 }
 
@@ -245,15 +248,16 @@ impl Mapper<'_> {
             return self.lose(reasons::NOT_EXPORTED, "IFCBEAM", object);
         }
         let id = object.id.as_u128();
-        let truss = pieces.iter().any(|p| p.role != Role::Joist);
-        if truss {
+        let assembly = pieces.iter().any(|p| p.role != Role::Joist);
+        let truss = pieces.iter().any(|p| p.role == Role::Chord);
+        if assembly {
             let mut element = Element::new(
                 id,
                 ElementKind::ElementAssembly,
                 &name_of(object),
                 storey.as_u128(),
             );
-            element.predefined_type = Some("TRUSS".to_owned());
+            element.predefined_type = Some(if truss { "TRUSS" } else { "NOTDEFINED" }.to_owned());
             self.elements.push(element);
         }
         for (k, piece) in pieces.iter().enumerate() {
@@ -263,7 +267,18 @@ impl Mapper<'_> {
             let (kind, predefined, set) = match piece.role {
                 Role::Joist => (ElementKind::Beam, "JOIST", "Qto_BeamBaseQuantities"),
                 Role::Chord => (ElementKind::Member, "CHORD", "Qto_MemberBaseQuantities"),
-                Role::Web => (ElementKind::Member, "MEMBER", "Qto_MemberBaseQuantities"),
+                Role::Web | Role::Nogging => {
+                    (ElementKind::Member, "MEMBER", "Qto_MemberBaseQuantities")
+                }
+                Role::Rafter => (ElementKind::Member, "RAFTER", "Qto_MemberBaseQuantities"),
+                Role::Purlin => (ElementKind::Member, "PURLIN", "Qto_MemberBaseQuantities"),
+                Role::Post => (ElementKind::Member, "POST", "Qto_MemberBaseQuantities"),
+                Role::Stud => (ElementKind::Member, "STUD", "Qto_MemberBaseQuantities"),
+                Role::Plate => (ElementKind::Member, "PLATE", "Qto_MemberBaseQuantities"),
+                Role::Ridge | Role::Hip => (ElementKind::Beam, "BEAM", "Qto_BeamBaseQuantities"),
+                Role::Plank => (ElementKind::Beam, "HOLLOWCORE", "Qto_BeamBaseQuantities"),
+                Role::Sheet => (ElementKind::Plate, "SHEET", "Qto_PlateBaseQuantities"),
+                Role::Header => (ElementKind::Beam, "LINTEL", "Qto_BeamBaseQuantities"),
             };
             let index = u32::try_from(k).unwrap_or(0);
             let mut element = Element::new(
@@ -273,7 +288,7 @@ impl Mapper<'_> {
                 storey.as_u128(),
             );
             element.predefined_type = Some(predefined.to_owned());
-            element.host = truss.then_some(id);
+            element.host = assembly.then_some(id);
             self.prismatic(element, piece.section, &body, set, level);
         }
     }
@@ -325,15 +340,24 @@ impl Mapper<'_> {
             // A bent beam, a leaning column with level ends, a capital, a hole: their faces.
             element.body = brep(&body.solids, &WORLD, level);
         }
-        element.quantity_sets.push(QuantitySet::new(
-            quantities,
-            vec![
+        let mut measured = vec![
+            Quantity::new("NetVolume", QuantityValue::Volume(body.volume)),
+            Quantity::new("NetWeight", QuantityValue::Weight(body.mass())),
+        ];
+        // The quantity set of a plate has neither.
+        if kind != ElementKind::Plate {
+            measured.insert(
+                0,
                 Quantity::new("Length", QuantityValue::Length(body.length)),
+            );
+            measured.insert(
+                1,
                 Quantity::new("CrossSectionArea", QuantityValue::Area(body.area)),
-                Quantity::new("NetVolume", QuantityValue::Volume(body.volume)),
-                Quantity::new("NetWeight", QuantityValue::Weight(body.mass())),
-            ],
-        ));
+            );
+        }
+        element
+            .quantity_sets
+            .push(QuantitySet::new(quantities, measured));
         self.elements.push(element);
         self.exported += 1;
     }

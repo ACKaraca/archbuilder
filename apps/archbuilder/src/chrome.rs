@@ -84,6 +84,11 @@ pub const TYPED_WORDS: &[&str] = &[
     "typical",
     "programme",
     "tiling",
+    "frame",
+    "drainage",
+    "envelope",
+    "solar",
+    "lateral",
     "keys",
     "details",
     "ifcdata",
@@ -556,6 +561,17 @@ fn services_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-drainage",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-drainage-hint",
+                        }),
+                        "drainage",
+                        "drainage",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-pressure",
                         },
                         Some(Message {
@@ -574,6 +590,28 @@ fn services_tab() -> CommandTab {
                         }),
                         archbuilder_commands::loads::SPACE_LOADS,
                         "system-loads",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-envelope",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-envelope-hint",
+                        }),
+                        "envelope",
+                        "envelope",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-solar",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-solar-hint",
+                        }),
+                        "solar",
+                        "solar",
                         ButtonSize::Large,
                     ),
                     icon_button(
@@ -1681,6 +1719,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-frame",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-frame-hint",
+                            }),
+                            "frame",
+                            "frame",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-floor-ribs",
                             },
                             Some(Message {
@@ -1863,6 +1912,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             "results",
                             "results",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-lateral",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-lateral-hint",
+                            }),
+                            "lateral",
+                            "lateral",
                             ButtonSize::Large,
                         ),
                         icon_button(
@@ -4390,6 +4450,11 @@ pub fn icons() -> Vec<(String, String)> {
         "storey-typical",
         "programme",
         "tiling",
+        "drainage",
+        "envelope",
+        "solar",
+        "lateral",
+        "frame",
         "macros",
         "graphs",
         "check-rules",

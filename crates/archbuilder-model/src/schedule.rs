@@ -145,6 +145,8 @@ coded! {
         Formwork = 34, "formwork";
         /// The tiles of rooms and the panels of ceilings ([`crate::tiling`]).
         Tiles = 35, "tiles";
+        /// The members of frames, beam systems and trusses by length ([`crate::timber::cuts`]).
+        MemberCuts = 36, "member_cuts";
     }
 }
 
@@ -182,6 +184,7 @@ impl Category {
             Self::Bill | Self::PriceAnalysis | Self::Resources | Self::Payments => types::WORK_ITEM,
             Self::RunParts | Self::CutList | Self::Hangers => crate::types::RUN,
             Self::Finishes | Self::Tiles => ROOM,
+            Self::MemberCuts => types::BEAM_SYSTEM,
             Self::Formwork => crate::types::FLOOR,
         }
     }
@@ -201,6 +204,7 @@ impl Category {
                 | Self::Payments
                 | Self::Formwork
                 | Self::Tiles
+                | Self::MemberCuts
         )
     }
 
@@ -250,6 +254,7 @@ impl Category {
             Self::Payments => &PAYMENT_COLUMNS,
             Self::Formwork => &FORMWORK_COLUMNS,
             Self::Tiles => &TILE_COLUMNS,
+            Self::MemberCuts => &MEMBER_CUT_COLUMNS,
         }
     }
 
@@ -324,6 +329,15 @@ impl Category {
                 "area",
             ],
             Self::CutList => &["position", "section", "stock", "pieces", "rest"],
+            Self::MemberCuts => &[
+                "mark",
+                "kind",
+                "section",
+                "length",
+                "count",
+                "total_length",
+                "volume",
+            ],
             Self::Tiles => &[
                 "room",
                 "surface",
@@ -825,6 +839,19 @@ const TILE_COLUMNS: [Column; 12] = [
     read(COUNT, Measure::Count, true),
 ];
 
+/// The columns of the members of frames. Their cells are made by [`member_values`].
+const MEMBER_CUT_COLUMNS: [Column; 9] = [
+    read("mark", Measure::Text, false),
+    read("host", Measure::Text, false),
+    read("kind", Measure::Text, false),
+    read("section", Measure::Text, false),
+    read("length", Measure::Length, false),
+    read(COUNT, Measure::Count, true),
+    read("total_length", Measure::Length, true),
+    read("volume", Measure::Volume, true),
+    read("mass", Measure::Number, true),
+];
+
 /// The columns of the formwork. Their cells are made by [`formwork_values`].
 const FORMWORK_COLUMNS: [Column; 9] = [
     read("kind", Measure::Text, false),
@@ -937,6 +964,37 @@ fn hanger_values(snapshot: &Snapshot, p: &crate::hanger::Position) -> BTreeMap<&
 }
 
 /// The cells of a finish of the project.
+fn member_values(
+    snapshot: &Snapshot,
+    language: &str,
+    cut: &crate::timber::Cut,
+) -> BTreeMap<&'static str, Cell> {
+    let name = |id: Option<ObjectId>| {
+        id.and_then(|id| spatial::get(snapshot, id))
+            .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+            .map_or(Cell::Empty, Cell::Text)
+    };
+    let total = cut.length * count_f64(cut.count);
+    BTreeMap::from([
+        ("mark", name(Some(cut.source))),
+        ("host", name(cut.host)),
+        (
+            "kind",
+            Cell::Text(crate::timber::role_name(cut.role, language).to_owned()),
+        ),
+        ("section", Cell::Text(cut.section.name.clone())),
+        ("length", Cell::Number(cut.length)),
+        (COUNT, Cell::Number(count_f64(cut.count))),
+        ("total_length", millimeters(total)),
+        (
+            "volume",
+            Cell::Number(cut.section.properties().area * total),
+        ),
+        ("mass", Cell::Number(cut.section.mass_per_meter() * total)),
+    ])
+}
+
+/// The cells of a line of the tiles.
 fn tile_values(snapshot: &Snapshot, row: &crate::tiling::Row) -> BTreeMap<&'static str, Cell> {
     use crate::tiling::{Surface, surface_name};
     let text = |t: Option<String>| t.filter(|t| !t.is_empty()).map_or(Cell::Empty, Cell::Text);
@@ -2379,6 +2437,11 @@ pub(crate) fn source_rows(
             Category::PriceAnalysis => crate::price_analysis::rows(snapshot, language),
             Category::Resources => crate::price_analysis::need_rows(snapshot, language),
             Category::Payments => crate::payment::cells(snapshot),
+            Category::MemberCuts => crate::timber::cuts(snapshot)
+                .into_iter()
+                .take(MAX_ROWS)
+                .map(|c| (member_values(snapshot, language, &c), vec![c.source]))
+                .collect(),
             Category::Tiles => crate::tiling::rows(snapshot)
                 .into_iter()
                 .take(MAX_ROWS)

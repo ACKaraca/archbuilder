@@ -111,6 +111,16 @@ pub mod ui {
     pub const PROGRAMME: &str = "archbuilder.project.programme_window";
     /// Opens or closes the window of the tiles.
     pub const TILING: &str = "archbuilder.room.tiling_window";
+    /// Opens or closes the window of rain and waste water.
+    pub const DRAINAGE: &str = "archbuilder.system.drainage_window";
+    /// Opens or closes the window of earthquake and wind.
+    pub const LATERAL: &str = "archbuilder.structure.lateral_window";
+    /// Opens or closes the window of the solar panels.
+    pub const SOLAR: &str = "archbuilder.view.solar_window";
+    /// Opens or closes the window of cold, damp and noise.
+    pub const ENVELOPE: &str = "archbuilder.view.envelope_window";
+    /// Opens or closes the window of the frames of roofs, walls and floors.
+    pub const FRAME: &str = "archbuilder.structure.frame_window";
     /// Opens or closes the window of the typical storeys.
     pub const TYPICAL: &str = "archbuilder.storey.typical_window";
     /// Steps through the maps of the ground of the open view.

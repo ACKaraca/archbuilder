@@ -98,6 +98,10 @@ macro_rules! with_values {
             /// The turn of the texture in degrees counterclockwise.
             #[serde(default)]
             pub texture_angle: Option<f64>,
+            /// How many times more it holds vapor back than still air; 0 takes the usual value of
+            /// its class and name.
+            #[serde(default)]
+            pub vapor_resistance: Option<f64>,
         }
 
         impl $name {
@@ -119,6 +123,7 @@ macro_rules! with_values {
                     texture: self.texture.as_deref(),
                     texture_size: self.texture_size,
                     texture_angle: self.texture_angle,
+                    vapor_resistance: self.vapor_resistance,
                 }
             }
         }
@@ -143,6 +148,7 @@ struct Values<'a> {
     texture: Option<&'a str>,
     texture_size: Option<f64>,
     texture_angle: Option<f64>,
+    vapor_resistance: Option<f64>,
 }
 
 with_values!(
@@ -283,6 +289,7 @@ fn class_of(name: &str) -> Result<Class> {
 }
 
 /// Writes the given values over `out`.
+#[allow(clippy::too_many_lines, reason = "one step per field")]
 fn apply(out: &mut Material, v: &Values<'_>) -> Result<()> {
     let number = |field: &str, range: (f64, f64), given: Option<f64>, at: &mut f64| {
         let Some(x) = given else { return Ok(()) };
@@ -380,6 +387,12 @@ fn apply(out: &mut Material, v: &Values<'_>) -> Result<()> {
     if v.texture_angle.is_some() {
         out.texture_angle = degrees.to_radians();
     }
+    number(
+        "vapor_resistance",
+        material::VAPOR_RANGE,
+        v.vapor_resistance,
+        &mut out.vapor_resistance,
+    )?;
     Ok(())
 }
 
@@ -400,7 +413,19 @@ pub fn find(snapshot: &Snapshot, text: &str) -> Result<ObjectId> {
 
 fn add(ctx: &mut Context<'_>, material: &Material) -> Result<ObjectId> {
     let owner = crate::element_type::project(ctx.snapshot())?;
-    create(ctx, MATERIAL, Some(owner), material.values())
+    let id = create(ctx, MATERIAL, Some(owner), material.values())?;
+    if material.vapor_resistance > 0.0 {
+        hold_vapor(ctx, id, material.vapor_resistance)?;
+    }
+    Ok(id)
+}
+
+/// Writes what holds vapor back, which stands behind the picture in the record.
+fn hold_vapor(ctx: &mut Context<'_>, id: ObjectId, factor: f64) -> Result<()> {
+    let value = Some(Value::F64(factor));
+    ctx.txn()?
+        .modify(id, FieldPath::new("vapor_resistance"), value)?;
+    Ok(())
 }
 
 fn make(ctx: &mut Context<'_>, p: CreateMaterial) -> Result<MaterialMade> {
@@ -489,6 +514,9 @@ fn set(ctx: &mut Context<'_>, p: SetMaterial) -> Result<MaterialMade> {
         if *before != value {
             ctx.txn()?.modify(id, FieldPath::new(field), value)?;
         }
+    }
+    if (new.vapor_resistance - old.vapor_resistance).abs() > 0.0 {
+        hold_vapor(ctx, id, new.vapor_resistance)?;
     }
     if new.name != old.name {
         rename_uses(ctx, &old.name, &new.name)?;

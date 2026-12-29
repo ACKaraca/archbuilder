@@ -303,7 +303,7 @@ type Number = (
     fn(&mut Material) -> &mut f64,
 );
 
-const NUMBERS: [Number; 8] = [
+const NUMBERS: [Number; 9] = [
     (
         "texture_size",
         Message {
@@ -335,6 +335,14 @@ const NUMBERS: [Number; 8] = [
         },
         archbuilder_model::material::CONDUCTIVITY_RANGE,
         |m| &mut m.conductivity,
+    ),
+    (
+        "vapor_resistance",
+        Message {
+            message_id: "ab-materials-vapor",
+        },
+        archbuilder_model::material::VAPOR_RANGE,
+        |m| &mut m.vapor_resistance,
     ),
     (
         "heat_capacity",
