@@ -38,7 +38,7 @@ use crate::types::{
     self, ANNOTATION, DOOR, ELEMENTS, GRID, PLAN_VIEW, WALL, WINDOW, annotation as f,
 };
 use crate::wall::Wall;
-use crate::{datum, spatial};
+use crate::{datum, floor, spatial};
 
 /// The most rows of one legend.
 const MAX_LEGEND_ROWS: usize = 200;
@@ -623,6 +623,69 @@ fn line_cross(a: [[f64; 2]; 2], b: [[f64; 2]; 2]) -> Option<[f64; 2]> {
     Some([a[0][0] + r[0] * t, a[0][1] + r[1] * t])
 }
 
+/// The corner of `wall` at one end on its left or right face, where the face meets the wall it is
+/// joined to there: the next one around the joint on that side, whether that ends at the joint or
+/// runs through it. The square corner of the wall alone where it meets none.
+fn joined_corner(
+    snapshot: &Snapshot,
+    object: &Object,
+    wall: &Wall,
+    at_end: bool,
+    left: bool,
+) -> [f64; 2] {
+    let d = if at_end { wall.length() } else { 0.0 };
+    let (p, t) = (wall.point_at(d), wall.tangent_at(d));
+    let (low, high) = wall.extent();
+    let plain = corner(p, t, if left { high } else { low });
+    let Some(storey) = object.header.owner.filter(|_| !wall.is_arc()) else {
+        return plain;
+    };
+    // Away from the joint along this wall, and the sense of turning toward the asked side.
+    let away = if at_end { [-t[0], -t[1]] } else { t };
+    let sense = if left == at_end { -1.0 } else { 1.0 };
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.0e-3;
+    let mut next: Option<(f64, [[f64; 2]; 2])> = None;
+    for (id, other) in floor::storey_walls(snapshot, storey) {
+        if id == object.id {
+            continue;
+        }
+        let u = other.tangent_at(0.0);
+        let rel = [p[0] - other.start[0], p[1] - other.start[1]];
+        let along = rel[0] * u[0] + rel[1] * u[1];
+        let across = u[0] * rel[1] - u[1] * rel[0];
+        let (o_low, o_high) = other.extent();
+        let ways: &[f64] = if near(p, other.start) {
+            &[1.0]
+        } else if near(p, other.end) {
+            &[-1.0]
+        } else if (0.0..=other.length()).contains(&along)
+            && (o_low - 1.0e-3..=o_high + 1.0e-3).contains(&across)
+        {
+            &[1.0, -1.0]
+        } else {
+            continue;
+        };
+        for way in ways {
+            let v = [u[0] * way, u[1] * way];
+            let turn = (sense * (away[0] * v[1] - away[1] * v[0]))
+                .atan2(away[0] * v[0] + away[1] * v[1])
+                .rem_euclid(std::f64::consts::TAU);
+            if turn > 1.0e-6 && next.is_none_or(|(least, _)| turn < least) {
+                let side = if sense * way > 0.0 { o_low } else { o_high };
+                next = Some((
+                    turn,
+                    [corner(other.start, u, side), corner(other.end, u, side)],
+                ));
+            }
+        }
+    }
+    let face = [plain, [plain[0] + t[0], plain[1] + t[1]]];
+    // A sharp angle would put the corner far away; there the joint is cut off.
+    next.and_then(|(_, line)| line_cross(face, line))
+        .filter(|q| (q[0] - plain[0]).hypot(q[1] - plain[1]) <= 4.0 * wall.thickness)
+        .unwrap_or(plain)
+}
+
 fn wall_of(snapshot: &Snapshot, id: ObjectId) -> Option<(Arc<Object>, Wall)> {
     let object = spatial::get(snapshot, id)?;
     if spatial::type_of(snapshot, id).as_deref() != Some(WALL) {
@@ -666,21 +729,16 @@ pub fn resolve(snapshot: &Snapshot, anchor: &Anchor) -> Option<[f64; 2]> {
         | Role::FaceRightStart
         | Role::FaceLeftEnd
         | Role::FaceRightEnd => {
-            let (_, wall) = wall_of(snapshot, id)?;
+            let (object, wall) = wall_of(snapshot, id)?;
             let at_end = matches!(
                 anchor.role,
                 Role::End | Role::FaceLeftEnd | Role::FaceRightEnd
             );
-            let length = wall.length();
-            let d = if at_end { length } else { 0.0 };
-            let p = wall.point_at(d);
-            let (low, high) = wall.extent();
-            let side = match anchor.role {
-                Role::FaceLeftStart | Role::FaceLeftEnd => high,
-                Role::FaceRightStart | Role::FaceRightEnd => low,
-                _ => 0.0,
-            };
-            Some(corner(p, wall.tangent_at(d), side))
+            let left = matches!(anchor.role, Role::FaceLeftStart | Role::FaceLeftEnd);
+            Some(match anchor.role {
+                Role::Start | Role::End => wall.point_at(if at_end { wall.length() } else { 0.0 }),
+                _ => joined_corner(snapshot, &object, &wall, at_end, left),
+            })
         }
         Role::Insertion => {
             if !matches!(

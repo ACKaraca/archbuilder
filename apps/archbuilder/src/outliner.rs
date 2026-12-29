@@ -521,6 +521,11 @@ impl OutlinerPanel {
                     continue;
                 }
                 let r = row(ui, &name, current == Some(v.id));
+                // A view that is on no sheet is dragged onto the open one.
+                if crate::sheet_panel::fits_sheet(snapshot, v.id) {
+                    r.interact(egui::Sense::click_and_drag())
+                        .dnd_set_drag_payload(crate::sheet_panel::DraggedView(v.id));
+                }
                 if r.clicked() || r.double_clicked() {
                     cx.actions.push(opening());
                 }
@@ -541,10 +546,7 @@ impl OutlinerPanel {
                         ui.close();
                     }
                     // A view that is on no sheet goes onto one.
-                    if *real
-                        && archbuilder_model::drawing::is_placeable(snapshot, v.id)
-                        && archbuilder_model::sheet::viewport_of_view(snapshot, v.id).is_none()
-                    {
+                    if *real && crate::sheet_panel::fits_sheet(snapshot, v.id) {
                         ui.menu_button(say(cx.localize, &VIEW_PLACE), |ui| {
                             for s in archbuilder_model::sheet::sheets(snapshot) {
                                 let label = archbuilder_model::sheet::Sheet::from_values(&s.values)

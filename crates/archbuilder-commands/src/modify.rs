@@ -1276,12 +1276,9 @@ fn copy_room(
     let mut values = object.values.clone();
     let number = {
         let seen = ctx.txn()?.snapshot().clone();
-        let rooms = storey.map(|s| spatial::children(&seen, types::ROOM, s));
-        archbuilder_model::room::next_number(
-            rooms
-                .iter()
-                .flatten()
-                .filter_map(|r| types::text(&r.values, types::room::NUMBER)),
+        storey.map_or_else(
+            || archbuilder_model::room::next_number([]),
+            |s| archbuilder_model::room::next_number_on(&seen, s),
         )
     };
     let label = crate::room::moved_label(&values, xf);

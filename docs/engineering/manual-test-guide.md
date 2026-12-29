@@ -351,6 +351,9 @@ as a void.
 
 ### 5.8 Floors
 
+**T-5.8.0 Whole building.** In a house with inner walls, **Roof**: click inside a room. **Expect:** one roof over
+the whole building, not over the room. **Floor**, `exterior`, click inside a room: one slab to the outside faces.
+
 **T-5.8.1 By walls.** Architecture > Floors and roofs > **Floor**: click a wall or click inside
 the closed loop of walls. **Expect:** a floor whose edges follow the wall faces (Associated walls
 in Properties). Move a wall: the floor follows.
@@ -1040,6 +1043,10 @@ and on the name of a level. **Expect:** the door, the wall and the storey are se
 
 **T-5.40.3 Level names in 3D.** Click the name of a level in 3D. **Expect:** its frame lights up and Properties shows the storey.
 Delete takes it away; Ctrl+Z brings it back.
+
+**T-5.40.3a View onto a sheet.** Open an empty sheet and drag a view from the project browser onto the paper, or
+right-click the paper and choose a view. **Expect:** the drawing stands where it was dropped; a view that is on a sheet
+is no longer offered.
 
 **T-5.40.4 3D view on a sheet.** Right click a saved 3D view in the project browser, **Place on sheet**. **Expect:** the sheet
 shows it as a line drawing; a perspective view keeps its perspective.

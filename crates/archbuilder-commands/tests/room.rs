@@ -125,7 +125,7 @@ fn clicks_in_both_rooms_of_the_house_give_the_hand_calculated_areas_and_numbers(
 }
 
 #[test]
-fn a_room_on_another_storey_takes_the_next_number_of_the_project() {
+fn a_room_on_another_storey_is_numbered_in_the_hundred_of_its_storey() {
     let env = Env::new();
     env.house();
     env.run("archbuilder.room.place", json!({"points": [[5.0, 3.0]]}))
@@ -155,7 +155,7 @@ fn a_room_on_another_storey_takes_the_next_number_of_the_project() {
         .iter()
         .map(|r| r.room.number.clone())
         .collect();
-    assert_eq!(numbers, vec![Some("102".to_owned())]);
+    assert_eq!(numbers, vec![Some("201".to_owned())]);
 }
 
 #[test]

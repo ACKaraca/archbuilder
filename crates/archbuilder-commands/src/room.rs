@@ -136,13 +136,8 @@ fn add(
     let number = match number.map(str::trim).filter(|n| !n.is_empty()) {
         Some(n) => n.to_owned(),
         None => {
-            // Numbers run over the whole project: two rooms with one number are a warning.
-            let rooms = spatial::objects(&seen, ROOM);
-            model::next_number(
-                rooms
-                    .iter()
-                    .filter_map(|r| types::text(&r.values, types::room::NUMBER)),
-            )
+            // Two rooms with one number are a warning, also on different storeys.
+            model::next_number_on(&seen, storey)
         }
     };
     let text = |t: Option<&str>| {

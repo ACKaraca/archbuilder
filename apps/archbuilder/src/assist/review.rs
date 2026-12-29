@@ -322,6 +322,18 @@ impl Review {
         self.plan(ui, cx, tall);
     }
 
+    /// Applies all of the proposal, as its button does; the end when it cannot begin.
+    pub fn apply_all(&mut self, cx: &PanelContext<'_>, tab: TabId) -> Option<Verdict> {
+        let proposal = self.outcome.proposal.as_ref()?;
+        match self.start(cx, tab, proposal, true) {
+            Ok(applying) => {
+                self.applying = Some(applying);
+                None
+            }
+            Err(error) => Some(Verdict::Applied(Err(error))),
+        }
+    }
+
     /// The buttons that apply and discard.
     pub fn decide(
         &mut self,

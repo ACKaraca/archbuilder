@@ -23,7 +23,8 @@ use archbuilder_commands::corner::WALL_CORNER;
 use archbuilder_commands::edit;
 use archbuilder_commands::face::FACE_PAINT;
 use archbuilder_commands::modify::{
-    CLIPBOARD_PASTE, MODIFY_COPY, MODIFY_MIRROR, MODIFY_MOVE, MODIFY_ROTATE,
+    CLIPBOARD_PASTE, CLIPBOARD_PASTE_TO_STOREY, MODIFY_COPY, MODIFY_MIRROR, MODIFY_MOVE,
+    MODIFY_ROTATE,
 };
 use archbuilder_commands::wall::OBJECT_DELETE;
 use archbuilder_model::types::{
@@ -179,6 +180,9 @@ const REPEAT: Label = Label {
 const ROTATE: Label = Label {
     message_id: "ab-menu-rotate",
 };
+const PASTE_STOREY: Label = Label {
+    message_id: "ab-menu-paste-storey",
+};
 const SELECT_ALL: Label = Label {
     message_id: "ab-menu-select-all",
 };
@@ -234,6 +238,14 @@ fn keep_label(kind: &str) -> &'static str {
     }
 }
 
+/// Paste at a point, and into the storey of the open plan.
+fn pastes() -> [ContextEntry; 2] {
+    [
+        ContextEntry::command(PASTE.message_id, CLIPBOARD_PASTE),
+        ContextEntry::command(PASTE_STOREY.message_id, CLIPBOARD_PASTE_TO_STOREY),
+    ]
+}
+
 /// The entries for `state`, in order.
 #[must_use]
 #[allow(clippy::too_many_lines, reason = "one list per state")]
@@ -262,7 +274,7 @@ pub fn entries(state: &State) -> Vec<ContextEntry> {
             repeat.disabled()
         }];
         if state.clipboard {
-            out.push(ContextEntry::command(PASTE.message_id, CLIPBOARD_PASTE));
+            out.extend(pastes());
         }
         out.extend([
             ContextEntry::command(
@@ -341,6 +353,11 @@ pub fn entries(state: &State) -> Vec<ContextEntry> {
         ContextEntry::separator(),
         ContextEntry::command(COPY_CLIPBOARD.message_id, ui::COPY),
         ContextEntry::command(CUT.message_id, ui::CUT),
+    ]);
+    if state.clipboard {
+        out.extend(pastes());
+    }
+    out.extend([
         ContextEntry::command(HIDE.message_id, ui::HIDE),
         ContextEntry::command(ISOLATE.message_id, ui::ISOLATE),
         ContextEntry::command(HIDE_KIND.message_id, ui::HIDE_KIND),

@@ -316,6 +316,7 @@ pub(super) fn typed_word(text: &str) -> Option<Intent> {
             Intent::new(ui::SELECT_ID).with("objects", rest)
         }
         "selectall" if rest.is_empty() => Intent::new(ui::SELECT_ALL),
+        "copyclip" if rest.is_empty() => Intent::new(ui::COPY),
         "paste" if rest.is_empty() => Intent::new(CLIPBOARD_PASTE),
         "pastestorey" if rest.is_empty() => Intent::new(CLIPBOARD_PASTE_TO_STOREY),
         "hide" if rest.is_empty() => Intent::new(ui::HIDE),
@@ -1177,7 +1178,8 @@ impl WallInteraction {
         })
     }
 
-    /// Paste to storey: into the selected storey, at the same plan position.
+    /// Paste to storey: into the selected storey, else the one of the open plan, at the same
+    /// plan position.
     fn paste_to_storey(&mut self, cx: &InteractionContext<'_>) -> Result<()> {
         let (content, _) = self.clip_content()?;
         let snapshot = cx.document()?.snapshot();
@@ -1186,6 +1188,7 @@ impl WallInteraction {
             .iter()
             .copied()
             .find(|id| spatial::type_of(&snapshot, *id).as_deref() == Some(STOREY))
+            .or_else(|| Some(crate::plan_state::storey_of(&snapshot, self.habits.plan?)?.0))
             .ok_or_else(|| Error::new(codes::STOREY_NOT_SELECTED))?;
         self.stop_all();
         let mut invocation = Invocation::new(
@@ -1785,6 +1788,9 @@ impl WallInteraction {
             ui::ASSIST => {
                 if intent.params.contains_key("design") {
                     crate::chrome::request_design();
+                }
+                if intent.params.contains_key("sample") {
+                    crate::chrome::request_sample();
                 }
                 cx.ask_panel(crate::ASSIST);
                 Ok(())

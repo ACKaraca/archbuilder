@@ -68,6 +68,15 @@ const SHEET_ROTATION: Message = Message {
 const SHEET_COLORED: Message = Message {
     message_id: "ab-sheet-colored",
 };
+const SHEET_PLACE_HERE: Message = Message {
+    message_id: "ab-sheet-place-here",
+};
+const SHEET_NO_VIEWS: Message = Message {
+    message_id: "ab-sheet-no-views",
+};
+const SHEET_BLANK: Message = Message {
+    message_id: "ab-sheet-blank",
+};
 const SHEET_PLACE_SCHEDULE: Message = Message {
     message_id: "ab-sheet-place-schedule",
 };
@@ -170,6 +179,8 @@ struct Shown {
     pictures: Vec<egui::TextureHandle>,
     /// The viewport whose menu is open.
     menu: Option<ObjectId>,
+    /// Where the menu of the free paper was opened, in millimeters.
+    paper: Option<[f64; 2]>,
     zoom: Zoom,
 }
 
@@ -182,6 +193,7 @@ impl Shown {
             logo: None,
             pictures: Vec::new(),
             menu: None,
+            paper: None,
             zoom: Zoom::default(),
         }
     }
@@ -348,6 +360,58 @@ fn viewport_title(snapshot: &Snapshot, placed: &sheet::Placed) -> String {
     } else {
         placed.viewport.title.clone()
     }
+}
+
+/// A view of the project browser on its way to the sheet window.
+pub struct DraggedView(pub ObjectId);
+
+/// Whether the view `id` can go onto a sheet: a drawing that is on none yet.
+#[must_use]
+pub fn fits_sheet(snapshot: &Snapshot, id: ObjectId) -> bool {
+    archbuilder_model::drawing::is_placeable(snapshot, id)
+        && sheet::viewport_of_view(snapshot, id).is_none()
+}
+
+/// The command that places `view` on `sheet` with its middle at `at`, in millimeters.
+fn place_view(sheet: ObjectId, view: ObjectId, at: [f64; 2]) -> Action {
+    Action::Intent(
+        Intent::new(commands::SHEET_PLACE_VIEW)
+            .with("sheet", sheet.to_string())
+            .with("view", view.to_string())
+            .with("x", at[0])
+            .with("y", at[1]),
+    )
+}
+
+/// The views that can go onto a sheet, as a menu of the empty paper at `at`.
+fn free_paper_menu(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    snapshot: &Snapshot,
+    sheet: ObjectId,
+    at: [f64; 2],
+) {
+    use archbuilder_model::types::{MODEL_VIEW, PLAN_VIEW};
+    ui.label(say(cx.localize, &SHEET_PLACE_HERE));
+    let views: Vec<_> = [PLAN_VIEW, MODEL_VIEW]
+        .into_iter()
+        .flat_map(|key| archbuilder_model::spatial::objects(snapshot, key))
+        .filter(|v| fits_sheet(snapshot, v.id))
+        .collect();
+    if views.is_empty() {
+        ui.weak(say(cx.localize, &SHEET_NO_VIEWS));
+    }
+    egui::ScrollArea::vertical()
+        .max_height(400.0)
+        .show(ui, |ui| {
+            for v in views {
+                let name = archbuilder_model::types::text(&v.values, 0).unwrap_or_default();
+                if ui.button(name).clicked() {
+                    cx.actions.push(place_view(sheet, v.id, at));
+                    ui.close();
+                }
+            }
+        });
 }
 
 /// The command that places an item of `kind` on `sheet` at its default position.
@@ -1045,6 +1109,7 @@ impl SheetsBranch {
                         .and_then(|i| data.handles.get(i))
                         .filter(|h| h.viewport)
                         .map(|h| h.id);
+                    open_sheet.paper = pointer.filter(|_| open_sheet.menu.is_none());
                 }
                 if let Some(placed) = open_sheet.menu.and_then(|id| {
                     sheet::viewports(snapshot, open_sheet.sheet)
@@ -1052,6 +1117,32 @@ impl SheetsBranch {
                         .find(|p| p.object.id == id)
                 }) {
                     response.context_menu(|ui| view_menu(ui, cx, snapshot, &placed));
+                } else if let Some(at) = open_sheet.paper {
+                    let on = open_sheet.sheet;
+                    response.context_menu(|ui| free_paper_menu(ui, cx, snapshot, on, at));
+                }
+                // A view of the project browser dropped here goes where it is dropped.
+                if response.dnd_hover_payload::<DraggedView>().is_some() {
+                    painter.rect_stroke(
+                        sheet,
+                        0.0,
+                        Stroke::new(paper.metrics.focus_stroke, mark),
+                        StrokeKind::Inside,
+                    );
+                }
+                if let Some(view) = response.dnd_release_payload::<DraggedView>()
+                    && let Some(at) = ui.input(|i| i.pointer.latest_pos()).map(millimeters)
+                {
+                    cx.actions.push(place_view(open_sheet.sheet, view.0, at));
+                }
+                if !data.handles.iter().any(|h| h.viewport) {
+                    painter.text(
+                        sheet.center(),
+                        egui::Align2::CENTER_CENTER,
+                        say(cx.localize, &SHEET_BLANK),
+                        FontId::proportional(14.0),
+                        paper.colors.text_muted,
+                    );
                 }
                 if response.clicked()
                     && let Some(at) = pointer

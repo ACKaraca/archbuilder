@@ -542,22 +542,24 @@ const PASTE_ON_TOP: Message = Message {
     message_id: "ab-notice-paste-on-top",
 };
 
-/// Whether a wall among `created` (identifiers as text) has the same baseline as another wall.
+/// Whether a wall among `created` (identifiers as text) has the same baseline as another wall of its
+/// storey.
 fn pasted_on_top(snapshot: &arc_doc::Snapshot, created: &[String]) -> bool {
-    let walls: Vec<(String, archbuilder_model::wall::Wall)> =
+    let walls: Vec<(String, Option<ObjectId>, archbuilder_model::wall::Wall)> =
         spatial::objects(snapshot, archbuilder_model::types::WALL)
             .iter()
             .filter_map(|o| {
-                archbuilder_model::wall::Wall::from_values(&o.values).map(|w| (o.id.to_string(), w))
+                archbuilder_model::wall::Wall::from_values(&o.values)
+                    .map(|w| (o.id.to_string(), o.header.owner, w))
             })
             .collect();
     walls
         .iter()
-        .filter(|(id, _)| created.contains(id))
-        .any(|(id, a)| {
-            walls
-                .iter()
-                .any(|(other, b)| other != id && a.start == b.start && a.end == b.end)
+        .filter(|(id, ..)| created.contains(id))
+        .any(|(id, storey, a)| {
+            walls.iter().any(|(other, on, b)| {
+                other != id && on == storey && a.start == b.start && a.end == b.end
+            })
         })
 }
 
@@ -7489,7 +7491,10 @@ impl WallInteraction {
         match event.kind {
             PointerKind::Move => {
                 self.floor_hover = match (sketch, at) {
-                    (false, Some(at)) => Self::pick_outline(&walls, &points, at, state.elevation),
+                    (false, Some(at)) => {
+                        let whole = self.floors.whole();
+                        Self::pick_outline(&walls, &points, at, state.elevation, whole)
+                    }
                     _ => Vec::new(),
                 };
                 false
@@ -7509,13 +7514,16 @@ impl WallInteraction {
         }
     }
 
-    /// The outline of what a click at `at` would pick: the wall under it, or the loop around it.
+    /// The outline of what a click at `at` would pick: the wall under it, or the loop around it
+    /// (around the building when `whole`).
     fn pick_outline(
         walls: &[(ObjectId, archbuilder_model::wall::Wall)],
         picked: &[[f64; 2]],
         at: [f64; 2],
         z: f64,
+        whole: bool,
     ) -> Vec<ProductOverlay> {
+        use archbuilder_model::floor::{Face, loop_around, outline_around};
         let path = |points: &[[f64; 2]]| ProductOverlay::Path {
             points: points
                 .iter()
@@ -7533,17 +7541,21 @@ impl WallInteraction {
         if let Some(wall) = archbuilder_model::floor::wall_at(walls, at).and_then(by_id) {
             out.push(path(&wall.plain_footprint()));
         } else if picked.is_empty()
-            && let Some(ids) = archbuilder_model::floor::loop_around(walls, at)
+            && let Some(ids) = whole
+                .then(|| outline_around(walls, at))
+                .flatten()
+                .or_else(|| loop_around(walls, at))
         {
+            let face = if whole {
+                Face::Exterior
+            } else {
+                Face::Interior
+            };
             let chain: Vec<_> = ids
                 .iter()
                 .filter_map(|id| walls.iter().find(|(w, _)| w == id).copied())
                 .collect();
-            if let Ok(vertices) = archbuilder_model::floor::vertices_of_walls(
-                &chain,
-                archbuilder_model::floor::Face::Interior,
-                0.0,
-            ) {
+            if let Ok(vertices) = archbuilder_model::floor::vertices_of_walls(&chain, face, 0.0) {
                 let points: Vec<[f64; 2]> = vertices.iter().map(|v| v.point).collect();
                 out.push(path(&points));
             }

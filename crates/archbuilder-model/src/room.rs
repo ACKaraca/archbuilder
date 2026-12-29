@@ -414,6 +414,44 @@ pub fn next_number<'a>(numbers: impl IntoIterator<Item = &'a str>) -> String {
         .to_string()
 }
 
+/// The number for the next room of `storey`: after the highest one there, else the first of the
+/// storey's hundred (101 on the storey at the ground, 201 on the one above it). Storeys below the
+/// ground count from 101 too, and a number another storey has is passed over.
+#[must_use]
+pub fn next_number_on(snapshot: &Snapshot, storey: ObjectId) -> String {
+    let numbers = |rooms: &[Arc<Object>]| -> Vec<u64> {
+        rooms
+            .iter()
+            .filter_map(|r| types::text(&r.values, room::NUMBER)?.trim().parse().ok())
+            .collect()
+    };
+    let here = numbers(&spatial::children(snapshot, ROOM, storey));
+    let first = here.into_iter().max().map_or_else(
+        || {
+            let height = |o: &Object| spatial::storey_elevation(snapshot, o);
+            let own = spatial::get(snapshot, storey);
+            let below = own.map_or(0, |own| {
+                spatial::objects(snapshot, types::STOREY)
+                    .iter()
+                    .filter(|s| s.header.owner == own.header.owner)
+                    .filter(|s| height(s) > -GROUND && height(s) < height(&own) - GROUND)
+                    .count() as u64
+            });
+            FIRST_NUMBER + 100 * below
+        },
+        |h| h.saturating_add(1).max(FIRST_NUMBER),
+    );
+    let taken = numbers(&spatial::objects(snapshot, ROOM));
+    let mut next = first;
+    while taken.contains(&next) {
+        next = next.saturating_add(1);
+    }
+    next.to_string()
+}
+
+/// How far a storey's level may lie below zero and still be the one at the ground, in meters.
+const GROUND: f64 = 0.5;
+
 /// The key a number is compared by: surrounding white space removed, case folded.
 #[must_use]
 pub fn number_key(number: &str) -> String {

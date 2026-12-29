@@ -715,19 +715,17 @@ pub(crate) fn paste_content(
         }
         created.push(create(ctx, SHAFT, Some(storey), values)?);
     }
-    for (key, _, _, mut values) in decoded.iter().cloned() {
-        if key != ROOM {
-            continue;
-        }
+    // The rooms keep the order of their numbers.
+    let mut rooms: Vec<_> = decoded.iter().filter(|d| d.0 == ROOM).cloned().collect();
+    rooms.sort_by_key(|d| {
+        let number = types::text(&d.3, types::room::NUMBER).unwrap_or_default();
+        (number.len(), number.to_owned())
+    });
+    for (_, _, _, mut values) in rooms {
         let room = archbuilder_model::room::Room::from_values(&values).ok_or_else(invalid)?;
         let at = xf.point(room.point);
         let seen = ctx.txn()?.snapshot().clone();
-        let rooms = spatial::children(&seen, ROOM, storey);
-        let number = archbuilder_model::room::next_number(
-            rooms
-                .iter()
-                .filter_map(|r| types::text(&r.values, types::room::NUMBER)),
-        );
+        let number = archbuilder_model::room::next_number_on(&seen, storey);
         let label = crate::room::moved_label(&values, &xf);
         for (slot, value) in [
             (types::room::NUMBER, Value::String(number)),
