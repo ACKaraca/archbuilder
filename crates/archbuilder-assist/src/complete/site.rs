@@ -700,6 +700,52 @@ impl Layout {
         })
     }
 
+    /// The way out of a building that stands at an angle: square to its wall until it is clear of
+    /// the box around the building, and from there as [`Layout::path`]. The first part is no
+    /// rectangle of the layout.
+    fn slanting(
+        &self,
+        door: [f64; 2],
+        out: [f64; 2],
+        house: Rect,
+    ) -> Option<([[f64; 2]; 4], Vec<Rect>)> {
+        let half = PATH / 2.0;
+        let clear = house.grown(half + 0.1);
+        let far = (0..2)
+            .filter(|k| out[*k].abs() > 1.0e-3)
+            .map(|k| {
+                let edge = if out[k] > 0.0 {
+                    [clear.x1, clear.y1][k]
+                } else {
+                    [clear.x0, clear.y0][k]
+                };
+                (edge - door[k]) / out[k]
+            })
+            .fold(f64::INFINITY, f64::min);
+        if !far.is_finite() || far <= 0.0 {
+            return None;
+        }
+        let end = [door[0] + out[0] * far, door[1] + out[1] * far];
+        // Straight on from there along the nearer axis.
+        let on = if out[1] < -0.5 {
+            [0.0, -1.0]
+        } else if out[0].abs() > out[1].abs() {
+            [out[0].signum(), 0.0]
+        } else {
+            [0.0, out[1].signum()]
+        };
+        let legs = self.path(end, on)?;
+        let side = [-out[1] * half, out[0] * half];
+        let corner = |p: [f64; 2], s: f64| [p[0] + side[0] * s, p[1] + side[1] * s];
+        let lead = [
+            corner(door, 1.0),
+            corner(door, -1.0),
+            corner(end, -1.0),
+            corner(end, 1.0),
+        ];
+        Some((lead, legs))
+    }
+
     /// Lays bays in rows on both sides of aisles that the driveway reaches, the accessible ones
     /// nearest to `near`. Returns the paving of the driveway and the aisles.
     #[allow(clippy::too_many_lines, reason = "one pass over the rows")]
@@ -1049,6 +1095,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     layout.taken.extend(bays_there.iter().copied());
     layout.taken.extend(paving.iter().copied());
     let mut paths = Vec::new();
+    let mut leads: Vec<[[f64; 2]; 4]> = Vec::new();
     let mut reached: Vec<ObjectId> = Vec::new();
     let mut shut = Vec::new();
     for (i, (building, door)) in doors.iter().enumerate() {
@@ -1071,7 +1118,18 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
             }
             _ => (at, turned),
         };
-        match layout.path(at, turned) {
+        let house = prints.iter().zip(&houses).find(|(p, _)| p.0 == *building);
+        let found = match house {
+            Some((_, house)) if turned[0].abs().min(turned[1].abs()) > 0.01 => {
+                layout.slanting(at, turned, *house).map(|(lead, legs)| {
+                    layout.taken.extend(Rect::of(lead));
+                    leads.push(lead);
+                    legs
+                })
+            }
+            _ => layout.path(at, turned),
+        };
+        match found {
             Some(legs) => {
                 paths.extend(legs);
                 reached.push(*building);
@@ -1165,7 +1223,8 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     if !paved.is_empty() {
         out.extend(paving_type(snapshot, scene.turkish));
         let turned = |l: &[[f64; 2]]| l.iter().map(|p| frame.world(*p)).collect::<Vec<_>>();
-        for (outline, holes) in united(&paved) {
+        let slanting = leads.iter().map(|l| (l.to_vec(), Vec::new()));
+        for (outline, holes) in united(&paved).into_iter().chain(slanting) {
             let holes: Vec<_> = holes.iter().map(|h| turned(h)).collect();
             out.push(
                 Step::new(

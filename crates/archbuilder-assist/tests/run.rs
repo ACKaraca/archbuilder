@@ -235,6 +235,8 @@ fn turned_buildings_have_their_rooms_stand_apart_and_get_every_part() {
         .unwrap_or_else(|e| panic!("{:?}", e.details()));
     assert_eq!(report.skipped, Vec::new());
     assert_eq!(report.parts.len(), 4, "{:?}", report.parts);
+    let parts = serde_json::to_string(&report.parts).unwrap();
+    assert!(!parts.contains("site.entrance_path"), "{parts}");
     let snapshot = env.document.snapshot();
     let found = problems(&snapshot, &snapshot).to_string();
     assert!(!found.contains("ab.assist."), "{found}");

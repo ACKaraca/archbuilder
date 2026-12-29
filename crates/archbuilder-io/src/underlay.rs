@@ -154,6 +154,9 @@ pub struct TraceUnderlay {
     /// The underlay with the picture; the selected one, or the only one, when absent.
     #[serde(default)]
     pub underlay: Option<IdParam>,
+    /// Where its file is; the recorded path when absent.
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 /// Parameters of `archbuilder.underlay.align`.
@@ -941,6 +944,7 @@ fn trace(ctx: &mut Context<'_>, p: TraceUnderlay) -> Result<Laid> {
         return Ok(laid(object.id, from(old, 0), false));
     };
     let path = types::text(&object.values, field::PATH).unwrap_or_default();
+    let path = p.path.as_deref().unwrap_or(path);
     // Without the file the picture the record keeps tells the lines.
     let file = page.and_then(|page| Some((content(ctx, Path::new(path)).ok()?, page)));
     let (drawing, dropped) = lines_shown(picture, file)?;

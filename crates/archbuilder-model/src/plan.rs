@@ -2151,6 +2151,10 @@ fn hide_structure(def: &mut ViewDef, view_type: &str, view: &Object) {
     }
 }
 
+/// The tests of what covers what in one drawing: a site of several blocks from above takes some
+/// times the default of `arc-view`, and past the bound the drawing would be empty.
+const MAX_OCCLUSION_TESTS: u64 = 1_000_000_000;
+
 fn definition(
     settings: &PlanView,
     range: (f64, f64, Option<f64>),
@@ -2160,6 +2164,7 @@ fn definition(
     let (bottom, cut, top) = range;
     let mut def = ViewDef::plan(PlanRange::new(cut, bottom, top));
     def.scale = settings.scale;
+    def.limits.max_occlusion_tests = MAX_OCCLUSION_TESTS;
     def.detail = match settings.detail {
         Detail::Coarse => DetailLevel::Coarse,
         Detail::Medium => DetailLevel::Medium,
