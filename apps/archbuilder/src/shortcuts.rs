@@ -113,6 +113,8 @@ pub mod ui {
     pub const COLOR_ROOMS: &str = "archbuilder.view.color_rooms_window";
     /// Opens or closes the window of the macros.
     pub const MACROS: &str = "archbuilder.macro.window";
+    /// Opens or closes the window of the shared library.
+    pub const LIBRARY: &str = "archbuilder.view.library_window";
     /// Runs a macro: its `text` or its `name`.
     pub const MACRO_RUN: &str = "archbuilder.macro.run";
     /// Opens or closes the window of the node graphs.

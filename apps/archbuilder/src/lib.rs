@@ -94,6 +94,7 @@ pub mod kept;
 mod key_table_window;
 mod keynote_window;
 pub mod labels;
+mod library_window;
 pub mod line_tool;
 mod macro_window;
 pub mod material_panel;

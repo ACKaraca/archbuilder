@@ -20,7 +20,7 @@ use archbuilder_assist::agent::traced::{Tracing, from_underlay};
 use archbuilder_io::publish_dxf::{DxfOptions, Target, publish_dxf};
 use archbuilder_model::insert::Insert;
 use archbuilder_model::recognize::Meaning;
-use archbuilder_model::types::{DOOR, COMPONENT, FLOOR, STAIR, WALL, WINDOW};
+use archbuilder_model::types::{COMPONENT, DOOR, FLOOR, STAIR, WALL, WINDOW};
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{room, spatial, view};
 use serde_json::json;
@@ -331,10 +331,7 @@ fn the_plans_of_a_drawing_become_storeys() {
         // All stand over the ground floor, where that is drawn.
         let west = walls.iter().map(|w| w.start[0].min(w.end[0]));
         assert!((west.fold(f64::INFINITY, f64::min) - 125.1).abs() < 0.11);
-        assert_eq!(
-            spatial::children(after, COMPONENT, s.storey.id).len(),
-            1
-        );
+        assert_eq!(spatial::children(after, COMPONENT, s.storey.id).len(), 1);
         assert_eq!(room::of_storey(after, s.storey.id).len(), 1);
     }
     // No stair goes up from the highest plan.

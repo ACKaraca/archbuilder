@@ -1,7 +1,7 @@
 //! The commands that read another ArchBuilder document: `archbuilder.file.new_from_template`
 //! starts the project of the open document from a template file (AB-DATUM-001) and
-//! `archbuilder.file.transfer_standards` copies element types and display unit settings from a
-//! document file (AB-DATUM-005).
+//! `archbuilder.file.transfer_standards` copies element types, families, materials and display
+//! unit settings from a document file (AB-DATUM-005).
 //!
 //! The other file is opened read-only through the session's read roots, loaded with this
 //! product's types and never changed; the copying is in `archbuilder_commands::transfer`, so
@@ -12,14 +12,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use arc_base::{Error, Result};
+use arc_base::{Error, Limits, Result};
 use arc_command::{CommandSpec, Context, Permission, Registry};
 use arc_doc::LoadOptions;
-use arc_doc::Snapshot;
 use arc_doc::package::{Mode, Package};
+use arc_doc::{Snapshot, TypeRegistry};
 use archbuilder_commands::transfer::{
-    Conflict, TemplateApplied, TransferOptions, Transferred, from_template, transfer,
+    Conflict, TRANSFERRED, TemplateApplied, TransferOptions, Transferred, from_template, transfer,
 };
+use archbuilder_model::{spatial, types};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -50,7 +51,9 @@ pub struct TransferParams {
     #[schemars(length(min = 1, max = 4095))]
     pub path: String,
     /// The kinds of type to copy, named like `wall_type`, `floor_type`, `door_type`,
-    /// `window_type`, `roof_type`, `ceiling_type`, `railing_type`, `ramp_type`; all when absent.
+    /// `window_type`, `roof_type`, `ceiling_type`, `railing_type`, `ramp_type`, `section_type`,
+    /// `run_type`, `system`, `material` or `family`; all when absent. A family comes with its
+    /// types, and a type with the materials it names.
     #[serde(default)]
     #[schemars(length(max = 16))]
     pub kinds: Option<Vec<String>>,
@@ -75,7 +78,30 @@ fn read_document(ctx: &Context<'_>, path: &str) -> Result<Snapshot> {
     let path = Path::new(path);
     // Opening through the session's read roots decides whether the path may be read at all.
     drop(ctx.open_read(path)?);
-    let limits = *ctx.limits();
+    load(path, ctx.snapshot().registry(), *ctx.limits())
+}
+
+/// The types, families and materials of the document file at `path` as `archbuilder.file.transfer_standards`
+/// takes them: the kind without the product prefix and the name.
+///
+/// # Errors
+/// `ab.cmd.template_invalid` for a file that is no document.
+pub fn contents(path: &Path, registry: &Arc<TypeRegistry>) -> Result<Vec<(String, String)>> {
+    let snapshot = load(path, registry, Limits::default())?;
+    let mut out: Vec<(String, String)> = TRANSFERRED
+        .iter()
+        .flat_map(|key| {
+            let short = key.strip_prefix("archbuilder.").unwrap_or(key).to_owned();
+            let all = spatial::objects(&snapshot, key);
+            all.into_iter()
+                .filter_map(move |o| Some((short.clone(), types::text(&o.values, 0)?.to_owned())))
+        })
+        .collect();
+    out.sort_by_key(|(kind, name)| (kind.clone(), name.to_lowercase()));
+    Ok(out)
+}
+
+fn load(path: &Path, registry: &Arc<TypeRegistry>, limits: Limits) -> Result<Snapshot> {
     let package = Package::open(path, Mode::ReadOnly, &limits).map_err(|e| {
         Error::new(archbuilder_commands::error::codes::TEMPLATE_INVALID).with_source(e)
     })?;
@@ -83,11 +109,9 @@ fn read_document(ctx: &Context<'_>, path: &str) -> Result<Snapshot> {
         limits,
         ..LoadOptions::default()
     };
-    let loaded = package
-        .load(Arc::clone(ctx.snapshot().registry()), &options)
-        .map_err(|e| {
-            Error::new(archbuilder_commands::error::codes::TEMPLATE_INVALID).with_source(e)
-        })?;
+    let loaded = package.load(Arc::clone(registry), &options).map_err(|e| {
+        Error::new(archbuilder_commands::error::codes::TEMPLATE_INVALID).with_source(e)
+    })?;
     Ok(loaded.snapshot)
 }
 
