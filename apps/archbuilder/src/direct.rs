@@ -665,11 +665,20 @@ fn movable(snapshot: &Snapshot, ids: &[ObjectId]) -> Vec<ObjectId> {
         .collect()
 }
 
+/// The level of a storey, which its line in a section is drawn at; every other object itself.
+fn leveled(snapshot: &Snapshot, id: ObjectId) -> ObjectId {
+    spatial::get(snapshot, id)
+        .filter(|_| kind_of(snapshot, id).as_deref() == Some(types::STOREY))
+        .and_then(|storey| spatial::level_of(snapshot, &storey))
+        .map_or(id, |level| level.id)
+}
+
 /// What a drag in a section or elevation raises of the selection: everything, when every element
 /// of it can go up and down there and none is a wall or column, which go along the view.
 fn lift(snapshot: &Snapshot, ids: &[ObjectId], from: f64) -> Option<What> {
+    let ids: Vec<ObjectId> = ids.iter().map(|id| leveled(snapshot, *id)).collect();
     let mut along = true;
-    for id in ids {
+    for id in &ids {
         match kind_of(snapshot, *id)?.as_str() {
             types::LEVEL | FLOOR | CEILING | ROOF => along = false,
             WALL | types::COLUMN => return None,
@@ -683,7 +692,7 @@ fn lift(snapshot: &Snapshot, ids: &[ObjectId], from: f64) -> Option<What> {
     let fields = &snapshot.registry().get(&key)?.schema.fields;
     let at = fields.iter().position(|f| f.name == *field)?;
     Some(What::Lift {
-        objects: ids.to_vec(),
+        objects: ids,
         along,
         from,
         stands: types::meters(&first.values, at).unwrap_or(0.0),
@@ -2379,8 +2388,9 @@ impl Direct {
             }
             let reach = HIT_PIXELS * i.frame.px([at[0], at[1], z]);
             let level = i.selection.iter().copied().find(|id| {
-                kind_of(i.snapshot, *id).as_deref() == Some(types::LEVEL)
-                    && spatial::get(i.snapshot, *id)
+                let id = leveled(i.snapshot, *id);
+                kind_of(i.snapshot, id).as_deref() == Some(types::LEVEL)
+                    && spatial::get(i.snapshot, id)
                         .and_then(|o| types::meters(&o.values, types::level::ELEVATION))
                         .is_some_and(|e| (e - z).abs() <= reach)
             });

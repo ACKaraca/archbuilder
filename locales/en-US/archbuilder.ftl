@@ -3501,7 +3501,7 @@ ab-typical-replace-yes = Replace
 ab-typical-replace-no = Cancel
 ab-typical-more = More of the same storey
 ab-typical-pattern = Storey
-ab-typical-count = Storeys to add above
+ab-typical-count = Storeys above
 ab-typical-add = Add storeys
 ab-tool-tiling = Tiles
 ab-tool-tiling-hint = Tiles on the floors and walls of rooms, and the grid of ceilings
@@ -3700,7 +3700,7 @@ ab-solar-large = Larger panels (580 W)
 ab-solar-margin = Clear edge (m)
 ab-solar-tilt = Lean on a flat roof (°)
 ab-solar-least = Least sun of a slope (%)
-ab-solar-most = Most power (kW), 0: no limit
+ab-solar-most = Limit, 0 = none (kW)
 ab-solar-losses = Losses (%)
 ab-solar-remove = Take them off
 ab-solar-copy = Copy as a table

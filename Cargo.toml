@@ -15,27 +15,27 @@ publish = false
 # Third-party versions follow the arc-core lock; every crate listed must also appear in
 # xtask/layers.toml.
 [workspace.dependencies]
-arc-base = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-geom = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-doc = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
+arc-base = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-geom = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-doc = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
 # `outline-text`: Noto Sans outlines for the text of sheets (Turkish characters, embedded in the PDF).
-arc-draft = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66", features = ["outline-text"] }
-arc-view = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-command = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-app = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-gpu = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-ui = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-io-dxf = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-io-dwg = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-draft-dxf = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-io-common = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-io-ifc = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-io-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
-arc-io-pdf = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
+arc-draft = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257", features = ["outline-text"] }
+arc-view = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-command = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-app = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-gpu = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-ui = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-io-dxf = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-io-dwg = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-draft-dxf = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-io-common = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-io-ifc = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-io-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
+arc-io-pdf = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
 # The expression engine of parameters, document variables and families (ADR 0009); only
 # archbuilder-model depends on it.
-arc-solve = { git = "https://github.com/ACKaraca/arc-core", rev = "85f9797a23dc230a7b512f3a88f36084fc088a66" }
+arc-solve = { git = "https://github.com/ACKaraca/arc-core", rev = "12e11d0720d0c0bf3158c4755186c8b89c135257" }
 
 # Formats the names of the default element types from the message catalogs.
 fluent-bundle = { version = "0.16.0", default-features = false }

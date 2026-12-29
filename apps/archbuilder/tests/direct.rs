@@ -1502,4 +1502,12 @@ fn windows_and_levels_are_dragged_up_and_along_in_a_section() {
     let up =
         archbuilder_model::types::meters(&level.values, archbuilder_model::types::level::ELEVATION);
     assert!((up.unwrap() - 0.3).abs() < 1e-9, "{up:?}");
+    // A click on the line selects the storey that stands on the level: it takes the level along.
+    let storey = spatial::objects(&snapshot, archbuilder_model::types::STOREY)[0].id;
+    drag(storey, [5.0, 0.3], [5.0, 0.0]);
+    let snapshot = rig.document.snapshot();
+    let level = spatial::get(&snapshot, level.id).unwrap();
+    let up =
+        archbuilder_model::types::meters(&level.values, archbuilder_model::types::level::ELEVATION);
+    assert!(up.unwrap().abs() < 1e-9, "{up:?}");
 }

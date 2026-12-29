@@ -499,6 +499,11 @@ fn single(leaf: Leaf, f: f64) -> f64 {
     }
 }
 
+/// A leaf of masonry or concrete is heavier than this, in kilograms per square meter.
+const HEAVY: f64 = 60.0;
+/// The most two such leaves keep out over one of their mass, in decibels.
+const TIED: f64 = 8.0;
+
 /// How two leaves are held apart.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Cavity {
@@ -537,6 +542,10 @@ fn double(a: Leaf, b: Leaf, cavity: Cavity, f: f64) -> f64 {
         let gain = 10.0 * (STUDS * critical).log10() + 20.0 * (heavy / whole.mass).log10() - 18.0;
         let bridged = 20.0 * (whole.mass * f).log10() - 47.0 + gain.max(0.0);
         best = best.min(bridged);
+    }
+    if a.mass.min(b.mass) > HEAVY {
+        // Ties, slabs and foundations join leaves of masonry whatever lies between them.
+        best = best.min(together + TIED);
     }
     best.max(together)
 }
@@ -972,7 +981,13 @@ mod tests {
 
     #[test]
     fn heavy_walls_and_double_walls_keep_sound_out() {
-        let lib = library(&["Concrete", "Gypsum board", "Metal studs", "Brick"]);
+        let lib = library(&[
+            "Concrete",
+            "Gypsum board",
+            "Metal studs",
+            "Brick",
+            "Mineral wool",
+        ]);
         let of = |parts: &[(&str, f64)]| sound(&lib, &wall(parts)).unwrap_or_default();
         // 480 kg/m²: 57 to 60 dB by the usual tables.
         let concrete = of(&[("Concrete", 0.2)]);
@@ -992,6 +1007,10 @@ mod tests {
             ("Gypsum board", 0.025),
         ]);
         assert!(twice > studs + 3.0 && twice < 56.0, "{twice}");
+        // Two leaves of brick are tied: better than one wall of their mass, but not by much.
+        let one = of(&[("Brick", 0.2)]);
+        let cavity = of(&[("Brick", 0.1), ("Mineral wool", 0.08), ("Brick", 0.1)]);
+        assert!(cavity > one + 2.0 && cavity <= one + 9.0, "{one} {cavity}");
         // A door in it lets most of the sound through.
         assert!((mixed(55.0, 10.0, &[(2.0, 27.0)]) - 33.96).abs() < 0.05);
     }

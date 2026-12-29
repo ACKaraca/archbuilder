@@ -501,7 +501,7 @@ fn rules(
         *typed = Some((kept, kept));
     }
     let Some((now, _)) = typed else { return };
-    kit::section(ui, "lateral-rules", &say.text(&RULES), |ui| {
+    kit::fold(ui, "lateral-rules", &say.text(&RULES), false, |ui| {
         for (label, _, unit, decimals, place) in &FIELDS {
             kit::field(ui, &say.text(label), |ui, label| {
                 let value = place(now);
