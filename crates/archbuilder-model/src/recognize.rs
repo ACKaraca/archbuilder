@@ -1,12 +1,27 @@
-//! What the lines of a floor plan mean: walls from pairs of parallel lines, doors and windows from
-//! what interrupts them, columns from closed outlines and names of rooms from texts. It reads
-//! lines and names only, changes nothing, and says of every result whether it is sure.
+//! What the lines of a floor plan mean: walls from pairs of parallel lines and arcs, doors and
+//! windows from what interrupts them, columns from closed outlines, stairs from treads, furniture
+//! from blocks, names of rooms and heights from texts, and which plan of a drawing is of which
+//! storey. It reads lines and names only, changes nothing, and says of every result whether it is
+//! sure.
 
 use std::collections::BTreeMap;
+
+use curve::{Around, Bow};
 
 use arc_doc::Value;
 
 use crate::underlay::{self, Place};
+
+mod curve;
+mod notes;
+mod pieces;
+mod plans;
+mod stairs;
+
+pub use notes::level;
+pub use pieces::{Piece, family_of};
+pub use plans::{Plan, floor_of, over};
+pub use stairs::Stair;
 
 /// What the lines of a layer stand for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -21,12 +36,16 @@ pub enum Meaning {
     Column,
     /// Texts that name rooms.
     Name,
-    /// Nothing of the building: dimensions, furniture, hatches, frames.
+    /// Stairs.
+    Stair,
+    /// Furniture and fixtures.
+    Furniture,
+    /// Nothing of the building: dimensions, hatches, frames.
     Ignored,
 }
 
 /// The parts of layer names that tell their meaning, English and Turkish, the first match wins.
-const WORDS: [(Meaning, &[&str]); 6] = [
+const WORDS: [(Meaning, &[&str]); 8] = [
     (
         Meaning::Ignored,
         &[
@@ -37,11 +56,6 @@ const WORDS: [(Meaning, &[&str]); 6] = [
             "HATCH",
             "TARAMA",
             "PATT",
-            "FURN",
-            "MOBILYA",
-            "MOBİLYA",
-            "TEFRIS",
-            "TEFRİŞ",
             "GRID",
             "AKS",
             "AXIS",
@@ -49,14 +63,6 @@ const WORDS: [(Meaning, &[&str]); 6] = [
             "TITLE",
             "ANTET",
             "FRAME",
-            "STAIR",
-            "STRS",
-            "MERDIVEN",
-            "MERDİVEN",
-            "PLUMB",
-            "SANITARY",
-            "VITRIFIYE",
-            "VİTRİFİYE",
             "ELEC",
             "ELEKTRIK",
             "ELEKTRİK",
@@ -66,6 +72,21 @@ const WORDS: [(Meaning, &[&str]); 6] = [
             "SECTION",
             "KESIT",
             "KESİT",
+        ],
+    ),
+    (Meaning::Stair, &["STAIR", "STRS", "MERDIVEN", "MERDİVEN"]),
+    (
+        Meaning::Furniture,
+        &[
+            "FURN",
+            "MOBILYA",
+            "MOBİLYA",
+            "TEFRIS",
+            "TEFRİŞ",
+            "PLUMB",
+            "SANITARY",
+            "VITRIFIYE",
+            "VİTRİFİYE",
         ],
     ),
     (Meaning::Door, &["DOOR", "KAPI"]),
@@ -124,6 +145,9 @@ pub struct Wall {
     pub thickness: f64,
     /// Whether its lines are on a layer of walls.
     pub sure: bool,
+    /// The tangent of a quarter of the turn of an arc from the start to the end, positive
+    /// counterclockwise; 0 for a straight wall.
+    pub bulge: f64,
 }
 
 /// What an opening holds.
@@ -152,6 +176,10 @@ pub struct Opening {
     pub swing: Option<[[f64; 2]; 2]>,
     /// Whether an arc, or lines on a layer of its kind, tell it.
     pub sure: bool,
+    /// The height written beside it.
+    pub height: Option<f64>,
+    /// The height of the sill written beside a window.
+    pub sill: Option<f64>,
 }
 
 /// A column.
@@ -187,6 +215,12 @@ pub struct Found {
     pub columns: Vec<Column>,
     /// The names of rooms and where they stand.
     pub names: Vec<Name>,
+    /// The stairs.
+    pub stairs: Vec<Stair>,
+    /// The furniture and fixtures.
+    pub pieces: Vec<Piece>,
+    /// The height most marks of levels state for the floor.
+    pub level: Option<f64>,
     /// The layer the walls were taken from because it looks most like walls.
     pub guessed: Option<String>,
     /// How many lines of each layer nothing was made of.
@@ -945,15 +979,43 @@ struct Lines {
     segments: Vec<Seg>,
     swings: Vec<Swing>,
     columns: Vec<Column>,
+    bows: Vec<Bow>,
+}
+
+/// The straight pieces of `trace`.
+fn pieces_of(trace: &Trace, role: Option<Meaning>) -> impl Iterator<Item = Seg> {
+    let closing = trace
+        .filled
+        .then(|| Some([*trace.points.last()?, *trace.points.first()?]))
+        .flatten();
+    trace
+        .points
+        .windows(2)
+        .filter_map(|w| <[P; 2]>::try_from(w).ok())
+        .chain(closing)
+        .filter(|[a, b]| far(*a, *b) > 0.04)
+        .map(move |[a, b]| Seg {
+            a,
+            b,
+            angle: (b[1] - a[1])
+                .atan2(b[0] - a[0])
+                .rem_euclid(std::f64::consts::PI),
+            layer: trace.layer,
+            role,
+        })
 }
 
 fn lines_of(traces: &[Trace], role: &dyn Fn(u16) -> Option<Meaning>) -> Lines {
     let mut segments: Vec<Seg> = Vec::new();
     let mut swings = Vec::new();
     let mut columns: Vec<Column> = Vec::new();
+    let mut bows = Vec::new();
     for trace in traces {
         let role = role(trace.layer);
-        if role == Some(Meaning::Ignored) || role == Some(Meaning::Name) {
+        if matches!(
+            role,
+            Some(Meaning::Ignored | Meaning::Name | Meaning::Stair | Meaning::Furniture)
+        ) {
             continue;
         }
         if let Some(found) = swing(&trace.points) {
@@ -974,34 +1036,38 @@ fn lines_of(traces: &[Trace], role: &dyn Fn(u16) -> Option<Meaning>) -> Lines {
         if role == Some(Meaning::Column) {
             continue;
         }
-        let closing = trace
-            .filled
-            .then(|| Some([*trace.points.last()?, *trace.points.first()?]))
-            .flatten();
-        let pieces = trace
-            .points
-            .windows(2)
-            .filter_map(|w| <[P; 2]>::try_from(w).ok())
-            .chain(closing);
-        for [a, b] in pieces {
-            if far(a, b) > 0.04 {
-                let angle = (b[1] - a[1])
-                    .atan2(b[0] - a[0])
-                    .rem_euclid(std::f64::consts::PI);
-                segments.push(Seg {
-                    a,
-                    b,
-                    angle,
-                    layer: trace.layer,
-                    role,
-                });
-            }
+        let arcs = curve::arcs(&trace.points);
+        for (_, _, center, radius, span) in &arcs {
+            bows.push(Bow {
+                center: *center,
+                radius: *radius,
+                span: *span,
+                layer: trace.layer,
+                role,
+            });
+        }
+        if arcs.is_empty() {
+            segments.extend(pieces_of(trace, role));
+            continue;
+        }
+        // What is left between the arcs is straight.
+        let mut from = 0;
+        let ends = arcs.iter().map(|(a, b, ..)| (*a, *b));
+        for (to, next) in ends.chain([(trace.points.len() - 1, 0)]) {
+            let rest = Trace {
+                filled: false,
+                points: trace.points[from..=to].to_vec(),
+                ..*trace
+            };
+            segments.extend(pieces_of(&rest, role));
+            from = next;
         }
     }
     Lines {
         segments,
         swings,
         columns,
+        bows,
     }
 }
 
@@ -1057,75 +1123,234 @@ fn likely(segments: &[Seg], built: &dyn Fn(Faces<'_>) -> Vec<Run>) -> (Vec<Run>,
     }
 }
 
-/// What the drawing of the underlay `values` shows where it lies, without its hidden layers.
-/// `given` as for [`recognize`]. `None` when it holds no lines.
-#[must_use]
-pub fn of_underlay(values: &[Option<Value>], given: &BTreeMap<String, Meaning>) -> Option<Found> {
-    let drawing = underlay::drawing(values).filter(|d| d.picture.is_none())?;
-    let place = Place::of(values);
-    let hidden = underlay::hidden_layers(values);
-    let point = |p: &[f32; 2]| place.point(p.map(f64::from));
-    let shown = |layer: u16| {
-        let name = drawing.layers.get(usize::from(layer));
-        name.is_some_and(|n| !hidden.contains(&n.as_str()))
-    };
-    let mut of_text = vec![false; drawing.paths.len()];
-    let mut labels = Vec::new();
-    for text in &drawing.texts {
-        let from = usize::try_from(text.paths.0).ok()?;
-        let to = from + usize::try_from(text.paths.1).ok()?;
-        let paths = drawing.paths.get(from..to)?;
-        of_text.get_mut(from..to)?.fill(true);
-        let mut points = paths.iter().flat_map(|p| &p.points);
-        let first = *points.next()?;
-        let (lo, hi) = points.fold((first, first), |(lo, hi), p| {
-            (
-                [lo[0].min(p[0]), lo[1].min(p[1])],
-                [hi[0].max(p[0]), hi[1].max(p[1])],
-            )
-        });
-        let layer = paths.first()?.layer;
-        if shown(layer) {
-            labels.push(Label {
-                layer,
-                at: point(&[lo[0].midpoint(hi[0]), lo[1].midpoint(hi[1])]),
-                text: text.text.clone(),
-            });
-        }
-    }
-    let traces: Vec<Trace> = drawing
-        .paths
-        .iter()
-        .zip(of_text)
-        .filter(|(p, of_text)| !of_text && shown(p.layer))
-        .map(|(p, _)| Trace {
-            layer: p.layer,
-            filled: p.filled,
-            points: p.points.iter().map(point).collect(),
-        })
-        .collect();
-    Some(recognize(&traces, &labels, &drawing.layers, given))
+/// What a drawing holds, where it lies, in meters.
+#[derive(Debug, Clone, Default)]
+pub struct Sheet {
+    /// The lines.
+    pub traces: Vec<Trace>,
+    /// The texts.
+    pub labels: Vec<Label>,
+    /// The names of the layers.
+    pub layers: Vec<String>,
+    /// The blocks that are furniture by their names, with their turn and points.
+    blocks: Vec<pieces::Drawn>,
 }
 
-/// What the lines `traces` and the texts `labels` on `layers` show. `given` are the meanings of
-/// layers a person chose; the names of the others tell theirs.
-#[must_use]
-pub fn recognize(
-    traces: &[Trace],
-    labels: &[Label],
-    layers: &[String],
-    given: &BTreeMap<String, Meaning>,
-) -> Found {
-    let role = |layer: u16| {
-        let name = layers.get(usize::from(layer))?;
+impl Found {
+    /// Moves everything by `by`.
+    pub fn shift(&mut self, by: P) {
+        let go = |p: &mut P| {
+            p[0] += by[0];
+            p[1] += by[1];
+        };
+        for w in &mut self.walls {
+            go(&mut w.start);
+            go(&mut w.end);
+        }
+        for p in self.openings.iter_mut().flat_map(|o| o.swing.iter_mut()) {
+            p.iter_mut().for_each(go);
+        }
+        self.columns.iter_mut().for_each(|c| go(&mut c.at));
+        self.names.iter_mut().for_each(|n| go(&mut n.at));
+        self.pieces.iter_mut().for_each(|p| go(&mut p.at));
+        for run in self.stairs.iter_mut().flat_map(|s| &mut s.runs) {
+            run.iter_mut().for_each(go);
+        }
+    }
+}
+
+impl Sheet {
+    /// The drawing of the underlay `values` without its hidden layers. `None` when it holds no
+    /// lines.
+    #[must_use]
+    pub fn of_underlay(values: &[Option<Value>]) -> Option<Self> {
+        let drawing = underlay::drawing(values).filter(|d| d.picture.is_none())?;
+        let place = Place::of(values);
+        let hidden = underlay::hidden_layers(values);
+        let point = |p: &[f32; 2]| place.point(p.map(f64::from));
+        let shown = |layer: u16| {
+            let name = drawing.layers.get(usize::from(layer));
+            name.is_some_and(|n| !hidden.contains(&n.as_str()))
+        };
+        let mut spoken = vec![false; drawing.paths.len()];
+        let mut out = Self::default();
+        for text in &drawing.texts {
+            let range = underlay::range(text.paths)?;
+            let paths = drawing.paths.get(range.clone())?;
+            spoken.get_mut(range)?.fill(true);
+            let mut points = paths.iter().flat_map(|p| &p.points);
+            let first = *points.next()?;
+            let (lo, hi) = points.fold((first, first), |(lo, hi), p| {
+                (
+                    [lo[0].min(p[0]), lo[1].min(p[1])],
+                    [hi[0].max(p[0]), hi[1].max(p[1])],
+                )
+            });
+            let layer = paths.first()?.layer;
+            if shown(layer) {
+                out.labels.push(Label {
+                    layer,
+                    at: point(&[lo[0].midpoint(hi[0]), lo[1].midpoint(hi[1])]),
+                    text: text.text.clone(),
+                });
+            }
+        }
+        for block in &drawing.blocks {
+            let range = underlay::range(block.paths)?;
+            let paths = drawing.paths.get(range.clone())?;
+            let Some(family) = family_of(&block.name) else {
+                continue;
+            };
+            spoken.get_mut(range)?.fill(true);
+            let points: Vec<P> = paths
+                .iter()
+                .filter(|p| shown(p.layer))
+                .flat_map(|p| p.points.iter().map(point))
+                .collect();
+            if !points.is_empty() {
+                out.blocks.push(pieces::Drawn {
+                    family: Some(family),
+                    angle: f64::from(block.angle) + place.rotation,
+                    points,
+                });
+            }
+        }
+        out.traces = drawing
+            .paths
+            .iter()
+            .zip(spoken)
+            .filter(|(p, spoken)| !spoken && shown(p.layer))
+            .map(|(p, _)| Trace {
+                layer: p.layer,
+                filled: p.filled,
+                points: p.points.iter().map(point).collect(),
+            })
+            .collect();
+        out.layers = drawing.layers;
+        Some(out)
+    }
+
+    /// What the layer `layer` stands for: what `given` says of its name, else the name itself.
+    fn role(&self, given: &BTreeMap<String, Meaning>, layer: u16) -> Option<Meaning> {
+        let name = self.layers.get(usize::from(layer))?;
         given.get(name).copied().or_else(|| meaning_of(name))
+    }
+
+    /// The plans whose titles name storeys, the lowest first.
+    #[must_use]
+    pub fn plans(&self, given: &BTreeMap<String, Meaning>) -> Vec<Plan> {
+        plans::plans(&self.traces, &self.labels, &|l| self.role(given, l))
+    }
+
+    /// What lies in `area`.
+    #[must_use]
+    pub fn part(&self, area: &[f64; 4]) -> Self {
+        let within = |points: &[P]| points.iter().all(|p| plans::holds(area, *p));
+        Self {
+            traces: (self.traces.iter())
+                .filter(|t| within(&t.points))
+                .cloned()
+                .collect(),
+            labels: (self.labels.iter())
+                .filter(|l| plans::holds(area, l.at))
+                .cloned()
+                .collect(),
+            layers: self.layers.clone(),
+            blocks: (self.blocks.iter())
+                .filter(|b| within(&b.points))
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// What the lines and texts show. `given` are the meanings of layers a person chose; the
+    /// names of the others tell theirs.
+    #[must_use]
+    pub fn found(&self, given: &BTreeMap<String, Meaning>) -> Found {
+        let role = |layer: u16| self.role(given, layer);
+        let mut out = built(self, &role);
+        notes::heights(&mut out.openings, &out.walls, &self.labels);
+        out.level = notes::usual_level(&self.labels);
+        out.names = names(&self.labels, &role);
+        let of = |wanted: Meaning| {
+            self.traces
+                .iter()
+                .filter(move |t| role(t.layer) == Some(wanted))
+        };
+        let named = of(Meaning::Stair).next().is_some();
+        // Without a layer of stairs their treads are among the lines nobody has named.
+        let traces: Vec<&Trace> = if named {
+            of(Meaning::Stair).collect()
+        } else {
+            self.traces
+                .iter()
+                .filter(|t| role(t.layer).is_none())
+                .collect()
+        };
+        let treads: Vec<Seg> = traces.iter().flat_map(|t| pieces_of(t, None)).collect();
+        if treads.len() <= MAX_RAILS {
+            let lines: Vec<&[P]> = traces.iter().map(|t| t.points.as_slice()).collect();
+            out.stairs = stairs::stairs(&treads, &lines, &self.labels, named);
+        }
+        let turn = out
+            .walls
+            .iter()
+            .filter(|w| w.bulge == 0.0)
+            .max_by(|a, b| a.length().total_cmp(&b.length()))
+            .map_or(0.0, |w| {
+                (w.end[1] - w.start[1]).atan2(w.end[0] - w.start[0])
+            });
+        let loose: Vec<&[P]> = of(Meaning::Furniture)
+            .map(|t| t.points.as_slice())
+            .collect();
+        for drawn in self.blocks.iter().chain(&pieces::things(&loose, turn)) {
+            if let Some(piece) = pieces::piece(drawn, &out.walls)
+                && out.pieces.iter().all(|p| far(p.at, piece.at) > 0.1)
+            {
+                out.pieces.push(piece);
+            }
+        }
+        out.unused = unused(&self.traces, &self.layers, &out);
+        out
+    }
+}
+
+/// The names of rooms among `labels`.
+fn names(labels: &[Label], role: &dyn Fn(u16) -> Option<Meaning>) -> Vec<Name> {
+    let named = labels.iter().any(|l| role(l.layer) == Some(Meaning::Name));
+    let right = |label: &&Label| {
+        let role = role(label.layer);
+        if named {
+            role == Some(Meaning::Name)
+        } else {
+            role.is_none()
+        }
     };
+    labels
+        .iter()
+        .filter(right)
+        .filter(|l| floor_of(&l.text).is_none())
+        .filter_map(|label| {
+            room_name(&label.text).map(|(name, number)| Name {
+                at: label.at,
+                name,
+                number,
+            })
+        })
+        .collect()
+}
+
+/// The walls, openings and columns of `sheet`.
+fn built(sheet: &Sheet, role: &dyn Fn(u16) -> Option<Meaning>) -> Found {
     let Lines {
         segments,
         swings,
         columns,
-    } = lines_of(traces, &role);
-    let sure = segments.iter().any(|s| s.role == Some(Meaning::Wall));
+        bows,
+    } = lines_of(&sheet.traces, role);
+    let layers = &sheet.layers;
+    let wall = |r: Option<Meaning>| r == Some(Meaning::Wall);
+    let sure = segments.iter().any(|s| wall(s.role)) || bows.iter().any(|b| wall(b.role));
     // Lines on the layer of the walls can only tell a window there when no other layer does.
     let mut others: Vec<Seg> = segments.clone();
     for seg in &mut others {
@@ -1148,6 +1373,34 @@ pub fn recognize(
             .then(a.b[0].total_cmp(&b.b[0]))
             .then(a.b[1].total_cmp(&b.b[1]))
     });
+    let faces: Vec<Bow> = bows
+        .iter()
+        .filter(|b| {
+            if sure {
+                wall(b.role)
+            } else {
+                b.role.is_none() && guessed.is_none_or(|g| g == b.layer)
+            }
+        })
+        .copied()
+        .collect();
+    let around = Around {
+        swings: &swings,
+        bows: &bows,
+        segments: &segments,
+        told: segments.iter().any(|s| s.role == Some(Meaning::Window))
+            || bows.iter().any(|b| b.role == Some(Meaning::Window)),
+    };
+    let mut arcs = curve::walls(&faces, &around, sure);
+    curve::meet(&mut walls, &arcs);
+    curve::end_on(&mut arcs, &walls);
+    // Without a layer of walls an arc has to go on from a wall: many things are round.
+    arcs.retain(|(w, _)| {
+        sure || walls.iter().any(|r| {
+            let near = |p: P| far(p, w.start).min(far(p, w.end)) < w.thickness + r.thickness;
+            near(r.a) || near(r.b)
+        })
+    });
     let mut out = Found {
         guessed: guessed.and_then(|l| layers.get(usize::from(l)).cloned()),
         columns,
@@ -1163,6 +1416,8 @@ pub fn recognize(
                 width: hole.s.1 - hole.s.0,
                 swing: hole.swing,
                 sure: hole.sure,
+                height: None,
+                sill: None,
             });
         }
         out.walls.push(Wall {
@@ -1170,26 +1425,23 @@ pub fn recognize(
             end: run.b,
             thickness: run.thickness,
             sure,
+            bulge: 0.0,
         });
     }
-    let named = labels.iter().any(|l| role(l.layer) == Some(Meaning::Name));
-    for label in labels {
-        let role = role(label.layer);
-        let right = if named {
-            role == Some(Meaning::Name)
-        } else {
-            role.is_none()
-        };
-        if let Some((name, number)) = room_name(&label.text).filter(|_| right) {
-            out.names.push(Name {
-                at: label.at,
-                name,
-                number,
-            });
-        }
+    for (wall, openings) in arcs {
+        let k = out.walls.len();
+        out.walls.push(wall);
+        out.openings
+            .extend(openings.into_iter().map(|o| Opening { wall: k, ..o }));
     }
-    out.unused = unused(traces, layers, &out);
     out
+}
+
+/// What the drawing of the underlay `values` shows where it lies, without its hidden layers.
+/// `given` as for [`Sheet::found`]. `None` when it holds no lines.
+#[must_use]
+pub fn of_underlay(values: &[Option<Value>], given: &BTreeMap<String, Meaning>) -> Option<Found> {
+    Some(Sheet::of_underlay(values)?.found(given))
 }
 
 /// The lines that lie on nothing found, by layer.
@@ -1197,30 +1449,32 @@ fn unused(traces: &[Trace], layers: &[String], found: &Found) -> BTreeMap<String
     let mut out = BTreeMap::new();
     for trace in traces {
         let on = |p: &P| {
-            found.walls.iter().any(|w| {
-                let length = far(w.start, w.end).max(1.0e-9);
-                let at = dot(sub(*p, w.start), sub(w.end, w.start)) / length;
-                let reach = w.thickness * 0.5 + 0.1;
-                let foot = [
-                    w.start[0] + (w.end[0] - w.start[0]) * at / length,
-                    w.start[1] + (w.end[1] - w.start[1]) * at / length,
-                ];
-                at > -reach && at < length + reach && far(*p, foot) < reach
-            }) || found
-                .columns
+            found
+                .walls
                 .iter()
-                .any(|c| far(*p, c.at) < c.size[0].hypot(c.size[1]) / 2.0 + 0.05)
+                .any(|w| w.reaches(*p, w.thickness * 0.5 + 0.1))
+                || found
+                    .columns
+                    .iter()
+                    .any(|c| far(*p, c.at) < c.size[0].hypot(c.size[1]) / 2.0 + 0.05)
                 || found.openings.iter().any(|o| {
                     let Some(w) = found.walls.get(o.wall) else {
                         return false;
                     };
-                    let part = o.at / far(w.start, w.end).max(1.0e-9);
-                    let at = [
-                        w.start[0] + (w.end[0] - w.start[0]) * part,
-                        w.start[1] + (w.end[1] - w.start[1]) * part,
-                    ];
+                    let at = w.point(o.at);
                     far(*p, at) < o.width * 1.15 + w.thickness
                 })
+                || found.stairs.iter().any(|s| {
+                    let flat = |r: &[P; 2]| Wall {
+                        start: r[0],
+                        end: r[1],
+                        thickness: s.width,
+                        sure: true,
+                        bulge: 0.0,
+                    };
+                    s.runs.iter().any(|r| flat(r).reaches(*p, s.width + 0.3))
+                })
+                || found.pieces.iter().any(|f| far(*p, f.at) < 2.5)
         };
         let ends = trace.points.first().zip(trace.points.last());
         if !ends.is_some_and(|(a, b)| on(a) && on(b)) && swing(&trace.points).is_none() {
@@ -1233,7 +1487,7 @@ fn unused(traces: &[Trace], layers: &[String], found: &Found) -> BTreeMap<String
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, reason = "test code")]
+    #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
 
     use super::*;
 
@@ -1252,8 +1506,25 @@ mod tests {
             });
         }
 
+        fn sheet(&self, labels: &[(&str, P, &str)]) -> super::Sheet {
+            let at = |l: &str| self.1.iter().position(|n| n == l).unwrap();
+            super::Sheet {
+                traces: self.0.clone(),
+                labels: labels
+                    .iter()
+                    .map(|(layer, at_, text)| Label {
+                        layer: u16::try_from(at(layer)).unwrap(),
+                        at: *at_,
+                        text: (*text).to_owned(),
+                    })
+                    .collect(),
+                layers: self.1.clone(),
+                blocks: Vec::new(),
+            }
+        }
+
         fn found(&self) -> Found {
-            recognize(&self.0, &[], &self.1, &BTreeMap::new())
+            self.sheet(&[]).found(&BTreeMap::new())
         }
     }
 
@@ -1353,6 +1624,153 @@ mod tests {
         let found = s.found();
         assert_eq!(found.walls.len(), 1, "{:?}", found.walls);
         assert!((found.walls[0].thickness - 0.36).abs() < 0.001);
+    }
+
+    fn arc(center: P, r: f64, from: f64, to: f64) -> Vec<P> {
+        (0..=24)
+            .map(|k| {
+                let a = from + (to - from) * f64::from(k) / 24.0;
+                [center[0] + r * a.cos(), center[1] + r * a.sin()]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn two_arcs_are_a_round_wall_that_meets_the_straight_ones() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let mut s = Sheet(Vec::new(), Vec::new());
+        // Two parallel walls joined by a half circle.
+        for x in [0.0, 0.2, 5.8, 6.0] {
+            s.line("DUVAR", &[[x, 0.0], [x, 4.0]]);
+        }
+        s.line("DUVAR", &arc([3.0, 4.0], 3.0, 0.0, PI));
+        s.line("DUVAR", &arc([3.0, 4.0], 2.8, 0.0, PI));
+        let found = s.found();
+        // An arc wall turns less than a half circle, so this one is two.
+        assert_eq!(found.walls.len(), 4, "{:#?}", found.walls);
+        let round = found.walls.iter().find(|w| w.bulge != 0.0).unwrap();
+        assert!(
+            (round.bulge.abs() - (PI / 8.0).tan()).abs() < 0.02,
+            "{round:?}"
+        );
+        assert!((round.thickness - 0.2).abs() < 0.005);
+        let (center, r) = round.circle().unwrap();
+        assert!(far(center, [3.0, 4.0]) < 0.03 && (r - 2.9).abs() < 0.02);
+        // The arc of a door is no wall.
+        s.line("DUVAR", &arc([1.0, 1.0], 0.9, 0.0, FRAC_PI_2));
+        assert_eq!(s.found().walls.len(), 4);
+    }
+
+    #[test]
+    fn treads_with_an_arrow_are_a_stair() {
+        let mut s = house("DUVAR", "PENCERE");
+        // Two flights side by side, nine treads each, up the left one and back down the right.
+        for k in 0..9 {
+            let y = 1.0 + 0.28 * f64::from(k);
+            s.line("MERDIVEN", &[[5.8, y], [6.9, y]]);
+            s.line("MERDIVEN", &[[7.0, y], [8.1, y]]);
+        }
+        s.line(
+            "MERDIVEN",
+            &[[6.35, 0.9], [6.35, 3.8], [7.55, 3.8], [7.55, 0.9]],
+        );
+        s.line("MERDIVEN", &[[7.45, 1.1], [7.55, 0.9], [7.65, 1.1]]);
+        let found = s.found();
+        is_house(&found);
+        let [stair] = found.stairs.as_slice() else {
+            panic!("{:#?}", found.stairs);
+        };
+        assert!(stair.sure && stair.risers == 18);
+        assert!((stair.tread - 0.28).abs() < 0.005 && (stair.width - 1.1).abs() < 0.01);
+        assert!(far(stair.runs[0][0], [6.35, 1.0]) < 0.02, "{stair:?}");
+        assert!(far(stair.runs[1][1], [7.55, 1.0]) < 0.02, "{stair:?}");
+        assert!(found.unused.is_empty(), "{:?}", found.unused);
+        // The word at the start of the arrow turns it round.
+        let turned = s.sheet(&[("MERDIVEN", [6.35, 0.6], "İNİŞ")]);
+        let turned = turned.found(&BTreeMap::new());
+        assert!(far(turned.stairs[0].runs[0][0], [7.55, 1.0]) < 0.02);
+    }
+
+    #[test]
+    fn furniture_stands_with_its_back_to_the_wall() {
+        let mut s = house("DUVAR", "PENCERE");
+        // A bed on the west wall by its size, its head to the wall.
+        s.line(
+            "MOBILYA",
+            &[
+                [0.32, 2.0],
+                [2.32, 2.0],
+                [2.32, 3.6],
+                [0.32, 3.6],
+                [0.32, 2.0],
+            ],
+        );
+        let mut sheet = s.sheet(&[]);
+        sheet.blocks.push(pieces::Drawn {
+            family: family_of("Wc_01"),
+            angle: 0.0,
+            points: vec![[6.0, 0.3], [6.38, 0.3], [6.38, 0.98], [6.0, 0.98]],
+        });
+        let found = sheet.found(&BTreeMap::new());
+        let of = |f: &str| found.pieces.iter().find(|p| p.family == f).unwrap();
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let bed = of("bed_double");
+        assert!(
+            !bed.sure && (bed.rotation - quarter).abs() < 0.01,
+            "{bed:?}"
+        );
+        assert!(far(bed.at, [2.32, 2.0]) < 0.03, "{bed:?}");
+        // The south wall is behind the toilet, so it is turned half round.
+        let wc = of("wc");
+        assert!(
+            wc.sure && (wc.rotation - 2.0 * quarter).abs() < 0.01,
+            "{wc:?}"
+        );
+        assert!(far(wc.at, [6.38, 0.98]) < 0.03, "{wc:?}");
+        assert_eq!(family_of("Yatak odası dolabı"), Some("wardrobe"));
+        assert_eq!(family_of("KAPI-90"), None);
+    }
+
+    #[test]
+    fn written_sizes_are_the_heights_of_openings() {
+        let s = house("DUVAR", "PENCERE");
+        let sheet = s.sheet(&[
+            ("PENCERE", [1.75, -0.5], "150/140"),
+            ("PENCERE", [1.75, -0.8], "P=90"),
+            ("kapi", [5.0, 2.6], "90/210"),
+            ("kapi", [2.0, 3.0], "+3.20"),
+        ]);
+        let found = sheet.found(&BTreeMap::new());
+        let of = |kind| found.openings.iter().find(|o| o.kind == kind).unwrap();
+        let window = of(Kind::Window);
+        assert_eq!((window.height, window.sill), (Some(1.4), Some(0.9)));
+        assert_eq!(of(Kind::Door).height, Some(2.1));
+        assert_eq!(found.level, Some(3.2));
+    }
+
+    #[test]
+    fn plans_beside_each_other_lie_over_each_other() {
+        let mut s = house("DUVAR", "PENCERE");
+        let first = s.0.clone();
+        for t in first {
+            s.0.push(Trace {
+                points: t.points.iter().map(|p| [p[0] + 20.0, p[1] + 1.5]).collect(),
+                ..t
+            });
+        }
+        let sheet = s.sheet(&[
+            ("DUVAR", [4.0, -2.0], "ZEMİN KAT PLANI"),
+            ("DUVAR", [24.0, -0.5], "1. KAT PLANI"),
+            ("DUVAR", [2.0, 3.0], "±0.00"),
+            ("DUVAR", [22.0, 4.5], "+3.10"),
+        ]);
+        let plans = sheet.plans(&BTreeMap::new());
+        let got: Vec<_> = plans.iter().map(|p| (p.floor, p.level)).collect();
+        assert_eq!(got, [(0, Some(0.0)), (1, Some(3.1))]);
+        let [a, mut b] = [0, 1].map(|k| sheet.part(&plans[k].area).found(&BTreeMap::new()));
+        is_house(&a);
+        b.shift(over(&a, &b));
+        assert!((0..5).all(|k| far(a.walls[k].start, b.walls[k].start) < 0.02));
     }
 
     #[test]

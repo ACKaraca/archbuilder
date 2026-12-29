@@ -23,6 +23,7 @@ use arc_draft::display::{DisplayOptions, Lists, Primitive, Shape, space_list};
 use arc_draft::fonts::{FontRegistry, Fonts};
 use arc_draft::stroke_font::{BUILTIN_NAME, builtin};
 use arc_draft::text;
+use arc_draft::types::entity;
 use arc_draft_dxf::plan::{ImportOptions, Plan, plan_with_report};
 use arc_draft_dxf::units::meters_of_code;
 use arc_geom::{Curve2, CurveFlatten};
@@ -32,8 +33,8 @@ use archbuilder_model::link::angle;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, STOREY, UNDERLAY, underlay as field};
 use archbuilder_model::underlay::{
-    self, Drawing, MAX_HIDDEN, MAX_LAYERS, MAX_PATHS, MAX_POINTS, Path as Line, Picture, Place,
-    SCALE_RANGE, Text,
+    self, Block, Drawing, MAX_HIDDEN, MAX_LAYERS, MAX_PATHS, MAX_POINTS, Path as Line, Picture,
+    Place, SCALE_RANGE, Text,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -376,11 +377,38 @@ fn said(snapshot: &Snapshot, primitive: &Primitive) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+/// The block reference that draws `primitive` and whose name tells a piece of furniture, the
+/// outermost first, with its turn and name.
+fn furniture(snapshot: &Snapshot, primitive: &Primitive) -> Option<(ObjectId, f32, String)> {
+    let mut turn = 0.0;
+    for id in std::iter::once(&primitive.source).chain(&primitive.path) {
+        if spatial::type_of(snapshot, *id)? != arc_draft::types::BLOCK_REF {
+            return None;
+        }
+        let object = spatial::get(snapshot, *id)?;
+        if let Some(Some(Value::F64(v))) = object.values.get(entity::REF_ROTATION) {
+            turn += v;
+        }
+        let Some(Some(Value::Reference(block))) = object.values.get(entity::KIND) else {
+            return None;
+        };
+        let block = spatial::get(snapshot, *block)?;
+        let name = types::text(&block.values, arc_draft::types::table::NAME)?;
+        if archbuilder_model::recognize::family_of(name).is_some() {
+            #[allow(clippy::cast_possible_truncation, reason = "a turn")]
+            let turn = turn.rem_euclid(std::f64::consts::TAU) as f32;
+            return Some((*id, turn, name.to_owned()));
+        }
+    }
+    None
+}
+
 /// The lines of a file, in meters of the file.
 struct FileLines {
     lines: Vec<Raw>,
     layers: Vec<String>,
     texts: Vec<Text>,
+    blocks: Vec<Block>,
     dropped: u64,
     meters: f64,
 }
@@ -421,6 +449,8 @@ fn raw_lines(
     let mut nameless = None;
     let (mut out, mut dropped, mut total) = (Vec::new(), 0_u64, 0_usize);
     let mut texts: Vec<Text> = Vec::new();
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut in_block: Option<ObjectId> = None;
     let mut last: Option<(&Primitive, Option<usize>)> = None;
     for (n, primitive) in list.primitives.iter().enumerate() {
         if n % 1024 == 0 {
@@ -471,6 +501,16 @@ fn raw_lines(
             |(_, text)| text,
         );
         last = Some((primitive, text));
+        let block = furniture(snapshot, primitive);
+        let id = block.as_ref().map(|b| b.0);
+        if id != in_block {
+            blocks.extend(block.map(|(_, angle, name)| Block {
+                paths: (index(out.len()), 0),
+                angle,
+                name,
+            }));
+            in_block = id;
+        }
         for (points, filled) in lines {
             let scaled = points.iter().map(|p| [p.x * meters, p.y * meters]);
             let Some(points) = cleaned(scaled, filled) else {
@@ -492,12 +532,17 @@ fn raw_lines(
         if let Some(text) = text.and_then(|at| texts.get_mut(at)) {
             text.paths.1 = index(out.len()) - text.paths.0;
         }
+        if let Some(block) = blocks.last_mut().filter(|_| in_block.is_some()) {
+            block.paths.1 = index(out.len()) - block.paths.0;
+        }
     }
     texts.retain(|t| t.paths.1 > 0);
+    blocks.retain(|b| b.paths.1 > 0);
     Ok(FileLines {
         lines: out,
         layers,
         texts,
+        blocks,
         dropped,
         meters,
     })
@@ -661,6 +706,7 @@ fn read(
         lines,
         layers,
         texts,
+        blocks,
         dropped,
         meters,
     } = raw_lines(ctx, &snapshot, space, stated)?;
@@ -689,6 +735,7 @@ fn read(
             layers,
             paths,
             texts,
+            blocks,
             picture: None,
         },
         meters,
