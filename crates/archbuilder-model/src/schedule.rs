@@ -141,6 +141,10 @@ coded! {
         Resources = 32, "resources";
         /// The interim payments work by work ([`crate::payment`]).
         Payments = 33, "payments";
+        /// The formwork of concrete and the scaffolds ([`crate::formwork`]).
+        Formwork = 34, "formwork";
+        /// The tiles of rooms and the panels of ceilings ([`crate::tiling`]).
+        Tiles = 35, "tiles";
     }
 }
 
@@ -177,7 +181,8 @@ impl Category {
             Self::Connections => crate::types::CONNECTION,
             Self::Bill | Self::PriceAnalysis | Self::Resources | Self::Payments => types::WORK_ITEM,
             Self::RunParts | Self::CutList | Self::Hangers => crate::types::RUN,
-            Self::Finishes => ROOM,
+            Self::Finishes | Self::Tiles => ROOM,
+            Self::Formwork => crate::types::FLOOR,
         }
     }
 
@@ -194,6 +199,8 @@ impl Category {
                 | Self::PriceAnalysis
                 | Self::Resources
                 | Self::Payments
+                | Self::Formwork
+                | Self::Tiles
         )
     }
 
@@ -241,6 +248,8 @@ impl Category {
             Self::PriceAnalysis => &ANALYSIS_COLUMNS,
             Self::Resources => &RESOURCE_COLUMNS,
             Self::Payments => &PAYMENT_COLUMNS,
+            Self::Formwork => &FORMWORK_COLUMNS,
+            Self::Tiles => &TILE_COLUMNS,
         }
     }
 
@@ -315,6 +324,28 @@ impl Category {
                 "area",
             ],
             Self::CutList => &["position", "section", "stock", "pieces", "rest"],
+            Self::Tiles => &[
+                "room",
+                "surface",
+                "name",
+                "tile_size",
+                "area",
+                "whole_tiles",
+                "cut_tiles",
+                "tiles",
+                "narrowest",
+                "joints",
+            ],
+            Self::Formwork => &[
+                "kind",
+                "mark",
+                "storey",
+                "soffit",
+                "sides",
+                "formwork",
+                "falsework",
+                "scaffold",
+            ],
             Self::Finishes => &["kind", "name", "area", "length", "rooms"],
             Self::PriceAnalysis => &[
                 "work",
@@ -778,6 +809,35 @@ const FINISH_COLUMNS: [Column; 6] = [
     read(COUNT, Measure::Count, true),
 ];
 
+/// The columns of the tiles. Their cells are made by [`tile_values`].
+const TILE_COLUMNS: [Column; 12] = [
+    read("room", Measure::Text, false),
+    read("storey", Measure::Text, false),
+    read("surface", Measure::Text, false),
+    read("name", Measure::Text, false),
+    read("tile_size", Measure::Text, false),
+    read("area", Measure::Area, true),
+    read("whole_tiles", Measure::Number, true),
+    read("cut_tiles", Measure::Number, true),
+    read("tiles", Measure::Number, true),
+    read("narrowest", Measure::Length, false),
+    read("joints", Measure::Length, true),
+    read(COUNT, Measure::Count, true),
+];
+
+/// The columns of the formwork. Their cells are made by [`formwork_values`].
+const FORMWORK_COLUMNS: [Column; 9] = [
+    read("kind", Measure::Text, false),
+    read("mark", Measure::Text, false),
+    read("storey", Measure::Text, false),
+    read("soffit", Measure::Area, true),
+    read("sides", Measure::Area, true),
+    read("formwork", Measure::Area, true),
+    read("falsework", Measure::Volume, true),
+    read("scaffold", Measure::Area, true),
+    read(COUNT, Measure::Count, true),
+];
+
 /// The columns of the analyses of unit prices.
 const ANALYSIS_COLUMNS: [Column; 8] = [
     read("work", Measure::Text, false),
@@ -877,6 +937,81 @@ fn hanger_values(snapshot: &Snapshot, p: &crate::hanger::Position) -> BTreeMap<&
 }
 
 /// The cells of a finish of the project.
+fn tile_values(snapshot: &Snapshot, row: &crate::tiling::Row) -> BTreeMap<&'static str, Cell> {
+    use crate::tiling::{Surface, surface_name};
+    let text = |t: Option<String>| t.filter(|t| !t.is_empty()).map_or(Cell::Empty, Cell::Text);
+    let name = |id: Option<ObjectId>| {
+        let object = id.and_then(|id| spatial::get(snapshot, id))?;
+        types::text(&object.values, 0).map(str::to_owned)
+    };
+    let room =
+        spatial::get(snapshot, row.id).and_then(|o| crate::room::Room::from_values(&o.values));
+    let finish = match (&room, row.surface) {
+        (Some(r), Surface::Floor) => r.finishes[0].clone(),
+        (Some(r), Surface::Walls) => r.finishes[1].clone(),
+        _ => None,
+    };
+    let laid = row.laid.as_ref();
+    let number = |v: Option<f64>| v.map_or(Cell::Empty, Cell::Number);
+    let count = |of: fn(&crate::tiling::Laid) -> usize| number(laid.map(|l| count_f64(of(l))));
+    let [a, b] = row.tiling.size.map(|s| cents(s * 100.0).to_string());
+    BTreeMap::from([
+        (
+            "room",
+            text(if room.is_some() {
+                Some(crate::targets::room_name(snapshot, row.id))
+            } else {
+                name(Some(row.id))
+            }),
+        ),
+        ("storey", text(name(row.storey))),
+        ("surface", Cell::Text(surface_name(snapshot, row.surface))),
+        ("name", text(finish)),
+        ("tile_size", Cell::Text(format!("{a} × {b}"))),
+        ("area", number(laid.map(|l| l.area))),
+        ("whole_tiles", count(|l| l.whole)),
+        ("cut_tiles", count(|l| l.cut)),
+        ("tiles", count(|l| l.needed)),
+        ("narrowest", number(laid.and_then(|l| l.least))),
+        ("joints", number(laid.map(|l| l.joints))),
+        (COUNT, Cell::Number(1.0)),
+    ])
+}
+
+fn formwork_values(
+    snapshot: &Snapshot,
+    line: &crate::formwork::Line,
+) -> BTreeMap<&'static str, Cell> {
+    let some = |v: f64| {
+        if v > 0.0 {
+            Cell::Number(v)
+        } else {
+            Cell::Empty
+        }
+    };
+    let name = |id: Option<ObjectId>| {
+        id.and_then(|id| spatial::get(snapshot, id))
+            .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+            .filter(|t| !t.is_empty())
+            .map_or(Cell::Empty, Cell::Text)
+    };
+    let mark = (line.kind != crate::formwork::Kind::Facade).then_some(line.id);
+    BTreeMap::from([
+        (
+            "kind",
+            Cell::Text(crate::formwork::kind_name(snapshot, line.kind)),
+        ),
+        ("mark", name(mark)),
+        ("storey", name(line.storey)),
+        ("soffit", some(line.soffit)),
+        ("sides", some(line.sides)),
+        ("formwork", some(line.soffit + line.sides)),
+        ("falsework", some(line.falsework)),
+        ("scaffold", some(line.scaffold)),
+        (COUNT, Cell::Number(1.0)),
+    ])
+}
+
 fn finish_values(snapshot: &Snapshot, t: &crate::finish::Total) -> BTreeMap<&'static str, Cell> {
     let rooms: Vec<String> = t
         .rooms
@@ -2244,6 +2379,16 @@ pub(crate) fn source_rows(
             Category::PriceAnalysis => crate::price_analysis::rows(snapshot, language),
             Category::Resources => crate::price_analysis::need_rows(snapshot, language),
             Category::Payments => crate::payment::cells(snapshot),
+            Category::Tiles => crate::tiling::rows(snapshot)
+                .into_iter()
+                .take(MAX_ROWS)
+                .map(|r| (tile_values(snapshot, &r), vec![r.id]))
+                .collect(),
+            Category::Formwork => crate::formwork::lines(snapshot)
+                .into_iter()
+                .take(MAX_ROWS)
+                .map(|l| (formwork_values(snapshot, &l), vec![l.id]))
+                .collect(),
             Category::Finishes => crate::finish::totals(snapshot)
                 .into_iter()
                 .map(|t| (finish_values(snapshot, &t), t.rooms))

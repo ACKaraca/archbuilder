@@ -99,6 +99,7 @@ pub mod phase;
 pub mod planting;
 pub mod points;
 pub mod price_list;
+pub mod programme;
 pub mod project;
 pub mod project_parameter;
 pub mod rebar;
@@ -129,9 +130,11 @@ pub mod structural;
 pub mod structure;
 pub mod sun;
 pub mod targets;
+pub mod tiling;
 pub mod title_block;
 pub mod transfer;
 pub mod travel;
+pub mod typical;
 pub mod vault;
 pub mod view;
 pub mod walk;
@@ -236,9 +239,12 @@ pub fn types() -> Result<TypeRegistry> {
 ///
 /// # Errors
 /// `cmd.duplicate` when a command is registered twice; it is not for this set.
+#[allow(clippy::too_many_lines, reason = "one line for each module")]
 pub fn registry() -> Result<Registry> {
     let mut registry = Registry::new();
     structure::register(&mut registry)?;
+    tiling::register(&mut registry)?;
+    typical::register(&mut registry)?;
     structural::register(&mut registry)?;
     bodies::register(&mut registry)?;
     corner::register(&mut registry)?;
@@ -276,6 +282,7 @@ pub fn registry() -> Result<Registry> {
     performance::register(&mut registry)?;
     electric::register(&mut registry)?;
     targets::register(&mut registry)?;
+    programme::register(&mut registry)?;
     key_table::register(&mut registry)?;
     detail_part::register(&mut registry)?;
     keynote::register(&mut registry)?;

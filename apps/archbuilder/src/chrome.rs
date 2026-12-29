@@ -81,6 +81,9 @@ pub const TYPED_WORDS: &[&str] = &[
     "ratios",
     "permit",
     "renumber",
+    "typical",
+    "programme",
+    "tiling",
     "keys",
     "details",
     "ifcdata",
@@ -1124,6 +1127,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-tiling",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-tiling-hint",
+                            }),
+                            "tiling",
+                            "tiling",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-ratios",
                             },
                             Some(Message {
@@ -1131,6 +1145,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             "ratios",
                             "ratios",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-programme",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-programme-hint",
+                            }),
+                            "programme",
+                            "programme",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -3031,6 +3056,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "storey-delete",
                             ButtonSize::Large,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-typical-storeys",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-typical-storeys-hint",
+                            }),
+                            "typical",
+                            "storey-typical",
+                            ButtonSize::Large,
+                        ),
                     ],
                 ),
                 group(
@@ -4351,6 +4387,9 @@ pub fn icons() -> Vec<(String, String)> {
         "ratios",
         "permit",
         "renumber",
+        "storey-typical",
+        "programme",
+        "tiling",
         "macros",
         "graphs",
         "check-rules",

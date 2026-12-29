@@ -266,6 +266,9 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("colors" | "renkler", []) => Intent::new(ui::COLOR_ROOMS),
         ("groundmap" | "arazimap" | "araziharitasi", []) => Intent::new(ui::GROUND_MAP),
         ("renumber" | "numarala", []) => Intent::new(ui::NUMBERING),
+        ("programme" | "yapimprogrami" | "yapımprogramı", []) => Intent::new(ui::PROGRAMME),
+        ("tiling" | "karolaj", []) => Intent::new(ui::TILING),
+        ("typical" | "tipikkat", []) => Intent::new(ui::TYPICAL),
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
         ("library" | "kitaplik", []) => Intent::new(ui::LIBRARY),
         ("graphs" | "grafikler", []) => Intent::new(ui::GRAPHS),
@@ -506,6 +509,9 @@ impl WallInteraction {
         let Ok(snapshot) = cx.document().map(|d| d.snapshot()) else {
             return;
         };
+        if let Some(ids) = crate::programme_window::take_waiting() {
+            self.habits.vis.wait(ids);
+        }
         self.habits.temporary = self.habits.vis.lists(&snapshot).clone();
         self.habits.lists = if self.habits.reveal {
             Lists::default() // shortcut: the 3D view does not tint what is hidden here.
@@ -1545,6 +1551,18 @@ impl WallInteraction {
             ui::GROUND_MAP => self.map_ground(cx),
             ui::NUMBERING => {
                 crate::numbering_window::toggle();
+                Ok(())
+            }
+            ui::PROGRAMME => {
+                crate::programme_window::toggle();
+                Ok(())
+            }
+            ui::TILING => {
+                crate::tiling_window::toggle();
+                Ok(())
+            }
+            ui::TYPICAL => {
+                crate::typical_window::toggle();
                 Ok(())
             }
             ui::MACROS => {

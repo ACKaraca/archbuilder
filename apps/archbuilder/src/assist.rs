@@ -713,6 +713,21 @@ fn trace(snapshot: Snapshot, ask: Tracing, language: String, seed: u64) -> Job {
 }
 
 /// What a model is told about a proposal that was left.
+/// The most applied proposals whose undo step is known.
+const MAX_STEPS: usize = 100;
+
+thread_local! {
+    /// The undo steps of applied proposals, the last first.
+    static STEPS: std::cell::RefCell<Vec<arc_base::TransactionId>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether the undo step that ends with `txn` is an applied proposal: the name of its last command
+/// says nothing about it.
+pub fn applied_step(txn: arc_base::TransactionId) -> bool {
+    STEPS.with_borrow(|steps| steps.contains(&txn))
+}
+
 const NOT_APPLIED: &str = "The last proposal was not applied; the model is as before it.";
 
 impl Talk {
@@ -856,6 +871,12 @@ impl Talk {
             match (verdict, applied) {
                 (Verdict::Applied(Ok(applied)), Some(proposal)) => {
                     let step = applied.undo.as_ref();
+                    if let Some(step) = step {
+                        STEPS.with_borrow_mut(|steps| {
+                            steps.truncate(MAX_STEPS - 1);
+                            steps.insert(0, step.last);
+                        });
+                    }
                     self.conversation.applied(&proposal, step, &note);
                 }
                 _ => self.conversation.note(note),

@@ -19,6 +19,8 @@ pub const JOINT_KEY: u32 = 3_000_000;
 const CLOSEST: f64 = 0.8;
 /// Of how many courses one is left before the face stays plain.
 const THINNEST: i64 = 4;
+/// The key of the part that carries the tiles of a wall.
+const TILE_KEY: u32 = JOINT_KEY + 1_000_000;
 /// The most joints of one element.
 const MOST: usize = 20_000;
 /// How far the third corner of the sliver that carries a joint lies below the face, in meters.
@@ -347,6 +349,27 @@ impl Surfaces {
         }
         TriMesh::new(points, slivers, &Limits::DEFAULT).ok()
     }
+}
+
+/// The joints of tiles on a wall that look at the viewer of `facing`, as slivers like those of
+/// [`Surfaces::lines`].
+pub(super) fn tiles(joints: &[crate::tiling::WallJoint], facing: ViewDirection) -> Option<Part> {
+    let (mut points, mut slivers) = (Vec::new(), Vec::new());
+    for ([p, q], out) in joints.iter().take(MOST) {
+        let n = Vector3::new(out[0], out[1], 0.0);
+        let [p, q] = [p, q].map(|p| Point3::new(p[0], p[1], p[2]));
+        if facing.to_view(p + n).z - facing.to_view(p).z < 0.05 {
+            continue;
+        }
+        let first = u32::try_from(points.len()).ok()?;
+        points.extend([p, q, p + (q - p) * 0.5 - n * DEPTH]);
+        slivers.push([first, first + 1, first + 2]);
+    }
+    if slivers.is_empty() {
+        return None;
+    }
+    let mesh = TriMesh::new(points, slivers, &Limits::DEFAULT).ok()?;
+    Some(Part::new(TILE_KEY, Geometry::Mesh(mesh)))
 }
 
 /// Draws the joints in `result` thin and half as dark as the other lines of their elements.

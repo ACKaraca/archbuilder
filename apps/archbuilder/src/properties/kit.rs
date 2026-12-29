@@ -125,6 +125,33 @@ pub fn edit(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER)
 }
 
+/// A number field that also reads a decimal comma (see [`write_numbers`]).
+pub fn number<T: egui::emath::Numeric>(value: &mut T) -> egui::DragValue<'_> {
+    egui::DragValue::new(value).custom_parser(|text| {
+        let plain: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        plain
+            .replace(',', ".")
+            .replace('\u{2212}', "-")
+            .parse()
+            .ok()
+    })
+}
+
+/// Has the number fields write the decimal separator of `language`.
+pub fn write_numbers(ctx: &egui::Context, language: &str) {
+    let separator = archbuilder_model::units::decimal_separator(language);
+    let formatter = &ctx.global_style().number_formatter;
+    if formatter.format(0.5, 1..=1).contains(separator) {
+        return;
+    }
+    ctx.all_styles_mut(|style| {
+        style.number_formatter = egui::style::NumberFormatter::new(move |value, decimals| {
+            egui::emath::format_with_decimals_in_range(value, decimals)
+                .replace('.', &separator.to_string())
+        });
+    });
+}
+
 /// A choice from a list, with the mark and the cut of the interface.
 pub fn combo(salt: impl egui::AsIdSalt) -> egui::ComboBox<'static> {
     egui::ComboBox::from_id_salt(salt)

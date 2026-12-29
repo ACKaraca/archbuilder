@@ -1200,6 +1200,26 @@ impl Layout {
             * self.stair.width
     }
 
+    /// The formwork of the concrete in square meters: the underside of the runs, the landing and
+    /// the turning treads, and beside them the risers and the strings of the runs.
+    #[must_use]
+    pub fn formwork(&self) -> (f64, f64) {
+        let width = self.stair.width;
+        let (mut under, mut beside) = (signed_area(&self.landing).abs(), 0.0);
+        under += self
+            .landings
+            .iter()
+            .map(|(p, _)| signed_area(p).abs())
+            .sum::<f64>();
+        for run in &self.runs {
+            let count = u32::try_from(run.risers).unwrap_or(0);
+            let rise = f64::from(count) * self.riser;
+            under += run.length.hypot(rise) * width;
+            beside += rise * width + 2.0 * self.run_volume(run) / width;
+        }
+        (under, beside)
+    }
+
     /// The thickness of the landing slab: the waist, and at least a riser, so that its edge is
     /// the last riser of the first run.
     #[must_use]

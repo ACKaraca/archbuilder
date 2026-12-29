@@ -10,7 +10,7 @@ use arc_app::shell::{Action, PanelContext};
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use arc_ui::Intent;
-use arc_ui::egui::{self, DragValue, RichText, Ui, Vec2};
+use arc_ui::egui::{self, RichText, Ui, Vec2};
 use archbuilder_commands::targets::SET_TARGETS;
 use archbuilder_model::names::fold;
 use archbuilder_model::targets::{self, Found, Line, Ratios, Targets, Unit};
@@ -462,20 +462,15 @@ fn tables(ui: &mut Ui, f: &Figures, say: &Say<'_>) {
 fn limits(ui: &mut Ui, snapshot: &Snapshot, t: &mut Targets, say: &Say<'_>) {
     let number = |ui: &mut Ui, name: &Message, value: &mut f64, top: f64, step: f64, unit| {
         kit::field(ui, &say.text(name), |ui, label| {
-            ui.add(
-                DragValue::new(value)
-                    .range(0.0..=top)
-                    .speed(step)
-                    .suffix(unit),
-            )
-            .labelled_by(label);
+            ui.add(kit::number(value).range(0.0..=top).speed(step).suffix(unit))
+                .labelled_by(label);
         });
     };
     number(ui, &LIMIT_PLOT, &mut t.plot, 1.0e9, 1.0, " m²");
     number(ui, &LIMIT_COVERAGE, &mut t.coverage, 1.0, 0.01, "");
     number(ui, &LIMIT_RATIO, &mut t.ratio, 100.0, 0.01, "");
     kit::field(ui, &say.text(&LIMIT_STOREYS), |ui, label| {
-        ui.add(DragValue::new(&mut t.storeys).range(0..=1000).speed(0.1))
+        ui.add(kit::number(&mut t.storeys).range(0..=1000).speed(0.1))
             .labelled_by(label);
     });
     let schemes = area::schemes(snapshot);
@@ -530,7 +525,7 @@ fn factors(ui: &mut Ui, snapshot: &Snapshot, t: &mut Targets, say: &Say<'_>) {
         };
         let mut factor = t.factors.get(&key).copied().unwrap_or(1.0);
         let changed = kit::field(ui, &say.with(&FACTOR, &[("name", shown)]), |ui, label| {
-            ui.add(DragValue::new(&mut factor).range(0.0..=10.0).speed(0.01))
+            ui.add(kit::number(&mut factor).range(0.0..=10.0).speed(0.01))
                 .labelled_by(label)
                 .changed()
         });
@@ -608,16 +603,12 @@ fn fields(ui: &mut Ui, line: &mut Line, say: &Say<'_>) -> bool {
         },
     );
     kit::field(ui, &say.text(&COUNT), |ui, label| {
-        ui.add(
-            DragValue::new(&mut line.count)
-                .range(0..=100_000)
-                .speed(0.1),
-        )
-        .labelled_by(label);
+        ui.add(kit::number(&mut line.count).range(0..=100_000).speed(0.1))
+            .labelled_by(label);
     });
     kit::field(ui, &say.text(&AREA), |ui, label| {
         ui.add(
-            DragValue::new(&mut line.area)
+            kit::number(&mut line.area)
                 .range(0.0..=1.0e6)
                 .speed(0.1)
                 .suffix(" m²"),

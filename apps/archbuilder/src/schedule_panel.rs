@@ -53,7 +53,7 @@ const ITEM_DELETE: Message = Message {
 const ADD: Message = Message {
     message_id: "ab-schedules-add",
 };
-const NEW: [(Category, Message); 34] = [
+const NEW: [(Category, Message); 36] = [
     (
         Category::PriceAnalysis,
         Message {
@@ -76,6 +76,18 @@ const NEW: [(Category, Message); 34] = [
         Category::Hangers,
         Message {
             message_id: "ab-schedules-new-hangers",
+        },
+    ),
+    (
+        Category::Tiles,
+        Message {
+            message_id: "ab-schedules-new-tiles",
+        },
+    ),
+    (
+        Category::Formwork,
+        Message {
+            message_id: "ab-schedules-new-formwork",
         },
     ),
     (
@@ -272,7 +284,85 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 105] = [
+const COLUMNS: [(&str, Message); 118] = [
+    (
+        "room",
+        Message {
+            message_id: "ab-schedule-col-room",
+        },
+    ),
+    (
+        "surface",
+        Message {
+            message_id: "ab-schedule-col-surface",
+        },
+    ),
+    (
+        "tile_size",
+        Message {
+            message_id: "ab-schedule-col-tile-size",
+        },
+    ),
+    (
+        "whole_tiles",
+        Message {
+            message_id: "ab-schedule-col-whole-tiles",
+        },
+    ),
+    (
+        "cut_tiles",
+        Message {
+            message_id: "ab-schedule-col-cut-tiles",
+        },
+    ),
+    (
+        "tiles",
+        Message {
+            message_id: "ab-schedule-col-tiles",
+        },
+    ),
+    (
+        "narrowest",
+        Message {
+            message_id: "ab-schedule-col-narrowest",
+        },
+    ),
+    (
+        "joints",
+        Message {
+            message_id: "ab-schedule-col-joints",
+        },
+    ),
+    (
+        "soffit",
+        Message {
+            message_id: "ab-schedule-col-soffit",
+        },
+    ),
+    (
+        "sides",
+        Message {
+            message_id: "ab-schedule-col-sides",
+        },
+    ),
+    (
+        "formwork",
+        Message {
+            message_id: "ab-schedule-col-formwork",
+        },
+    ),
+    (
+        "falsework",
+        Message {
+            message_id: "ab-schedule-col-falsework",
+        },
+    ),
+    (
+        "scaffold",
+        Message {
+            message_id: "ab-schedule-col-scaffold",
+        },
+    ),
     (
         "work",
         Message {

@@ -13,6 +13,8 @@ pub struct Plan {
     /// Which storey it names: 0 for the ground floor, 1 for the first above it, -1 for the first
     /// below it.
     pub floor: i32,
+    /// The last storey it names: "2-5. KAT PLANI" stands for four. As `floor` for a plan of one.
+    pub last: i32,
     /// Where it lies: the least and the greatest x and y.
     pub area: [f64; 4],
     /// The height its marks state for the floor.
@@ -41,19 +43,89 @@ const ORDINALS: [(&[&str], i32); 9] = [
 /// The storey that the title `text` of a plan names; the attic is 1000.
 #[must_use]
 pub fn floor_of(text: &str) -> Option<i32> {
+    floors_of(text).map(|f| f[0])
+}
+
+/// The numbers that stand together before (`-1`) or after (`1`) the word at `at`: the least and
+/// the greatest of "2-5", "2, 3 ve 4" or "2nd to 5th".
+fn range(words: &[(&str, &str)], at: usize, way: isize) -> Option<[i32; 2]> {
+    let number = |w: &str| {
+        let bare = ["ST", "ND", "RD", "TH"]
+            .iter()
+            .find_map(|end| w.strip_suffix(end))
+            .unwrap_or(w);
+        bare.parse::<i32>().ok().filter(|n| (0..=200).contains(n))
+    };
+    let mut all: Vec<i32> = Vec::new();
+    // Whether something between the last number and the next one ties them.
+    let mut tied = true;
+    let mut k = at;
+    while let Some(next) = k.checked_add_signed(way).filter(|n| *n < words.len()) {
+        let gap = words[k.max(next)].0;
+        let word = words[next].1;
+        tied |= gap.contains(['-', '\u{2013}', '\u{2014}', ',', '/', '&', '+']);
+        if let Some(n) = number(word) {
+            let onward = all.last().is_none_or(|l| (n > *l) == (way > 0) && n != *l);
+            if !tied || !onward {
+                break;
+            }
+            all.push(n);
+            tied = false;
+        } else if ["TO", "AND", "THROUGH", "VE", "İLE", "ILE"].contains(&word) {
+            tied = true;
+        } else if !(all.is_empty()
+            && ["NORMAL", "TİPİK", "TIPIK", "TYPICAL", "BODRUM", "BASEMENT"].contains(&word))
+        {
+            break;
+        }
+        k = next;
+    }
+    let (low, high) = (*all.iter().min()?, *all.iter().max()?);
+    // "0 1/50" is a storey and a scale.
+    let whole = all.len() == 2 || usize::try_from(high - low).is_ok_and(|d| d + 1 == all.len());
+    (all.len() > 1 && whole).then_some([low, high])
+}
+
+/// The first and the last storey that the title `text` of a plan names, the same for most.
+#[must_use]
+pub fn floors_of(text: &str) -> Option<[i32; 2]> {
     let upper = text.trim().to_uppercase().replace("i\u{307}", "İ");
     if upper.chars().count() > 80 {
         return None;
     }
-    let words: Vec<&str> = upper
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let storey = |w: &str| matches!(w, "KAT" | "KATI" | "FLOOR" | "STOREY" | "STORY" | "LEVEL");
+    // Each word with what stands between the one before and it.
+    let mut parts: Vec<(&str, &str)> = Vec::new();
+    let mut rest = upper.as_str();
+    while let Some(from) = rest.find(char::is_alphanumeric) {
+        let (gap, tail) = rest.split_at(from);
+        let end = tail
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(tail.len());
+        parts.push((gap, &tail[..end]));
+        rest = &tail[end..];
+    }
+    let words: Vec<&str> = parts.iter().map(|(_, w)| *w).collect();
+    let storey = |w: &str| {
+        matches!(
+            w,
+            "KAT"
+                | "KATI"
+                | "KATLAR"
+                | "KATLARI"
+                | "FLOOR"
+                | "FLOORS"
+                | "STOREY"
+                | "STOREYS"
+                | "STORY"
+                | "STORIES"
+                | "LEVEL"
+                | "LEVELS"
+        )
+    };
     let at = words.iter().position(|w| storey(w));
     let plan = words.iter().any(|w| w.starts_with("PLAN"));
     // "1. KAT HOLÜ" is a room; a title ends with the storey or goes on with the word plan.
-    let last = at.is_some_and(|k| k + 2 >= words.len());
+    let last = at.is_some_and(|k| k + 2 >= words.len() || range(&parts, k, 1).is_some());
     if !plan && !last {
         return None;
     }
@@ -77,17 +149,20 @@ pub fn floor_of(text: &str) -> Option<i32> {
             };
             at.and(words.iter().find_map(named))
         });
+    let several = at.and_then(|k| range(&parts, k, -1).or_else(|| range(&parts, k, 1)));
+    let one = |n: i32| [n, n];
     let has = |all: &[&str]| words.iter().any(|w| all.contains(w));
     if has(&["BODRUM", "BASEMENT"]) {
-        return Some(-number.unwrap_or(1).max(1));
+        let several = several.filter(|s| s[0] > 0).map(|[a, b]| [-b, -a]);
+        return several.or(Some(one(-number.unwrap_or(1).max(1))));
     }
     if has(&["ZEMİN", "ZEMIN", "GROUND", "GİRİŞ", "GIRIS"]) && (at.is_some() || plan) {
-        return Some(0);
+        return Some(one(0));
     }
     if has(&["ÇATI", "CATI", "ATTIC"]) && at.is_some() {
-        return Some(1000);
+        return Some(one(1000));
     }
-    number
+    several.or(number.map(one))
 }
 
 fn cell(p: P) -> (i64, i64) {
@@ -172,9 +247,9 @@ pub(super) fn plans(
     labels: &[Label],
     role: &dyn Fn(u16) -> Option<Meaning>,
 ) -> Vec<Plan> {
-    let titles: Vec<(&Label, i32)> = labels
+    let titles: Vec<(&Label, [i32; 2])> = labels
         .iter()
-        .filter_map(|l| Some((l, l.text.lines().find_map(floor_of)?)))
+        .filter_map(|l| Some((l, l.text.lines().find_map(floors_of)?)))
         .collect();
     if titles.is_empty() {
         return Vec::new();
@@ -194,7 +269,7 @@ pub(super) fn plans(
     }
     pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, k, t) in pairs {
-        let (label, floor) = titles[t];
+        let (label, [floor, last]) = titles[t];
         if taken.contains(&k) || found.contains_key(&floor) {
             continue;
         }
@@ -211,6 +286,7 @@ pub(super) fn plans(
             Plan {
                 title: title.unwrap_or(&label.text).trim().to_owned(),
                 floor,
+                last,
                 area,
                 level: super::notes::usual_level(&within),
             },
@@ -218,9 +294,10 @@ pub(super) fn plans(
     }
     let mut out: Vec<Plan> = found.into_values().collect();
     // The attic is the storey over the highest that has a number.
-    let highest = out.iter().map(|p| p.floor).filter(|f| *f < 1000).max();
+    let highest = out.iter().map(|p| p.last).filter(|f| *f < 1000).max();
     if let Some(attic) = out.iter_mut().find(|p| p.floor == 1000) {
         attic.floor = highest.unwrap_or(0) + 1;
+        attic.last = attic.floor;
     }
     out
 }
@@ -295,6 +372,19 @@ mod tests {
             ("ÇATI KATI PLANI", 1000),
         ] {
             assert_eq!(floor_of(text), Some(floor), "{text}");
+        }
+        for (text, floors) in [
+            ("2-5. KAT PLANI", [2, 5]),
+            ("2.–5. NORMAL KATLAR PLANI", [2, 5]),
+            ("1., 2. ve 3. KAT PLANI", [1, 3]),
+            ("2nd to 5th Floor Plan", [2, 5]),
+            ("Levels 2-4", [2, 4]),
+            ("1-2. BODRUM KAT PLANI", [-2, -1]),
+            ("PAFTA 1 2. KAT PLANI", [2, 2]),
+            ("1/50 2. KAT PLANI", [2, 2]),
+            ("3. KAT PLANI 1/50", [3, 3]),
+        ] {
+            assert_eq!(floors_of(text), Some(floors), "{text}");
         }
         for text in ["1. KAT HOLÜ GİRİŞİ", "SALON", "VAZİYET PLANI", "A-A KESİTİ"] {
             assert_eq!(floor_of(text), None, "{text}");

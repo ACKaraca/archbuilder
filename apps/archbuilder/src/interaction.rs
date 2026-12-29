@@ -381,6 +381,9 @@ const ROOM_LEFT: Message = Message {
 const UNDONE: Message = Message {
     message_id: "ab-notice-undone",
 };
+const PROPOSAL: Message = Message {
+    message_id: "ab-notice-proposal",
+};
 const REDONE: Message = Message {
     message_id: "ab-notice-redone",
 };
@@ -3921,6 +3924,9 @@ impl WallInteraction {
             let Some(l) = self.localizer(cx.language()) else {
                 return;
             };
+            if what.is_none() && crate::assist::applied_step(step.last) {
+                what = Some(l.format(PROPOSAL.message_id, &[]).text);
+            }
             if what.is_none() {
                 what = serde_json::from_str::<serde_json::Value>(&step.label)
                     .ok()

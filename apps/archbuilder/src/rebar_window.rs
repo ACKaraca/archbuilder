@@ -485,7 +485,7 @@ fn settings(ui: &mut Ui, options: &mut Options, say: &Say<'_>) {
     ] {
         let mut shown = *value / unit;
         kit::field(ui, &say.text(label), |ui, label| {
-            let field = egui::DragValue::new(&mut shown)
+            let field = kit::number(&mut shown)
                 .range(range)
                 .speed(0.1)
                 .max_decimals(decimals)

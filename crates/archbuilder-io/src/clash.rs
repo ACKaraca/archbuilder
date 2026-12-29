@@ -247,7 +247,8 @@ struct Body {
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CheckParams {
-    /// The element kinds of one side (`wall`, `run`, `link`, ...); every kind when absent.
+    /// The element kinds of one side (`wall`, `run`, `link`, ...); every kind when absent. Without
+    /// any kind on either side, walls under roofs are left out.
     #[serde(default)]
     pub first: Option<Vec<String>>,
     /// The element kinds of the other side; every kind when absent.
@@ -276,6 +277,11 @@ impl CheckParams {
             kind.trim_start_matches("archbuilder.")
         }
         let (a, b) = (short(a), short(b));
+        // Walls run up into the roof over them in every house: only who asks for the two gets them.
+        let under_roof = |a: &str, b: &str| a == "wall" && matches!(b, "roof" | "roof_extrusion");
+        if self.first.is_none() && self.second.is_none() && (under_roof(a, b) || under_roof(b, a)) {
+            return false;
+        }
         let has = |side: &Option<Vec<String>>, kind: &str| {
             side.as_ref()
                 .is_none_or(|l| l.iter().any(|k| short(k) == kind))

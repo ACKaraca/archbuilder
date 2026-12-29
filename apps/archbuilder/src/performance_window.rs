@@ -1050,7 +1050,7 @@ fn edit(ui: &mut Ui, w: &mut Window, kept: Settings, say: &Say<'_>, started: &mu
             for s in &SETTINGS {
                 kit::field(ui, &say.text(&s.name), |ui, label| {
                     ui.add(
-                        egui::DragValue::new((s.of)(&mut w.edited))
+                        kit::number((s.of)(&mut w.edited))
                             .speed(s.step)
                             .range(s.range.0..=s.range.1)
                             .suffix(s.unit),

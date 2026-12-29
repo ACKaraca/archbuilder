@@ -59,6 +59,7 @@ pub(crate) fn face(style: VisualStyle) -> (&'static str, &'static str) {
 /// Draws the button while the tab shows a 3D view: plans, sections and elevations are drawings
 /// without a visual style.
 pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
+    crate::properties::kit::write_numbers(ui.ctx(), cx.language);
     let shown = crate::interaction::shown_3d().filter(|s| cx.tab == Some(s.tab));
     crate::display_dialog::show(ui, cx, shown.as_ref());
     crate::film_window::show(ui, cx, shown.as_ref());
@@ -74,6 +75,9 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::targets_window::show(ui, cx);
     crate::permit_window::show(ui, cx);
     crate::numbering_window::show(ui, cx);
+    crate::tiling_window::show(ui, cx);
+    crate::typical_window::show(ui, cx);
+    crate::programme_window::show(ui, cx);
     crate::key_table_window::show(ui, cx);
     crate::detail_window::show(ui, cx);
     crate::keynote_window::show(ui, cx);

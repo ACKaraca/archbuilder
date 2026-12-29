@@ -107,6 +107,12 @@ pub mod ui {
     pub const IFC_DATA: &str = "archbuilder.view.ifc_data";
     /// Opens or closes the window that numbers elements.
     pub const NUMBERING: &str = "archbuilder.element.numbering_window";
+    /// Opens or closes the window of the construction programme.
+    pub const PROGRAMME: &str = "archbuilder.project.programme_window";
+    /// Opens or closes the window of the tiles.
+    pub const TILING: &str = "archbuilder.room.tiling_window";
+    /// Opens or closes the window of the typical storeys.
+    pub const TYPICAL: &str = "archbuilder.storey.typical_window";
     /// Steps through the maps of the ground of the open view.
     pub const GROUND_MAP: &str = "archbuilder.view.ground_map_next";
     /// Opens or closes the window of the colours of the rooms of a plan.

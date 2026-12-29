@@ -118,6 +118,10 @@ pub enum CategoryParam {
     Resources,
     /// The interim payments work by work.
     Payments,
+    /// The formwork of concrete and the scaffolds.
+    Formwork,
+    /// The tiles of rooms and the panels of ceilings.
+    Tiles,
 }
 
 impl From<CategoryParam> for Category {
@@ -157,6 +161,8 @@ impl From<CategoryParam> for Category {
             CategoryParam::PriceAnalysis => Self::PriceAnalysis,
             CategoryParam::Resources => Self::Resources,
             CategoryParam::Payments => Self::Payments,
+            CategoryParam::Formwork => Self::Formwork,
+            CategoryParam::Tiles => Self::Tiles,
         }
     }
 }

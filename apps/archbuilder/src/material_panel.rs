@@ -595,7 +595,7 @@ impl MaterialPanel {
             let (_, message, (low, high), value) = number;
             let step = ((high - low) / 1.0e4).clamp(0.01, 10.0);
             kit::field(ui, &say(localize, message), |ui, label| {
-                let field = egui::DragValue::new(value(draft))
+                let field = kit::number(value(draft))
                     .range(*low..=*high)
                     .speed(step)
                     .custom_formatter(move |v, _| {
@@ -713,7 +713,7 @@ fn texture_rows(ui: &mut Ui, localize: &dyn Localize, draft: &mut Material) -> b
     let picked = kit::action(ui, "underlay", &say(localize, &TEXTURE_FILE), true).clicked();
     kit::field(ui, &say(localize, &TEXTURE_ANGLE), |ui, label| {
         let mut degrees = draft.texture_angle.to_degrees();
-        let field = egui::DragValue::new(&mut degrees)
+        let field = kit::number(&mut degrees)
             .range(-360.0..=360.0)
             .max_decimals(1)
             .suffix("°");

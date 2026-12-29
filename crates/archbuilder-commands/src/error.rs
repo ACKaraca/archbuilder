@@ -391,6 +391,54 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-storey-has-stair",
     };
+    /// A programme has a wrong day, a task without a name, or tasks that wait for each other.
+    pub const PROGRAMME_UNSOUND: ErrorCode = ErrorCode {
+        code: "ab.cmd.programme_unsound",
+        category: Category::InvalidInput,
+        message_id: "ab-programme-unsound",
+    };
+    /// A first programme is asked for while the project has one.
+    pub const PROGRAMME_THERE: ErrorCode = ErrorCode {
+        code: "ab.cmd.programme_there",
+        category: Category::Conflict,
+        message_id: "ab-cmd-programme-there",
+    };
+    /// There is nothing to build, or no programme.
+    pub const PROGRAMME_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.cmd.programme_empty",
+        category: Category::NotFound,
+        message_id: "ab-cmd-programme-empty",
+    };
+    /// Something a storey has from its typical storey is changed on the storey itself.
+    pub const TYPICAL_EDITED: ErrorCode = ErrorCode {
+        code: "ab.cmd.typical_edited",
+        category: Category::Conflict,
+        message_id: "ab-cmd-typical-edited",
+    };
+    /// A typical storey is asked to follow another one, or the storey itself.
+    pub const TYPICAL_CHAIN: ErrorCode = ErrorCode {
+        code: "ab.cmd.typical_chain",
+        category: Category::Conflict,
+        message_id: "ab-cmd-typical-chain",
+    };
+    /// A storey that is not empty is to become as another one.
+    pub const TYPICAL_NOT_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.cmd.typical_not_empty",
+        category: Category::Conflict,
+        message_id: "ab-cmd-typical-not-empty",
+    };
+    /// No storeys, or too many, are to be added at once.
+    pub const TYPICAL_COUNT: ErrorCode = ErrorCode {
+        code: "ab.cmd.typical_count",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-typical-count",
+    };
+    /// No ceiling has a grid.
+    pub const NO_CEILING_GRID: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_ceiling_grid",
+        category: Category::Conflict,
+        message_id: "ab-cmd-no-ceiling-grid",
+    };
     /// A storey that walls stand on is deleted. The walls are not deleted with it.
     pub const STOREY_HAS_WALLS: ErrorCode = ErrorCode {
         code: "ab.cmd.storey_has_walls",

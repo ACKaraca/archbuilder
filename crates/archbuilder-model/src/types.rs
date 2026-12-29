@@ -806,6 +806,8 @@ pub mod project {
     pub const PAYMENTS: usize = 55;
     /// The people of the project ([`crate::contact`]), as JSON.
     pub const CONTACTS: usize = 56;
+    /// The construction programme ([`crate::programme`]), as JSON.
+    pub const PROGRAMME: usize = 57;
 }
 
 /// The longest project information text, in bytes.
@@ -835,6 +837,17 @@ pub mod storey {
     pub const NAME: usize = 0;
     /// The reference to the storey's level.
     pub const LEVEL: usize = 1;
+    /// The typical storey this one is as; absent, it stands on its own.
+    pub const TYPICAL_OF: usize = 2;
+
+    /// The typical storey the storey with `values` is as.
+    #[must_use]
+    pub fn typical_of(values: &[Option<arc_doc::Value>]) -> Option<arc_base::ObjectId> {
+        match values.get(TYPICAL_OF) {
+            Some(Some(arc_doc::Value::Reference(id))) => Some(*id),
+            _ => None,
+        }
+    }
 }
 
 /// Field positions of `archbuilder.level`.
@@ -1094,6 +1107,8 @@ pub mod room {
     pub const LABEL_Y: usize = 18;
     /// The name of the fire zone the room is in.
     pub const FIRE_ZONE: usize = 19;
+    /// The tiles of the floor and the walls ([`crate::tiling`]), as JSON.
+    pub const TILING: usize = 20;
 }
 
 /// Field positions of `archbuilder.roof`.
@@ -5095,7 +5110,16 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 optional_length("label_y", COORDINATE_RANGE),
             ],
             vec![text_field("fire_zone", NAME_BYTES)],
+            vec![text_field("tiling", crate::tiling::MAX_BYTES)],
         ],
+        STOREY => vec![vec![{
+            let mut of = reference_to(STOREY);
+            of.rule.on_delete = OnDelete::Clear;
+            of.rule.cardinality = Cardinality::Optional;
+            FieldDecl::new("typical_of", ValueType::Reference(of))
+                .optional()
+                .in_aspect("data")
+        }]],
         ELEVATOR => vec![vec![
             FieldDecl::new("incline", ValueType::Quantity(Dimension::ANGLE))
                 .optional()
@@ -5130,6 +5154,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 text_field("payments", crate::payment::MAX_BYTES),
                 text_field("contacts", crate::contact::MAX_BYTES),
             ],
+            vec![text_field("programme", crate::programme::MAX_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5746,7 +5771,7 @@ mod tests {
                 (crate::design_option::FIELD, 5),
             ]
         );
-        assert_eq!(fields.len(), room::FIRE_ZONE + 1);
+        assert_eq!(fields.len(), room::TILING + 1);
         for (at, name) in [(room::LABEL_X, "label_x"), (room::LABEL_Y, "label_y")] {
             assert_eq!(
                 (fields[at].name.as_str(), fields[at].since_minor),
@@ -6115,6 +6140,7 @@ mod tests {
                     ("label_x", room::LABEL_X),
                     ("label_y", room::LABEL_Y),
                     ("fire_zone", room::FIRE_ZONE),
+                    ("tiling", room::TILING),
                 ],
             ),
             (
@@ -6197,6 +6223,7 @@ mod tests {
                     ("price_lists", project::PRICE_LISTS),
                     ("payments", project::PAYMENTS),
                     ("contacts", project::CONTACTS),
+                    ("programme", project::PROGRAMME),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),
@@ -6208,7 +6235,14 @@ mod tests {
                     ("address", building::ADDRESS),
                 ],
             ),
-            (STOREY, &[("name", storey::NAME), ("level", storey::LEVEL)]),
+            (
+                STOREY,
+                &[
+                    ("name", storey::NAME),
+                    ("level", storey::LEVEL),
+                    ("typical_of", storey::TYPICAL_OF),
+                ],
+            ),
             (
                 LEVEL,
                 &[

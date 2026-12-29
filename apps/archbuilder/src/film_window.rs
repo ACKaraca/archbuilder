@@ -281,7 +281,7 @@ fn walked(
     let mut seconds = choice.seconds.unwrap_or(walk.seconds);
     let made = kit::field(ui, &say(&SECONDS, &[]), |ui, label| {
         ui.add(
-            egui::DragValue::new(&mut seconds)
+            kit::number(&mut seconds)
                 .range(SECONDS_RANGE.0..=SECONDS_RANGE.1)
                 .speed(0.5)
                 .max_decimals(1),

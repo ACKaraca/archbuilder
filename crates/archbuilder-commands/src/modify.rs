@@ -663,6 +663,7 @@ pub(crate) fn shifted_inserts(
 pub(crate) fn ensure_valid_lenient(ctx: &mut Context<'_>) -> Result<Vec<[String; 2]>> {
     crate::room::keep(ctx)?;
     crate::followers::follow(ctx)?;
+    crate::typical::follow(ctx)?;
     crate::annotation::refresh_anchors(ctx)?;
     rules_of(ctx.txn()?)
 }

@@ -41,7 +41,7 @@ pub struct Finish {
 }
 
 /// The direction most of the boundary runs in, a quarter turn being the same.
-fn direction(loops: &[Vec<[f64; 2]>]) -> [f64; 2] {
+pub(crate) fn direction(loops: &[Vec<[f64; 2]>]) -> [f64; 2] {
     let mut lengths: Vec<(f64, f64)> = Vec::new();
     for ring in loops {
         for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {

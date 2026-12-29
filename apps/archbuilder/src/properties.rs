@@ -4313,6 +4313,8 @@ const KEPT: &[(&str, &str)] = &[
     (types::PROJECT, "price_lists"),
     (types::PROJECT, "payments"),
     (types::PROJECT, "contacts"),
+    (types::PROJECT, "programme"),
+    (types::ROOM, "tiling"),
     (types::WORK_ITEM, "analysis"),
     (types::PROJECT, "performance"),
     (types::PROJECT, "publishing"),

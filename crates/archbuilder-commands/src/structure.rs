@@ -340,6 +340,7 @@ pub(crate) fn refuses_always(txn: &arc_doc::Txn, error: &arc_base::Error) -> boo
 pub fn ensure_valid(ctx: &mut Context<'_>) -> Result<()> {
     crate::room::keep(ctx)?;
     crate::followers::follow(ctx)?;
+    crate::typical::follow(ctx)?;
     crate::annotation::refresh_anchors(ctx)?;
     let txn = ctx.txn()?;
     if let Some(error) = validate::pin_refusal(txn.base(), txn.snapshot(), txn.touched()) {
@@ -773,7 +774,7 @@ fn set_elevation(ctx: &mut Context<'_>, p: SetElevation) -> Result<ElevationSet>
 }
 
 /// The storey the selection names: a selected storey, or the storey of a selected level.
-fn storey_in_selection(ctx: &Context<'_>) -> Option<ObjectId> {
+pub(crate) fn storey_in_selection(ctx: &Context<'_>) -> Option<ObjectId> {
     let snapshot = ctx.snapshot();
     ctx.selection()
         .iter()
@@ -802,10 +803,13 @@ pub(crate) fn delete_storey(ctx: &mut Context<'_>, p: DeleteStorey) -> Result<()
     {
         return Err(Error::new(crate::error::codes::GROUP_LEVEL_MAPPED));
     }
+    // What it has from its typical storey goes with it.
+    crate::typical::clear(ctx, id)?;
+    let now = ctx.txn()?.snapshot().clone();
     let walls: usize = types::STOREY_ELEMENTS
         .iter()
         .chain(&[types::FOREIGN_ELEMENT])
-        .map(|k| spatial::children(ctx.snapshot(), k, id).len())
+        .map(|k| spatial::children(&now, k, id).len())
         .sum();
     if walls > 0 {
         return Err(Error::new(codes::STOREY_HAS_WALLS).with_arg("count", walls.to_string()));

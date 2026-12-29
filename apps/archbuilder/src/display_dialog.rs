@@ -625,11 +625,11 @@ pub(crate) fn sun_options(ui: &mut Ui, sun: &mut sun::Setting, say: Say<'_>, sep
         let mut number = |ui: &mut Ui, field: egui::DragValue<'_>| {
             changed |= ui.add(field.speed(0.1)).labelled_by(label).changed();
         };
-        number(ui, egui::DragValue::new(&mut day).range(1..=31));
-        number(ui, egui::DragValue::new(&mut month).range(1..=12));
+        number(ui, kit::number(&mut day).range(1..=31));
+        number(ui, kit::number(&mut month).range(1..=12));
         number(
             ui,
-            egui::DragValue::new(&mut year)
+            kit::number(&mut year)
                 .range(1900..=2100)
                 .custom_formatter(|v, _| format!("{v:.0}")),
         );
@@ -643,7 +643,7 @@ pub(crate) fn sun_options(ui: &mut Ui, sun: &mut sun::Setting, say: Say<'_>, sep
     });
     let mut number = |text: &Message, value: &mut f64, limits: (f64, f64), speed: f64| {
         kit::field(ui, &say(text), |ui, label| {
-            let field = egui::DragValue::new(value)
+            let field = kit::number(value)
                 .range(limits.0..=limits.1)
                 .speed(speed)
                 .max_decimals(4)
@@ -699,7 +699,7 @@ fn meters(
     separator: char,
 ) -> egui::Response {
     ui.add(
-        egui::DragValue::new(value)
+        kit::number(value)
             .range(range)
             .speed(0.05)
             .max_decimals(2)

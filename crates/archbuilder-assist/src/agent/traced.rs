@@ -39,6 +39,8 @@ struct Floor {
     height: Option<f64>,
     /// The title of the plan.
     title: String,
+    /// The storeys above that the plan stands for too.
+    same: Vec<ObjectId>,
     found: Found,
 }
 
@@ -256,8 +258,8 @@ fn arrange(
     let building = spatial::get(snapshot, storey).and_then(|o| o.header.owner);
     let all = building.map_or_else(Vec::new, |b| spatial::storeys(snapshot, b));
     let at = all.iter().position(|s| s.storey.id == storey).unwrap_or(0);
-    let floors = plans.iter().map(|(p, _)| p.floor - base);
-    let (low, high) = floors.fold((0, 0), |(a, b), f| (a.min(f), b.max(f)));
+    let floors = plans.iter().flat_map(|(p, _)| [p.floor, p.last]);
+    let (low, high) = floors.fold((0, 0), |(a, b), f| (a.min(f - base), b.max(f - base)));
     let count = |v: i32| usize::try_from(v).unwrap_or(0);
     let below = count(-low).saturating_sub(at);
     let above = (at + count(high) + 1).saturating_sub(all.len());
@@ -276,7 +278,7 @@ fn arrange(
     for (plan, _) in plans {
         if let Some(k) = index(plan.floor).filter(|k| *k < told.len()) {
             told[k] = plan.level.zip(zero).map(|(l, z)| start + l - z);
-            names[k] = storey_name(&plan.title);
+            names[k] = storey_name(&plan.title).filter(|_| plan.floor == plan.last);
         }
     }
     // What already stands somewhere stays there.
@@ -352,7 +354,9 @@ fn share_stairs(floors: &mut [Floor]) {
         }
     }
     // Nothing goes up from the highest plan; a stair only it shows comes from below.
-    if let [.., lower, top] = floors {
+    if let [.., lower, top] = floors
+        && top.same.is_empty()
+    {
         for stair in top.found.stairs.drain(..) {
             if !lower.found.stairs.iter().any(|s| near(s, &stair)) {
                 lower.found.stairs.push(stair);
@@ -530,6 +534,9 @@ fn plans(sheet: &Sheet, meanings: &BTreeMap<String, Meaning>) -> Vec<(Plan, Foun
         return out;
     };
     out.retain(|(p, _)| (p.floor - floor).abs() <= REACH);
+    for (p, _) in &mut out {
+        p.last = p.last.min(floor + REACH);
+    }
     for (plan, found) in &mut out {
         if plan.floor != floor {
             found.shift(recognize::over(&main, found));
@@ -575,6 +582,7 @@ pub fn from_underlay(
             storey: ask.storey,
             height: None,
             title: String::new(),
+            same: Vec::new(),
             found: sheet.found(&ask.meanings),
         });
     } else {
@@ -588,14 +596,23 @@ pub fn from_underlay(
         let now = workspace.snapshot();
         let building = spatial::get(&now, ask.storey).and_then(|o| o.header.owner);
         let all = building.map_or_else(Vec::new, |b| spatial::storeys(&now, b));
+        let at = |floor: i32| {
+            let k = isize::try_from(floor - base).ok()?;
+            all.get(ground.checked_add_signed(k)?)
+        };
+        let own: Vec<i32> = several.iter().map(|(p, _)| p.floor).collect();
         for (plan, found) in several {
-            let k = isize::try_from(plan.floor - base).unwrap_or(0);
-            let storey = ground.checked_add_signed(k).and_then(|k| all.get(k));
-            if let Some(storey) = storey {
+            // A storey with a plan of its own is as that one shows it.
+            let same = (plan.floor + 1..=plan.last)
+                .filter(|f| !own.contains(f))
+                .filter_map(|f| at(f).map(|s| s.storey.id))
+                .collect();
+            if let Some(storey) = at(plan.floor) {
                 floors.push(Floor {
                     storey: storey.storey.id,
                     height: None,
                     title: plan.title,
+                    same,
                     found,
                 });
             }
@@ -631,6 +648,18 @@ pub fn from_underlay(
         })
         .collect();
     drive(&mut workspace, registry, &session, &slabs, &quiet(1))?;
+    let after = workspace.snapshot();
+    let same: Vec<Step> = floors
+        .iter()
+        .flat_map(|f| f.same.iter().map(|s| (*s, f.storey)))
+        // What a person has drawn on a storey stays.
+        .filter(|(s, _)| spatial::children(&after, types::WALL, *s).is_empty())
+        .map(|(storey, of)| {
+            let params = json!({"storey": storey.to_string(), "of": of.to_string()});
+            Step::new("archbuilder.storey.set_typical", params).optional()
+        })
+        .collect();
+    drive(&mut workspace, registry, &session, &same, &quiet(3))?;
     let rooms = |s: &Snapshot| spatial::objects(s, types::ROOM).len();
     let after = workspace.snapshot();
     let new_rooms = rooms(&after).saturating_sub(rooms(snapshot));

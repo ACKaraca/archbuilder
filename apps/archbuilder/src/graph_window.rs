@@ -1247,7 +1247,7 @@ fn value(ui: &mut Ui, env: &Env<'_>, (node, port, choices): (&mut Node, &Port, &
 
 fn drag(ui: &mut Ui, value: &mut Json, whole: bool) {
     let mut v = value.as_f64().unwrap_or_default();
-    let field = egui::DragValue::new(&mut v);
+    let field = kit::number(&mut v);
     let field = if whole {
         field.speed(0.05).max_decimals(0)
     } else {

@@ -779,7 +779,7 @@ fn one_room(ui: &mut Ui, w: &mut Window, room: &Lit, settings: &Settings, (say, 
         .map_or(room.wanted, |(_, lux)| lux);
     kit::field(ui, &say.text(&WANTED), |ui, label| {
         ui.add(
-            egui::DragValue::new(&mut lux)
+            kit::number(&mut lux)
                 .speed(5.0)
                 .range(LUX_RANGE.0..=LUX_RANGE.1)
                 .max_decimals(0)
@@ -1127,7 +1127,7 @@ fn edit(ui: &mut Ui, w: &mut Window, kept: &Settings, say: &Say<'_>, started: &m
     for (_, name, (low, high), of) in fields {
         kit::field(ui, &say.text(name), |ui, label| {
             ui.add(
-                egui::DragValue::new(of(&mut w.edited))
+                kit::number(of(&mut w.edited))
                     .speed(if *high > 2.0 { 1.0 } else { 0.01 })
                     .range(*low..=*high),
             )

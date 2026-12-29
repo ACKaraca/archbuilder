@@ -224,7 +224,7 @@ fn line_cell(
 fn weight_cell(ui: &mut Ui, current: Option<f64>, separator: char) -> Option<Option<f64>> {
     let mut weight = current.unwrap_or(0.0);
     let response = ui.add(
-        egui::DragValue::new(&mut weight)
+        kit::number(&mut weight)
             .range(0.0..=graphics::WEIGHT_RANGE.1)
             .speed(0.01)
             .update_while_editing(false)
@@ -251,7 +251,7 @@ fn clear_cell(
     let current = graphics::transparency(snapshot, view, category);
     let mut percent = current;
     let response = ui.add(
-        egui::DragValue::new(&mut percent)
+        kit::number(&mut percent)
             .range(0..=100)
             .suffix(" %")
             .update_while_editing(false),
