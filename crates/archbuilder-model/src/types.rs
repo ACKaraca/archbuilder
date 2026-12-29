@@ -2128,6 +2128,17 @@ pub mod stair {
     pub const RADIUS: usize = 20;
     /// The material of the whole element, by name; a late field.
     pub const MATERIAL: usize = 21;
+    /// What carries the treads, a code of [`crate::stair_frame::Carriage`]; a cast slab when
+    /// absent. This and the four after it are late fields.
+    pub const CARRIAGE: usize = 22;
+    /// The width of a beam or cheek of a stair of members.
+    pub const STRING_WIDTH: usize = 23;
+    /// Its depth square to the slope.
+    pub const STRING_DEPTH: usize = 24;
+    /// The thickness of its treads.
+    pub const TREAD_PLATE: usize = 25;
+    /// Whether it has no risers.
+    pub const OPEN_RISERS: usize = 26;
 }
 
 /// Field positions of `archbuilder.elevator`.
@@ -3987,6 +3998,20 @@ pub(crate) fn optional_length(name: &str, range: (f64, f64)) -> FieldDecl {
         .in_aspect("geometry")
 }
 
+fn stair_frame_fields() -> Vec<FieldDecl> {
+    use crate::stair_frame::{BEAM_DEPTH_RANGE, BEAM_WIDTH_RANGE, Carriage, PLATE_RANGE};
+    let kinds = Carriage::ALL.map(|c| (c.name(), c.code()));
+    vec![
+        coded_field("carriage", kinds, Carriage::Slab.code()).optional(),
+        optional_length("string_width", BEAM_WIDTH_RANGE),
+        optional_length("string_depth", BEAM_DEPTH_RANGE),
+        optional_length("tread_plate", PLATE_RANGE),
+        FieldDecl::new("open_risers", ValueType::Bool)
+            .optional()
+            .in_aspect("geometry"),
+    ]
+}
+
 fn sashes_field() -> FieldDecl {
     text_field("sashes", crate::sash::MAX_BYTES).in_aspect("geometry")
 }
@@ -5329,6 +5354,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         STAIR => vec![
             vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)],
             material_field(),
+            stair_frame_fields(),
         ],
         RAMP => vec![material_field()],
         COMPONENT => vec![
@@ -6040,6 +6066,11 @@ mod tests {
                     ("headroom", stair::HEADROOM),
                     ("inner_radius", stair::RADIUS),
                     ("material", stair::MATERIAL),
+                    ("carriage", stair::CARRIAGE),
+                    ("string_width", stair::STRING_WIDTH),
+                    ("string_depth", stair::STRING_DEPTH),
+                    ("tread_plate", stair::TREAD_PLATE),
+                    ("open_risers", stair::OPEN_RISERS),
                 ],
             ),
             (

@@ -29,6 +29,7 @@ use archbuilder_model::stair::{
     DEFAULT_MAX_RISER, DEFAULT_RADIUS, DEFAULT_TREAD, DEFAULT_WAIST, DEFAULT_WIDTH, Layout, Placed,
     Shape, Stair, Turn,
 };
+use archbuilder_model::stair_frame::Build;
 use archbuilder_model::types::{
     self, LEVEL, STAIR, STAIR_RADIUS_RANGE, STAIR_WIDTH_RANGE, TREAD_RANGE,
 };
@@ -268,6 +269,7 @@ fn create_stair(ctx: &mut Context<'_>, p: CreateStair) -> Result<StairCreated> {
         railings: [true, true],
         top_level,
         radius: meters(ctx, &p.radius, DEFAULT_RADIUS)?,
+        build: Build::default(),
     };
     let tongue = language(ctx);
     let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
@@ -346,6 +348,7 @@ fn create_stair_sketch(ctx: &mut Context<'_>, p: CreateStairSketch) -> Result<St
         railings: [true, true],
         top_level,
         radius: DEFAULT_RADIUS,
+        build: Build::default(),
     };
     let tongue = language(ctx);
     let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
@@ -503,6 +506,7 @@ impl Scan {
             width: self.width,
             tread: self.tread,
             radius: self.radius,
+            build: Build::default(),
             max_riser: DEFAULT_MAX_RISER,
             waist: DEFAULT_WAIST,
             railings: [true, true],
@@ -772,6 +776,7 @@ pub fn previewed(params: &Json) -> Option<Stair> {
             .get("radius")
             .and_then(Json::as_f64)
             .unwrap_or(DEFAULT_RADIUS),
+        build: Build::default(),
     })
 }
 

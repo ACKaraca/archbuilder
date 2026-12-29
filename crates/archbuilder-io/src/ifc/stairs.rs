@@ -182,7 +182,7 @@ impl Mapper<'_> {
             // The walking line from the first tread to the last.
             let walking =
                 run.risers.saturating_sub(1) as f64 * layout.riser.hypot(layout.stair.tread);
-            let solid = layout.run_solid(run, level).map(|s| vec![s]);
+            let solid = layout.run_solids(run, level);
             self.part(flight, solid, object, level, |v| {
                 let [gross, net] = volumes(v);
                 QuantitySet::new(
@@ -191,7 +191,8 @@ impl Mapper<'_> {
                 )
             });
         }
-        if let Some(solid) = layout.landing_solid(level) {
+        if !layout.landing.is_empty() {
+            let solids = layout.landing_solids(&layout.landing, layout.landing_top, level);
             let thickness = layout.landing_thickness();
             let area = signed_area(&layout.landing).abs();
             let part = landing(
@@ -200,28 +201,27 @@ impl Mapper<'_> {
                 storey,
                 id,
             );
-            self.part(part, solid.map(|s| vec![s]), object, level, |v| {
+            self.part(part, solids, object, level, |v| {
                 landing_quantities(Some(thickness), area, v)
             });
         }
         if layout.winds() {
             self.turning_flight(object, storey, level, layout);
-        } else if let Ok(solids) = layout.step_solids(level) {
+        } else {
             // The landings of a stair by sketch.
             let thickness = layout.landing_thickness();
-            for (k, (solid, (corners, _))) in solids.into_iter().zip(&layout.landings).enumerate() {
+            for (k, (corners, top)) in layout.landings.iter().enumerate() {
                 let slab = landing(
                     derived_id(id, LANDING, count(k)),
                     &format!("{name} landing {}", k + 1),
                     storey,
                     id,
                 );
-                self.part(slab, Ok(vec![solid]), object, level, |v| {
+                let solids = layout.landing_solids(corners, *top, level);
+                self.part(slab, solids, object, level, |v| {
                     landing_quantities(Some(thickness), signed_area(corners).abs(), v)
                 });
             }
-        } else {
-            self.lose(reasons::BODY_NOT_EXPORTED, "IFCSLAB", object);
         }
         for (side, path) in layout.rails().into_iter().enumerate() {
             if path.len() < 2 {

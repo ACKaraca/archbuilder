@@ -197,6 +197,7 @@ pub mod skin;
 pub mod solar;
 pub mod spatial;
 pub mod stair;
+pub mod stair_frame;
 mod stair_winding;
 pub mod steel;
 pub mod structural;
