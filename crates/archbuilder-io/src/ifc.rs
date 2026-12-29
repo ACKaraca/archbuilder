@@ -340,6 +340,32 @@ impl Mapper<'_> {
             .push(QuantitySet::new("ArchBuilder_MassQuantities", quantities));
         self.elements.push(element);
         self.exported += 1;
+        self.mass_panels(object, storey, level);
+    }
+
+    /// The panels of a mass as one `IfcCovering`.
+    fn mass_panels(&mut self, object: &Object, storey: ObjectId, level: f64) {
+        let Some((mesh, _)) = archbuilder_model::panels::mesh(self.snapshot, object) else {
+            return;
+        };
+        let mut element = Element::new(
+            archbuilder_model::curtain::child_id(object.id, 0x1_0042, "panels"),
+            ElementKind::Covering,
+            &format!("{} panels", name_of(object)),
+            storey.as_u128(),
+        );
+        element.predefined_type = Some("CLADDING".to_owned());
+        element.body = Some(mesh_body(&mesh, level));
+        let area = archbuilder_model::panels::of(self.snapshot, object)
+            .iter()
+            .map(archbuilder_model::panels::Cell::area)
+            .sum();
+        element.quantity_sets.push(QuantitySet::new(
+            "Qto_CoveringBaseQuantities",
+            vec![Quantity::new("NetArea", QuantityValue::Area(area))],
+        ));
+        self.elements.push(element);
+        self.exported += 1;
     }
 
     /// The selection sets as `IfcGroup`s of the elements they name that are in the file; the

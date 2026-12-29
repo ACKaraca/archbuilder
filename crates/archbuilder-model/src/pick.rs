@@ -730,9 +730,11 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
             .map(|m| {
                 let z = crate::mass::base(snapshot, &object, &m);
                 let ring = |t: f64| {
-                    let z = z + m.height * t;
-                    let mut ring: Vec<[f64; 3]> =
-                        m.ring(t).iter().map(|p| [p[0], p[1], z]).collect();
+                    let mut ring: Vec<[f64; 3]> = m
+                        .bent_ring(t)
+                        .iter()
+                        .map(|p| [p[0], p[1], p[2] + z])
+                        .collect();
                     ring.extend(ring.first().copied());
                     ring
                 };

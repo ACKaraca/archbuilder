@@ -37,6 +37,8 @@ pub const MASS_CURTAIN: &str = "archbuilder.mass.curtain";
 
 /// How near a point must be to a side of a mass in plan, in meters.
 const REACH: f64 = 1.0;
+/// How far a wall may lie beside the bent body it is built from, in meters.
+const BENT: f64 = 0.05;
 /// Two sides closer than this in direction (the sine of the angle) are parallel.
 const PARALLEL: f64 = 0.02;
 /// A piece of a storey's plan smaller than this gets no terrace, in square meters.
@@ -213,6 +215,42 @@ fn turned(mut points: Vec<P>, counterclockwise: bool) -> Vec<P> {
     points
 }
 
+/// The outline without the points that lie less than [`BENT`] beside it, from the two points
+/// farthest from each other on: what a bent body needs to get walls that can be built.
+fn simplified(ring: &[P]) -> Vec<P> {
+    fn keep(line: &[P], out: &mut Vec<P>) {
+        let (Some(a), Some(b)) = (line.first(), line.last()) else {
+            return;
+        };
+        let (d, length) = (
+            [b[0] - a[0], b[1] - a[1]],
+            (b[0] - a[0]).hypot(b[1] - a[1]).max(1.0e-9),
+        );
+        let off = |p: &P| ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]).abs() / length;
+        let far = (1..line.len().saturating_sub(1))
+            .max_by(|i, j| off(&line[*i]).total_cmp(&off(&line[*j])));
+        match far.filter(|k| off(&line[*k]) > BENT) {
+            Some(k) => {
+                keep(&line[..=k], out);
+                keep(&line[k..], out);
+            }
+            None => out.push(*a),
+        }
+    }
+    let Some(first) = ring.first() else {
+        return Vec::new();
+    };
+    let away = |p: &P| (p[0] - first[0]).hypot(p[1] - first[1]);
+    let far = (0..ring.len())
+        .max_by(|i, j| away(&ring[*i]).total_cmp(&away(&ring[*j])))
+        .unwrap_or(0);
+    let mut out = Vec::new();
+    keep(&ring[..=far], &mut out);
+    let back: Vec<P> = ring[far..].iter().chain([first]).copied().collect();
+    keep(&back, &mut out);
+    if out.len() < 3 { ring.to_vec() } else { out }
+}
+
 fn outlines(region: &arc_geom::Region) -> Outlines {
     archbuilder_model::cleanup::flatten_parts(region)
         .into_iter()
@@ -334,9 +372,21 @@ fn build_mass(ctx: &mut Context<'_>, p: BuildMass) -> Result<MassBuilt> {
         return Err(Error::new(codes::MASS_NO_STOREY));
     }
     let tops = tops(&snapshot, &refs);
+    let bent = objects
+        .iter()
+        .filter_map(|o| Mass::from_values(&o.values))
+        .any(|m| !m.pulls.is_empty());
     let mut out = MassBuilt::default();
     for (at, (storey, elevation, plan)) in plans.iter().enumerate() {
-        let parts = outlines(plan);
+        let mut parts = outlines(plan);
+        if bent {
+            for (outer, holes) in &mut parts {
+                *outer = simplified(outer);
+                for hole in holes {
+                    *hole = simplified(hole);
+                }
+            }
+        }
         if wants(Part::Floors) {
             for (outer, holes) in &parts {
                 let made = json!({"storey": storey.to_string(), "points": outer, "holes": holes});
@@ -676,7 +726,13 @@ fn walls_of_side(ctx: &mut Context<'_>, p: &WallSide, curtain: bool) -> Result<S
     }
     let inside_right = archbuilder_model::floor::signed_area(&mass.points) < 0.0;
     let line = |z: f64| -> Option<[P; 2]> {
-        let ring = mass.section(z - low)?;
+        let ring: Vec<P> = if mass.pulls.is_empty() {
+            mass.section(z - low)?
+        } else {
+            // A bent side is followed by straight walls from corner to corner.
+            let ring = mass.bent_ring(((z - low) / mass.height).clamp(0.0, 1.0));
+            ring.iter().map(|p| [p[0], p[1]]).collect()
+        };
         let (a, b) = (ring[side], ring[(side + 1) % ring.len()]);
         Some(if inside_right { [a, b] } else { [b, a] })
     };

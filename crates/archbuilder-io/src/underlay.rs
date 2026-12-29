@@ -1,4 +1,4 @@
-//! `archbuilder.underlay.add`, `reload`, `align` and `set`: a DXF or DWG drawing, a PNG or JPEG
+//! `archbuilder.underlay.add`, `reload`, `trace`, `align` and `set`: a DXF or DWG drawing, a PNG or JPEG
 //! picture or a page of a PDF file laid under the plans ([`archbuilder_model::underlay`]). A drawing is mapped to drafting
 //! objects in a document of its own, and the lines those draw are what the record keeps; of a
 //! picture it keeps the file. The read of the file needs the `file_read` permission class.
@@ -40,11 +40,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::codes;
+use crate::pdf_page::Stroke;
 
 /// The identifier of the command that lays a drawing under the plans.
 pub const UNDERLAY_ADD: &str = "archbuilder.underlay.add";
 /// The identifier of the command that reads an underlay's file again.
 pub const UNDERLAY_RELOAD: &str = "archbuilder.underlay.reload";
+/// The identifier of the command that reads the lines of a picture into an underlay of lines.
+pub const UNDERLAY_TRACE: &str = "archbuilder.underlay.trace";
+/// The kind of an underlay whose lines are read from a picture or a page.
+pub const TRACED: &str = "traced";
 /// The identifier of the command that moves, turns and scales an underlay by picked points.
 pub const UNDERLAY_ALIGN: &str = "archbuilder.underlay.align";
 /// The identifier of the command that sets the layers and the plans an underlay is shown in.
@@ -140,6 +145,15 @@ pub struct ReloadUnderlay {
     /// The page of a PDF file; the one it shows when absent.
     #[serde(default)]
     pub page: Option<u32>,
+}
+
+/// Parameters of `archbuilder.underlay.trace`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TraceUnderlay {
+    /// The underlay with the picture; the selected one, or the only one, when absent.
+    #[serde(default)]
+    pub underlay: Option<IdParam>,
 }
 
 /// Parameters of `archbuilder.underlay.align`.
@@ -806,6 +820,153 @@ fn add(ctx: &mut Context<'_>, p: AddUnderlay) -> Result<Laid> {
     Ok(laid(id, file, true))
 }
 
+/// The fewest lines of a page that are a plan and not a frame around a scanned one.
+const PAGE_LINES: usize = 8;
+
+/// The lines of `picture`: those the page `page` of the PDF file `file` is drawn with, else those
+/// its pixels show. The first path is the edge of the picture.
+#[allow(clippy::cast_possible_truncation, reason = "coordinates on a picture")]
+fn lines_shown(picture: &Picture, page: Option<(Vec<u8>, u32)>) -> Result<(Drawing, u64)> {
+    let [wide, high] = picture.size;
+    // As the first path keeps it, so that a reload works out the same places.
+    let wide = f64::from(wide as f32);
+    let read = page.and_then(|(file, page)| {
+        crate::pdf_page::lines(file, usize::try_from(page).ok()?, MAX_PATHS / 2)
+    });
+    // Another file may be there by now.
+    let read = read.filter(|l| (l.height - high / wide).abs() < 0.01);
+    let mut out = Drawing::of_picture(picture.clone(), "frame".to_owned());
+    out.picture = None;
+    let (mut total, mut dropped) = (0, 0);
+    let mut add = |out: &mut Drawing, stroke: Stroke, points: Vec<[f64; 2]>| {
+        let known = out.layers.iter().position(|l| *l == stroke.layer);
+        let layer = known.unwrap_or_else(|| {
+            if out.layers.len() < MAX_LAYERS {
+                out.layers.push(stroke.layer);
+            }
+            out.layers.len() - 1
+        });
+        let Some(points) = cleaned(points.into_iter(), stroke.filled) else {
+            return;
+        };
+        if out.paths.len() >= MAX_PATHS || total + points.len() > MAX_POINTS {
+            dropped += 1;
+            return;
+        }
+        total += points.len();
+        out.paths.push(Line {
+            layer: u16::try_from(layer).unwrap_or(u16::MAX),
+            color: stroke.color,
+            weight: hundredths(stroke.weight / 100.0),
+            filled: stroke.filled,
+            points: points
+                .iter()
+                .map(|p| p.map(|v| (v * wide) as f32))
+                .collect(),
+        });
+    };
+    let mut read = read.unwrap_or_default();
+    if read.strokes.len() >= PAGE_LINES {
+        for mut stroke in std::mem::take(&mut read.strokes) {
+            let points = std::mem::take(&mut stroke.points);
+            if stroke.filled || points.len() < 5 {
+                add(&mut out, stroke, points);
+            } else {
+                for part in crate::trace::cut(&points) {
+                    add(&mut out, stroke.like(), part);
+                }
+            }
+        }
+    } else {
+        let pixels = underlay::pixels(&picture.file)
+            .ok_or_else(|| Error::new(codes::UNDERLAY_UNREADABLE))?;
+        let across = f64::from(pixels.width());
+        let lines = crate::trace::lines(&pixels, wide / across);
+        for line in lines {
+            let stroke = Stroke {
+                layer: if line.filled { "walls" } else { "lines" }.to_owned(),
+                color: [0; 3],
+                weight: 0.0,
+                filled: line.filled,
+                points: Vec::new(),
+            };
+            let points = line.points.iter().map(|p| p.map(|v| v / across)).collect();
+            add(&mut out, stroke, points);
+        }
+    }
+    let lines = out.paths.len();
+    for (text, strokes) in read.texts {
+        let first = out.paths.len();
+        for mut stroke in strokes {
+            let points = std::mem::take(&mut stroke.points);
+            add(&mut out, stroke, points);
+        }
+        let text = text.trim();
+        if out.paths.len() > first && !text.is_empty() {
+            out.texts.push(Text {
+                paths: (index(first), index(out.paths.len() - first)),
+                text: text.to_owned(),
+            });
+        }
+    }
+    if lines < 2 {
+        return Err(Error::new(codes::UNDERLAY_EMPTY));
+    }
+    Ok((out, dropped + read.dropped))
+}
+
+/// The page of a PDF file the record `values` shows.
+fn page_of(values: &[Option<Value>]) -> Option<u32> {
+    match values.get(field::PAGE) {
+        Some(Some(Value::I64(n))) => u32::try_from(*n).ok(),
+        _ => None,
+    }
+}
+
+fn trace(ctx: &mut Context<'_>, p: TraceUnderlay) -> Result<Laid> {
+    ctx.checkpoint()?;
+    let object = target(ctx, p.underlay)?;
+    let old =
+        underlay::drawing(&object.values).ok_or_else(|| Error::new(codes::UNDERLAY_INVALID))?;
+    let page = page_of(&object.values);
+    let from = |drawing, dropped| FromFile {
+        kind: TRACED,
+        drawing,
+        meters: 1.0,
+        pages: 1,
+        guessed: false,
+        dropped,
+    };
+    let Some(picture) = &old.picture else {
+        return Ok(laid(object.id, from(old, 0), false));
+    };
+    let path = types::text(&object.values, field::PATH).unwrap_or_default();
+    // Without the file the picture the record keeps tells the lines.
+    let file = page.and_then(|page| Some((content(ctx, Path::new(path)).ok()?, page)));
+    let (drawing, dropped) = lines_shown(picture, file)?;
+    ctx.checkpoint()?;
+    let stored = underlay::drawing_value(&drawing);
+    let site = spatial::site(ctx.snapshot()).ok_or_else(|| Error::new(codes::NO_STRUCTURE))?;
+    let mut values = object.values.clone();
+    let name = crate::link::name_for(ctx, UNDERLAY, None, path);
+    for (at, value) in [
+        (field::NAME, Value::String(name)),
+        (field::KIND, Value::String(TRACED.to_owned())),
+        (field::HASH, Value::String(hash_of(&stored))),
+        (field::DRAWING, stored),
+    ] {
+        *values
+            .get_mut(at)
+            .ok_or_else(|| Error::new(codes::UNDERLAY_INVALID))? = Some(value);
+    }
+    if let Some(hidden) = values.get_mut(field::HIDDEN) {
+        *hidden = None;
+    }
+    let id = archbuilder_commands::structure::create_record(ctx, UNDERLAY, site.id, values)?;
+    ctx.set_selection_after(vec![id]);
+    Ok(laid(id, from(drawing, dropped), true))
+}
+
 fn target(ctx: &Context<'_>, given: Option<IdParam>) -> Result<Arc<Object>> {
     named(ctx.snapshot(), ctx.selection(), given.map(|id| id.0))
         .ok_or_else(|| Error::new(codes::UNDERLAY_INVALID))
@@ -831,13 +992,25 @@ fn reload(ctx: &mut Context<'_>, p: ReloadUnderlay) -> Result<Laid> {
     let path = p.path.unwrap_or_else(|| recorded.clone());
     // The drawing keeps the origin it had, so it stays where it was placed.
     let old = underlay::drawing(&object.values).unwrap_or_default();
-    let width = old.picture.map(|p| p.size[0]);
-    let shown = match object.values.get(field::PAGE) {
-        Some(Some(Value::I64(n))) => u32::try_from(*n).unwrap_or(1),
-        _ => 1,
+    let traced = types::text(&object.values, field::KIND) == Some(TRACED);
+    let width = match &old.picture {
+        Some(picture) => Some(picture.size[0]),
+        // The edge of the picture is the first of the lines read from it.
+        None if traced => (old.paths.first()).and_then(|p| Some(f64::from(p.points.get(1)?[0]))),
+        None => None,
     };
-    let page = p.page.unwrap_or(shown);
-    let file = read(ctx, &path, p.unit, Some(old.base), (width, page))?;
+    let page = p.page.or_else(|| page_of(&object.values)).unwrap_or(1);
+    let mut file = read(ctx, &path, p.unit, Some(old.base), (width, page))?;
+    let paged = file.kind == "pdf";
+    if traced && let Some(picture) = &file.drawing.picture {
+        let pdf = if paged {
+            Some((content(ctx, Path::new(&path))?, page))
+        } else {
+            None
+        };
+        (file.drawing, file.dropped) = lines_shown(picture, pdf)?;
+        file.kind = TRACED;
+    }
     let stored = underlay::drawing_value(&file.drawing);
     let hash = hash_of(&stored);
     let changed = types::text(&object.values, field::HASH) != Some(hash.as_str());
@@ -847,7 +1020,7 @@ fn reload(ctx: &mut Context<'_>, p: ReloadUnderlay) -> Result<Laid> {
         let kind = Some(Value::String(file.kind.to_owned()));
         txn.modify(id, FieldPath::new("kind"), kind)?;
     }
-    let page = (file.kind == "pdf").then(|| Value::I64(page.into()));
+    let page = paged.then(|| Value::I64(page.into()));
     if object.values.get(field::PAGE) != Some(&page) {
         txn.modify(id, FieldPath::new("page"), page)?;
     }
@@ -1028,6 +1201,21 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             }
             .message_id,
             add,
+        )
+        .with_permissions(file),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            UNDERLAY_TRACE,
+            Msg {
+                message_id: "ab-cmd-underlay-trace-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-underlay-trace-description",
+            }
+            .message_id,
+            trace,
         )
         .with_permissions(file),
     )?;

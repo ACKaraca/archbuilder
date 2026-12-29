@@ -115,6 +115,8 @@ pub mod ui {
     pub const DRAINAGE: &str = "archbuilder.system.drainage_window";
     /// Opens or closes the window of earthquake and wind.
     pub const LATERAL: &str = "archbuilder.structure.lateral_window";
+    /// Opens or closes the window of free forms.
+    pub const FREE: &str = "archbuilder.view.free_window";
     /// Opens or closes the window of the solar panels.
     pub const SOLAR: &str = "archbuilder.view.solar_window";
     /// Opens or closes the window of cold, damp and noise.

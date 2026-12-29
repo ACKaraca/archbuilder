@@ -284,7 +284,7 @@ pub(crate) fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
 
 pub mod legend;
 pub mod pictorial;
-mod presentation;
+pub(crate) mod presentation;
 mod services;
 pub mod surface;
 pub mod symbols;
@@ -1388,7 +1388,12 @@ impl PlanSource<'_> {
     fn mass_object(&self, object: &Object) -> Option<SourceObject> {
         let mass = crate::mass::Mass::from_values(&object.values)?;
         let mut out = SourceObject::new(Category::Component.key(), styles(self.scale, self.tone));
-        let c = curve(&mass.points, true)?;
+        let ring: Vec<_> = mass
+            .bent_outline(0.0)
+            .iter()
+            .map(|p| [p[0], p[1]])
+            .collect();
+        let c = curve(&ring, true)?;
         out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY));
         Some(out)
     }

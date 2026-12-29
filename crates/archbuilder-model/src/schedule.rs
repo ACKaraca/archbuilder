@@ -147,6 +147,8 @@ coded! {
         Tiles = 35, "tiles";
         /// The members of frames, beam systems and trusses by length ([`crate::timber::cuts`]).
         MemberCuts = 36, "member_cuts";
+        /// The panels of masses by equal sides ([`crate::panels`]).
+        Panels = 37, "panels";
     }
 }
 
@@ -160,7 +162,7 @@ impl Category {
             Self::Rooms => ROOM,
             Self::Walls => WALL,
             Self::Areas => AREA,
-            Self::Masses => types::MASS,
+            Self::Masses | Self::Panels => types::MASS,
             Self::Circuits => CIRCUIT,
             Self::StructuralColumns => crate::types::COLUMN,
             Self::Framing => crate::types::BEAM,
@@ -205,6 +207,7 @@ impl Category {
                 | Self::Formwork
                 | Self::Tiles
                 | Self::MemberCuts
+                | Self::Panels
         )
     }
 
@@ -255,6 +258,7 @@ impl Category {
             Self::Formwork => &FORMWORK_COLUMNS,
             Self::Tiles => &TILE_COLUMNS,
             Self::MemberCuts => &MEMBER_CUT_COLUMNS,
+            Self::Panels => &PANEL_COLUMNS,
         }
     }
 
@@ -337,6 +341,15 @@ impl Category {
                 "count",
                 "total_length",
                 "volume",
+            ],
+            Self::Panels => &[
+                "mark",
+                "name",
+                "size",
+                "area",
+                "warp",
+                "count",
+                "total_area",
             ],
             Self::Tiles => &[
                 "room",
@@ -852,6 +865,18 @@ const MEMBER_CUT_COLUMNS: [Column; 9] = [
     read("mass", Measure::Number, true),
 ];
 
+/// The columns of the panels of masses. Their cells are made by [`panel_values`].
+const PANEL_COLUMNS: [Column; 8] = [
+    read("mark", Measure::Text, false),
+    read("name", Measure::Text, false),
+    read("size", Measure::Text, false),
+    read("area", Measure::Area, false),
+    read("warp", Measure::Length, false),
+    read(COUNT, Measure::Count, true),
+    read("total_area", Measure::Area, true),
+    read("volume", Measure::Volume, true),
+];
+
 /// The columns of the formwork. Their cells are made by [`formwork_values`].
 const FORMWORK_COLUMNS: [Column; 9] = [
     read("kind", Measure::Text, false),
@@ -991,6 +1016,25 @@ fn member_values(
             Cell::Number(cut.section.properties().area * total),
         ),
         ("mass", Cell::Number(cut.section.mass_per_meter() * total)),
+    ])
+}
+
+/// The cells of a kind of panels.
+fn panel_values(snapshot: &Snapshot, row: &crate::panels::Row) -> BTreeMap<&'static str, Cell> {
+    let total = row.area * count_f64(row.count);
+    let name = spatial::get(snapshot, row.mass)
+        .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+        .unwrap_or_default();
+    let sides: Vec<String> = row.sides.iter().map(i64::to_string).collect();
+    BTreeMap::from([
+        ("mark", Cell::Text(format!("{name} {}", row.number))),
+        ("name", Cell::Text(row.material.clone())),
+        ("size", Cell::Text(sides.join(" / "))),
+        ("area", Cell::Number(row.area)),
+        ("warp", millimeters(row.warp)),
+        (COUNT, Cell::Number(count_f64(row.count))),
+        ("total_area", Cell::Number(total)),
+        ("volume", Cell::Number(total * row.depth)),
     ])
 }
 
@@ -2441,6 +2485,11 @@ pub(crate) fn source_rows(
                 .into_iter()
                 .take(MAX_ROWS)
                 .map(|c| (member_values(snapshot, language, &c), vec![c.source]))
+                .collect(),
+            Category::Panels => crate::panels::rows(snapshot)
+                .into_iter()
+                .take(MAX_ROWS)
+                .map(|r| (panel_values(snapshot, &r), vec![r.mass]))
                 .collect(),
             Category::Tiles => crate::tiling::rows(snapshot)
                 .into_iter()

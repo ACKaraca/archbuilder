@@ -241,9 +241,16 @@ fn form(plan: &Plan, rules: &Rules) -> Vec<Finding> {
     let room = wings::room_on_site(&plan.brief, rules, storeys);
     if let (Some(site), Some(room)) = (plan.brief.site, room) {
         let ends = |axis: usize| {
+            // A plot is turned with the building on it.
             let far = |b: &BuildingPlan| {
+                let around = crate::emit::site_rect(b);
                 let f = b.footprint;
-                b.origin.get(axis).copied().unwrap_or(0) + if axis == 0 { f.x1 } else { f.y1 }
+                match (plan.buildings.len(), axis) {
+                    (1, 0) => f.x1,
+                    (1, _) => f.y1,
+                    (_, 0) => around.x1,
+                    _ => around.y1,
+                }
             };
             plan.buildings.iter().map(far).max().unwrap_or(0)
         };

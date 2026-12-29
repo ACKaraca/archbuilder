@@ -196,6 +196,21 @@ pub enum Attached {
     Row,
 }
 
+/// How several buildings, or groups of attached houses, are laid out on their site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    /// In straight rows.
+    #[default]
+    Rows,
+    /// In rows, turned to the left and to the right in turn.
+    Zigzag,
+    /// Around an open court that the entrances look to.
+    Court,
+    /// Along an arc whose middle the entrances look to.
+    Arc,
+}
+
 /// The size of the site.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -259,6 +274,11 @@ pub struct Brief {
     pub buildings: Option<u32>,
     /// How several houses stand beside each other, or how one building stands on its plot.
     pub attached: Option<Attached>,
+    /// How several buildings are laid out; in rows when it is left out.
+    pub layout: Option<Layout>,
+    /// How far the buildings are turned from the axes of the plan, in whole degrees
+    /// counterclockwise, -90 to 90.
+    pub turn: Option<i32>,
     /// How many of the rooms the building is for, 1 to 400: classrooms of a school, guest rooms
     /// of a hotel or a student residence, consulting rooms of a clinic, single offices of an
     /// office or public building.
@@ -330,6 +350,10 @@ pub struct FullBrief {
     pub buildings: u32,
     /// How several houses stand beside each other, or how one building stands on its plot.
     pub attached: Attached,
+    /// How several buildings are laid out.
+    pub layout: Layout,
+    /// How far they are turned, in degrees counterclockwise.
+    pub turn: i32,
     /// How many of the main rooms the building has; 0 when it follows from the area.
     pub main_rooms: u32,
     /// Bedrooms of a house.
@@ -551,6 +575,8 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
         .buildings
         .unwrap_or(if kind == BuildingType::Estate { 4 } else { 1 });
     ranged("buildings", f64::from(buildings), 1.0, 40.0)?;
+    let turn = brief.turn.unwrap_or(0);
+    ranged("turn", f64::from(turn), -90.0, 90.0)?;
     let street = brief.street.unwrap_or(Side::South);
     if street != Side::South && (buildings > 1 || kind == BuildingType::Estate) {
         // Several buildings are laid out along a street in the south.
@@ -622,6 +648,8 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
         unit_mix: mix(&brief.unit_mix)?,
         buildings,
         attached: brief.attached.unwrap_or_default(),
+        layout: brief.layout.unwrap_or_default(),
+        turn,
         main_rooms,
         bedrooms,
         occupants,

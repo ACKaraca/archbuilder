@@ -256,8 +256,14 @@ fn prism(snapshot: &Snapshot, object: &Object) -> Option<(Vec<[f64; 2]>, f64, f6
                 return None;
             }
             // Around every level of it: the shadow is a hull anyway.
-            let around = mass.levels().iter().flat_map(|t| mass.ring(*t)).collect();
-            Some((around, base, base + mass.height))
+            let around = mass
+                .levels()
+                .iter()
+                .flat_map(|t| mass.bent_ring(*t))
+                .map(|p| [p[0], p[1]])
+                .collect();
+            let (_, high) = mass.extent();
+            Some((around, base, base + high))
         }
         _ => None,
     }

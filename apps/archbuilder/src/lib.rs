@@ -86,6 +86,7 @@ mod filter_editor;
 pub mod floor_sketch;
 pub mod floor_tool;
 mod frame_window;
+mod free_window;
 pub mod geometry_tools;
 mod graph_window;
 pub mod graphics_panel;

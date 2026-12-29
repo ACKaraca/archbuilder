@@ -270,6 +270,7 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("tiling" | "karolaj", []) => Intent::new(ui::TILING),
         ("frame" | "karkas", []) => Intent::new(ui::FRAME),
         ("lateral" | "deprem" | "yatayyuk" | "yatayyük", []) => Intent::new(ui::LATERAL),
+        ("freeform" | "serbestbicim" | "serbestbiçim", []) => Intent::new(ui::FREE),
         ("solar" | "gunespaneli" | "güneşpaneli", []) => Intent::new(ui::SOLAR),
         ("envelope" | "yogusma" | "yoğuşma" | "sesyalitimi", []) => Intent::new(ui::ENVELOPE),
         ("drainage" | "yagmursuyu" | "yağmursuyu" | "pissu", []) => Intent::new(ui::DRAINAGE),
@@ -1573,6 +1574,10 @@ impl WallInteraction {
             }
             ui::LATERAL => {
                 crate::lateral_window::toggle();
+                Ok(())
+            }
+            ui::FREE => {
+                crate::free_window::toggle();
                 Ok(())
             }
             ui::SOLAR => {

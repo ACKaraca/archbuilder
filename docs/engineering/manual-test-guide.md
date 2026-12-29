@@ -887,8 +887,8 @@ the layers with what they show. Correct a layer that is wrong and choose **Make 
 and rooms it made and what it guessed; the project is unchanged. **Apply**. **Expect:** the elements
 lie on the lines of the drawing in the plan. One undo removes them all.
 
-**T-5.34.2 Nothing to read.** Choose **To model** in a project without an underlay, then with a
-picture. **Expect:** the window says what is missing.
+**T-5.34.2 Nothing to read.** Choose **To model** in a project without an underlay. **Expect:** the
+window says what is missing. For a picture see 5.95.
 
 ### 5.35 Release 0.2.6: what to try by hand on Windows
 
@@ -1629,6 +1629,28 @@ does not show the inner layers.
 1. Open a section, select a window and drag it up and to the side. **Expect:** it moves both ways in steps of 5 cm; one Undo takes both back.
 2. Drag a level line up. **Expect:** the storey goes along.
 3. Choose **Detail line** and click two corners of the drawing. **Expect:** the line snaps to them and stays in this view only.
+
+### 5.94 Free forms
+
+1. Draw a mass, open the 3D view and select it. **Expect:** small squares on its corners, the middles of its sides and its top.
+2. Drag one outward, another up with Ctrl. **Expect:** a dashed preview with the distance; then the body bends around the place. One Undo takes one back.
+3. Open **Free form**, choose **Diamonds** and **Lay panels**. **Expect:** panels all over the body and the count of kinds; warped panels are named, triangles are not.
+4. Choose **Frame behind…** and then **Frame**. **Expect:** members under the joints that follow when the mass is pulled again.
+5. Choose **Panel list**. **Expect:** a schedule with a line for every kind.
+
+### 5.95 A model from a picture or a PDF page
+
+1. Lay a PDF floor plan written by a drafting program with **Exchange > Underlay**, and give it its true size with **Align** and a known length.
+2. Choose **To model**. **Expect:** the window says that the underlay is a picture. **Read the lines**. **Expect:** a second underlay with the lines of
+   the page is chosen, with the layers or pens of the file. Say which layer holds the walls if none is named for it, and **Make the model**.
+   **Expect:** a proposal as in T-5.34.1, with the names of the rooms.
+3. Do the same with a scan or a photo from straight above. **Expect:** layers `walls` and `lines`; walls and doors are proposed, rooms have no names.
+
+### 5.96 Several buildings at angles
+
+1. In the assistant ask for "avlu etrafında 4 blok site, 3 katlı". **Expect:** the blocks look to a court; no two are closer than on the site of
+   blocks in rows. Accept. **Expect:** rooms, structure, services and site stand with the blocks, and each block has its plans.
+2. Ask for "20 derece dönük 2 katlı ofis" in a new project. **Expect:** the walls stand 20 degrees counterclockwise and the plan keeps north up.
 
 ## 6. The CLI
 

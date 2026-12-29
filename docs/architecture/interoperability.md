@@ -139,6 +139,16 @@ hidden layers.
 | Sheets | A published PDF or SVG shows underlays; a DXF file leaves pictures out and its loss report counts them (`ab.io.dxf.picture`) |
 | Export | An underlay is not written to IFC or a mesh; the IFC loss report lists it |
 
+`archbuilder.underlay.trace` reads the lines a picture or page shows into an underlay of lines of its own at the
+same place, which the next section makes a model from:
+
+| Aspect | Rule |
+|---|---|
+| Page drawn by a program | Its own lines, fills and texts from the file it was laid from; the layers of the file, else one layer a pen (`0.35 mm #000000`) or fill; white fills are left out; lines are cut at sharp corners |
+| Picture, scanned page, or no file | Its pixels (`trace.rs`): ink is what is darker than two thirds of the paper around it; parts at least 6 cm and 5 pixels thick are outlined on the layer `walls`, the rest becomes lines along its middle on `lines`, arcs true arcs; pieces under 45 cm are letters and left out |
+| Straightening | Lines nearly square to the main direction are brought to one line each; a page that is not quite straight keeps its turn |
+| Texts | Those of a PDF page, unseen ones of a scan too; writing in pixels is not read |
+
 **To model** (`archbuilder.view.trace`, the assistance panel) proposes elements from the lines of a DXF
 or DWG underlay on one storey. `archbuilder-model/src/recognize.rs` reads the lines and texts and
 changes nothing: walls are pairs of parallel lines whose layers are joined, doors and windows are what
@@ -157,7 +167,7 @@ Scans are read as a stream by `cloud` in `archbuilder-io`; packed LAS by `laz` (
 A file that makes one of them panic is refused as unreadable.
 
 PDF pages are drawn by `hayro` (Rust, no `unsafe`, Apache-2.0 or MIT), called only in
-`archbuilder-io/src/pdf_page.rs`. The technology baseline of `arc-core` names PDFium, which runs in
+`archbuilder-io/src/pdf_page.rs`, which also reads the lines and texts of a page. The technology baseline of `arc-core` names PDFium, which runs in
 `arc-worker` and is not built yet; when it is, that file is the one to change.
 
 ### DXF publishing as implemented

@@ -114,6 +114,7 @@ pub fn pair(brief: &FullBrief, rules: &Rules) -> Result<BuildingPlan> {
     Ok(BuildingPlan {
         name: brief.name.clone(),
         origin: [0, 0],
+        turn: 0,
         footprint: Rect::new(0, 0, length, depth),
         storeys,
         stairs,

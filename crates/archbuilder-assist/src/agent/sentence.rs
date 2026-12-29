@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use crate::brief::{Attached, Brief, BuildingType, RoofKind, Shape, SiteBrief, UnitShare};
+use crate::brief::{Attached, Brief, BuildingType, Layout, RoofKind, Shape, SiteBrief, UnitShare};
 use crate::geom::Side;
 
 /// A piece of the text.
@@ -714,6 +714,7 @@ pub fn read(text: &str, language: &str) -> Reading {
         houses(&mut r);
     }
     street(&mut r);
+    layout(&mut r);
     shops(&mut r, named.is_none());
     dwellings(&mut r, named.is_none());
     shape(&mut r);
@@ -776,6 +777,71 @@ fn stands(r: &mut Reader) -> bool {
     };
     r.brief.attached = Some(attached);
     true
+}
+
+const LAYOUTS: &[(Layout, &[&str])] = &[
+    (
+        Layout::Court,
+        &[
+            "ortak avlu",
+            "avlu",
+            "around a court",
+            "around a common court",
+            "around a garden",
+            "courtyard",
+        ],
+    ),
+    (
+        Layout::Arc,
+        &["yay", "hilal", "kavis", "arc", "crescent", "curve"],
+    ),
+    (
+        Layout::Zigzag,
+        &["zikzak", "zigzag", "zig zag", "balıksırtı", "herringbone"],
+    ),
+];
+
+/// How several buildings are laid out and how far all are turned: "avlu etrafında 6 blok",
+/// "20 derece dönük".
+fn layout(r: &mut Reader) {
+    let kind = r.brief.building_type;
+    let many = r.brief.buildings.unwrap_or(1) > 1;
+    if kind == BuildingType::Estate || kind == BuildingType::House && many {
+        r.brief.layout = LAYOUTS
+            .iter()
+            .find_map(|(layout, words)| r.any(words).then_some(*layout));
+        if r.brief.layout.is_some() {
+            r.any(&[
+                "etrafında",
+                "çevresinde",
+                "boyunca",
+                "biçiminde",
+                "şeklinde",
+            ]);
+        }
+    }
+    const TURNED: &[&str] = &[
+        "dönük", "döndür", "çevril", "açı", "turned", "rotated", "angle", "skew",
+    ];
+    let at = |phrases: &[&str], i: usize| phrases.iter().any(|p| starts(&r.tokens, i, p));
+    let found =
+        (0..r.tokens.len()).find_map(|i| {
+            let Some(Token::Number(value)) = r.tokens.get(i) else {
+                return None;
+            };
+            // "turned 20 degrees", "20 derece açılı", "20 derece sağa dönük".
+            let near = i.saturating_sub(3)..(i + 5).min(r.tokens.len());
+            let turned = near.clone().find(|k| at(TURNED, *k))?;
+            let right = near.clone().any(|k| at(&["sağa", "clockwise"], k));
+            (at(&["derece", "degree"], i + 1) && value.fract() == 0.0 && *value <= 90.0)
+                .then_some((i.min(turned)..(i + 1).max(turned) + 1, *value, right))
+        });
+    if let Some((range, value, right)) = found {
+        #[allow(clippy::cast_possible_truncation, reason = "at most 90")]
+        let turn = value as i32;
+        r.brief.turn = Some(if right { -turn } else { turn });
+        r.mark(range, true);
+    }
 }
 
 const STREET: &[&str] = &["yol", "cadde", "sokak", "sokağ", "street", "road"];
@@ -1603,6 +1669,37 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn a_layout_and_a_turn_are_read() {
+        use Layout::{Arc, Court, Zigzag};
+        for (text, buildings, layout, turn) in [
+            ("avlu etrafında 6 bloklu site", 6, Some(Court), None),
+            (
+                "zikzak yerleşimli 5 bloklu site, 15 derece dönük",
+                5,
+                Some(Zigzag),
+                Some(15),
+            ),
+            ("8 detached houses along a crescent", 8, Some(Arc), None),
+            (
+                "an estate of 4 blocks turned 30 degrees clockwise",
+                4,
+                None,
+                Some(-30),
+            ),
+        ] {
+            let b = brief_from_text(text, "en");
+            assert_eq!(
+                (b.buildings, b.layout, b.turn),
+                (Some(buildings), layout, turn),
+                "{text}"
+            );
+        }
+        // One building with a court is a form, and the slope of a roof is no turn.
+        let one = brief_from_text("avlulu ofis, 30 derece eğimli çatı", "tr");
+        assert_eq!((one.layout, one.turn), (None, None));
     }
 
     #[test]

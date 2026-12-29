@@ -202,3 +202,87 @@ fn a_top_with_a_narrow_notch_is_closed_by_a_level_slab() {
     assert!(built["roof"].is_null());
     assert!(built["floors"].as_array().unwrap().len() >= 2);
 }
+
+#[test]
+fn a_mass_is_pulled_paneled_framed_and_built() {
+    let env = Env::new();
+    let mass = env
+        .run(
+            "archbuilder.mass.create",
+            json!({"points": [[0.0, 0.0], [12.0, 0.0], [12.0, 9.0], [0.0, 9.0]], "height": 6.0}),
+        )
+        .unwrap()
+        .value["mass"]
+        .clone();
+    let volume = |params: serde_json::Value| {
+        let made = env.run("archbuilder.mass.pull", params).unwrap().value;
+        (
+            made["pulls"].as_u64().unwrap(),
+            made["volume"].as_f64().unwrap(),
+        )
+    };
+    let at = [6.0, 0.0, 3.0];
+    let out = volume(json!({"mass": mass, "at": at, "by": [0.0, -2.0, 0.0], "reach": 4.0}));
+    assert_eq!(out.0, 1);
+    assert!(out.1 > 648.0 + 10.0, "{out:?}");
+    // At the same place the pull is replaced and keeps its reach.
+    let less = volume(json!({"mass": mass, "at": at, "by": [0.0, -1.0, 0.0]}));
+    assert!(less.0 == 1 && less.1 < out.1 && less.1 > 650.0, "{less:?}");
+    // Through the other side is refused, and so is a pull without a place.
+    for params in [
+        json!({"mass": mass, "at": at, "by": [0.0, 60.0, 0.0], "reach": 60.0}),
+        json!({"mass": mass}),
+        json!({"mass": mass, "at": at, "by": [0.0, 1.0, 0.0], "reach": 0.0}),
+    ] {
+        assert!(env.run("archbuilder.mass.pull", params).is_err());
+    }
+    let laid = env
+        .run(
+            "archbuilder.mass.panels",
+            json!({"mass": mass, "width": 1.5, "height": 1.5, "pattern": "triangle"}),
+        )
+        .unwrap()
+        .value;
+    assert!(laid["panels"].as_u64().unwrap() > 2 * 28 * 4, "{laid}");
+    assert!(laid["warp"].as_f64().unwrap() < 1.0e-6, "{laid}");
+    let laid = env
+        .run(
+            "archbuilder.mass.panels",
+            json!({"mass": mass, "pattern": "grid"}),
+        )
+        .unwrap()
+        .value;
+    assert!(laid["warp"].as_f64().unwrap() > 1.0e-4, "{laid}");
+    // The members lie on the grid of the panels, behind them.
+    let framed = env
+        .run("archbuilder.frame.set", json!({"hosts": [mass]}))
+        .unwrap()
+        .value;
+    assert!(framed["members"].as_u64().unwrap() > 200, "{framed}");
+    // The bent storeys get floors, and walls short enough to build.
+    let built = env
+        .run(
+            "archbuilder.mass.build",
+            json!({"mass": mass, "parts": ["walls", "floors"]}),
+        )
+        .unwrap()
+        .value;
+    let (walls, floors) = (
+        built["walls"].as_array().unwrap().len(),
+        built["floors"].as_array().unwrap().len(),
+    );
+    assert!(
+        floors >= 1 && walls > 4 * floors && walls < 24 * floors,
+        "{walls} {floors}"
+    );
+    let gone = volume(json!({"mass": mass, "clear": true}));
+    assert!(gone.0 == 0 && (gone.1 - 648.0).abs() < 1.0e-6, "{gone:?}");
+    let off = env
+        .run(
+            "archbuilder.mass.panels",
+            json!({"mass": mass, "remove": true}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(off["panels"].as_u64(), Some(0));
+}

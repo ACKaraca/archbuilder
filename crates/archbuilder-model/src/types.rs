@@ -2364,6 +2364,10 @@ pub mod mass {
     pub const VOID: usize = PINNED + 6;
     /// Whether the 3D view draws only its edges.
     pub const FRAME: usize = PINNED + 7;
+    /// The places where its body is pulled out or pushed in ([`crate::mass::Pull`]).
+    pub const PULLS: usize = PINNED + 8;
+    /// The panels on its body, as text ([`crate::panels::Panels`]).
+    pub const PANELS: usize = PINNED + 9;
 }
 
 /// Field positions of `archbuilder.body_join`.
@@ -2626,7 +2630,7 @@ pub(crate) fn name_field(aspect: &str) -> FieldDecl {
         .in_aspect(aspect)
 }
 
-fn text_field(name: &str, max: u64) -> FieldDecl {
+pub(crate) fn text_field(name: &str, max: u64) -> FieldDecl {
     FieldDecl::new(name, ValueType::String)
         .optional()
         .with_bound(Bound::Length { max })
@@ -5112,7 +5116,7 @@ pub const MATERIAL_KEYS: [&str; 9] = [
 /// What makes a beam system the frame of a roof, a wall or a floor.
 fn frame_fields() -> Vec<FieldDecl> {
     let mut host = reference_to(ROOF);
-    host.targets = [ROOF, WALL, FLOOR]
+    host.targets = [ROOF, WALL, FLOOR, MASS]
         .iter()
         .filter_map(|k| TypeKey::new(*k).ok())
         .collect();
@@ -5298,7 +5302,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![crate::structural::kinks_field()],
         ],
         FOUNDATION => vec![crate::foundation::stem_fields(), material_field()],
-        MASS => vec![crate::mass::late_fields()],
+        MASS => vec![crate::mass::late_fields(), crate::mass::free_fields()],
         CIRCUIT => vec![vec![
             text_field("curve", 1),
             FieldDecl::new("residual", ValueType::F64)
@@ -5941,6 +5945,8 @@ mod tests {
                     ("belly", mass::BELLY),
                     ("void", mass::VOID),
                     ("frame", mass::FRAME),
+                    ("pulls", mass::PULLS),
+                    ("panels", mass::PANELS),
                 ],
             ),
             (

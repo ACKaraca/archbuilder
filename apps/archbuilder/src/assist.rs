@@ -1347,7 +1347,7 @@ impl AssistPanel {
     }
 
     /// The window that makes elements from an underlay, and the job it starts.
-    fn trace_form(&mut self, ui: &Ui, cx: &PanelContext<'_>, tab: TabId) {
+    fn trace_form(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, tab: TabId) {
         let Ok(document) = cx.app.tab(tab).map(|t| t.document()) else {
             return;
         };
@@ -1361,7 +1361,14 @@ impl AssistPanel {
             self.trace.open_on(&snapshot, &selected(cx), active);
         }
         let idle = self.talk(tab).job.is_none();
-        let Some((ask, name)) = self.trace.show(ui, localize, &snapshot, idle) else {
+        let shown = self.trace.show(ui, localize, &snapshot, idle);
+        if let Some(id) = self.trace.picture.take() {
+            let read = Intent::new(archbuilder_io::underlay::UNDERLAY_TRACE);
+            let read = read.with("underlay", id.to_string());
+            cx.actions
+                .push(Action::Line(arc_ui::LineAction::Invoke(read)));
+        }
+        let Some((ask, name)) = shown else {
             return;
         };
         let seed = self.seed(cx);

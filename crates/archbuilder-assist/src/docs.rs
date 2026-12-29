@@ -233,8 +233,7 @@ fn views(
     many: bool,
 ) {
     let f = building.footprint;
-    let [ox, oy] = building.origin;
-    let at = |x: Mm, y: Mm| json!([meters(x + ox), meters(y + oy)]);
+    let at = |x: Mm, y: Mm| json!(building.place([x, y]));
     let id = reference(format!("b{b}"));
     let middle = [f.x0 + f.width() / 2, f.y0 + f.depth() / 2];
     let [x, y] = cuts(building, b, built);
@@ -269,13 +268,14 @@ fn views(
     close_elevations(
         out,
         &std::array::from_fn(|i| reference(format!("b{b}.elevation.{i}"))),
-        [f.x0 + ox, f.y0 + oy, f.x1 + ox, f.y1 + oy],
+        [f.x0, f.y0, f.x1, f.y1],
         [Side::West, Side::East, Side::South, Side::North].map(past),
         ELEVATION * plan_scale(building) + projection(building),
+        |p| building.place(p),
     );
     if b == 0 {
         let size = meters(f.width().max(f.depth()).max(height(building)));
-        let (cx, cy) = (meters(middle[0] + ox), meters(middle[1] + oy));
+        let [cx, cy] = building.place(middle);
         let half = meters(height(building)) / 2.0;
         let word = plan.brief.text("Perspective", "Perspektif");
         // One view shows all the buildings of a plan.
@@ -382,6 +382,7 @@ pub(crate) fn close_elevations(
     [x0, y0, x1, y1]: [Mm; 4],
     [w, e, s, n]: [Mm; 4],
     away: Mm,
+    place: impl Fn([Mm; 2]) -> [f64; 2],
 ) {
     let (west, east) = (x0 - w, x1 + e);
     let (south, north) = (y0 - s, y1 + n);
@@ -394,12 +395,12 @@ pub(crate) fn close_elevations(
     for (view, (start, end)) in views.iter().zip(lines) {
         for (field, value) in ["start_x", "start_y", "end_x", "end_y"]
             .into_iter()
-            .zip(start.into_iter().chain(end))
+            .zip(place(start).into_iter().chain(place(end)))
         {
             out.push(
                 Step::new(
                     "archbuilder.view.set",
-                    json!({"view": view, "field": field, "value": meters(value)}),
+                    json!({"view": view, "field": field, "value": value}),
                 )
                 .optional(),
             );
@@ -620,8 +621,7 @@ impl RoofNote {
 /// The size of the roof, its slope and its height on the plan of the roof.
 fn roof_plan(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan) {
     let f = building.footprint;
-    let [ox, oy] = building.origin;
-    let at = |x: Mm, y: Mm| [meters(x + ox), meters(y + oy)];
+    let at = |x: Mm, y: Mm| building.place([x, y]);
     let scale = plan_scale(building);
     let view = plan_view(storey_name(b, building.storeys.len()));
     let [near, _] = CHAINS;
@@ -706,8 +706,9 @@ pub fn plan_scale(building: &BuildingPlan) -> Mm {
 }
 
 fn building_sheet(building: &BuildingPlan) -> (Mm, Paper) {
-    let f = building.footprint;
-    sheet_of([f.width(), f.depth()], projection(building))
+    // A turned building takes more of the paper.
+    let around = crate::emit::site_rect(building);
+    sheet_of([around.width(), around.depth()], projection(building))
 }
 
 /// The largest scale at which there are two drawings or more on a sheet.
@@ -784,7 +785,9 @@ fn sheets(
     };
     let tall = height(building) + rise + 500;
     let (plan_scale, paper) = building_sheet(building);
-    let [width, depth] = plan_size([f.width(), f.depth()], projection(building), plan_scale);
+    let around = crate::emit::site_rect(building);
+    let around = [around.width(), around.depth()];
+    let [width, depth] = plan_size(around, projection(building), plan_scale);
     // The storeys and the roof.
     let plans: Vec<Drawing> = (0..=building.storeys.len())
         .map(|k| Drawing {

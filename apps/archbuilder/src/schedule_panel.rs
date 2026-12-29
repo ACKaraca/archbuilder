@@ -53,7 +53,7 @@ const ITEM_DELETE: Message = Message {
 const ADD: Message = Message {
     message_id: "ab-schedules-add",
 };
-const NEW: [(Category, Message); 37] = [
+const NEW: [(Category, Message); 38] = [
     (
         Category::PriceAnalysis,
         Message {
@@ -88,6 +88,12 @@ const NEW: [(Category, Message); 37] = [
         Category::MemberCuts,
         Message {
             message_id: "ab-schedules-new-member-cuts",
+        },
+    ),
+    (
+        Category::Panels,
+        Message {
+            message_id: "ab-schedules-new-panels",
         },
     ),
     (
@@ -290,7 +296,7 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 118] = [
+const COLUMNS: [(&str, Message); 121] = [
     (
         "room",
         Message {
@@ -301,6 +307,24 @@ const COLUMNS: [(&str, Message); 118] = [
         "surface",
         Message {
             message_id: "ab-schedule-col-surface",
+        },
+    ),
+    (
+        "size",
+        Message {
+            message_id: "ab-schedule-col-size",
+        },
+    ),
+    (
+        "warp",
+        Message {
+            message_id: "ab-schedule-col-warp",
+        },
+    ),
+    (
+        "total_area",
+        Message {
+            message_id: "ab-schedule-col-total-area",
         },
     ),
     (

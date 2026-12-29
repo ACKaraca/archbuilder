@@ -213,6 +213,33 @@ fn the_rooms_of_every_kind_of_building_are_closed() {
     }
 }
 
+#[test]
+fn turned_buildings_have_their_rooms_stand_apart_and_get_every_part() {
+    for brief in [
+        r#"{"building_type":"estate","buildings":4,"units":2,"storeys":2,"layout":"court","turn":15}"#,
+        r#"{"building_type":"house","buildings":3,"storeys":1,"layout":"arc"}"#,
+        r#"{"building_type":"house","buildings":4,"attached":"twin","storeys":1,"layout":"zigzag"}"#,
+        r#"{"building_type":"office","storeys":2,"gross_area":600,"turn":-35}"#,
+    ] {
+        rooms_are_as_planned(brief);
+    }
+    let brief = r#"{"building_type":"house","buildings":2,"storeys":1,"layout":"zigzag"}"#;
+    let brief = serde_json::from_str(brief).unwrap();
+    let env = env();
+    let rules = archbuilder_assist::Rules::named("default").unwrap();
+    let plan = archbuilder_assist::plan_with(&brief, &rules).unwrap();
+    let mut options = RunOptions::new(1, "generate");
+    options.finish = Some(plan.brief.finish(&rules));
+    let steps = emit::steps(&plan, &Target::NewProject);
+    let report = run(&env.registry, &env.document, &env.session, &steps, &options)
+        .unwrap_or_else(|e| panic!("{:?}", e.details()));
+    assert_eq!(report.skipped, Vec::new());
+    assert_eq!(report.parts.len(), 4, "{:?}", report.parts);
+    let snapshot = env.document.snapshot();
+    let found = problems(&snapshot, &snapshot).to_string();
+    assert!(!found.contains("ab.assist."), "{found}");
+}
+
 /// The figures of a proposal are the figures of the document after it was applied, and both are
 /// what the sentence asked for.
 #[test]

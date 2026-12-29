@@ -780,21 +780,9 @@ fn dress(
     bodies: &mut Bodies,
 ) {
     let mut named = |part: &mut Cow<'static, str>, layer: &str| {
-        let Some(material) = library.get(layer) else {
-            return;
-        };
-        let name = material_name(&material.name);
-        shades.entry(name.clone()).or_insert_with(|| {
-            let c = material.shade();
-            Look {
-                color: [c.r, c.g, c.b],
-                opacity: c.a,
-                covering: library
-                    .id(layer)
-                    .and_then(|id| texture::covering(snapshot, id)),
-            }
-        });
-        *part = Cow::Owned(name);
+        if let Some(name) = shaded(snapshot, library, shades, layer) {
+            *part = Cow::Owned(name);
+        }
     };
     if key == COMPONENT {
         for (part, _) in bodies.iter_mut() {
@@ -1169,6 +1157,49 @@ pub(crate) fn element_meshes_of(
     Ok(out)
 }
 
+/// The look of the material `layer` of the library put into `shades`: its name in the file.
+fn shaded(
+    snapshot: &Snapshot,
+    library: &Library,
+    shades: &mut Shades,
+    layer: &str,
+) -> Option<String> {
+    let material = library.get(layer)?;
+    let name = material_name(&material.name);
+    shades.entry(name.clone()).or_insert_with(|| {
+        let c = material.shade();
+        Look {
+            color: [c.r, c.g, c.b],
+            opacity: c.a,
+            covering: library
+                .id(layer)
+                .and_then(|id| texture::covering(snapshot, id)),
+        }
+    });
+    Some(name)
+}
+
+/// The panels of the mass `object` in meters with the name of their material in the file.
+fn mass_panels(
+    snapshot: &Snapshot,
+    library: &Library,
+    shades: &mut Shades,
+    object: &Object,
+) -> Option<(Cow<'static, str>, TriMesh)> {
+    let (mesh, material) = archbuilder_model::panels::mesh(snapshot, object)?;
+    let name = shaded(snapshot, library, shades, &material);
+    Some((name.map_or("panel".into(), Cow::Owned), mesh))
+}
+
+fn scaled(mesh: &TriMesh, scale: f64, limits: &Limits) -> Result<TriMesh> {
+    let positions = mesh
+        .positions()
+        .iter()
+        .map(|p| Point3::new(p.x * scale, p.y * scale, p.z * scale))
+        .collect();
+    TriMesh::new(positions, mesh.triangles().to_vec(), limits)
+}
+
 /// The meshes of the element `id` in meters, each with the look of its material;
 /// `None` for an element without a body of its own kind.
 pub(crate) fn colored(
@@ -1178,6 +1209,11 @@ pub(crate) fn colored(
 ) -> Option<Vec<(TriMesh, Look)>> {
     let object = spatial::get(snapshot, id)?;
     let key = spatial::type_of(snapshot, id)?;
+    if *key == *types::MASS {
+        let mut shades = Shades::new();
+        let (name, mesh) = mass_panels(snapshot, library, &mut shades, &object)?;
+        return Some(vec![(mesh, look_of(&name, &shades))]);
+    }
     let key = *BODY_KINDS.iter().find(|k| ***k == *key)?;
     let mut parts = bodies(snapshot, key, &object).ok()??;
     let mut shades = Shades::new();
@@ -1293,14 +1329,8 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
             continue;
         }
         let name = name_of(&object);
-        let mesh = archbuilder_model::foreign::mesh(&object.values).and_then(|m| {
-            let positions = m
-                .positions()
-                .iter()
-                .map(|p| Point3::new(p.x * scale, p.y * scale, p.z * scale))
-                .collect();
-            TriMesh::new(positions, m.triangles().to_vec(), &options.limits).ok()
-        });
+        let mesh = archbuilder_model::foreign::mesh(&object.values)
+            .and_then(|m| scaled(&m, scale, &options.limits).ok());
         match mesh {
             Some(mesh) if mesh.triangle_count() > 0 => entries.push(Entry {
                 id: Some(object.id),
@@ -1316,6 +1346,30 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
                 count: 1,
             }),
         }
+    }
+    // Of a mass only its panels are something to build.
+    let mut paneled = BTreeSet::new();
+    for object in spatial::objects(snapshot, types::MASS) {
+        options.cancel.check()?;
+        if !wanted(object.id) {
+            continue;
+        }
+        let Some((material, mesh)) = mass_panels(snapshot, &library, &mut shades, &object) else {
+            continue;
+        };
+        let mesh = scaled(&mesh, scale, &options.limits)?;
+        let look = shades.get(material.as_ref()).filter(|_| textured);
+        let mesh = match look.and_then(|l| l.covering.as_ref()) {
+            Some(c) => laid(&mesh, scale, c, &options.limits)?,
+            None => mesh,
+        };
+        paneled.insert(object.id);
+        entries.push(Entry {
+            id: Some(object.id),
+            key: types::MASS,
+            label: label(&name_of(&object), object.id),
+            parts: vec![(material, mesh)],
+        });
     }
     let hosted = spatial::objects(snapshot, types::FAMILY_INSERT)
         .iter()
@@ -1333,7 +1387,7 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
     for key in BODYLESS {
         let count = spatial::objects(snapshot, key)
             .iter()
-            .filter(|o| wanted(o.id))
+            .filter(|o| wanted(o.id) && !paneled.contains(&o.id))
             .count();
         if count > 0 {
             losses.push(Loss {

@@ -794,6 +794,7 @@ impl Sketch {
         Some(BuildingPlan {
             name: brief.name.clone(),
             origin: [0, 0],
+            turn: 0,
             footprint: Rect::new(0, 0, w, d),
             stairs: well.stairs(count, &axes, skew),
             elevators: well.elevator(&axes, skew),

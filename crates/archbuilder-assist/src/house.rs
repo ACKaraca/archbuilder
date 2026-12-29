@@ -196,6 +196,7 @@ fn two_wings(brief: &FullBrief, rules: &Rules, l: bool, rng: &mut Rng) -> Result
     Ok(BuildingPlan {
         name: brief.name.clone(),
         origin: [0, 0],
+        turn: 0,
         footprint: Rect::new(0, 0, length, frame.depth),
         storeys: plans,
         stairs,
@@ -635,6 +636,7 @@ fn bungalow(brief: &FullBrief, l: bool, rng: &mut Rng) -> Result<BuildingPlan> {
     let plan = BuildingPlan {
         name: brief.name.clone(),
         origin: [0, 0],
+        turn: 0,
         footprint: Rect::new(0, 0, length, depth),
         storeys: vec![s],
         stairs: Vec::new(),
