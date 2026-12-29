@@ -501,7 +501,7 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         .unwrap();
     // A link: a record under the site, as `archbuilder.link.add` writes one.
     let site = spatial::site(&document.snapshot()).unwrap().id;
-    let mut values: Vec<Option<arc_doc::Value>> = vec![None; types::link::FOLLOWED + 1];
+    let mut values: Vec<Option<arc_doc::Value>> = vec![None; types::link::Y_UP + 1];
     values[types::link::NAME] = Some(arc_doc::Value::String("Neighbor".to_owned()));
     values[types::link::PATH] = Some(arc_doc::Value::String("neighbor.ifc".to_owned()));
     values[types::link::KIND] = Some(arc_doc::Value::String("ifc".to_owned()));
