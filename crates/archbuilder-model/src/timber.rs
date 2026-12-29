@@ -749,7 +749,9 @@ impl Face {
 
 /// How far a wall's frame reaches past the start and the end of its baseline: at a corner one
 /// frame runs through and the other stops at it, at a tee the frame stops at the other wall.
-fn reach(snapshot: &Snapshot, object: &Object, wall: &Wall) -> P {
+///
+/// `framed` are the walls that are made of a frame, or of panels, like this one.
+pub(crate) fn reach(snapshot: &Snapshot, object: &Object, wall: &Wall, framed: &[ObjectId]) -> P {
     let Some(storey) = object.header.owner else {
         return [0.0, 0.0];
     };
@@ -757,10 +759,6 @@ fn reach(snapshot: &Snapshot, object: &Object, wall: &Wall) -> P {
         .iter()
         .filter(|o| o.id != object.id)
         .filter_map(|o| Some((o.id, Wall::of(snapshot, o)?)))
-        .collect();
-    let framed: Vec<ObjectId> = spatial::children(snapshot, BEAM_SYSTEM, storey)
-        .iter()
-        .filter_map(|o| of(&o.values).map(|(h, _)| h))
         .collect();
     let end = |s: f64, sign: f64| {
         let (p, t) = (wall.point_at(s), wall.tangent_at(s));
@@ -799,7 +797,7 @@ fn reach(snapshot: &Snapshot, object: &Object, wall: &Wall) -> P {
 
 /// The top of `wall` between `from` and `to`: its own, or the underside of the roof it is attached
 /// to where that is over it.
-fn top_of(
+pub(crate) fn top_of(
     snapshot: &Snapshot,
     object: &Object,
     wall: &Wall,
@@ -889,7 +887,12 @@ fn wall_members(
     }
     let level = structural::level_of(snapshot, object)?;
     let base = level + wall.base_offset;
-    let [before, after] = reach(snapshot, object, &wall);
+    let framed: Vec<ObjectId> = object.header.owner.map_or_else(Vec::new, |storey| {
+        let systems = spatial::children(snapshot, BEAM_SYSTEM, storey);
+        let hosts = systems.iter().filter_map(|o| of(&o.values));
+        hosts.map(|(host, _)| host).collect()
+    });
+    let [before, after] = reach(snapshot, object, &wall, &framed);
     let ends = [-before, wall.length() + after];
     let (low, high) = wall.core_extent();
     let face = Face {

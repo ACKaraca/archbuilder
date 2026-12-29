@@ -229,7 +229,8 @@ fn draft(ctx: &mut Context<'_>, p: DraftProgramme) -> Result<ProgrammeReport> {
 }
 
 /// A cell of the file: a text that would be read as a formula is kept a text.
-pub(crate) fn cell(text: &str) -> String {
+#[must_use]
+pub fn cell(text: &str) -> String {
     let safe = if text.starts_with(['=', '+', '-', '@']) {
         format!("'{text}")
     } else {

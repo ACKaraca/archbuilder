@@ -569,7 +569,7 @@ impl Field {
 }
 
 /// The longest way from inside each of `rooms` to the nearest of `targets` on `storey`; infinite
-/// when there is no way, `None` for a room without a free place.
+/// when there is no way from most of it, `None` for a room without a free place.
 #[must_use]
 pub fn farthest(
     snapshot: &Snapshot,
@@ -583,10 +583,16 @@ pub fn farthest(
     rooms
         .iter()
         .map(|room| {
-            ground
+            let ways: Vec<Option<f64>> = ground
                 .inside(room)
-                .map(|cell| field.at(cell).map_or(f64::INFINITY, |(far, _)| far))
-                .reduce(f64::max)
+                .map(|cell| field.at(cell).map(|(far, _)| far))
+                .collect();
+            let shut = ways.iter().filter(|w| w.is_none()).count();
+            // A pocket behind a desk is no part of the room that people stand in.
+            if shut * 2 > ways.len() {
+                return Some(f64::INFINITY);
+            }
+            ways.into_iter().flatten().reduce(f64::max)
         })
         .collect()
 }

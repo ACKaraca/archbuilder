@@ -1652,6 +1652,33 @@ does not show the inner layers.
    blocks in rows. Accept. **Expect:** rooms, structure, services and site stand with the blocks, and each block has its plans.
 2. Ask for "20 derece dönük 2 katlı ofis" in a new project. **Expect:** the walls stand 20 degrees counterclockwise and the plan keeps north up.
 
+### 5.97 Models, maps and heights from files
+
+**Link** a glTF or OBJ file, then a GeoJSON map; **Terrain from File** with an ASC file that covers the place of the project. **Expect:** the
+model stands upright at its true size (turn it in Properties if its file has another upright axis), the buildings of the map stand on their
+outlines, and the terrain lies around the project. **Setting-out Points** writes a table with coordinates.
+
+### 5.98 Fire water and low voltage
+
+In an office with rooms open **Fire Water** and lay it out, then **Low Voltage**. **Expect:** heads and pipes in the rooms, cabinets near the
+stairs, a flow, a pressure and a tank; outlets, access points and detectors with symbols on the electrical plan. A click on a line selects it.
+
+### 5.99 Cables and trays
+
+With circuits and trays in the project open **Cables**. **Expect:** a line for each tray with its fill; **Size Trays** widens a tray that is too
+full, and the list has the length and the way of each cable.
+
+### 5.100 Steel for the workshop
+
+In a steel frame with end plates choose **Shop Files**. **Expect:** a zip with `list.csv`, `nc` and `dxf`; equal beams share a mark, and a beam is
+shorter by its end plates.
+
+### 5.101 Precast panels and the bending file
+
+Select a straight wall and a flat floor, open **Precast**, type a width and choose **Divide**. **Expect:** the joints show in the plan and the
+elevation and keep clear of the openings, the list has the marks and masses, and **Write Panel Files** makes a zip. **Cast in Place** takes the
+panels away. **Bending File** writes an `.abs` file with a line for each position of the rebar schedule.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

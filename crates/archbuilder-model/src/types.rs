@@ -937,6 +937,8 @@ pub mod wall {
     pub const SKIN_GAP: usize = 30;
     /// How long the wall withstands a fire, in minutes.
     pub const FIRE_RATING: usize = 31;
+    /// How the wall is divided into precast panels ([`crate::precast`]), as JSON.
+    pub const PRECAST: usize = 32;
 }
 
 /// Field positions of `archbuilder.door` and `archbuilder.window`, which share one layout.
@@ -1061,6 +1063,8 @@ pub mod floor {
         slope: SLOPE,
         end_height: END_HEIGHT,
     };
+    /// How the floor is divided into precast panels ([`crate::precast`]), as JSON.
+    pub const PRECAST: usize = 18;
 
     /// Field positions of one vertex record.
     pub mod vertex {
@@ -2641,6 +2645,10 @@ pub(crate) fn text_field(name: &str, max: u64) -> FieldDecl {
         .optional()
         .with_bound(Bound::Length { max })
         .in_aspect("identity")
+}
+
+fn precast_field() -> FieldDecl {
+    text_field("precast", crate::precast::MAX_BYTES).in_aspect("geometry")
 }
 
 pub(crate) fn length_field(name: &str, bound: Option<Bound>) -> FieldDecl {
@@ -5358,7 +5366,9 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 optional_length("skin_gap", crate::skin::GAP_RANGE),
             ],
             vec![fire_rating_field()],
+            vec![precast_field()],
         ],
+        FLOOR => vec![vec![precast_field()]],
         DOOR | WINDOW => vec![vec![fire_rating_field()]],
         _ => Vec::new(),
     }
@@ -6234,6 +6244,7 @@ mod tests {
                     ("slope_length", floor::SLOPE_LENGTH),
                     ("slope", floor::SLOPE),
                     ("end_height", floor::END_HEIGHT),
+                    ("precast", floor::PRECAST),
                 ],
             ),
             (DOOR, insert_fields),
@@ -6362,6 +6373,7 @@ mod tests {
                     ("skin", wall::SKIN),
                     ("skin_gap", wall::SKIN_GAP),
                     ("fire_rating", wall::FIRE_RATING),
+                    ("precast", wall::PRECAST),
                 ],
             ),
             (

@@ -88,6 +88,8 @@ pub const TYPED_WORDS: &[&str] = &[
     "drainage",
     "firewater",
     "lowvoltage",
+    "cables",
+    "precast",
     "envelope",
     "solar",
     "freeform",
@@ -721,6 +723,17 @@ fn services_tab() -> CommandTab {
                         }),
                         "electric",
                         "electric",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-cables",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-cables-hint",
+                        }),
+                        "cables",
+                        "cable-tray",
                         ButtonSize::Large,
                     ),
                 ],
@@ -1932,6 +1945,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "rebar-area",
                             ButtonSize::Large,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-bvbs",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-bvbs-hint",
+                            }),
+                            archbuilder_commands::bvbs::EXPORT_BVBS,
+                            "bending",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-precast",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-precast-hint",
+                            }),
+                            "precast",
+                            "precast",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -2087,6 +2122,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::connection::STIFFENER,
                             "stiffener",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-steel",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-steel-hint",
+                            }),
+                            archbuilder_io::steel_file::EXPORT_STEEL,
+                            "steel-shop",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -4268,6 +4314,10 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "precast",
+        "bending",
+        "steel-shop",
+        "cable-tray",
         "fire-water",
         "low-voltage",
         "terrain-file",

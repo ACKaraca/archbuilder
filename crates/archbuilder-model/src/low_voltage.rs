@@ -577,21 +577,87 @@ fn cable(a: [f64; 3], b: [f64; 3], top: f64) -> f64 {
     (plan + up) * SPARE
 }
 
-/// The loop through all `points` and back to `from`, always on to the nearest one left.
-fn loop_length(from: [f64; 3], mut points: Vec<[f64; 3]>) -> f64 {
-    let far = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| (a[k] - b[k]).abs()).sum::<f64>();
+/// The loop from `from` through all `points` and back, always on to the nearest one left.
+pub(crate) fn loop_of(from: [f64; 3], mut points: Vec<[f64; 3]>) -> Vec<[f64; 3]> {
     let mut at = from;
-    let mut sum = 0.0;
-    while let Some((i, d)) = points
+    let mut out = vec![from];
+    while let Some((i, _)) = points
         .iter()
         .enumerate()
         .map(|(i, p)| (i, far(at, *p)))
         .min_by(|a, b| a.1.total_cmp(&b.1))
     {
-        sum += d;
         at = points.swap_remove(i);
+        out.push(at);
     }
-    (sum + far(at, from)) * SPARE
+    out.push(from);
+    out
+}
+
+/// The way between two points along the axes.
+fn far(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|k| (a[k] - b[k]).abs()).sum()
+}
+
+/// The length of the cable of the loop from `from` through all `points`.
+fn loop_length(from: [f64; 3], points: Vec<[f64; 3]>) -> f64 {
+    let way = loop_of(from, points);
+    way.array_windows::<2>()
+        .map(|[a, b]| far(*a, *b))
+        .sum::<f64>()
+        * SPARE
+}
+
+/// The cabinets, or the alarm panels, each with the devices whose cable to it is the shortest and
+/// the length of that cable. Each device comes with how high the cables of its storey run.
+fn led(all: &[(Device, f64)], alarm: bool) -> Vec<(&Device, Vec<(&Device, f64)>)> {
+    let (centers, ends): (Vec<_>, Vec<_>) = all
+        .iter()
+        .filter(|(d, _)| d.kind.is_alarm() == alarm)
+        .partition(|(d, _)| d.kind.is_center());
+    let mut out: Vec<(&Device, Vec<(&Device, f64)>)> =
+        centers.iter().map(|(c, _)| (c, Vec::new())).collect();
+    for (device, top) in ends {
+        let best = out
+            .iter_mut()
+            .map(|(c, list)| (cable(device.at, c.at, *top), list))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((long, list)) = best {
+            list.push((device, long));
+        }
+    }
+    out
+}
+
+/// The devices of `building`, each with how high the cables of its storey run.
+fn of_building(snapshot: &Snapshot, building: ObjectId) -> Vec<(Device, f64)> {
+    let storeys = spatial::storeys(snapshot, building);
+    storeys
+        .iter()
+        .flat_map(|s| {
+            let level = s.elevation();
+            let top = level + spatial::default_wall_height(snapshot, &s.storey) - TOP;
+            devices(snapshot, s.storey.id, level)
+                .into_iter()
+                .map(move |d| (d, top))
+        })
+        .collect()
+}
+
+/// Every cabinet and alarm panel of the project with the devices that lead to it.
+#[must_use]
+pub fn leads(snapshot: &Snapshot) -> Vec<(Device, Vec<Device>)> {
+    let mut out = Vec::new();
+    for building in spatial::buildings(snapshot) {
+        let all = of_building(snapshot, building.id);
+        for alarm in [false, true] {
+            out.extend(led(&all, alarm).into_iter().map(|(center, list)| {
+                let list = list.into_iter().map(|(d, _)| d.clone()).collect();
+                (center.clone(), list)
+            }));
+        }
+    }
+    out
 }
 
 /// The low voltage of the project.
@@ -600,16 +666,14 @@ pub fn report(snapshot: &Snapshot) -> Report {
     let mut out = Report::default();
     for building in spatial::buildings(snapshot) {
         let storeys = spatial::storeys(snapshot, building.id);
-        let mut all: Vec<(Device, f64)> = Vec::new();
+        let all = of_building(snapshot, building.id);
         for s in &storeys {
             let id = s.storey.id;
-            let level = s.elevation();
-            let height = spatial::default_wall_height(snapshot, &s.storey);
             let rooms = fire_water::rooms(snapshot, id);
             out.rooms |= !rooms.is_empty();
-            let here = devices(snapshot, id, level);
+            let here = all.iter().map(|(d, _)| d).filter(|d| d.storey == id);
+            let here: Vec<&Device> = here.collect();
             covered(snapshot, id, &rooms, &here, &mut out.findings);
-            all.extend(here.into_iter().map(|d| (d, level + height - TOP)));
         }
         let storey_name = |id: ObjectId| {
             let found = storeys.iter().find(|s| s.storey.id == id);
@@ -619,37 +683,23 @@ pub fn report(snapshot: &Snapshot) -> Report {
                 .to_owned()
         };
         for alarm in [false, true] {
-            let (centers, ends): (Vec<_>, Vec<_>) = all
-                .iter()
-                .filter(|(d, _)| d.kind.is_alarm() == alarm)
-                .partition(|(d, _)| d.kind.is_center());
-            if centers.is_empty() {
-                if let Some((first, _)) = ends.first() {
+            let led = led(&all, alarm);
+            if led.is_empty() {
+                let mut ends = all.iter().filter(|(d, _)| d.kind.is_alarm() == alarm);
+                if let Some((first, _)) = ends.next() {
                     let name = types::text(&building.values, types::building::NAME);
                     let name = name.unwrap_or_default().to_owned();
                     out.findings.push(Finding::NoCenter(first.id, name, alarm));
                 }
                 continue;
             }
-            // Each device leads to the center its cable is shortest to.
-            let mut led: Vec<Vec<(&Device, f64)>> = vec![Vec::new(); centers.len()];
-            for (device, top) in &ends {
-                let best = centers
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (c, _))| (i, cable(device.at, c.at, *top)))
-                    .min_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((i, long)) = best {
-                    if let Some(list) = led.get_mut(i) {
-                        list.push((device, long));
-                    }
-                    if !alarm && long > LONGEST {
-                        let name = storey_name(device.storey);
-                        out.findings.push(Finding::Long(device.id, name, long));
-                    }
+            for (device, long) in led.iter().flat_map(|(_, list)| list) {
+                if !alarm && *long > LONGEST {
+                    let name = storey_name(device.storey);
+                    out.findings.push(Finding::Long(device.id, name, *long));
                 }
             }
-            for ((center, _), list) in centers.iter().zip(led) {
+            for (center, list) in led {
                 let mut kinds: BTreeMap<Kind, usize> = BTreeMap::new();
                 for (d, _) in &list {
                     *kinds.entry(d.kind).or_default() += 1;
@@ -687,7 +737,7 @@ fn covered(
     snapshot: &Snapshot,
     storey: ObjectId,
     rooms: &[Entry],
-    here: &[Device],
+    here: &[&Device],
     out: &mut Vec<Finding>,
 ) {
     let of = |kinds: &[Kind]| -> Vec<P> {

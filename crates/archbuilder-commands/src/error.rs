@@ -439,6 +439,24 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-fire-water-nothing",
     };
+    /// None of the elements is a wall or floor that can be divided into panels.
+    pub const PRECAST_NO_HOST: ErrorCode = ErrorCode {
+        code: "ab.cmd.precast_no_host",
+        category: Category::Conflict,
+        message_id: "ab-cmd-precast-no-host",
+    };
+    /// The project has no bars a bending machine could make.
+    pub const BVBS_NONE: ErrorCode = ErrorCode {
+        code: "ab.cmd.bvbs_none",
+        category: Category::Conflict,
+        message_id: "ab-cmd-bvbs-none",
+    };
+    /// The project has no circuits and no low voltage devices.
+    pub const CABLES_NONE: ErrorCode = ErrorCode {
+        code: "ab.cmd.cables_none",
+        category: Category::Conflict,
+        message_id: "ab-cmd-cables-none",
+    };
     /// Every storey has its low voltage devices already, or there is no room.
     pub const LOW_VOLTAGE_NOTHING: ErrorCode = ErrorCode {
         code: "ab.cmd.low_voltage_nothing",

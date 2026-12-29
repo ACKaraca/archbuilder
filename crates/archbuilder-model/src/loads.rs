@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use arc_base::ObjectId;
 use arc_doc::{Object, Snapshot, Value};
 
+use crate::curtain::Class;
 use crate::element_type::{Layers, TypeKind, type_of};
 use crate::floor::{self, inside, signed_area};
 use crate::insert::{Insert, Kind};
@@ -27,6 +28,9 @@ pub const PERSON: f64 = 120.0;
 const GLASS: f64 = 0.6;
 /// The peak summer sun on a window facing north, east, south and west, in watts per square meter.
 const SUN: [f64; 4] = [130.0, 500.0, 350.0, 500.0];
+
+/// The peak summer sun on level glass, in watts per square meter.
+const SUN_ABOVE: f64 = 750.0;
 
 /// What a person says about the use of a room.
 #[derive(Debug, Clone, PartialEq)]
@@ -493,6 +497,50 @@ impl Shell<'_> {
     }
 }
 
+/// The glass of the roofs over each room: its area in plan and the watts of sun through it. A pane
+/// counts for the highest room under its middle.
+fn glass_above(
+    snapshot: &Snapshot,
+    storeys: &[(f64, ObjectId, Vec<room::Entry>)],
+) -> BTreeMap<ObjectId, (f64, f64)> {
+    let mut out: BTreeMap<ObjectId, (f64, f64)> = BTreeMap::new();
+    for key in [types::ROOF, types::ROOF_EXTRUSION] {
+        for object in spatial::objects(snapshot, key) {
+            // The skin is only made for a roof that names one.
+            let Some(skin) = crate::skin::Skin::of(snapshot, &object) else {
+                continue;
+            };
+            for piece in skin.pieces.iter().filter(|p| p.class == Class::Glass) {
+                let solid = &piece.solid;
+                let largest = (0..solid.faces().len())
+                    .filter_map(|i| Some((solid.face_area(i)?, solid.face_normal(i)?)))
+                    .filter(|(_, n)| n.z > 0.0)
+                    .max_by(|a, b| a.0.total_cmp(&b.0));
+                let Some((area, n)) = largest else { continue };
+                let b = solid.bounding_box();
+                let [x, y, z] = [0, 1, 2].map(|k| f64::midpoint(b.min()[k], b.max()[k]));
+                let under = storeys
+                    .iter()
+                    .flat_map(|(.., rooms)| rooms)
+                    .filter(|r| r.state() == State::Enclosed && r.base < z)
+                    .filter(|r| {
+                        inside(&r.footprint.polygon, [x, y])
+                            && !r.footprint.holes.iter().any(|h| inside(h, [x, y]))
+                    })
+                    .max_by(|a, b| a.base.total_cmp(&b.base));
+                if let Some(room) = under {
+                    let sun = SUN_ABOVE * n.z
+                        + SUN.get(facing([n.x, n.y])).copied().unwrap_or(0.0) * n.x.hypot(n.y);
+                    let sum = out.entry(room.id).or_default();
+                    sum.0 += area * n.z;
+                    sum.1 += area * GLASS * sun;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The loads of every enclosed room under `design`, by storey and number.
 #[must_use]
 pub fn of(snapshot: &Snapshot, design: &Design) -> Vec<Load> {
@@ -508,6 +556,7 @@ pub fn of(snapshot: &Snapshot, design: &Design) -> Vec<Load> {
         .collect();
     storeys.sort_by(|a, b| a.0.total_cmp(&b.0));
     let top = storeys.len().saturating_sub(1);
+    let above = glass_above(snapshot, &storeys);
     let mut out = Vec::new();
     for (order, (level, storey, entries)) in storeys.iter().enumerate() {
         let walls = floor::room_walls(snapshot, *storey);
@@ -544,8 +593,12 @@ pub fn of(snapshot: &Snapshot, design: &Design) -> Vec<Load> {
             let mut through = shell.walls(entry, height, &mut load);
             let cold = space.heating - design.winter;
             let warm = (design.summer - space.cooling).max(0.0);
+            let (glass, sun) = above.get(&entry.id).copied().unwrap_or_default();
+            load.window_area += glass;
+            load.solar += sun;
+            through += glass * design.window;
             if order == top {
-                through += area * design.roof;
+                through += (area - glass).max(0.0) * design.roof;
             }
             let ground = if order == 0 { area * design.floor } else { 0.0 };
             let air = AIR * space.air_changes * area * height;
