@@ -1713,6 +1713,21 @@ dashed where one side only was seen. Leave some out and make the rest. **Expect:
    under the pointer shows in the view.
 2. Make three of them. **Expect:** a set of options; **Design Options** lists them with area and storeys, and a click shows another one.
 
+### 5.107 Windows and doors made of panes
+
+1. Select a window, open the type panel and go to **Panes**. Choose **Three, the middle one fixed**, make the type 2400 mm wide and
+   apply. **Expect:** every window of the type shows three sashes in 3D and in the plan, and the leaves of the outer two.
+2. Click the middle pane in the picture, give its column two rows and a row height of 400, and choose **Tilts in at the top**.
+   **Expect:** the picture shows the triangle; apply and look in 3D. Undo takes it back in one step.
+3. In a plan choose **Window legend** and click a free place. **Expect:** each window type to scale with its opening signs, pane widths,
+   size, sill height and number. Do the same with **Door legend**.
+
+### 5.108 Heat insulation by TS 825
+
+1. Open **Building envelope** and go to the heat insulation part. Give the project an address with a province, or choose a zone.
+   **Expect:** the zone, the U-value of each part beside its limit, and the yearly energy beside the limit of the use.
+2. Press **Save report** and open the page in a browser. **Expect:** the same values in Turkish and English, ready to print.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

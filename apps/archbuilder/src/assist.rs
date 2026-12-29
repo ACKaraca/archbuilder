@@ -951,7 +951,7 @@ impl Talk {
             }
         };
         let made = outcome.answer.is_empty() || outcome.trace.turns == 0;
-        let answer = if outcome.design.is_some() && made {
+        let answer = if outcome.design.is_some() && made && !self.sample {
             let designed = say(localize, &DESIGNED, &[]);
             format!("{designed}\n\n{}", outcome.answer)
                 .trim_end()

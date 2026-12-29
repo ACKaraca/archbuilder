@@ -15,9 +15,10 @@ use archbuilder_commands::structure::OBJECT_SELECT;
 use archbuilder_model::envelope::{
     self, Between, Figures, HUMIDITY_RANGE, INDOOR_RANGE, Point, Rules, SOUND_RANGE, STEPS_RANGE,
 };
+use archbuilder_model::insulation::{self, Check, Part, USES};
 use archbuilder_model::units;
 
-use crate::performance_window::{Message, Say};
+use crate::performance_window::{Message, Say, tall};
 use crate::properties::kit;
 
 const TITLE: Message = Message {
@@ -195,9 +196,129 @@ const FIELDS: [Rule; 9] = [
     ),
 ];
 
+const IN_CHECK: Message = Message {
+    message_id: "ab-insulation-check",
+};
+const IN_ZONE: Message = Message {
+    message_id: "ab-insulation-zone",
+};
+const IN_ZONE_ADDRESS: Message = Message {
+    message_id: "ab-insulation-zone-address",
+};
+const IN_ZONE_NUMBER: Message = Message {
+    message_id: "ab-insulation-zone-number",
+};
+const IN_USE: Message = Message {
+    message_id: "ab-insulation-use",
+};
+const IN_NO_ZONE: Message = Message {
+    message_id: "ab-insulation-no-zone",
+};
+const IN_WALL: Message = Message {
+    message_id: "ab-insulation-wall",
+};
+const IN_ROOF: Message = Message {
+    message_id: "ab-insulation-roof",
+};
+const IN_GROUND: Message = Message {
+    message_id: "ab-insulation-ground",
+};
+const IN_PART_LINE: Message = Message {
+    message_id: "ab-insulation-part-line",
+};
+const IN_MISSING: Message = Message {
+    message_id: "ab-insulation-missing",
+};
+const IN_WINDOWS: Message = Message {
+    message_id: "ab-insulation-windows",
+};
+const IN_WINDOW_LINE: Message = Message {
+    message_id: "ab-insulation-window-line",
+};
+const IN_ENERGY: Message = Message {
+    message_id: "ab-insulation-energy",
+};
+const IN_ENERGY_LINE: Message = Message {
+    message_id: "ab-insulation-energy-line",
+};
+const IN_NO_AREA: Message = Message {
+    message_id: "ab-insulation-no-area",
+};
+const IN_PASSES: Message = Message {
+    message_id: "ab-insulation-passes",
+};
+const IN_FAILS: Message = Message {
+    message_id: "ab-insulation-fails",
+};
+const IN_SAVE: Message = Message {
+    message_id: "ab-insulation-save",
+};
+const IN_NOTE: Message = Message {
+    message_id: "ab-insulation-note",
+};
+/// The names of [`USES`], in their order.
+const USE_NAMES: [Message; 18] = [
+    Message {
+        message_id: "ab-insulation-use-house",
+    },
+    Message {
+        message_id: "ab-insulation-use-apartments",
+    },
+    Message {
+        message_id: "ab-insulation-use-office",
+    },
+    Message {
+        message_id: "ab-insulation-use-school",
+    },
+    Message {
+        message_id: "ab-insulation-use-hospital",
+    },
+    Message {
+        message_id: "ab-insulation-use-restaurant",
+    },
+    Message {
+        message_id: "ab-insulation-use-hotel",
+    },
+    Message {
+        message_id: "ab-insulation-use-shops",
+    },
+    Message {
+        message_id: "ab-insulation-use-worship-sports",
+    },
+    Message {
+        message_id: "ab-insulation-use-assembly",
+    },
+    Message {
+        message_id: "ab-insulation-use-industry",
+    },
+    Message {
+        message_id: "ab-insulation-use-barracks",
+    },
+    Message {
+        message_id: "ab-insulation-use-prison",
+    },
+    Message {
+        message_id: "ab-insulation-use-museum",
+    },
+    Message {
+        message_id: "ab-insulation-use-airport",
+    },
+    Message {
+        message_id: "ab-insulation-use-station",
+    },
+    Message {
+        message_id: "ab-insulation-use-pool",
+    },
+    Message {
+        message_id: "ab-insulation-use-storage",
+    },
+];
+
 /// What was worked out of one model.
 struct Read {
     rules: Rules,
+    /// The heat insulation; `None` while the climate zone is not known.
+    check: Option<Check>,
     types: Vec<Figures>,
     between: Vec<Between>,
 }
@@ -254,6 +375,7 @@ impl Window {
         std::thread::spawn(move || {
             let read = Some(Read {
                 rules: envelope::of(&of),
+                check: insulation::check(&of),
                 types: envelope::types(&of),
                 between: envelope::between(&of),
             });
@@ -306,15 +428,19 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                     kit::note(ui, &say.text(&FAILED));
                     return;
                 };
-                build_ups(ui, read, &mut w.shown, &say);
-                ui.separator();
-                rooms(ui, read, &selected, &say, &mut started);
-                ui.separator();
-                rules(ui, &mut w.typed, read.rules, &say, &mut started);
-                if ui.button(say.text(&COPY)).clicked() {
-                    ui.ctx().copy_text(table(read, &say));
-                }
-                kit::note(ui, &say.text(&LIMITS));
+                tall(ui, |ui| {
+                    insulated(ui, read, &say, &mut started);
+                    ui.separator();
+                    build_ups(ui, read, &mut w.shown, &say);
+                    ui.separator();
+                    rooms(ui, read, &selected, &say, &mut started);
+                    ui.separator();
+                    rules(ui, &mut w.typed, read.rules, &say, &mut started);
+                    if ui.button(say.text(&COPY)).clicked() {
+                        ui.ctx().copy_text(table(read, &say));
+                    }
+                    kit::note(ui, &say.text(&LIMITS));
+                });
             });
         if !stays {
             *w = Window::default();
@@ -326,6 +452,124 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
 /// A number, or a dash when it is not known.
 fn known(value: Option<f64>, decimals: usize, say: &Say<'_>) -> String {
     value.map_or_else(|| "–".to_owned(), |v| say.number(v, decimals))
+}
+
+/// The building against the heat insulation standard.
+fn insulated(ui: &mut Ui, read: &Read, say: &Say<'_>, started: &mut Vec<Intent>) {
+    kit::muted(ui, say.text(&IN_CHECK));
+    basis(ui, &read.rules, say, started);
+    let Some(check) = &read.check else {
+        kit::note(ui, &say.text(&IN_NO_ZONE));
+        return;
+    };
+    let line = |ui: &mut Ui, label: &str, note: &str, good: bool| {
+        let row = kit::Row {
+            label,
+            icon: (!good).then_some("warnings"),
+            note,
+            ..kit::Row::default()
+        };
+        kit::row(ui, &row, |_| {});
+    };
+    for p in &check.parts {
+        let part = match p.part {
+            Part::Wall => &IN_WALL,
+            Part::Roof => &IN_ROOF,
+            Part::Ground => &IN_GROUND,
+        };
+        let label = say.with(part, &[("name", p.figures.name.clone())]);
+        let numbers = [("u", known(p.u, 2, say)), ("limit", say.number(p.limit, 2))];
+        line(ui, &label, &say.with(&IN_PART_LINE, &numbers), p.enough());
+        if let Some(missing) = p.missing() {
+            let thick = say.number((missing * 100.0).ceil(), 0);
+            kit::note(ui, &say.with(&IN_MISSING, &[("thick", thick)]));
+        }
+    }
+    let numbers = [
+        ("u", say.number(check.window.0, 2)),
+        ("limit", say.number(check.window.1, 2)),
+    ];
+    let note = say.with(&IN_WINDOW_LINE, &numbers);
+    line(ui, &say.text(&IN_WINDOWS), &note, check.window_enough());
+    if check.area > 0.0 {
+        let numbers = [
+            ("energy", say.number(check.energy.iter().sum(), 0)),
+            ("limit", say.number(check.most, 0)),
+        ];
+        let note = say.with(&IN_ENERGY_LINE, &numbers);
+        line(ui, &say.text(&IN_ENERGY), &note, check.energy_enough());
+    } else {
+        kit::note(ui, &say.text(&IN_NO_AREA));
+    }
+    let verdict = [("zone", check.zone.to_string())];
+    let message = if check.passes() {
+        &IN_PASSES
+    } else {
+        &IN_FAILS
+    };
+    kit::note(ui, &say.with(message, &verdict));
+    if ui.button(say.text(&IN_SAVE)).clicked() {
+        started.push(Intent::new(archbuilder_io::insulation_page::SAVE_REPORT));
+    }
+    kit::note(ui, &say.text(&IN_NOTE));
+}
+
+/// The climate zone and the use of the building; a choice is kept at once.
+fn basis(ui: &mut Ui, rules: &Rules, say: &Say<'_>, started: &mut Vec<Intent>) {
+    let zone_name = |zone: u8| match usize::from(zone).checked_sub(1) {
+        None => say.text(&IN_ZONE_ADDRESS),
+        Some(at) => {
+            let provinces = insulation::PROVINCES.get(at).map_or(&[][..], |p| p);
+            say.with(
+                &IN_ZONE_NUMBER,
+                &[
+                    ("zone", zone.to_string()),
+                    ("places", provinces.get(..3).unwrap_or(provinces).join(", ")),
+                ],
+            )
+        }
+    };
+    kit::field(ui, &say.text(&IN_ZONE), |ui, label| {
+        let _ = kit::combo("ab-insulation-zone")
+            .width(ui.available_width())
+            .selected_text(zone_name(rules.zone))
+            .show_ui(ui, |ui| {
+                for zone in 0..=6_u8 {
+                    let row = ui.selectable_label(zone == rules.zone, zone_name(zone));
+                    let places = usize::from(zone)
+                        .checked_sub(1)
+                        .and_then(|at| insulation::PROVINCES.get(at));
+                    let row = match places {
+                        Some(places) => row.on_hover_text(places.join(", ")),
+                        None => row,
+                    };
+                    if row.clicked() {
+                        started.push(Intent::new(ENVELOPE_SET).with("zone", i64::from(zone)));
+                    }
+                }
+            })
+            .response
+            .labelled_by(label);
+    });
+    let usage = usize::from(rules.usage);
+    kit::field(ui, &say.text(&IN_USE), |ui, label| {
+        let _ = kit::combo("ab-insulation-use")
+            .width(ui.available_width())
+            .selected_text(
+                USE_NAMES
+                    .get(usage)
+                    .map_or_else(String::new, |m| say.text(m)),
+            )
+            .show_ui(ui, |ui| {
+                for (at, (name, (key, _))) in USE_NAMES.iter().zip(USES).enumerate() {
+                    if ui.selectable_label(at == usage, say.text(name)).clicked() {
+                        started.push(Intent::new(ENVELOPE_SET).with("usage", key));
+                    }
+                }
+            })
+            .response
+            .labelled_by(label);
+    });
 }
 
 /// The build-ups in use and what the chosen one does.

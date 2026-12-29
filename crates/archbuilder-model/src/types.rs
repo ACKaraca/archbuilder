@@ -1026,6 +1026,8 @@ pub mod insert_type {
     pub const OPERATION: usize = 5;
     /// The sill height a new instance gets, in meters.
     pub const SILL: usize = 6;
+    /// The division into panes as text ([`crate::sash::Sashes`]); absent for a single one.
+    pub const SASHES: usize = 8;
 }
 
 /// Field positions of `archbuilder.floor`.
@@ -5198,6 +5200,9 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             "conditions",
             crate::filter_rule::MAX_BYTES,
         )]],
+        DOOR_TYPE | WINDOW_TYPE => vec![vec![
+            text_field("sashes", crate::sash::MAX_BYTES).in_aspect("geometry"),
+        ]],
         FAMILY_TYPE => vec![vec![text_field("photometry", crate::photometry::MAX_BYTES)]],
         PROJECT => vec![
             vec![text_field("performance", 1024)],
@@ -6439,6 +6444,7 @@ mod tests {
                     ("frame_depth", insert_type::FRAME_DEPTH),
                     ("operation", insert_type::OPERATION),
                     ("sill", insert_type::SILL),
+                    ("sashes", insert_type::SASHES),
                 ],
             ),
         ];

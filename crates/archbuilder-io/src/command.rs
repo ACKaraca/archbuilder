@@ -333,6 +333,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     crate::compare::register(registry)?;
     crate::cobie::register(registry)?;
     crate::gbxml::register(registry)?;
+    crate::insulation_page::register(registry)?;
     registry.register(
         CommandSpec::new(EXPORT_IFC, LABEL.message_id, DESCRIPTION.message_id, export)
             .with_undo(UndoBehavior::NotUndoable)

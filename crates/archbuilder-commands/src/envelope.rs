@@ -1,12 +1,14 @@
 //! Cold, damp and noise ([`archbuilder_model::envelope`]): `archbuilder.envelope.set` keeps what
 //! the figures are held against and `archbuilder.envelope.report` tells what every build-up does
-//! and what the walls and slabs between rooms keep out.
+//! and what the walls and slabs between rooms keep out; `archbuilder.envelope.insulation`
+//! holds the building against the heat insulation standard ([`archbuilder_model::insulation`]).
 
 use arc_base::{Error, Result};
 use arc_command::error::codes::PARAMS_INVALID;
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::envelope::{self, Rules};
+use archbuilder_model::insulation;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +19,8 @@ use crate::structure::ensure_valid;
 pub const ENVELOPE_SET: &str = "archbuilder.envelope.set";
 /// The identifier of the query of the figures.
 pub const ENVELOPE_REPORT: &str = "archbuilder.envelope.report";
+/// The identifier of the query that holds the building against the heat insulation standard.
+pub const ENVELOPE_INSULATION: &str = "archbuilder.envelope.insulation";
 
 /// Parameters of `archbuilder.envelope.set`; what is absent stays.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -40,6 +44,13 @@ pub struct SetEnvelope {
     pub door: Option<f64>,
     /// The sound reduction of windows, in decibels; 32 at first.
     pub window: Option<f64>,
+    /// The climate zone of TS 825, from 1 to 6; 0 takes that of the project's address.
+    #[schemars(range(max = 6))]
+    pub zone: Option<u8>,
+    /// The use of the building for its energy limit: `house`, `apartments`, `office`, `school`,
+    /// `hospital`, `restaurant`, `hotel`, `shops`, `worship_sports`, `assembly`, `industry`,
+    /// `barracks`, `prison`, `museum`, `airport`, `station`, `pool` or `storage`.
+    pub usage: Option<String>,
 }
 
 /// What `archbuilder.envelope.set` returns.
@@ -115,6 +126,14 @@ pub struct EnvelopeReport {
 
 fn set(ctx: &mut Context<'_>, p: SetEnvelope) -> Result<EnvelopeSet> {
     let old = envelope::of(ctx.snapshot());
+    let usage = match &p.usage {
+        None => old.usage,
+        Some(key) => (0..)
+            .zip(insulation::USES)
+            .find(|(_, (k, _))| k == key)
+            .map(|(at, _)| at)
+            .ok_or_else(|| Error::new(PARAMS_INVALID))?,
+    };
     let share = |v: Option<f64>, old: f64| v.map_or(old, |v| v / 100.0);
     let rules = Rules {
         indoor: p.indoor.unwrap_or(old.indoor),
@@ -130,6 +149,8 @@ fn set(ctx: &mut Context<'_>, p: SetEnvelope) -> Result<EnvelopeSet> {
             p.door.unwrap_or(old.openings[0]),
             p.window.unwrap_or(old.openings[1]),
         ],
+        zone: p.zone.unwrap_or(old.zone),
+        usage,
     };
     if !rules.valid() {
         return Err(Error::new(PARAMS_INVALID));
@@ -180,6 +201,85 @@ fn report(snapshot: &Snapshot) -> EnvelopeReport {
     }
 }
 
+/// A build-up against the value recommended for it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct HeldPart {
+    /// The type.
+    pub element_type: IdParam,
+    /// Its name.
+    pub name: String,
+    /// `wall`, `roof` or `ground`.
+    pub part: &'static str,
+    /// The U-value in W/(m²K); absent when a material is unknown.
+    pub u: Option<f64>,
+    /// The highest recommended.
+    pub limit: f64,
+    /// Whether it is low enough.
+    pub enough: bool,
+    /// The insulation of 0.035 W/(mK) that is missing, in meters.
+    pub missing: Option<f64>,
+}
+
+/// What `archbuilder.envelope.insulation` returns.
+#[derive(Debug, Default, Serialize, JsonSchema)]
+pub struct Insulation {
+    /// The climate zone; absent when neither the project nor its address tells it. Then nothing
+    /// else is known.
+    pub zone: Option<u8>,
+    /// The use of the building.
+    pub usage: &'static str,
+    /// The walls, roofs and floors on the ground.
+    pub parts: Vec<HeldPart>,
+    /// The glazed share of the facade.
+    pub glazed: f64,
+    /// The U-value of the windows.
+    pub window: f64,
+    /// The highest recommended for them.
+    pub window_limit: f64,
+    /// The energy for heating, in kilowatt hours per square meter and year.
+    pub heating: f64,
+    /// The energy for cooling.
+    pub cooling: f64,
+    /// The most both may be together.
+    pub energy_limit: f64,
+    /// Whether everything is good enough, damp and mold included.
+    pub passes: bool,
+}
+
+fn insulated(snapshot: &Snapshot) -> Insulation {
+    let Some(check) = insulation::check(snapshot) else {
+        return Insulation::default();
+    };
+    Insulation {
+        zone: Some(check.zone),
+        usage: insulation::USES.get(check.usage).map_or("", |u| u.0),
+        passes: check.passes(),
+        glazed: check.glazed,
+        window: check.window.0,
+        window_limit: check.window.1,
+        heating: check.energy[0],
+        cooling: check.energy[1],
+        energy_limit: check.most,
+        parts: check
+            .parts
+            .into_iter()
+            .map(|p| HeldPart {
+                element_type: IdParam(p.figures.id),
+                part: match p.part {
+                    insulation::Part::Wall => "wall",
+                    insulation::Part::Roof => "roof",
+                    insulation::Part::Ground => "ground",
+                },
+                u: p.u,
+                limit: p.limit,
+                enough: p.enough(),
+                missing: p.missing(),
+                name: p.figures.name,
+            })
+            .collect(),
+    }
+}
+
 /// A message identifier.
 struct Msg {
     message_id: &'static str,
@@ -214,6 +314,22 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             label.message_id,
             description.message_id,
             |ctx: &mut Context<'_>, _: NoParams| Ok(report(ctx.snapshot())),
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read]),
+    )?;
+    let label = Msg {
+        message_id: "ab-cmd-envelope-insulation-label",
+    };
+    let description = Msg {
+        message_id: "ab-cmd-envelope-insulation-description",
+    };
+    registry.register(
+        CommandSpec::new(
+            ENVELOPE_INSULATION,
+            label.message_id,
+            description.message_id,
+            |ctx: &mut Context<'_>, _: NoParams| Ok(insulated(ctx.snapshot())),
         )
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read]),

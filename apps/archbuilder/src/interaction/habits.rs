@@ -276,7 +276,11 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("lateral" | "deprem" | "yatayyuk" | "yatayyük", []) => Intent::new(ui::LATERAL),
         ("freeform" | "serbestbicim" | "serbestbiçim", []) => Intent::new(ui::FREE),
         ("solar" | "gunespaneli" | "güneşpaneli", []) => Intent::new(ui::SOLAR),
-        ("envelope" | "yogusma" | "yoğuşma" | "sesyalitimi", []) => Intent::new(ui::ENVELOPE),
+        (
+            "envelope" | "yogusma" | "yoğuşma" | "sesyalitimi" | "ts825" | "isiyalitim"
+            | "ısıyalıtım",
+            [],
+        ) => Intent::new(ui::ENVELOPE),
         ("drainage" | "yagmursuyu" | "yağmursuyu" | "pissu", []) => Intent::new(ui::DRAINAGE),
         ("firewater" | "sprinkler" | "yangintesisati" | "yangıntesisatı", []) => {
             Intent::new(ui::FIRE_WATER)

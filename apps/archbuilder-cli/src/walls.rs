@@ -187,6 +187,7 @@ fn insert_of(kind: Kind, object: &Value) -> Option<Insert> {
             .unwrap_or_default(),
         rise: 0.0,
         profile: None,
+        sashes: None,
     })
 }
 

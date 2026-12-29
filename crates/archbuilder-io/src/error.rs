@@ -166,6 +166,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-picture-invalid",
     };
+    /// Neither the project nor its address tells the climate zone of the heat insulation report.
+    pub const CLIMATE_ZONE_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.io.climate_zone_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-io-climate-zone-unknown",
+    };
     /// A video would be larger than its file format allows (2 GB).
     pub const VIDEO_TOO_LONG: ErrorCode = ErrorCode {
         code: "ab.io.video_too_long",

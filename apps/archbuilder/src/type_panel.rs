@@ -22,14 +22,16 @@ use archbuilder_model::element_type::{
 };
 use archbuilder_model::insert::Operation;
 use archbuilder_model::roof::{EaveCut, RafterCut};
-use archbuilder_model::spatial;
+use archbuilder_model::sash::Sashes;
+use archbuilder_model::{spatial, types};
 
 use crate::circ_types::{self, CircKind};
 use crate::properties::kit;
+use crate::sash_panel::Outer;
 
 /// A message of the application.
-struct Message {
-    message_id: &'static str,
+pub(crate) struct Message {
+    pub(crate) message_id: &'static str,
 }
 
 const KIND_LABELS: [(TypeKind, Message); 5] = [
@@ -96,6 +98,9 @@ const FUNCTION_LABELS: [(Function, Message); 5] = [
         },
     ),
 ];
+const PANES: Message = Message {
+    message_id: "ab-sash-panes",
+};
 const OPERATION_LABELS: [(Operation, Message); 9] = [
     (
         Operation::SingleSwing,
@@ -385,7 +390,7 @@ const EMPTY: Message = Message {
     message_id: "ab-types-empty",
 };
 
-fn say(
+pub(crate) fn say(
     localize: &dyn Localize,
     message: &Message,
     args: &[(&str, arc_base::error::Value)],
@@ -417,6 +422,8 @@ struct Draft {
     wrap_inserts: Wrap,
     sizes: [String; 5],
     operation: Operation,
+    /// Door and window types: the division into panes.
+    sashes: Option<Sashes>,
     /// Roof types: how the eave ends are cut, and the fascia depth in millimeters as typed.
     rafter_cut: RafterCut,
     fascia: String,
@@ -455,6 +462,7 @@ impl Draft {
             wrap_inserts: Wrap::None,
             sizes: Default::default(),
             operation: Operation::SingleSwing,
+            sashes: None,
             rafter_cut: RafterCut::Plumb,
             fascia: mm(EaveCut::default().fascia_depth),
         };
@@ -490,6 +498,8 @@ impl Draft {
             let t = InsertType::from_values(&object.values)?;
             draft.sizes = [t.width, t.height, t.frame_width, t.frame_depth, t.sill].map(mm);
             draft.operation = t.operation;
+            draft.sashes =
+                types::text(&object.values, types::insert_type::SASHES).and_then(Sashes::parse);
         }
         Some(draft)
     }
@@ -591,6 +601,8 @@ impl Draft {
                 map.insert((*name).into(), value.into());
             }
             map.insert("operation".into(), self.operation.name().into());
+            let sashes = self.sashes.map(|s| s.to_text()).unwrap_or_default();
+            map.insert("sashes".into(), sashes.into());
         }
         Ok(params)
     }
@@ -1210,15 +1222,29 @@ impl TypePanel {
                         for (label, text) in labels.iter().zip(draft.sizes.iter_mut()) {
                             text_field(ui, &say(localize, label, &[]), text);
                         }
-                        let insert = kind.insert();
-                        choice_among(
-                            ui,
-                            localize,
-                            &OPERATION,
-                            &OPERATION_LABELS,
-                            &mut draft.operation,
-                            |o| insert.is_some_and(|i| o.allowed(i)),
-                        );
+                        // A divided one opens pane by pane.
+                        if draft.sashes.is_none() {
+                            let insert = kind.insert();
+                            choice_among(
+                                ui,
+                                localize,
+                                &OPERATION,
+                                &OPERATION_LABELS,
+                                &mut draft.operation,
+                                |o| insert.is_some_and(|i| o.allowed(i)),
+                            );
+                        }
+                    });
+                    let title = say(localize, &PANES, &[]);
+                    kit::section(ui, "types-panes", &title, |ui| {
+                        let size = |k: usize| meters(&draft.sizes[k]).unwrap_or(0.0);
+                        let outer = Outer {
+                            width: size(0),
+                            height: size(1),
+                            frame: size(2),
+                        };
+                        let door = kind == TypeKind::Door;
+                        crate::sash_panel::edit(ui, localize, &mut draft.sashes, outer, door);
                     });
                 }
             });

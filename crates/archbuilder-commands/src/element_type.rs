@@ -19,6 +19,7 @@ use archbuilder_model::element_type::{
 };
 use archbuilder_model::insert::Operation;
 use archbuilder_model::roof::RafterCut;
+use archbuilder_model::sash::Sashes;
 use archbuilder_model::{names, spatial, types};
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
 use schemars::JsonSchema;
@@ -1360,6 +1361,15 @@ pub struct SetType {
     /// Doors and windows: the sill height new instances get.
     #[serde(default)]
     pub sill: Option<QuantityParam>,
+    /// Doors and windows: the division into panes; empty text for a single one. Columns from
+    /// left to right joined with `|`, each its width, `=` and its rows from the bottom up joined
+    /// with `/`; a row is its height, `:` and `fixed`, `turn_left`, `turn_right`, `tilt`,
+    /// `tilt_turn_left`, `tilt_turn_right`, `awning`, `slide_left`, `slide_right`, `panel`,
+    /// `door_left` or `door_right`. A size is a share, or meters with an `m`:
+    /// `1=1:turn_left|0.8m=0.4m:tilt/1:fixed`.
+    #[serde(default)]
+    #[schemars(length(max = 512))]
+    pub sashes: Option<String>,
     /// Roofs: how the eave ends of every roof of the type are cut.
     #[serde(default)]
     pub rafter_cut: Option<RafterCutParam>,
@@ -1492,6 +1502,15 @@ pub(crate) fn set_type(ctx: &mut Context<'_>, p: SetType) -> Result<TypeChanged>
         }
         if let Some(o) = p.operation {
             fields.push(("operation", Some(Value::Enum(Operation::from(o).code()))));
+        }
+        if let Some(text) = p.sashes.as_deref().map(str::trim) {
+            let sashes = (!text.is_empty())
+                .then(|| {
+                    Sashes::parse(text)
+                        .ok_or_else(|| Error::new(arc_command::error::codes::PARAMS_INVALID))
+                })
+                .transpose()?;
+            fields.push(("sashes", sashes.map(|s| Value::String(s.to_text()))));
         }
     }
     if fields.is_empty() {

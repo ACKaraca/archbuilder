@@ -20,6 +20,7 @@ pub mod gbxml;
 pub mod ids;
 pub mod ifc;
 pub mod import;
+pub mod insulation_page;
 pub mod issue;
 pub mod keynote;
 pub mod labels;

@@ -1012,6 +1012,7 @@ pub fn opening_of(snapshot: &Snapshot, insert: &FamilyInsert) -> Option<crate::i
         facing: insert.facing,
         rise: 0.0,
         profile: None,
+        sashes: None,
     })
 }
 

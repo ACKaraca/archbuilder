@@ -136,6 +136,7 @@ mod results_window;
 pub mod roof_view;
 pub mod room_tool;
 pub mod room_view;
+mod sash_panel;
 mod scan_window;
 pub mod schedule_panel;
 mod schedule_settings;
@@ -765,6 +766,18 @@ fn terrain_dialog() -> PathDialog {
     }
 }
 
+/// The save dialog of the heat insulation report.
+fn insulation_dialog() -> PathDialog {
+    PathDialog {
+        title: Message {
+            message_id: "ab-insulation-file-title",
+        }
+        .message_id
+        .into(),
+        ..save_presentation_dialog()
+    }
+}
+
 fn cables_dialog() -> PathDialog {
     PathDialog {
         mode: PathMode::Save,
@@ -980,6 +993,10 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(
         archbuilder_io::picture::SAVE_PRESENTATION,
         save_presentation_dialog(),
+    );
+    add(
+        archbuilder_io::insulation_page::SAVE_REPORT,
+        insulation_dialog(),
     );
     add(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
     add(

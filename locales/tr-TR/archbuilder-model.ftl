@@ -14,6 +14,7 @@ ab-model-insert-overlap = "{ $name }", aynı duvardaki "{ $other }" ile çakış
 ab-model-insert-operation = "{ $name }" { $operation } olarak çalışamaz: kapı tek ya da çift kanatla açılır, kayar, katlanır ya da pivot döner; pencere sabit, menteşeli, üstten menteşeli, alttan menteşeli, sürmeli, katlanır ya da pivot döner.
 ab-model-insert-profile = "{ $name }" dış hattı kendini kesiyor, alanı yok ya da boşluğun genişlik ve yüksekliğinin dışına çıkıyor.
 ab-model-insert-frame = "{ $name }" kasası net açıklık bırakmıyor. Açıklığı büyütün ya da kasa çubuklarını daraltın.
+ab-model-sashes = "{ $name }" bölmeleri kasasına sığmıyor. Bölmeleri küçültün ya da tipi büyütün.
 ab-model-insert-meets-wall = "{ $name }", bulunduğu duvarla orada birleşen ya da kesişen "{ $other }" duvarının içine açılırdı. O duvardan uzağa taşıyın.
 ab-model-floor-malformed = "{ $name }" döşemesinin kullanılabilir bir sınırı yok: her halka izin verilen aralıkta en az üç nokta içermeli ve kenarları okunabilmeli.
 ab-model-floor-edge-short = "{ $name }" döşemesinin bir milimetreden kısa bir kenarı var. Noktaları birbirinden uzaklaştırın ya da birini silin.

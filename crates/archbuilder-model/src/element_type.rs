@@ -758,6 +758,16 @@ pub fn size_findings(values: &[Option<Value>]) -> Vec<Finding> {
         return Vec::new();
     };
     let bar = 2.0 * t.frame_width + crate::insert::MIN_CLEAR;
+    let sashes = types::text(values, insert_type::SASHES).filter(|s| !s.is_empty());
+    let fits = |s: &str| {
+        crate::sash::Sashes::parse(s)
+            .and_then(|s| s.panes(t.width, t.height, t.frame_width))
+            .is_some()
+    };
+    if sashes.is_some_and(|s| !fits(s)) {
+        let name = types::text(values, 0).unwrap_or_default().to_owned();
+        return findings(vec![Error::new(codes::SASHES).with_arg("name", name)]);
+    }
     if t.width < bar || t.height < bar {
         let name = types::text(values, 0).unwrap_or_default().to_owned();
         return findings(vec![Error::new(codes::INSERT_FRAME).with_arg("name", name)]);

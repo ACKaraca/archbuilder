@@ -77,3 +77,51 @@ fn walls_between_dwellings_are_held_against_the_sound_wanted() {
             .is_err()
     );
 }
+
+#[test]
+fn a_building_is_held_against_the_values_of_its_climate_zone() {
+    let env = Env::new();
+    let run = |id: &str, p: Value| env.run(id, p).unwrap().value;
+    let c = [[0.0, 0.0], [0.0, 6.0], [10.0, 6.0], [10.0, 0.0]];
+    for k in 0..4 {
+        run(
+            "archbuilder.wall.create",
+            json!({"start": c[k], "end": c[(k + 1) % 4]}),
+        );
+    }
+    let check = || run("archbuilder.envelope.insulation", json!({}));
+    assert_eq!(check()["zone"], Value::Null);
+    run(
+        "archbuilder.project.set_info",
+        json!({"address": "Kadıköy, İstanbul"}),
+    );
+    assert_eq!(check()["zone"], json!(3));
+    run("archbuilder.room.place", json!({"points": [[5.0, 3.0]]}));
+    let first = check();
+    let parts = first["parts"].as_array().unwrap();
+    let wall = parts.iter().find(|p| p["part"] == "wall").unwrap();
+    assert_eq!(wall["limit"], json!(0.4), "{first}");
+    assert!(first["heating"].as_f64().unwrap() > 0.0, "{first}");
+    assert_eq!(first["energy_limit"], json!(80.0));
+
+    run(
+        "archbuilder.envelope.set",
+        json!({"zone": 5, "usage": "school"}),
+    );
+    let cold = check();
+    assert_eq!(cold["energy_limit"], json!(60.0));
+    let wall = cold["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["part"] == "wall")
+        .unwrap();
+    assert_eq!(wall["limit"], json!(0.25));
+    // The thickness told is what brings the wall to the limit.
+    if let (Some(u), Some(missing)) = (wall["u"].as_f64(), wall["missing"].as_f64()) {
+        assert!((1.0 / (1.0 / u + missing / 0.035) - 0.25).abs() < 1.0e-9);
+    }
+    for wrong in [json!({"zone": 7}), json!({"usage": "castle"})] {
+        assert!(env.run("archbuilder.envelope.set", wrong).is_err());
+    }
+}

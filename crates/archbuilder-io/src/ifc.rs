@@ -909,15 +909,16 @@ impl Mapper<'_> {
             Ok(Some(body)) => element.body = Some(body),
             _ => self.lose(reasons::BODY_NOT_EXPORTED, label, object),
         }
-        if !door
-            && matches!(
-                item.operation,
-                insert::Operation::Casement
-                    | insert::Operation::Awning
-                    | insert::Operation::Hopper
-                    | insert::Operation::Pivot
-                    | insert::Operation::Folding
-            )
+        if item.sashes.is_some()
+            || !door
+                && matches!(
+                    item.operation,
+                    insert::Operation::Casement
+                        | insert::Operation::Awning
+                        | insert::Operation::Hopper
+                        | insert::Operation::Pivot
+                        | insert::Operation::Folding
+                )
         {
             self.lose(reasons::WINDOW_OPERATION, label, object);
         }

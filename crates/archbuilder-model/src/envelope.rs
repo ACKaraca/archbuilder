@@ -77,6 +77,10 @@ pub struct Rules {
     pub flanking: f64,
     /// The sound reduction of doors, and of windows.
     pub openings: [f64; 2],
+    /// The climate zone of [`crate::insulation`], from 1 to 6; 0 for that of the address.
+    pub zone: u8,
+    /// The use of the building, a place in [`crate::insulation::USES`].
+    pub usage: u8,
 }
 
 impl Default for Rules {
@@ -89,6 +93,8 @@ impl Default for Rules {
             steps: 58.0,
             flanking: 4.0,
             openings: [27.0, 32.0],
+            zone: 0,
+            usage: 0,
         }
     }
 }
@@ -107,6 +113,8 @@ impl Rules {
                 .all(|v| within(*v, SOUND_RANGE))
             && within(self.steps, STEPS_RANGE)
             && within(self.flanking, (0.0, 15.0))
+            && usize::from(self.zone) <= crate::insulation::LIMITS.len()
+            && usize::from(self.usage) < crate::insulation::USES.len()
     }
 }
 

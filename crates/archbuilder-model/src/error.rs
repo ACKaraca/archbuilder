@@ -175,6 +175,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-insert-frame",
     };
+    /// The division of a door or window type cannot be read, or a pane has no room.
+    pub const SASHES: ErrorCode = ErrorCode {
+        code: "ab.model.sashes",
+        category: Category::InvalidInput,
+        message_id: "ab-model-sashes",
+    };
     /// The sketched outline of a wall opening crosses itself, has no area or leaves the
     /// opening's width and height.
     pub const INSERT_PROFILE: ErrorCode = ErrorCode {
