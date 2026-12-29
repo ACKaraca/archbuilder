@@ -42,7 +42,7 @@ pub const GROUPS: [&str; 9] = [
 ];
 
 /// The families: key, group, English name, Turkish name.
-pub const FAMILIES: [(&str, &str, &str, &str); 106] = [
+pub const FAMILIES: [(&str, &str, &str, &str); 107] = [
     ("bed_single", "furniture", "Single bed", "Tek kişilik yatak"),
     (
         "bed_double",
@@ -304,6 +304,7 @@ pub const FAMILIES: [(&str, &str, &str, &str); 106] = [
         "Isıtma kolektörü",
     ),
     (solar::KEY, "services", "Solar panel", "Güneş paneli"),
+    ("data_cabinet", "services", "Data cabinet", "Veri dolabı"),
 ];
 
 /// Whether the family is a library family that stands outside a building: planting, parking

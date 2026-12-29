@@ -115,6 +115,8 @@ pub mod ui {
     pub const DRAINAGE: &str = "archbuilder.system.drainage_window";
     /// Opens or closes the window of the water against fire.
     pub const FIRE_WATER: &str = "archbuilder.system.fire_water_window";
+    /// Opens or closes the window of the low voltage.
+    pub const LOW_VOLTAGE: &str = "archbuilder.system.low_voltage_window";
     /// Opens or closes the window of earthquake and wind.
     pub const LATERAL: &str = "archbuilder.structure.lateral_window";
     /// Opens or closes the window of free forms.

@@ -279,6 +279,7 @@ fn plan(
     let level = storey.elevation();
     let rooms = fire_water::rooms(snapshot, id);
     let there = fire_water::terminals(snapshot, id);
+    let hanging = fire_water::components(snapshot, id);
     let ceilings = ceiling::of_storey(snapshot, id);
     let under = |at: P| {
         let over = ceilings.iter().filter(|c| c.boundary.contains(at));
@@ -295,7 +296,12 @@ fn plan(
             continue;
         }
         let new = fire_water::heads(&boundary, rules.hazard);
-        heads.extend(new.into_iter().map(|at| (at, under(at).map(|z| z - level))));
+        // Aside of a lamp, along the branch it hangs on.
+        let (s, c) = fire_water::longest_edge(&room.footprint.polygon).sin_cos();
+        heads.extend(new.into_iter().map(|at| {
+            let at = fire_water::beside(&boundary, &hanging, at, [-s, c]);
+            (at, under(at).map(|z| z - level))
+        }));
     }
     let cabinets = if p.cabinets && !there.iter().any(|t| t.2) {
         fire_water::cabinets(snapshot, id, rules)
@@ -451,6 +457,40 @@ fn head_values(hazard: Hazard) -> BTreeMap<String, Stored> {
     ])
 }
 
+/// Places a component whose middle in plan is `at`, turned by `turn`.
+pub(crate) fn place(
+    ctx: &mut Context<'_>,
+    storey: ObjectId,
+    family_type: ObjectId,
+    (at, turn, offset): (P, f64, f64),
+    [w, d]: [f64; 2],
+    values: BTreeMap<String, Stored>,
+) -> Result<ObjectId> {
+    let (s, c) = turn.sin_cos();
+    let component = Component {
+        id: storey,
+        storey: Some(storey),
+        name: String::new(),
+        family_type,
+        offset,
+        origin: [
+            at[0] - c * w / 2.0 + s * d / 2.0,
+            at[1] - s * w / 2.0 - c * d / 2.0,
+        ],
+        rotation: turn,
+        mirror: false,
+        values,
+    };
+    create(ctx, COMPONENT, Some(storey), component.record())
+}
+
+/// The middle in plan and the turn of a thing of depth `d` with its back to the wall at `at`.
+pub(crate) fn against(at: P, inward: P, d: f64) -> (P, f64) {
+    let middle = [at[0] + inward[0] * d / 2.0, at[1] + inward[1] * d / 2.0];
+    let turn = (-inward[1]).atan2(-inward[0]) - std::f64::consts::FRAC_PI_2;
+    (middle, turn)
+}
+
 struct Maker {
     head: ObjectId,
     cabinet: ObjectId,
@@ -525,34 +565,6 @@ impl Maker {
         Ok(())
     }
 
-    /// Places a component whose middle in plan is `at`, turned by `turn`.
-    fn place(
-        ctx: &mut Context<'_>,
-        storey: ObjectId,
-        family_type: ObjectId,
-        (at, turn, offset): (P, f64, f64),
-        [w, d]: [f64; 2],
-        values: BTreeMap<String, Stored>,
-    ) -> Result<()> {
-        let (s, c) = turn.sin_cos();
-        let component = Component {
-            id: storey,
-            storey: Some(storey),
-            name: String::new(),
-            family_type,
-            offset,
-            origin: [
-                at[0] - c * w / 2.0 + s * d / 2.0,
-                at[1] - s * w / 2.0 - c * d / 2.0,
-            ],
-            rotation: turn,
-            mirror: false,
-            values,
-        };
-        create(ctx, COMPONENT, Some(storey), component.record())?;
-        Ok(())
-    }
-
     fn floor(
         &mut self,
         ctx: &mut Context<'_>,
@@ -565,15 +577,13 @@ impl Maker {
             let [w, d, h] = HEAD_SIZE;
             let place = (*at, turn, top - h);
             let values = head_values(hazard);
-            Self::place(ctx, floor.storey, self.head, place, [w, d], values)?;
+            self::place(ctx, floor.storey, self.head, place, [w, d], values)?;
         }
         for (at, inward) in &floor.cabinets {
             let [w, d, _] = CABINET_SIZE;
-            let middle = [at[0] + inward[0] * d / 2.0, at[1] + inward[1] * d / 2.0];
-            // Its back is to the wall.
-            let turn = (-inward[1]).atan2(-inward[0]) - std::f64::consts::FRAC_PI_2;
+            let (middle, turn) = against(*at, *inward, d);
             let place = (middle, turn, CABINET_HEIGHT);
-            Self::place(
+            self::place(
                 ctx,
                 floor.storey,
                 self.cabinet,

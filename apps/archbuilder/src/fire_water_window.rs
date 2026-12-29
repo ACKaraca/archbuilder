@@ -4,11 +4,9 @@
 //! the model while the window is open, and never stored.
 
 use std::cell::RefCell;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use arc_app::shell::{Action, PanelContext};
 use arc_base::ObjectId;
-use arc_doc::Snapshot;
 use arc_ui::Intent;
 use arc_ui::egui::{self, Ui, Vec2};
 use archbuilder_commands::fire_water::{FIRE_WATER_LAY_OUT, FIRE_WATER_SET};
@@ -20,6 +18,7 @@ use archbuilder_model::units;
 
 use crate::performance_window::{Message, Say};
 use crate::properties::kit;
+use crate::worked::Worked;
 
 const TITLE: Message = Message {
     message_id: "ab-fire-water-title",
@@ -114,16 +113,9 @@ const fn hazard_name(hazard: Hazard) -> Message {
     }
 }
 
-struct Outcome {
-    of: Snapshot,
-    /// `None` when the work broke off.
-    report: Option<Report>,
-}
-
 struct Window {
     open: bool,
-    running: Option<(Snapshot, Receiver<Outcome>)>,
-    outcome: Option<Outcome>,
+    worked: Worked<Report>,
     /// The rules being typed, and those of the project they were read from.
     typed: Option<(Rules, Rules)>,
     sprinklers: bool,
@@ -134,42 +126,11 @@ impl Window {
     const fn new() -> Self {
         Self {
             open: false,
-            running: None,
-            outcome: None,
+            worked: Worked::new(),
             typed: None,
             sprinklers: true,
             cabinets: true,
         }
-    }
-
-    /// Takes finished figures, and starts new ones when the last are of another model.
-    fn follow(&mut self, snapshot: &Snapshot, ctx: &egui::Context) {
-        if let Some((of, done)) = &self.running {
-            match done.try_recv() {
-                Ok(outcome) => self.outcome = Some(outcome),
-                // The work broke off: say so, and do not start it again on the same model.
-                Err(TryRecvError::Disconnected) => {
-                    self.outcome = Some(Outcome {
-                        of: of.clone(),
-                        report: None,
-                    });
-                }
-                Err(TryRecvError::Empty) => return,
-            }
-            self.running = None;
-        }
-        if self.outcome.as_ref().is_some_and(|o| o.of.ptr_eq(snapshot)) {
-            return;
-        }
-        let (send, done) = channel();
-        let (of, ctx) = (snapshot.clone(), ctx.clone());
-        self.running = Some((of.clone(), done));
-        std::thread::spawn(move || {
-            let report = Some(fire_water::report(&of));
-            // The window may have been closed meanwhile.
-            let _ = send.send(Outcome { of, report });
-            ctx.request_repaint();
-        });
     }
 }
 
@@ -215,12 +176,11 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_width(row * 15.0)
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
-                w.follow(&snapshot, ui.ctx());
-                let Some(outcome) = &w.outcome else {
+                let Some(done) = w.worked.follow(&snapshot, ui.ctx(), fire_water::report) else {
                     kit::note(ui, &say.text(&RUNNING));
                     return;
                 };
-                let Some(report) = &outcome.report else {
+                let Some(report) = done else {
                     kit::note(ui, &say.text(&FAILED));
                     return;
                 };

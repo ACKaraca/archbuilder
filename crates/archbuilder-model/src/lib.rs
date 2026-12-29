@@ -127,6 +127,7 @@ pub mod leaves;
 pub mod linework;
 pub mod link;
 pub mod loads;
+pub mod low_voltage;
 mod made;
 pub mod mass;
 pub mod material;

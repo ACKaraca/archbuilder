@@ -87,6 +87,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "frame",
     "drainage",
     "firewater",
+    "lowvoltage",
     "envelope",
     "solar",
     "freeform",
@@ -581,6 +582,17 @@ fn services_tab() -> CommandTab {
                         }),
                         "firewater",
                         "fire-water",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-low-voltage",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-low-voltage-hint",
+                        }),
+                        "lowvoltage",
+                        "low-voltage",
                         ButtonSize::Large,
                     ),
                     icon_button(
@@ -1379,7 +1391,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::site::TERRAIN_IMPORT_POINTS,
                             "terrain-file",
-                            "fire-water",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -1401,8 +1412,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                                 message_id: "ab-tool-terrain-scan-hint",
                             }),
                             archbuilder_io::scan_terrain::FROM_SCAN,
-                            "terrain-file",
-                            "setout",
                             "terrain-scan",
                             ButtonSize::Small,
                         ),
@@ -4259,6 +4268,10 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "fire-water",
+        "low-voltage",
+        "terrain-file",
+        "setout",
         "sun-study",
         "base-plate",
         "end-plate",

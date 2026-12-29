@@ -102,6 +102,7 @@ pub mod labels;
 mod lateral_window;
 mod library_window;
 pub mod line_tool;
+mod low_voltage_window;
 mod macro_window;
 pub mod material_panel;
 pub mod menu;
@@ -156,6 +157,7 @@ pub mod viewport_panel;
 pub mod visibility;
 pub mod wall_tool;
 pub mod warnings_panel;
+mod worked;
 
 /// The viewport panel.
 pub const VIEWPORT: &str = "archbuilder.viewport";

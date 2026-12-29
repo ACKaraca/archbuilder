@@ -86,6 +86,7 @@ pub mod keynote;
 pub mod lateral;
 pub mod linework;
 pub mod loads;
+pub mod low_voltage;
 pub mod macros;
 pub mod mass;
 pub mod material;
@@ -297,6 +298,7 @@ pub fn registry() -> Result<Registry> {
     setout::register(&mut registry)?;
     drainage::register(&mut registry)?;
     fire_water::register(&mut registry)?;
+    low_voltage::register(&mut registry)?;
     lateral::register(&mut registry)?;
     solar::register(&mut registry)?;
     envelope::register(&mut registry)?;

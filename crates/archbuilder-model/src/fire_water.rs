@@ -290,11 +290,15 @@ fn to_edge(loops: &[Vec<P>], p: P) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-/// The points of `boundary` that lie too far from every one of `heads` by the spacing of
-/// `hazard`, on the grid it is looked at with, and the number of all points.
-fn uncovered(boundary: &Boundary, hazard: Hazard, heads: &[P]) -> (Vec<P>, usize) {
-    // Half the diagonal of the largest field of a head.
-    let reach = hazard.spacing() * std::f64::consts::FRAC_1_SQRT_2 + 0.01;
+/// Half the diagonal of the largest field of a head.
+fn reach_of(hazard: Hazard) -> f64 {
+    hazard.spacing() * std::f64::consts::FRAC_1_SQRT_2
+}
+
+/// The points of `boundary` that lie farther than `reach` from every one of `heads`, on the grid
+/// it is looked at with, and the number of all points.
+pub(crate) fn uncovered(boundary: &Boundary, reach: f64, heads: &[P]) -> (Vec<P>, usize) {
+    let reach = reach + 0.01;
     let all: Vec<P> = boundary
         .loops
         .first()
@@ -315,6 +319,13 @@ fn uncovered(boundary: &Boundary, hazard: Hazard, heads: &[P]) -> (Vec<P>, usize
 /// in each corner of the room the grid leaves out.
 #[must_use]
 pub fn heads(boundary: &Boundary, hazard: Hazard) -> Vec<P> {
+    spread(boundary, hazard.spacing(), hazard.per_head())
+}
+
+/// Points over a room with `boundary` no farther apart than `most`, each with a field of at most
+/// `area` square meters: see [`heads`].
+#[must_use]
+pub fn spread(boundary: &Boundary, most: f64, area: f64) -> Vec<P> {
     let Some(outer) = boundary.loops.first() else {
         return Vec::new();
     };
@@ -323,7 +334,6 @@ pub fn heads(boundary: &Boundary, hazard: Hazard) -> Vec<P> {
     let into = |p: P| [p[0] * c + p[1] * s, p[1] * c - p[0] * s];
     let back = |p: P| [p[0] * c - p[1] * s, p[0] * s + p[1] * c];
     let turned: Vec<P> = outer.iter().map(|p| into(*p)).collect();
-    let most = hazard.spacing();
     // The grid with the fewest heads whose fields are not larger than a head may have.
     let side = |k: usize| {
         let all = turned.iter().map(|p| p[k]);
@@ -334,14 +344,14 @@ pub fn heads(boundary: &Boundary, hazard: Hazard) -> Vec<P> {
         .map(|n| wide / f64::from(n))
         .filter(|x| *x <= most + 1.0e-9)
         .map(|x| {
-            let y = most.min(hazard.per_head() / x);
+            let y = most.min(area / x);
             (
                 (wide / x).round() * (deep / y - 1.0e-6).ceil().max(1.0),
                 [x, y],
             )
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map_or([most, hazard.per_head() / most], |b| b.1);
+        .map_or([most, area / most], |b| b.1);
     let mut out: Vec<P> = grid(&turned, best)
         .into_iter()
         .map(back)
@@ -349,7 +359,7 @@ pub fn heads(boundary: &Boundary, hazard: Hazard) -> Vec<P> {
         .take(MOST)
         .collect();
     while out.len() < MOST {
-        let (open, count) = uncovered(boundary, hazard, &out);
+        let (open, count) = uncovered(boundary, most * std::f64::consts::FRAC_1_SQRT_2, &out);
         // What is left of a corner is smaller than the points it is looked at with.
         if open.len() * 200 <= count {
             break;
@@ -492,7 +502,7 @@ fn floor_of(snapshot: &Snapshot, storey: &spatial::StoreyLevel, rules: &Rules) -
                 .filter(|p| boundary.contains(*p))
                 .collect();
             let needed = heads(boundary, rules.hazard).len();
-            let (open, count) = uncovered(boundary, rules.hazard, &inside);
+            let (open, count) = uncovered(boundary, reach_of(rules.hazard), &inside);
             #[expect(clippy::cast_precision_loss, reason = "a count of points")]
             let open = open.len() as f64 / count.max(1) as f64;
             let far = far.filter(|f| *f > rules.reach);
@@ -553,42 +563,60 @@ pub fn report(snapshot: &Snapshot) -> Report {
 /// on the walls of corridors and halls, else of any room, each with the direction into the room.
 #[must_use]
 pub fn cabinets(snapshot: &Snapshot, storey: ObjectId, rules: &Rules) -> Vec<(P, P)> {
+    within_reach(snapshot, storey, rules.reach)
+}
+
+/// Whether the room is one that people pass through: a corridor, hall or stair.
+pub(crate) fn is_common(room: &Entry) -> bool {
     const WORDS: [&str; 9] = [
         "corridor", "koridor", "hall", "hol", "lobby", "lobi", "landing", "stair", "merdiven",
     ];
-    const MOST_TRIED: usize = 40;
-    let rooms = rooms(snapshot, storey);
-    let boundaries: Vec<Boundary> = rooms.iter().map(|r| r.footprint.boundary()).collect();
-    let common = |r: &&Entry| {
-        let name = crate::names::fold(&r.room.name);
-        WORDS.iter().any(|w| name.contains(w))
-    };
-    let mut from: Vec<&Entry> = rooms.iter().filter(common).collect();
-    if from.is_empty() {
-        from = rooms.iter().collect();
-    }
-    let doors = door_points(snapshot, storey);
-    let mut tried: Vec<(P, P)> = Vec::new();
-    for room in from {
-        let boundary = room.footprint.boundary();
-        let ring = &room.footprint.polygon;
-        for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-            let long = apart(*a, *b);
-            if long < 1.0 {
-                continue;
+    let name = crate::names::fold(&room.room.name);
+    WORDS.iter().any(|w| name.contains(w))
+}
+
+/// Places on the walls of `room` clear of doors, windows and what stands or hangs there: a point
+/// on the wall and the direction into the room.
+#[must_use]
+pub fn wall_places(room: &Entry, taken: &[(P, f64)]) -> Vec<(P, P)> {
+    let boundary = room.footprint.boundary();
+    let ring = &room.footprint.polygon;
+    let mut out = Vec::new();
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        let long = apart(*a, *b);
+        if long < 1.0 {
+            continue;
+        }
+        for t in [0.5, 0.2, 0.8] {
+            let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            let mut inward = [-(b[1] - a[1]) / long, (b[0] - a[0]) / long];
+            if !boundary.contains([p[0] + inward[0] * 0.3, p[1] + inward[1] * 0.3]) {
+                inward = [-inward[0], -inward[1]];
             }
-            for t in [0.5, 0.2, 0.8] {
-                let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-                let mut inward = [-(b[1] - a[1]) / long, (b[0] - a[0]) / long];
-                if !boundary.contains([p[0] + inward[0] * 0.3, p[1] + inward[1] * 0.3]) {
-                    inward = [-inward[0], -inward[1]];
-                }
-                if doors.iter().all(|(d, half)| apart(*d, p) > half + 0.5) {
-                    tried.push((p, inward));
-                }
+            if taken.iter().all(|(d, half)| apart(*d, p) > half + 0.5) {
+                out.push((p, inward));
             }
         }
     }
+    out
+}
+
+/// The fewest places on the walls of `storey` found from which every room lies within `reach`
+/// along the way: see [`cabinets`].
+#[must_use]
+pub fn within_reach(snapshot: &Snapshot, storey: ObjectId, reach: f64) -> Vec<(P, P)> {
+    const MOST_TRIED: usize = 40;
+    let rooms = rooms(snapshot, storey);
+    let boundaries: Vec<Boundary> = rooms.iter().map(|r| r.footprint.boundary()).collect();
+    let mut from: Vec<&Entry> = rooms.iter().filter(|r| is_common(r)).collect();
+    if from.is_empty() {
+        from = rooms.iter().collect();
+    }
+    let taken = taken(snapshot, storey);
+    let tried: Vec<(P, P)> = from
+        .into_iter()
+        .flat_map(|room| wall_places(room, &taken))
+        .collect();
     let step = tried.len().div_ceil(MOST_TRIED).max(1);
     let tried: Vec<(P, P)> = tried.into_iter().step_by(step).collect();
     // The rooms each of them reaches, by a point in front of it.
@@ -599,7 +627,7 @@ pub fn cabinets(snapshot: &Snapshot, storey: ObjectId, rules: &Rules) -> Vec<(P,
             travel::farthest(snapshot, storey, WAY, &boundaries, &[front])
                 .into_iter()
                 .enumerate()
-                .filter(|(_, far)| far.is_some_and(|f| f <= rules.reach))
+                .filter(|(_, far)| far.is_some_and(|f| f <= reach))
                 .map(|(i, _)| i)
                 .collect()
         })
@@ -623,8 +651,14 @@ pub fn cabinets(snapshot: &Snapshot, storey: ObjectId, rules: &Rules) -> Vec<(P,
     out
 }
 
-/// The middles of the doors and other inserts of a storey, with half their width.
-fn door_points(snapshot: &Snapshot, storey: ObjectId) -> Vec<(P, f64)> {
+/// What takes the walls of a storey: the middles of the doors, windows and components, with half
+/// the width of the opening.
+#[must_use]
+pub fn taken(snapshot: &Snapshot, storey: ObjectId) -> Vec<(P, f64)> {
+    let things = spatial::children(snapshot, COMPONENT, storey);
+    let things = things
+        .iter()
+        .filter_map(|o| Some((Component::of(o)?.origin, 0.0)));
     spatial::walls(snapshot, storey)
         .iter()
         .filter_map(|o| Some((o.id, crate::wall::Wall::of(snapshot, o)?)))
@@ -633,6 +667,39 @@ fn door_points(snapshot: &Snapshot, storey: ObjectId) -> Vec<(P, f64)> {
                 .into_iter()
                 .map(move |(_, i)| (wall.point_at(i.distance), i.width / 2.0))
         })
+        .chain(things)
+        .collect()
+}
+
+/// `p` moved a little along `line`, or across it, where it would hang on one of `taken` under the
+/// same ceiling.
+#[must_use]
+pub fn beside(boundary: &Boundary, taken: &[P], p: P, line: P) -> P {
+    const CLEAR: f64 = 0.45;
+    let across = [-line[1], line[0]];
+    [
+        (line, 0.0),
+        (line, 0.6),
+        (line, -0.6),
+        (across, 0.6),
+        (across, -0.6),
+    ]
+    .into_iter()
+    .map(|(d, by)| [p[0] + d[0] * by, p[1] + d[1] * by])
+    .find(|q| {
+        boundary.contains(*q)
+            && to_edge(&boundary.loops, *q) >= WALL
+            && taken.iter().all(|t| apart(*t, *q) >= CLEAR)
+    })
+    .unwrap_or(p)
+}
+
+/// Where the components of `storey` stand or hang.
+#[must_use]
+pub fn components(snapshot: &Snapshot, storey: ObjectId) -> Vec<P> {
+    spatial::children(snapshot, COMPONENT, storey)
+        .iter()
+        .filter_map(|o| Some(Component::of(o)?.origin))
         .collect()
 }
 
@@ -677,7 +744,7 @@ mod tests {
             [0.0, 9.0],
         ]);
         let heads = heads(&room, Hazard::Ordinary2);
-        let (open, count) = uncovered(&room, Hazard::Ordinary2, &heads);
+        let (open, count) = uncovered(&room, reach_of(Hazard::Ordinary2), &heads);
         assert!(open.len() * 200 <= count, "{heads:?} {open:?}");
         assert!(heads.len() <= 8, "{heads:?}");
     }

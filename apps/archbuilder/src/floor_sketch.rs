@@ -163,12 +163,6 @@ impl FloorSketch {
         std::mem::take(&mut self.freed)
     }
 
-    /// Whether a drag is in progress.
-    #[must_use]
-    pub fn dragging(&self) -> bool {
-        self.drag.is_some()
-    }
-
     /// The edge picked for an arc, waiting for its point.
     #[must_use]
     pub fn arc_pending(&self) -> bool {

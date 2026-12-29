@@ -439,6 +439,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-fire-water-nothing",
     };
+    /// Every storey has its low voltage devices already, or there is no room.
+    pub const LOW_VOLTAGE_NOTHING: ErrorCode = ErrorCode {
+        code: "ab.cmd.low_voltage_nothing",
+        category: Category::Conflict,
+        message_id: "ab-cmd-low-voltage-nothing",
+    };
     /// No gutter lacks a downpipe, or none can be given one.
     pub const NO_DOWNPIPE: ErrorCode = ErrorCode {
         code: "ab.cmd.no_downpipe",
