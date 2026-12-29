@@ -99,7 +99,7 @@ pub fn extract_terrain(
     Ok(extraction)
 }
 
-/// The mesh of a linked file, greyed as reference geometry; of a scan, its frame and its points.
+/// The mesh of a linked file, greyed as reference geometry, or in the colors of a mesh file; of a scan, its frame and its points.
 ///
 /// # Errors
 /// None; the extractor interface returns a result.
@@ -113,12 +113,15 @@ pub fn extract_link(_: &Snapshot, object: &Object, _cancel: &Cancel) -> Result<E
         .copied()
         .unwrap_or_else(|| Point3::new(0.0, 0.0, 0.0));
     let mut extraction = Extraction::default();
-    let geometry = extraction.add_geometry(mesh, origin);
-    extraction.items.push(RenderItem::Mesh(MeshItem {
-        geometry,
-        origin,
-        instances: vec![MeshInstance::new(LINKED)],
-    }));
+    for (color, part) in archbuilder_model::link::by_color(&mesh) {
+        let geometry = extraction.add_geometry(part, origin);
+        let color = color.map_or(LINKED, |[r, g, b, a]| Color { r, g, b, a });
+        extraction.items.push(RenderItem::Mesh(MeshItem {
+            geometry,
+            origin,
+            instances: vec![MeshInstance::new(color)],
+        }));
+    }
     if archbuilder_model::link::is_scan(&object.values) {
         crate::cloud_view::draw(object, &mut extraction);
     }

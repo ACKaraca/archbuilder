@@ -888,7 +888,23 @@ impl PlanSource<'_> {
                     .with_join(Some(join)),
             );
         }
-        Some(out)
+        Some(self.with_panels(object, out))
+    }
+
+    /// `out` with the outlines of the precast panels of `object`.
+    fn with_panels(&self, object: &Object, mut out: SourceObject) -> SourceObject {
+        const FIRST: u32 = 60_000;
+        for (k, panel) in (FIRST..).zip(crate::precast::panels(self.snapshot, object)) {
+            let class = if panel.wall {
+                VisibilityClass::Cut
+            } else {
+                VisibilityClass::Beyond
+            };
+            if let Some(c) = curve(&panel.plan, true) {
+                out = out.with_symbol(Symbol::new(c, class, AREA_KEY + k));
+            }
+        }
+        out
     }
 
     fn floor_object(&self, object: &Object) -> Option<SourceObject> {
@@ -956,7 +972,7 @@ impl PlanSource<'_> {
                 }
             }
         }
-        Some(out)
+        Some(self.with_panels(object, out))
     }
 
     /// The light fill of the top face of a floor that lies below the cut and inside the view

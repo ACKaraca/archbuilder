@@ -655,7 +655,7 @@ pub fn rows(snapshot: &Snapshot) -> Vec<Row> {
 /// A joint on a wall: its ends, and the direction out of the wall in plan.
 pub(crate) type WallJoint = ([[f64; 3]; 2], P);
 
-/// The joints of the tiles on every wall of the storeys of `buildings`.
+/// The joints of the tiles and of the precast panels on every wall of the storeys of `buildings`.
 pub(crate) fn wall_joints(
     snapshot: &Snapshot,
     buildings: &[ObjectId],
@@ -667,6 +667,9 @@ pub(crate) fn wall_joints(
         .flat_map(|b| spatial::storeys(snapshot, *b));
     for level in storeys {
         let storey = level.storey.id;
+        for (wall, lines) in crate::precast::wall_joints(snapshot, storey) {
+            out.entry(wall).or_default().extend(lines);
+        }
         let tiled: Vec<(ObjectId, Tiling)> = spatial::children(snapshot, ROOM, storey)
             .iter()
             .filter_map(|o| Some((o.id, of(o).walls?)))

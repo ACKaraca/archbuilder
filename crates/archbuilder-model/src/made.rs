@@ -65,6 +65,8 @@ pub(crate) struct Made {
     pub active: Memo<ObjectId, bool>,
     /// The exact body of an element before joins and cuts.
     pub spaces: Memo<ObjectId, Arc<Vec<crate::bodies::Space>>>,
+    /// The totals of every circuit.
+    pub circuits: OnceLock<HashMap<ObjectId, crate::circuit::Totals>>,
     /// The bending schedule.
     pub bar_list: OnceLock<Vec<crate::rebar::Position>>,
 }
@@ -89,6 +91,7 @@ impl Made {
                 marks: OnceLock::new(),
                 active: Mutex::default(),
                 spaces: Mutex::default(),
+                circuits: OnceLock::new(),
                 bar_list: OnceLock::new(),
             })
         };

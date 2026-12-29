@@ -988,41 +988,39 @@ pub fn together(snapshot: &Snapshot, a: &Object, b: &Object) -> bool {
     a0 < b1 && b0 < a1
 }
 
-/// A ring of bodies in which each takes space from the next: a cutter from its target, the body
-/// of a join that runs through from the other. In such a ring the space all share would be taken
-/// from every one of them and counted in none, so the commands refuse to close one. `None` when
-/// there is none; else the bodies of one ring.
+/// Whether the pair in which `winner` takes space from `loser` closes a ring of bodies in which
+/// each takes space from the next: a cutter from its target, the body of a join that runs through
+/// from the other. In such a ring the space all share would be taken from every one of them and
+/// counted in none, so the commands refuse to close one.
 #[must_use]
-pub fn ring(snapshot: &Snapshot) -> Option<Vec<ObjectId>> {
-    let cuts = cuts(snapshot);
-    let mut edges: Vec<(ObjectId, ObjectId)> = cuts.iter().map(|c| (c.cutter, c.target)).collect();
-    for join in joins(snapshot) {
-        // A cut of the pair replaces its join.
-        if join.state != State::Joined || cuts.iter().any(|c| c.is_of(join.first, join.second)) {
-            continue;
-        }
-        let winner = runs_through(snapshot, &join);
-        edges.push((winner, join.partner(winner).unwrap_or(winner)));
+pub fn closes_ring(snapshot: &Snapshot, winner: ObjectId, loser: ObjectId) -> bool {
+    let (joins, cuts) = (joins(snapshot), cuts(snapshot));
+    let mut partners: std::collections::HashMap<ObjectId, Vec<&Join>> =
+        std::collections::HashMap::new();
+    for join in joins.iter().filter(|j| j.state == State::Joined) {
+        partners.entry(join.first).or_default().push(join);
+        partners.entry(join.second).or_default().push(join);
     }
-    // Bodies that take from nothing in the rest are removed until none is left or a ring is.
-    loop {
-        let before = edges.len();
-        let takers: Vec<ObjectId> = edges.iter().map(|e| e.0).collect();
-        edges.retain(|e| takers.contains(&e.1));
-        if edges.is_empty() {
-            return None;
-        }
-        if edges.len() == before {
-            let losers: Vec<ObjectId> = edges.iter().map(|e| e.1).collect();
-            edges.retain(|e| losers.contains(&e.0));
-            if edges.len() == before {
-                let mut ring: Vec<ObjectId> = edges.iter().map(|e| e.0).collect();
-                ring.sort_unstable();
-                ring.dedup();
-                return Some(ring);
+    // What the loser takes from, what that takes from, and so on: none of them is the winner.
+    let mut seen = std::collections::HashSet::from([loser]);
+    let mut open = vec![loser];
+    while let Some(body) = open.pop() {
+        let by_cut = cuts.iter().filter(|c| c.cutter == body).map(|c| c.target);
+        let by_join = (partners.get(&body).into_iter().flatten())
+            // A cut of the pair replaces its join.
+            .filter(|j| !cuts.iter().any(|c| c.is_of(j.first, j.second)))
+            .filter(|j| runs_through(snapshot, j) == body)
+            .filter_map(|j| j.partner(body));
+        for next in by_cut.chain(by_join) {
+            if next == winner {
+                return true;
+            }
+            if seen.insert(next) {
+                open.push(next);
             }
         }
     }
+    false
 }
 
 /// Space that another body takes from an element.
@@ -1198,6 +1196,16 @@ pub fn bonded_kind(snapshot: &Snapshot, kind: &str) -> bool {
 /// `region` divided by the plan of `taker`: the part inside it and the part outside, each `None`
 /// when it is nothing.
 pub(crate) fn divided(region: &Region, taker: &Taker) -> (Option<Region>, Option<Region>) {
+    // Of the many parts of a wall few meet a taker in plan: the boxes say so for the rest.
+    let boxes =
+        |r: &Region| -> Vec<_> { (r.parts().iter().map(|p| p.outer().bounding_box())).collect() };
+    let theirs = boxes(&taker.region);
+    if !boxes(region)
+        .iter()
+        .any(|a| theirs.iter().any(|b| a.intersects(b)))
+    {
+        return (None, Some(region.clone()));
+    }
     let go = |op| {
         arc_geom::boolean(
             region,

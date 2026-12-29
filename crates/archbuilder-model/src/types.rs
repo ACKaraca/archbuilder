@@ -814,6 +814,8 @@ pub mod project {
     pub const ENVELOPE: usize = 59;
     /// What the check for earthquake and wind goes by ([`crate::lateral::Rules`]), as JSON.
     pub const LATERAL: usize = 60;
+    /// What the water against fire goes by ([`crate::fire_water::Rules`]), as JSON.
+    pub const FIRE_WATER: usize = 61;
 }
 
 /// The longest project information text, in bytes.
@@ -935,6 +937,8 @@ pub mod wall {
     pub const SKIN_GAP: usize = 30;
     /// How long the wall withstands a fire, in minutes.
     pub const FIRE_RATING: usize = 31;
+    /// How the wall is divided into precast panels ([`crate::precast`]), as JSON.
+    pub const PRECAST: usize = 32;
 }
 
 /// Field positions of `archbuilder.door` and `archbuilder.window`, which share one layout.
@@ -1059,6 +1063,8 @@ pub mod floor {
         slope: SLOPE,
         end_height: END_HEIGHT,
     };
+    /// How the floor is divided into precast panels ([`crate::precast`]), as JSON.
+    pub const PRECAST: usize = 18;
 
     /// Field positions of one vertex record.
     pub mod vertex {
@@ -2207,7 +2213,7 @@ pub mod link {
     pub const NAME: usize = 0;
     /// The path of the linked file.
     pub const PATH: usize = 1;
-    /// `archb`, `ifc` or `scan`.
+    /// `archb`, `ifc`, `scan`, `model` (a mesh file) or `map` (GeoJSON).
     pub const KIND: usize = 2;
     /// The hash of the geometry read; of a scan, what its coordinates are read against and its
     /// number of points.
@@ -2227,6 +2233,10 @@ pub mod link {
     /// The elements that follow the linked model: a line with the identifier here and the key
     /// there for each.
     pub const FOLLOWED: usize = 14;
+    /// The meters one unit of the file is, for a mesh file; 1 when absent.
+    pub const SCALE: usize = 15;
+    /// Whether the second axis of the file points up, for a mesh file.
+    pub const Y_UP: usize = 16;
 }
 
 /// Field positions of an underlay.
@@ -2635,6 +2645,10 @@ pub(crate) fn text_field(name: &str, max: u64) -> FieldDecl {
         .optional()
         .with_bound(Bound::Length { max })
         .in_aspect("identity")
+}
+
+fn precast_field() -> FieldDecl {
+    text_field("precast", crate::precast::MAX_BYTES).in_aspect("geometry")
 }
 
 pub(crate) fn length_field(name: &str, bound: Option<Bound>) -> FieldDecl {
@@ -5202,6 +5216,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![text_field("drainage", crate::drainage::MAX_BYTES)],
             vec![text_field("envelope", crate::envelope::MAX_BYTES)],
             vec![text_field("lateral", crate::lateral::MAX_BYTES)],
+            vec![text_field("fire_water", crate::fire_water::MAX_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5280,7 +5295,18 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 .in_aspect("data"),
         ]],
         ISSUE => vec![vec![text_field("source", 128)]],
-        LINK => vec![vec![text_field("followed", 262_144)]],
+        LINK => vec![
+            vec![text_field("followed", 262_144)],
+            vec![
+                FieldDecl::new("scale", ValueType::F64)
+                    .optional()
+                    .with_bound(real(crate::link::SCALE_RANGE))
+                    .in_aspect("geometry"),
+                FieldDecl::new("y_up", ValueType::Bool)
+                    .optional()
+                    .in_aspect("geometry"),
+            ],
+        ],
         STAIR => vec![
             vec![optional_length("inner_radius", STAIR_RADIUS_RANGE)],
             material_field(),
@@ -5340,7 +5366,9 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 optional_length("skin_gap", crate::skin::GAP_RANGE),
             ],
             vec![fire_rating_field()],
+            vec![precast_field()],
         ],
+        FLOOR => vec![vec![precast_field()]],
         DOOR | WINDOW => vec![vec![fire_rating_field()]],
         _ => Vec::new(),
     }
@@ -6051,6 +6079,8 @@ mod tests {
                     ("mesh", link::MESH),
                     ("pinned", link::PINNED),
                     ("followed", link::FOLLOWED),
+                    ("scale", link::SCALE),
+                    ("y_up", link::Y_UP),
                 ],
             ),
             (
@@ -6214,6 +6244,7 @@ mod tests {
                     ("slope_length", floor::SLOPE_LENGTH),
                     ("slope", floor::SLOPE),
                     ("end_height", floor::END_HEIGHT),
+                    ("precast", floor::PRECAST),
                 ],
             ),
             (DOOR, insert_fields),
@@ -6282,6 +6313,7 @@ mod tests {
                     ("drainage", project::DRAINAGE),
                     ("envelope", project::ENVELOPE),
                     ("lateral", project::LATERAL),
+                    ("fire_water", project::FIRE_WATER),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),
@@ -6341,6 +6373,7 @@ mod tests {
                     ("skin", wall::SKIN),
                     ("skin_gap", wall::SKIN_GAP),
                     ("fire_rating", wall::FIRE_RATING),
+                    ("precast", wall::PRECAST),
                 ],
             ),
             (

@@ -215,7 +215,7 @@ fn sides(unit: &Unit, others: &[&Unit]) -> f64 {
     sum
 }
 
-fn combined(a: &Region, b: &Region, op: BooleanOp) -> Option<Region> {
+pub(crate) fn combined(a: &Region, b: &Region, op: BooleanOp) -> Option<Region> {
     match arc_geom::boolean(a, b, op, &Tolerance::DEFAULT, &Limits::DEFAULT) {
         Ok(region) => region,
         // What cannot be cut stays whole, and what cannot be shared is not.
@@ -269,7 +269,7 @@ fn is_concrete(library: &Library, name: &str) -> bool {
     )
 }
 
-fn layers(snapshot: &Snapshot, object: &Object) -> Vec<et::Layer> {
+pub(crate) fn layers(snapshot: &Snapshot, object: &Object) -> Vec<et::Layer> {
     et::type_of_object(snapshot, object)
         .and_then(|(_, t)| et::Layers::from_values(&t.values))
         .map(|l| l.layers)

@@ -347,3 +347,4 @@ archbuilder.window_type 1 parameters
 archbuilder.work_item 0 name description unit price chapter source measure filter factor quantity analysis
 archbuilder.work_plane 0 name source target p1_x p1_y p1_z p2_x p2_y p2_z p3_x p3_y p3_z active shown
 archbuilder.work_plane 1 face_element face
+archbuilder.mass 2 pulls panels

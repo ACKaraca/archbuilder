@@ -93,6 +93,11 @@ pub(crate) fn set_state(
     b: ObjectId,
     state: State,
 ) -> Result<()> {
+    write_state(ctx, a, b, state)?;
+    ensure_valid(ctx)
+}
+
+fn write_state(ctx: &mut Context<'_>, a: ObjectId, b: ObjectId, state: State) -> Result<()> {
     match bodies::join_of(ctx.snapshot(), a, b) {
         Some(join) => ctx.txn()?.modify(
             join.id,
@@ -108,7 +113,7 @@ pub(crate) fn set_state(
             )?;
         }
     }
-    ensure_valid(ctx)
+    Ok(())
 }
 
 /// Refuses what the records of the pair would do without an effect or with a wrong one, on the
@@ -139,7 +144,7 @@ fn settle(ctx: &mut Context<'_>, winner: ObjectId, loser: ObjectId) -> Result<()
     if !able {
         return Err(named(codes::BODY_FIXED));
     }
-    if bodies::ring(snapshot).is_some() {
+    if bodies::closes_ring(snapshot, winner, loser) {
         return Err(named(codes::BODY_RING));
     }
     // A floor stays one piece: a command that would close a ring of members through it, and
@@ -348,7 +353,7 @@ fn join(ctx: &mut Context<'_>, p: Pair) -> Result<Bonded> {
     for cut in records(ctx.snapshot(), a, b).1 {
         ctx.txn()?.delete(cut)?;
     }
-    set_state(ctx, a, b, State::Joined)?;
+    write_state(ctx, a, b, State::Joined)?;
     let winner = bodies::join_of(ctx.snapshot(), a, b)
         .map_or(a, |j| bodies::runs_through(ctx.snapshot(), &j));
     settle(ctx, winner, if winner == a { b } else { a })?;

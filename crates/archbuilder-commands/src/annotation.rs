@@ -103,6 +103,37 @@ fn only_renamed(base: &Snapshot, now: &Snapshot, id: ObjectId) -> bool {
             })
 }
 
+/// Whether the transaction's change of the object `id` moves no element that stood before it:
+/// views, paper and circuits move none, and neither does a new element that no other is shaped
+/// by. A drawing set and the services of a building make hundreds of them.
+fn moves_nothing(base: &Snapshot, now: &Snapshot, id: ObjectId) -> bool {
+    let Some(key) = spatial::type_of(now, id) else {
+        return false;
+    };
+    let new = spatial::get(base, id).is_none();
+    match key.as_str() {
+        types::PLAN_VIEW
+        | types::SHEET
+        | types::SHEET_VIEWPORT
+        | types::SHEET_ITEM
+        | types::SCHEDULE
+        | types::CIRCUIT => true,
+        // A section that moves has other points for what it cuts.
+        types::MODEL_VIEW if !new => {
+            let line = |s| archbuilder_model::model_view::settings(s, id).map(|v| v.line);
+            line(base) == line(now)
+        }
+        types::MODEL_VIEW
+        | types::COMPONENT
+        | types::RUN
+        | types::BEAM
+        | types::COLUMN
+        | types::FOUNDATION
+        | types::ROOM => new,
+        _ => false,
+    }
+}
+
 /// Brings the last known point of every anchor of every annotation up to where its element is now,
 /// in the transaction of the model edit that moved it, so an annotation orphaned later draws where
 /// its element last was and undo restores both together. Nothing runs for a transaction that
@@ -117,33 +148,33 @@ pub(crate) fn refresh_anchors(ctx: &mut Context<'_>) -> Result<()> {
     {
         return Ok(());
     }
-    // Plans, paper and circuits move no element, and a drawing set makes hundreds of them.
-    let paper = [
-        types::PLAN_VIEW,
-        types::SHEET,
-        types::SHEET_VIEWPORT,
-        types::SHEET_ITEM,
-        types::SCHEDULE,
-        types::CIRCUIT,
-    ];
-    if txn
-        .touched()
-        .keys()
-        .all(|id| spatial::type_of(&snapshot, *id).is_some_and(|key| paper.contains(&key.as_str())))
-    {
-        return Ok(());
-    }
-    if txn
-        .touched()
-        .keys()
-        .all(|id| only_renamed(txn.base(), &snapshot, *id))
-    {
+    let mut joined = Vec::new();
+    let still = txn.touched().keys().all(|id| {
+        // A join shapes its two bodies and no other.
+        if spatial::type_of(&snapshot, *id).as_deref() == Some(types::BODY_JOIN) {
+            let join =
+                spatial::get(&snapshot, *id).and_then(|o| archbuilder_model::bodies::Join::of(&o));
+            joined.extend(join.iter().flat_map(|j| [j.first, j.second]));
+            return join.is_some();
+        }
+        moves_nothing(txn.base(), &snapshot, *id) || only_renamed(txn.base(), &snapshot, *id)
+    });
+    if still && joined.is_empty() {
         return Ok(());
     }
     for object in spatial::objects(&snapshot, ANNOTATION) {
         let Some(mut a) = Annotation::from_values(&object.values) else {
             continue;
         };
+        let of_joined = |id: Option<ObjectId>| id.is_some_and(|id| joined.contains(&id));
+        if still
+            && !a
+                .anchors
+                .iter()
+                .any(|n| of_joined(n.object) || of_joined(n.other))
+        {
+            continue;
+        }
         if a.anchors
             .iter()
             .any(|n| n.role == Role::Free && n.object.is_some())

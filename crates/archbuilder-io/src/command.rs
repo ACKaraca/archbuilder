@@ -321,6 +321,8 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     crate::weather::register(registry)?;
     crate::price_list::register(registry)?;
     crate::light::register(registry)?;
+    crate::steel_file::register(registry)?;
+    crate::precast_file::register(registry)?;
     crate::issue::register(registry)?;
     crate::xlsx::register(registry)?;
     crate::keynote::register(registry)?;

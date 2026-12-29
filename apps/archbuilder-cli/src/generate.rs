@@ -294,21 +294,18 @@ fn build_in(
     };
     // The time each command takes in all, for the report.
     let clock = Instant::now();
-    let spent = RefCell::new((clock, BTreeMap::<&str, f64>::new()));
-    let watch = |done: usize, _: usize| {
-        let (last, spent) = &mut *spent.borrow_mut();
-        let command = steps.get(done.saturating_sub(1)).map_or("", |s| &s.command);
-        *spent.entry(command).or_default() += last.elapsed().as_secs_f64();
-        *last = Instant::now();
+    let spent = RefCell::new(BTreeMap::<String, f64>::new());
+    let watch = |command: &str, took: std::time::Duration| {
+        *spent.borrow_mut().entry(command.to_owned()).or_default() += took.as_secs_f64();
     };
     let options = RunOptions {
-        progress: Some(&watch),
+        spent: Some(&watch),
         ..options
     };
     let done = run_steps(&product.registry, &document, &session, &steps, &options)?;
     let mut seconds = json!({
         "build": clock.elapsed().as_secs_f64(),
-        "commands": spent.borrow().1,
+        "commands": *spent.borrow(),
     });
     let mut files = json!({ "file": args.file.display().to_string() });
     for (key, path, command) in [

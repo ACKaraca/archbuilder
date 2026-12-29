@@ -26,6 +26,9 @@ const PIPES: [f64; 14] = [
     0.015, 0.02, 0.025, 0.032, 0.04, 0.05, 0.065, 0.08, 0.1, 0.125, 0.15, 0.2, 0.25, 0.3,
 ];
 
+/// The least diameter of a pipe of fire water, in meters.
+const LEAST_FIRE_PIPE: f64 = 0.025;
+
 /// What a gas pipe at mains pressure of a building may lose from the meter to the last appliance,
 /// in pascals: one millibar.
 const GAS_LOSS: f64 = 100.0;
@@ -96,6 +99,8 @@ fn rating(domain: &str, class: Option<Class>) -> Option<&'static str> {
 
 struct Item {
     category: Category,
+    /// Whether it is a hose reel.
+    hose: bool,
     numbers: BTreeMap<String, f64>,
 }
 
@@ -105,12 +110,15 @@ fn items(snapshot: &Snapshot) -> BTreeMap<ObjectId, Item> {
         .into_iter()
         .filter_map(|(id, _, numbers)| {
             let component = spatial::get(snapshot, id).and_then(|o| Component::of(&o))?;
-            let category = loaded::resolve(snapshot, &component)
-                .ok()?
-                .definition
-                .header
-                .category;
-            Some((id, Item { category, numbers }))
+            let resolved = loaded::resolve(snapshot, &component).ok()?;
+            let header = &resolved.definition.header;
+            let drop = numbers.get(crate::pressure::PRESSURE_DROP).copied();
+            let item = Item {
+                category: header.category,
+                hose: crate::fire_water::is_hose(&header.ifc_type, drop),
+                numbers,
+            };
+            Some((id, item))
         })
         .collect()
 }
@@ -139,6 +147,8 @@ pub(crate) struct Set {
     pub parent: BTreeMap<ObjectId, (ObjectId, [f64; 3])>,
     /// The terminals with their rating.
     pub terminals: BTreeMap<ObjectId, f64>,
+    /// The most the terminals take at once, however many there are.
+    pub at_once: f64,
 }
 
 /// The services network with the ratings of its components.
@@ -147,6 +157,7 @@ pub(crate) struct Services {
     /// The rain each rain pipe takes in at its upper end, in litres per second.
     rain: BTreeMap<ObjectId, f64>,
     items: BTreeMap<ObjectId, Item>,
+    fire: crate::fire_water::Rules,
     edges: BTreeMap<(&'static str, ObjectId), Vec<Edge>>,
 }
 
@@ -185,6 +196,7 @@ impl Services {
         }
         Self {
             items: items(snapshot),
+            fire: crate::fire_water::of(snapshot),
             rain,
             net,
             edges,
@@ -322,12 +334,23 @@ impl Services {
             };
             if let Some(root) = root {
                 let entered = joined.get(&root).copied().flatten();
+                let at_once = if class == Some(Class::Fire) {
+                    let sum = |hose: bool| {
+                        let of = |id: &ObjectId| self.items.get(id).is_some_and(|i| i.hose);
+                        let some = terminals.iter().filter(|(id, _)| of(id) == hose);
+                        some.map(|(_, flow)| flow).sum::<f64>()
+                    };
+                    self.fire.at_once(sum(false), sum(true))
+                } else {
+                    f64::INFINITY
+                };
                 out.push(Set {
                     domain,
                     class,
                     root,
                     parent: self.tree(domain, root, entered),
                     terminals,
+                    at_once,
                 });
             }
         }
@@ -381,6 +404,9 @@ impl Services {
                 sum.2 = sum.2.max(connector);
                 at = *up;
             }
+        }
+        for sum in load.values_mut() {
+            sum.0 = sum.0.min(set.at_once);
         }
         load
     }
@@ -470,6 +496,8 @@ fn choose(
     let (fluid, friction, speed) = match (d.run.domain, gas) {
         (Domain::Duct, _) => (AIR, 1.0, 5.0),
         (Domain::Pipe, Some(gradient)) => (GAS, gradient, GAS_SPEED),
+        // Fire water runs only when it burns: the loss and speed of it may be greater.
+        (Domain::Pipe, None) if class == Some(Class::Fire) => (WATER, 2500.0, 5.0),
         (Domain::Pipe, None) => (WATER, 200.0, 1.5),
         _ => return None,
     };
@@ -503,6 +531,11 @@ fn choose(
         // Gas is never faster than this, whatever its pipe may lose.
         let exact = if gas.is_some() {
             exact.max(mep_calc::diameter_for_velocity(flow, GAS_SPEED))
+        } else {
+            exact
+        };
+        let exact = if class == Some(Class::Fire) {
+            exact.max(LEAST_FIRE_PIPE)
         } else {
             exact
         };

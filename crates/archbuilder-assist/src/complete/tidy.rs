@@ -128,6 +128,13 @@ impl Page {
 
 fn pages(snapshot: &Snapshot) -> Vec<Page> {
     let mut sizes: BTreeMap<ObjectId, Option<([f64; 2], f64, f64)>> = BTreeMap::new();
+    let views: BTreeSet<ObjectId> = sheet::sheets(snapshot)
+        .iter()
+        .flat_map(|s| sheet::viewports(snapshot, s.id))
+        .map(|p| p.viewport.view)
+        .collect();
+    let views: Vec<ObjectId> = views.into_iter().collect();
+    archbuilder_model::drawing::prepare(snapshot, &views, &arc_base::Cancel::new());
     sheet::sheets(snapshot)
         .iter()
         .filter_map(|object| {

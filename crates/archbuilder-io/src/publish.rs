@@ -1639,6 +1639,14 @@ pub fn publish_pdf(snapshot: &Snapshot, options: &PublishOptions) -> Result<Publ
     let fonts = Fonts::default();
     let l = labels(&options.language);
     let cancel = Cancel::new();
+    let mut views: Vec<ObjectId> = chosen
+        .iter()
+        .flat_map(|s| sheet::viewports(snapshot, s.id))
+        .map(|p| p.viewport.view)
+        .collect();
+    views.sort_unstable();
+    views.dedup();
+    archbuilder_model::drawing::prepare(snapshot, &views, &cancel);
     let mut skipped = 0;
     let mut streams = Vec::new();
     let mut numbers = Vec::new();

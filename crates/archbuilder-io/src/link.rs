@@ -1,6 +1,7 @@
 //! `archbuilder.link.add` and `reload`: reads a project file or an IFC file and keeps its
 //! geometry in a link record ([`archbuilder_model::link`]); of a scan file ([`crate::cloud`]) the
-//! record keeps the place and the bounds only. The read of the file needs the `file_read`
+//! record keeps the place and the bounds only, and of a mesh file ([`crate::model_file`]) the
+//! unit and the upward axis as well. The read of the file needs the `file_read`
 //! permission class.
 
 use std::collections::BTreeSet;
@@ -19,8 +20,10 @@ use arc_doc::package::{Mode, Package};
 use arc_doc::{Document, DocumentConfig, FieldPath, Object, Snapshot, Value};
 use arc_mesh::TriMesh;
 use archbuilder_model::coordinates::Coordinates;
+use archbuilder_model::geo::{self, Locator};
 use archbuilder_model::link::{
-    SCAN, angle, frame, is_scan, mesh_value, placement, rotation, scan_mark, scan_shift,
+    MAP, MODEL, SCALE_RANGE, SCAN, angle, frame, is_scan, mesh_value, placement, rotation,
+    scan_mark, scan_shift,
 };
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, LINK, link as field};
@@ -29,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cloud::{self, Extent};
 use crate::error::codes;
+use crate::{map_file, model_file};
 
 /// The identifier of the command that places a link.
 pub const LINK_ADD: &str = "archbuilder.link.add";
@@ -44,7 +48,8 @@ struct Msg {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddLink {
-    /// The project file (`.archb`), IFC file or scan (LAS, LAZ, E57, PLY, PTS, XYZ) to link.
+    /// The project file (`.archb`), IFC file, scan (LAS, LAZ, E57, PLY, PTS, XYZ) or 3D model (OBJ, STL,
+    /// glTF, GLB) or map (GeoJSON) to link.
     pub path: String,
     /// The name; the file name when absent.
     #[serde(default)]
@@ -57,6 +62,13 @@ pub struct AddLink {
     /// The turn about the vertical, in degrees counterclockwise.
     #[serde(default)]
     pub rotation: Option<f64>,
+    /// The meters one unit of a 3D model is; what the format says or its size suggests, when
+    /// absent.
+    #[serde(default)]
+    pub scale: Option<f64>,
+    /// Whether the second axis of a 3D model points up; all but STL files are taken so when absent.
+    #[serde(default)]
+    pub y_up: Option<bool>,
 }
 
 /// Parameters of `archbuilder.link.reload`.
@@ -133,6 +145,114 @@ struct Content {
     mesh: TriMesh,
     /// What a scan spans.
     scan: Option<Extent>,
+    /// The meters one unit of a 3D model is, and whether its second axis points up.
+    model: Option<(f64, bool)>,
+    /// Where a map goes: position in meters and turn in radians.
+    place: Option<([f64; 3], f64)>,
+}
+
+/// Whether the file name `path` is that of a map.
+fn map_extension(path: &Path) -> bool {
+    let extension = path.extension().and_then(|e| e.to_str());
+    extension.is_some_and(|e| map_file::EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// The map at `path` and its place: the one it has already, else the one the project says, else its
+/// middle goes to the survey point. A building of the map that stands where one of the project does is
+/// left out.
+fn read_map(ctx: &Context<'_>, path: &Path, again: Option<&Object>) -> Result<Content> {
+    let snapshot = ctx.snapshot();
+    let map = map_file::read(&bytes_of(ctx, path)?)?;
+    let project = Coordinates::of(snapshot);
+    let there = |p: [f64; 2]| -> [f64; 2] {
+        let [x, y] = map.middle;
+        if map.degrees {
+            let locator = Locator::of(snapshot, None)
+                .unwrap_or_else(|| Locator::Place(project.clone(), geo::away(map.at, [x, y])));
+            return locator.internal_of(geo::away(map.at, p));
+        }
+        let height = project.map.map_or(0.0, |m| m[2]);
+        let placed = project.internal_of([map.at[0] + p[0], map.at[1] + p[1], height]);
+        placed.map_or_else(
+            || {
+                let (s, c) = project.true_north.sin_cos();
+                let (east, north) = (p[0] - x, p[1] - y);
+                [
+                    project.survey[0] + east * c - north * s,
+                    project.survey[1] + east * s + north * c,
+                ]
+            },
+            |q| [q[0], q[1]],
+        )
+    };
+    // The same place was found when the map was linked: it may have been moved since.
+    let known = again.filter(|o| {
+        types::text(&o.values, field::HASH)
+            .is_some_and(|h| h.starts_with(&geo::map_mark(map.at, "")))
+    });
+    let (at, turn) = known.map_or_else(
+        || {
+            let (from, east) = (there([0.0; 2]), there([100.0, 0.0]));
+            let turn = (east[1] - from[1]).atan2(east[0] - from[0]);
+            ([from[0], from[1], 0.0], turn)
+        },
+        |o| {
+            let p = placement(&o.values).transform_point(&Point3::origin());
+            ([p.x, p.y, p.z], rotation(&o.values))
+        },
+    );
+    let own: Vec<[f64; 2]> = spatial::objects(snapshot, types::BUILDING)
+        .iter()
+        .filter_map(|b| {
+            let ends: Vec<[f64; 2]> = spatial::storeys(snapshot, b.id)
+                .iter()
+                .flat_map(|s| spatial::walls(snapshot, s.storey.id))
+                .filter_map(|w| archbuilder_model::wall::Wall::of(snapshot, &w))
+                .flat_map(|w| [w.start, w.end])
+                .collect();
+            let count = f64::from(u32::try_from(ends.len()).ok().filter(|n| *n > 0)?);
+            let sum = |k: usize| ends.iter().map(|e| e[k]).sum::<f64>() / count;
+            // The middle of the building, as the map has it.
+            let (s, c) = turn.sin_cos();
+            let (x, y) = (sum(0) - at[0], sum(1) - at[1]);
+            Some([x * c + y * s, y * c - x * s])
+        })
+        .collect();
+    let taken = |ring: &[[f64; 2]]| own.iter().any(|p| inside(*p, ring));
+    let mesh = map.mesh(taken, ctx.limits())?;
+    Ok(Content {
+        kind: MAP,
+        hash: geo::map_mark(map.at, &hash_of(&mesh)?),
+        mesh,
+        scan: None,
+        model: None,
+        place: Some((at, turn)),
+    })
+}
+
+/// Whether the point `p` lies in the polygon `ring`.
+fn inside(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
+    let next = ring.iter().cycle().skip(1);
+    ring.iter().zip(next).fold(false, |odd, (a, b)| {
+        let between = (a[1] > p[1]) != (b[1] > p[1]);
+        let left = between && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+        odd != left
+    })
+}
+
+/// The bytes of the file at `path`, up to the limit of the context.
+fn bytes_of(ctx: &Context<'_>, path: &Path) -> Result<Vec<u8>> {
+    let handle = ctx.open_read(path)?;
+    let limit = ctx.limits().input_bytes;
+    let mut bytes = Vec::new();
+    handle
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
+        return Err(Error::new(codes::LINK_UNREADABLE));
+    }
+    Ok(bytes)
 }
 
 /// Whether the file name `path` is that of a scan.
@@ -162,6 +282,8 @@ fn read_scan(ctx: &Context<'_>, path: &Path, extension: &str) -> Result<Content>
         hash: scan_mark(extent.count, extent.shift),
         mesh,
         scan: Some(extent),
+        model: None,
+        place: None,
     })
 }
 
@@ -198,22 +320,17 @@ fn scan_place(ctx: &Context<'_>, extent: &Extent) -> ([f64; 3], f64) {
     beside.unwrap_or(([middle(0), middle(1), -extent.low[2]], 0.0))
 }
 
-/// The model in the file at `path` and whether it is an IFC file; `None` for a scan.
+/// The model in the file at `path` and whether it is an IFC file; `None` for a scan and
+/// for a mesh file.
 pub(crate) fn content(ctx: &Context<'_>, path: &str) -> Result<Option<(Snapshot, bool)>> {
     let path = Path::new(path);
-    if scan_extension(path).is_some() {
+    if scan_extension(path).is_some()
+        || model_file::extension(path).is_some()
+        || map_extension(path)
+    {
         return Ok(None);
     }
-    let handle = ctx.open_read(path)?;
-    let limit = ctx.limits().input_bytes;
-    let mut bytes = Vec::new();
-    handle
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
-        return Err(Error::new(codes::LINK_UNREADABLE));
-    }
+    let bytes = bytes_of(ctx, path)?;
     let is_ifc = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("ifc"));
@@ -243,10 +360,62 @@ pub(crate) fn content(ctx: &Context<'_>, path: &str) -> Result<Option<(Snapshot,
     Ok(Some((snapshot, is_ifc)))
 }
 
+/// FNV-1a over the mesh as stored: the same file content gives the same hash.
+fn hash_of(mesh: &TriMesh) -> Result<String> {
+    let Some(Value::Geometry(stored)) = mesh_value(mesh) else {
+        return Err(Error::new(codes::LINK_UNREADABLE));
+    };
+    let hash = stored.0.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    Ok(format!("{hash:016x}"))
+}
+
+/// Where a 3D model goes: its own origin, or, when it stands farther than [`FAR`] from it, with its
+/// middle on the origin of the project.
+fn model_place(mesh: &TriMesh, scale: f64, y_up: bool) -> [f64; 3] {
+    const FAR: f64 = 1000.0;
+    let boxed = mesh.bounding_box();
+    let middle = |a: f64, b: f64| f64::midpoint(a, b) * scale;
+    let x = middle(boxed.min().x, boxed.max().x);
+    let (y, low) = if y_up {
+        (-middle(boxed.min().z, boxed.max().z), boxed.min().y * scale)
+    } else {
+        (middle(boxed.min().y, boxed.max().y), boxed.min().z * scale)
+    };
+    if x.hypot(y) > FAR || low.abs() > FAR {
+        [-x, -y, -low]
+    } else {
+        [0.0; 3]
+    }
+}
+
 /// What a link keeps of the file at `path`, and the model in it.
-fn read(ctx: &Context<'_>, path: &str) -> Result<(Content, Option<(Snapshot, bool)>)> {
+/// `again` is the record of the link when its file is read again.
+fn read(
+    ctx: &Context<'_>,
+    path: &str,
+    again: Option<&Object>,
+) -> Result<(Content, Option<(Snapshot, bool)>)> {
     let Some((snapshot, is_ifc)) = content(ctx, path)? else {
         let path = Path::new(path);
+        if let Some(extension) = model_file::extension(path) {
+            let model = model_file::read(ctx, path, &extension)?;
+            return Ok((
+                Content {
+                    kind: MODEL,
+                    hash: hash_of(&model.mesh)?,
+                    mesh: model.mesh,
+                    scan: None,
+                    model: Some((model.scale, model.y_up)),
+                    place: None,
+                },
+                None,
+            ));
+        }
+        if map_extension(path) {
+            return Ok((read_map(ctx, path, again)?, None));
+        }
         let extension = scan_extension(path).unwrap_or_default();
         return Ok((read_scan(ctx, path, &extension)?, None));
     };
@@ -255,18 +424,13 @@ fn read(ctx: &Context<'_>, path: &str) -> Result<(Content, Option<(Snapshot, boo
     if mesh.triangle_count() == 0 {
         return Err(Error::new(codes::LINK_EMPTY));
     }
-    // FNV-1a over the mesh as stored: the same file content gives the same hash.
-    let Some(Value::Geometry(stored)) = mesh_value(&mesh) else {
-        return Err(Error::new(codes::LINK_UNREADABLE));
-    };
-    let hash = stored.0.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
-    });
     let content = Content {
         kind: if is_ifc { "ifc" } else { "archb" },
-        hash: format!("{hash:016x}"),
+        hash: hash_of(&mesh)?,
         mesh,
         scan: None,
+        model: None,
+        place: None,
     };
     Ok((content, Some((snapshot, is_ifc))))
 }
@@ -326,18 +490,28 @@ pub(crate) fn name_for(ctx: &Context<'_>, key: &str, given: Option<String>, path
 fn add(ctx: &mut Context<'_>, p: AddLink) -> Result<Linked> {
     ctx.checkpoint()?;
     let given = p.position.unwrap_or_default().into_iter().chain(p.rotation);
-    if !given.into_iter().all(f64::is_finite) {
+    let sized = p
+        .scale
+        .is_none_or(|k| (SCALE_RANGE.0..=SCALE_RANGE.1).contains(&k));
+    if !given.into_iter().all(f64::is_finite) || !sized {
         return Err(Error::new(codes::LINK_UNREADABLE));
     }
-    let (content, _) = read(ctx, &p.path)?;
+    let (content, _) = read(ctx, &p.path, None)?;
+    let model = content
+        .model
+        .map(|(k, up)| (p.scale.unwrap_or(k), p.y_up.unwrap_or(up)));
     let (at, turn) = match &content.scan {
         Some(extent) => scan_place(ctx, extent),
-        None => ([0.0; 3], 0.0),
+        None if content.place.is_some() => content.place.unwrap_or_default(),
+        None => (
+            model.map_or([0.0; 3], |(k, up)| model_place(&content.mesh, k, up)),
+            0.0,
+        ),
     };
     let [x, y, z] = p.position.unwrap_or(at);
     let turn = p.rotation.map_or(turn, f64::to_radians);
     let name = name_for(ctx, LINK, p.name, &p.path);
-    let mut values = vec![None; field::PINNED + 1];
+    let mut values = vec![None; field::Y_UP + 1];
     values[field::NAME] = Some(Value::String(name));
     values[field::PATH] = Some(Value::String(p.path));
     values[field::KIND] = Some(Value::String(content.kind.to_owned()));
@@ -347,6 +521,10 @@ fn add(ctx: &mut Context<'_>, p: AddLink) -> Result<Linked> {
     values[field::Z] = Some(types::length(z));
     values[field::ROTATION] = Some(angle(turn));
     values[field::MESH] = mesh_value(&content.mesh);
+    if let Some((scale, y_up)) = model {
+        values[field::SCALE] = Some(Value::F64(scale));
+        values[field::Y_UP] = Some(Value::Bool(y_up));
+    }
     let site = spatial::site(ctx.snapshot()).ok_or_else(|| Error::new(codes::NO_STRUCTURE))?;
     let id: ObjectId = archbuilder_commands::structure::create_record(ctx, LINK, site.id, values)?;
     ctx.set_selection_after(vec![id]);
@@ -369,7 +547,7 @@ fn reload(ctx: &mut Context<'_>, p: ReloadLink) -> Result<Linked> {
         .unwrap_or_default()
         .to_owned();
     let path = p.path.unwrap_or_else(|| recorded.clone());
-    let (content, model) = read(ctx, &path)?;
+    let (content, model) = read(ctx, &path, Some(&object))?;
     let changed = types::text(&object.values, field::HASH) != Some(content.hash.as_str())
         || (content.scan.is_some()
             && object.values.get(field::MESH) != Some(&mesh_value(&content.mesh)));
@@ -381,6 +559,12 @@ fn reload(ctx: &mut Context<'_>, p: ReloadLink) -> Result<Linked> {
             FieldPath::new("kind"),
             Some(Value::String(content.kind.to_owned())),
         )?;
+        // Another file of the same model keeps the unit it was given.
+        if types::text(&object.values, field::KIND) != Some(content.kind) {
+            let (scale, y_up) = content.model.unzip();
+            txn.modify(id, FieldPath::new("scale"), scale.map(Value::F64))?;
+            txn.modify(id, FieldPath::new("y_up"), y_up.map(Value::Bool))?;
+        }
     }
     if changed {
         txn.modify(

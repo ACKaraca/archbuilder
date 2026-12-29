@@ -153,6 +153,37 @@ fn collect(into: &mut Vec<Primitive>, result: &ViewResult, scale: f64) {
     }
 }
 
+/// The stack of a thread that draws views.
+const DRAWING_STACK: usize = 16 * 1024 * 1024;
+
+/// Draws the views `views` on all cores, so that [`view_drawing`] finds what it needs of them: a
+/// sheet set asks for tens of drawings one after the other.
+pub fn prepare(snapshot: &Snapshot, views: &[ObjectId], cancel: &Cancel) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let draw = || {
+        while let Some(id) = views.get(next.fetch_add(1, Ordering::Relaxed)) {
+            if cancel.is_cancelled() {
+                break;
+            }
+            if let Some(view) = crate::spatial::get(snapshot, *id) {
+                let _ = view_drawing(snapshot, &view, cancel);
+            }
+        }
+    };
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let helpers = threads.min(views.len()).saturating_sub(1);
+    std::thread::scope(|scope| {
+        for _ in 0..helpers {
+            // Without a helper the others draw its share.
+            let _ = std::thread::Builder::new()
+                .stack_size(DRAWING_STACK)
+                .spawn_scoped(scope, draw);
+        }
+        draw();
+    });
+}
+
 /// The drawing of the plan view, section, elevation or 3D view record `view` with nothing hidden
 /// beyond the view's own settings; a 3D view gives its lines in parallel projection. `None` for a
 /// record that is not one of those or a cancelled build; a build that fails gives an empty drawing.

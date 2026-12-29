@@ -48,7 +48,7 @@ const IN_LINE: [(&str, Category, f64, &str, &str); 18] = {
 
 /// The devices that stand by themselves: key, category, width, depth, height, entity and type.
 type Device = (&'static str, Category, [f64; 3], &'static str, &'static str);
-const DEVICES: [Device; 23] = {
+const DEVICES: [Device; 24] = {
     use Category::{
         DataDevice as Data, ElectricalEquipment as Equipment, FireAlarmDevice as Fire,
         LightingFixture as Light, MechanicalEquipment as Mechanical, Sprinkler as Water,
@@ -208,6 +208,13 @@ const DEVICES: [Device; 23] = {
             [0.5, 0.1, 0.4],
             "IfcUnitaryEquipment",
             "MANIFOLD",
+        ),
+        (
+            "data_cabinet",
+            Data,
+            [0.6, 0.45, 0.6],
+            "IfcCommunicationsAppliance",
+            "NETWORKHUB",
         ),
     ]
 };

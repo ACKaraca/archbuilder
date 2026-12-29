@@ -689,3 +689,194 @@ fn a_linked_ifc_file_is_followed() {
         .unwrap();
     });
 }
+
+#[test]
+fn a_mesh_file_is_placed_with_its_colors_unit_and_upward_axis() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-model-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let close = |a: [f64; 3], b: [f64; 3]| {
+        assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-3), "{a:?} {b:?}");
+    };
+    // Two triangles in centimeters, 100 wide, 60 deep and 80 high with the second axis up.
+    let chair = dir.join("chair.obj");
+    std::fs::write(
+        &chair,
+        "mtllib chair.mtl\nv 0 0 0\nv 100 0 0\nv 100 80 0\nv 0 0 -60\n\
+         usemtl wood\nf 1 2 3\nusemtl glass\nf 1 4 2\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("chair.mtl"),
+        "newmtl wood\nKd 0.5 0.25 0\nnewmtl glass\nKd 0 0 1\nd 0.5\n",
+    )
+    .unwrap();
+    let env = Env::new(&dir);
+    let add = |path: &std::path::Path| -> ObjectId {
+        let made = env.run(
+            "archbuilder.link.add",
+            json!({"path": path.to_str().unwrap()}),
+        );
+        made.unwrap()["link"].as_str().unwrap().parse().unwrap()
+    };
+    let id = add(&chair);
+    let values = |id| {
+        let snapshot = env.document.snapshot();
+        spatial::get(&snapshot, id).unwrap().values.clone()
+    };
+    let (lo, hi) = link::bounds(&values(id)).unwrap();
+    close(lo, [0.0, 0.0, 0.0]);
+    close(hi, [1.0, 0.6, 0.8]);
+    let parts = link::by_color(&link::placed(&values(id)).unwrap());
+    let colors: Vec<_> = parts.iter().map(|(c, _)| c.unwrap()).collect();
+    for (at, expected) in [[0.5, 0.25, 0.0, 1.0], [0.0, 0.0, 1.0, 0.5]]
+        .iter()
+        .enumerate()
+    {
+        assert!((0..4).all(|k| (colors[at][k] - expected[k]).abs() < 0.01));
+    }
+    // It goes into a mesh file of the project again, with its materials.
+    let out = dir.join("out.obj");
+    env.run(
+        "archbuilder.file.export_mesh",
+        json!({"path": out.to_str().unwrap()}),
+    )
+    .unwrap();
+    assert!(
+        std::fs::read_to_string(&out)
+            .unwrap()
+            .contains("model-804000ff")
+    );
+
+    // glTF is in meters with the second axis up; a node moves and doubles its mesh.
+    let lamp = dir.join("lamp.gltf");
+    let mut buffer = Vec::new();
+    for v in [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        buffer.extend(v.to_le_bytes());
+    }
+    std::fs::write(dir.join("lamp data.bin"), &buffer).unwrap();
+    let text = json!({
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "translation": [3.0, 0.0, 0.0], "scale": [2.0, 2.0, 2.0]}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+            "min": [0, 0, 0], "max": [1, 1, 0]}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}],
+        "buffers": [{"uri": "lamp%20data.bin", "byteLength": 36}],
+    });
+    std::fs::write(&lamp, text.to_string()).unwrap();
+    let id = add(&lamp);
+    let (lo, hi) = link::bounds(&values(id)).unwrap();
+    close(lo, [3.0, 0.0, 0.0]);
+    close(hi, [5.0, 0.0, 2.0]);
+    // A file that is no model is refused.
+    let bad = dir.join("bad.glb");
+    std::fs::write(&bad, b"nothing").unwrap();
+    let error = env
+        .run(
+            "archbuilder.link.add",
+            json!({"path": bad.to_str().unwrap()}),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), "ab.io.link_unreadable");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_map_file_puts_the_neighbors_around_the_project() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-map-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Three houses of 0.0001 degrees, the middle one where the project stands, and a street.
+    let house = |west: f64, tags: Json| {
+        let (e, s, n) = (west + 1.0e-4, 41.0100, 41.0101);
+        json!({"type": "Feature", "properties": tags, "geometry": {"type": "Polygon",
+            "coordinates": [[[west, s], [e, s], [e, n], [west, n], [west, s]]]}})
+    };
+    let map = json!({"type": "FeatureCollection", "features": [
+        house(28.9698, json!({"building": "yes", "building:levels": "5"})),
+        house(28.96995, json!({"building": "house", "height": 40})),
+        house(28.9701, json!({"building": "yes", "height": "9 m"})),
+        {"type": "Feature", "properties": {"highway": "residential"}, "geometry":
+            {"type": "LineString", "coordinates": [[28.9698, 41.0099], [28.9702, 41.0099]]}},
+        {"type": "Feature", "properties": null, "geometry": null},
+    ]});
+    let file = dir.join("site.geojson");
+    std::fs::write(&file, map.to_string()).unwrap();
+    let env = Env::new(&dir);
+    for (a, b) in [([-3.0, 2.0], [3.0, 2.0]), ([-3.0, 8.0], [3.0, 8.0])] {
+        env.run("archbuilder.wall.create", json!({"start": a, "end": b}))
+            .unwrap();
+    }
+    let path = file.to_str().unwrap();
+    let made = env
+        .run("archbuilder.link.add", json!({"path": path}))
+        .unwrap();
+    let id: ObjectId = made["link"].as_str().unwrap().parse().unwrap();
+    let values = || {
+        let snapshot = env.document.snapshot();
+        spatial::get(&snapshot, id).unwrap().values.clone()
+    };
+    // 0.0004 degrees of longitude are 33.7 m here; the house of the project itself is left out.
+    let (lo, hi) = link::bounds(&values()).unwrap();
+    assert!((hi[0] - lo[0] - 39.7).abs() < 0.5, "{lo:?} {hi:?}");
+    assert!((lo[0] + hi[0]).abs() < 0.5, "{lo:?} {hi:?}");
+    assert!((hi[2] - 15.0).abs() < 0.01, "{hi:?}");
+    let place = link::map_place(&values()).unwrap();
+    assert!((place[0] - 28.97).abs() < 0.01 && (place[1] - 41.01).abs() < 0.01);
+    env.run(
+        "archbuilder.link.reload",
+        json!({"link": made["link"], "path": path}),
+    )
+    .unwrap();
+    assert_eq!(link::bounds(&values()).unwrap(), (lo, hi));
+
+    // The linked map says which part of a height file is the ground of the project.
+    let step = 0.001;
+    let rows: Vec<String> = (0..21)
+        .map(|row| {
+            let row: Vec<String> = (0..21).map(|c| format!("{}", 100 + row + c)).collect();
+            row.join(" ")
+        })
+        .collect();
+    let heights = dir.join("ground.asc");
+    std::fs::write(
+        &heights,
+        format!(
+            "ncols 21\nnrows 21\nxllcenter 28.96\nyllcenter 41.0\ncellsize {step}\n{}\n",
+            rows.join("\n")
+        ),
+    )
+    .unwrap();
+    let ground = env
+        .run(
+            "archbuilder.terrain.import_points",
+            json!({"path": heights.to_str().unwrap(), "radius": 250}),
+        )
+        .unwrap();
+    let ground: ObjectId = ground["element"].as_str().unwrap().parse().unwrap();
+    let snapshot = env.document.snapshot();
+    let terrain = archbuilder_model::topo::Terrain::from_values(
+        &spatial::get(&snapshot, ground).unwrap().values,
+    )
+    .unwrap();
+    // Six by five steps of 84 by 111 m lie within the radius; the ground at the origin is zero.
+    assert!((20..=30).contains(&terrain.points.len()), "{terrain:?}");
+    let origin = terrain
+        .points
+        .iter()
+        .min_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+    assert!(origin.unwrap()[2].abs() < 1e-9);
+
+    let out = dir.join("points.csv");
+    let written = env
+        .run(
+            "archbuilder.file.export_setout",
+            json!({"path": out.to_str().unwrap()}),
+        )
+        .unwrap();
+    assert_eq!(written["points"], 4);
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains(";-3.000;2.000;0.000\r\n"), "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

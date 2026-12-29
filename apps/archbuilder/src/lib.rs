@@ -42,6 +42,7 @@ use archbuilder_model::types::{DOOR, FLOOR, LEVEL, ROOF, STAIR, WALL, WINDOW};
 pub mod annotation_tool;
 pub mod annotation_view;
 pub mod assist;
+mod cable_window;
 pub mod ceiling_view;
 pub mod chrome;
 pub mod circ_types;
@@ -83,6 +84,7 @@ pub mod extract_wall;
 pub mod family_editor;
 mod film_window;
 mod filter_editor;
+pub mod fire_water_window;
 pub mod floor_sketch;
 pub mod floor_tool;
 mod frame_window;
@@ -101,6 +103,7 @@ pub mod labels;
 mod lateral_window;
 mod library_window;
 pub mod line_tool;
+mod low_voltage_window;
 mod macro_window;
 pub mod material_panel;
 pub mod menu;
@@ -116,6 +119,7 @@ pub mod phase_panel;
 mod photo;
 pub mod picker;
 pub mod plan_state;
+mod precast_window;
 mod presentation_panel;
 mod pressure_window;
 mod price_window;
@@ -155,6 +159,7 @@ pub mod viewport_panel;
 pub mod visibility;
 pub mod wall_tool;
 pub mod warnings_panel;
+mod worked;
 
 /// The viewport panel.
 pub const VIEWPORT: &str = "archbuilder.viewport";
@@ -348,6 +353,8 @@ fn link_dialog() -> PathDialog {
             extensions: ["archb", "ifc"]
                 .into_iter()
                 .chain(archbuilder_io::cloud::EXTENSIONS)
+                .chain(archbuilder_io::model_file::EXTENSIONS)
+                .chain(archbuilder_io::map_file::EXTENSIONS)
                 .map(Into::into)
                 .collect(),
         }],
@@ -709,6 +716,130 @@ fn price_dialog() -> PathDialog {
     }
 }
 
+fn terrain_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Open,
+        title: Message {
+            message_id: "ab-terrain-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-terrain-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: ["csv", "txt", "xyz"]
+                .into_iter()
+                .chain(archbuilder_commands::height_file::EXTENSIONS)
+                .map(Into::into)
+                .collect(),
+        }],
+        default_name: None,
+    }
+}
+
+fn cables_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-cables-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-cables-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["csv".into()],
+        }],
+        default_name: Some("{document}.csv".into()),
+    }
+}
+
+fn steel_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-steel-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-steel-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["zip".into()],
+        }],
+        default_name: Some("{document}-steel.zip".into()),
+    }
+}
+
+fn precast_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-precast-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-precast-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["zip".into()],
+        }],
+        default_name: Some("{document}-panels.zip".into()),
+    }
+}
+
+fn bvbs_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-bvbs-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-bvbs-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["abs".into()],
+        }],
+        default_name: Some("{document}.abs".into()),
+    }
+}
+
+fn setout_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-setout-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-setout-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["csv".into()],
+        }],
+        default_name: Some("{document}.csv".into()),
+    }
+}
+
 fn programme_dialog() -> PathDialog {
     PathDialog {
         mode: PathMode::Save,
@@ -778,6 +909,18 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
     add(archbuilder_io::link::LINK_ADD, link_dialog());
     add(archbuilder_io::underlay::UNDERLAY_ADD, underlay_dialog());
+    add(
+        archbuilder_commands::site::TERRAIN_IMPORT_POINTS,
+        terrain_dialog(),
+    );
+    add(archbuilder_commands::setout::EXPORT_SETOUT, setout_dialog());
+    add(archbuilder_commands::cable::EXPORT_CABLES, cables_dialog());
+    add(archbuilder_io::steel_file::EXPORT_STEEL, steel_dialog());
+    add(
+        archbuilder_io::precast_file::EXPORT_PRECAST,
+        precast_dialog(),
+    );
+    add(archbuilder_commands::bvbs::EXPORT_BVBS, bvbs_dialog());
     add(
         archbuilder_io::material::MATERIAL_SET_PICTURE,
         picture_dialog(),

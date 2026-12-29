@@ -608,7 +608,7 @@ impl Source<'_> {
                 .unwrap_or_default()
         };
         crate::circuit::Circuit::of(self.object).map_or(Cell::Empty, |c| {
-            let totals = crate::circuit::totals(self.snapshot, &c);
+            let totals = crate::circuit::listed(self.snapshot, c.id).unwrap_or_default();
             pick(&c, &totals, &panel)
         })
     }

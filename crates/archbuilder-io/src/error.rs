@@ -257,6 +257,18 @@ pub mod codes {
         category: Category::NotFound,
         message_id: "ab-io-publish-setup-unknown",
     };
+    /// The project has no precast panels.
+    pub const PRECAST_NONE: ErrorCode = ErrorCode {
+        code: "ab.io.precast_none",
+        category: Category::Conflict,
+        message_id: "ab-io-precast-none",
+    };
+    /// The project has no steel to make.
+    pub const STEEL_NONE: ErrorCode = ErrorCode {
+        code: "ab.io.steel_none",
+        category: Category::Conflict,
+        message_id: "ab-io-steel-none",
+    };
     /// A sheet could not be drawn or the PDF could not be written.
     pub const PUBLISH_FAILED: ErrorCode = ErrorCode {
         code: "ab.io.publish_failed",

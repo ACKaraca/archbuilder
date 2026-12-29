@@ -274,6 +274,12 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("solar" | "gunespaneli" | "güneşpaneli", []) => Intent::new(ui::SOLAR),
         ("envelope" | "yogusma" | "yoğuşma" | "sesyalitimi", []) => Intent::new(ui::ENVELOPE),
         ("drainage" | "yagmursuyu" | "yağmursuyu" | "pissu", []) => Intent::new(ui::DRAINAGE),
+        ("firewater" | "sprinkler" | "yangintesisati" | "yangıntesisatı", []) => {
+            Intent::new(ui::FIRE_WATER)
+        }
+        ("precast" | "prefabrik", []) => Intent::new(ui::PRECAST),
+        ("cables" | "kablolar" | "kablotavası" | "kablotavasi", []) => Intent::new(ui::CABLES),
+        ("lowvoltage" | "zayifakim" | "zayıfakım", []) => Intent::new(ui::LOW_VOLTAGE),
         ("typical" | "tipikkat", []) => Intent::new(ui::TYPICAL),
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
         ("library" | "kitaplik", []) => Intent::new(ui::LIBRARY),
@@ -1570,6 +1576,22 @@ impl WallInteraction {
             }
             ui::DRAINAGE => {
                 crate::drainage_window::toggle();
+                Ok(())
+            }
+            ui::FIRE_WATER => {
+                crate::fire_water_window::toggle();
+                Ok(())
+            }
+            ui::PRECAST => {
+                crate::precast_window::toggle();
+                Ok(())
+            }
+            ui::CABLES => {
+                crate::cable_window::toggle();
+                Ok(())
+            }
+            ui::LOW_VOLTAGE => {
+                crate::low_voltage_window::toggle();
                 Ok(())
             }
             ui::LATERAL => {

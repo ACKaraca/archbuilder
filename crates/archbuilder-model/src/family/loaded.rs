@@ -112,9 +112,7 @@ pub fn families(snapshot: &Snapshot) -> Vec<Loaded> {
         .iter()
         .filter_map(|o| Loaded::of(o))
         .collect();
-    found.sort_by(|a, b| {
-        (crate::names::fold(&a.name), a.record).cmp(&(crate::names::fold(&b.name), b.record))
-    });
+    found.sort_by_cached_key(|a| (crate::names::fold(&a.name), a.record));
     found
 }
 
@@ -634,10 +632,16 @@ pub fn components_of(snapshot: &Snapshot, family: ObjectId) -> Vec<Component> {
 pub fn check_components(snapshot: &Snapshot, only: Option<&[ObjectId]>) -> Result<()> {
     let mut first: Option<Error> = None;
     let mut count = 0_usize;
-    for c in components(snapshot)
-        .iter()
-        .filter(|c| only.is_none_or(|o| o.contains(&c.id)))
-    {
+    let chosen = only.map_or_else(
+        || components(snapshot),
+        |ids| {
+            ids.iter()
+                .filter(|id| spatial::type_of(snapshot, **id).as_deref() == Some(COMPONENT))
+                .filter_map(|id| Component::of(&*spatial::get(snapshot, *id)?))
+                .collect()
+        },
+    );
+    for c in &chosen {
         if let Err(e) = place(snapshot, c) {
             count += 1;
             first.get_or_insert_with(|| {

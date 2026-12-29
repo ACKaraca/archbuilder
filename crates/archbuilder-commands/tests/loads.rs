@@ -70,3 +70,29 @@ fn a_single_room_loses_heat_through_its_walls_roof_and_floor() {
     env.document.undo().wait().unwrap();
     assert_eq!(env.dump(), before);
 }
+
+#[test]
+fn the_sun_comes_through_a_glass_roof() {
+    let env = Env::new();
+    let c = [[0.0, 0.0], [5.0, 0.0], [5.0, 4.0], [0.0, 4.0]];
+    for k in 0..4 {
+        let wall = json!({"start": c[k], "end": c[(k + 1) % 4], "thickness": 0.2, "height": 3.0});
+        env.run("archbuilder.wall.create", wall).unwrap();
+    }
+    let place = json!({"points": [[2.5, 2.0]]});
+    env.run("archbuilder.room.place", place).unwrap();
+    let roof = json!({"points": c, "overhang": 0.0, "slope": 0.1});
+    let roof = env.run("archbuilder.roof.create", roof).unwrap().value["roof"].clone();
+    let loads = || env.run("archbuilder.space.loads", json!({})).unwrap().value;
+    let closed = loads()["rooms"][0].clone();
+    env.run("archbuilder.skin.set", json!({"objects": [roof]}))
+        .unwrap();
+    let open = loads()["rooms"][0].clone();
+    let more = |key: &str| open[key].as_f64().unwrap() - closed[key].as_f64().unwrap();
+    // Some 20 square meters with 450 W each and little more by the way they face.
+    assert!(
+        (7000.0..11_000.0).contains(&more("cooling")),
+        "{closed} {open}"
+    );
+    assert!(more("heating") > 0.0);
+}
