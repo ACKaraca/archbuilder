@@ -13,7 +13,7 @@ use arc_geom::view::{Projection, ViewFrame};
 use arc_gpu::extract::{Extraction, Extractor};
 use arc_gpu::{MeshItem, RenderItem};
 use arc_mesh::TriMesh;
-use archbuilder_io::photo::{Cover, Lamp, Scene, Skin, View};
+use archbuilder_io::photo::{Air, Cover, Lamp, Scene, Skin, View};
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{COMPONENT, ROOM, is_element};
@@ -49,6 +49,7 @@ pub struct Shown {
     pub sun: [f64; 3],
     pub section: Option<[[f64; 3]; 2]>,
     pub sky: bool,
+    pub air: Air,
 }
 
 /// The camera of `frame`.
@@ -206,6 +207,7 @@ pub fn scene(snapshot: &Snapshot, shown: &Shown, stop: &AtomicBool) -> Result<Sc
         sun: shown.sun,
         section: shown.section,
         sky: shown.sky,
+        air: shown.air.clone(),
     })
 }
 

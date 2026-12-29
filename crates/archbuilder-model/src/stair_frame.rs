@@ -96,6 +96,15 @@ impl Build {
         }
     }
 
+    /// The material of the treads of the stair of `values`: their own, else `whole`, the one of the
+    /// stair.
+    #[must_use]
+    pub fn treads_of<'a>(values: &'a [Option<Value>], whole: &'a str) -> &'a str {
+        types::text(values, f::TREAD_MATERIAL)
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(whole)
+    }
+
     /// Writes the fields of a stair of members; a slab leaves them away.
     pub(crate) fn write(&self, values: &mut Vec<Option<Value>>) {
         if !self.framed() {

@@ -193,7 +193,7 @@ fn listed(folder: &Path) -> Vec<Entry> {
 }
 
 /// Runs `work` beside the interface.
-fn aside<T: Send + 'static>(
+pub(crate) fn aside<T: Send + 'static>(
     ctx: &egui::Context,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Receiver<T> {

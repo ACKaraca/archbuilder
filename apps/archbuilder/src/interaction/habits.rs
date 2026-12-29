@@ -287,6 +287,9 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         }
         ("kitchen" | "mutfak", []) => Intent::new(ui::KITCHEN),
         ("bilingual" | "ikidil", []) => Intent::new(ui::BILINGUAL),
+        ("stairframe" | "merdiventasiyici" | "merdiventaşıyıcı", []) => {
+            Intent::new(ui::STAIR_BUILD)
+        }
         ("precast" | "prefabrik", []) => Intent::new(ui::PRECAST),
         ("cables" | "kablolar" | "kablotavası" | "kablotavasi", []) => Intent::new(ui::CABLES),
         ("lowvoltage" | "zayifakim" | "zayıfakım", []) => Intent::new(ui::LOW_VOLTAGE),
@@ -1617,6 +1620,10 @@ impl WallInteraction {
             }
             ui::KITCHEN => {
                 crate::kitchen_window::toggle();
+                Ok(())
+            }
+            ui::STAIR_BUILD => {
+                crate::stair_window::toggle();
                 Ok(())
             }
             ui::PRECAST => {

@@ -2129,7 +2129,7 @@ pub mod stair {
     /// The material of the whole element, by name; a late field.
     pub const MATERIAL: usize = 21;
     /// What carries the treads, a code of [`crate::stair_frame::Carriage`]; a cast slab when
-    /// absent. This and the four after it are late fields.
+    /// absent. This and the five after it are late fields.
     pub const CARRIAGE: usize = 22;
     /// The width of a beam or cheek of a stair of members.
     pub const STRING_WIDTH: usize = 23;
@@ -2139,6 +2139,8 @@ pub mod stair {
     pub const TREAD_PLATE: usize = 25;
     /// Whether it has no risers.
     pub const OPEN_RISERS: usize = 26;
+    /// The material of its treads and risers, by name; the one of the stair when absent.
+    pub const TREAD_MATERIAL: usize = 27;
 }
 
 /// Field positions of `archbuilder.elevator`.
@@ -4009,6 +4011,7 @@ fn stair_frame_fields() -> Vec<FieldDecl> {
         FieldDecl::new("open_risers", ValueType::Bool)
             .optional()
             .in_aspect("geometry"),
+        text_field("tread_material", NAME_BYTES).in_aspect("graphics"),
     ]
 }
 
@@ -6071,6 +6074,7 @@ mod tests {
                     ("string_depth", stair::STRING_DEPTH),
                     ("tread_plate", stair::TREAD_PLATE),
                     ("open_risers", stair::OPEN_RISERS),
+                    ("tread_material", stair::TREAD_MATERIAL),
                 ],
             ),
             (

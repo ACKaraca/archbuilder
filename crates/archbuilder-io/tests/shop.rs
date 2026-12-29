@@ -260,3 +260,42 @@ fn precast_panels_and_bent_bars_go_to_the_factory() {
     assert!(left.pieces.iter().all(|p| p.mark.starts_with('S')));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn panels_of_timber_have_their_lamellas_and_say_when_they_are_too_weak() {
+    use archbuilder_model::precast;
+
+    let dir = std::env::temp_dir().join(format!("archbuilder-clt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = Env::new(&dir);
+    let wall = |start: [f64; 2], end: [f64; 2]| {
+        let params = json!({"start": start, "end": end, "height": 3.0});
+        env.run("archbuilder.wall.create", params).unwrap()["wall"].clone()
+    };
+    let (_, side) = (wall([0.0, 0.0], [12.0, 0.0]), wall([0.0, 0.0], [0.0, 6.0]));
+    let slab =
+        json!({"thickness": 0.2, "points": [[0.0, 20.0], [10.0, 20.0], [10.0, 26.0], [0.0, 26.0]]});
+    let floor = env.run("archbuilder.floor.create", slab).unwrap()["floor"].clone();
+    let rules = json!({"hosts": [side, floor], "width": 3.0, "lamellas": [40, 20, 40, 20, 40]});
+    env.run("archbuilder.precast.divide", rules).unwrap();
+    let found = precast::of_project(&env.document.snapshot());
+    let timber = |p: &&precast::Panel| !p.lamellas.is_none();
+    let all: Vec<_> = found
+        .pieces
+        .iter()
+        .flat_map(|p| &p.panels)
+        .filter(timber)
+        .collect();
+    assert_eq!(all.len(), 2 + 4);
+    for panel in all {
+        assert!((panel.thickness - 0.16).abs() < 1e-9 && panel.mass > 0.0);
+        assert!(!panel.too_large());
+        let uses = panel.uses(6_000.0, 50_000.0);
+        assert_eq!(uses.len(), if panel.wall { 1 } else { 4 }, "{uses:?}");
+        // Under the load of an archive six meters are too much for it; three meters of wall are not.
+        assert_eq!(uses[0].1 > 1.0, !panel.wall, "{uses:?}");
+    }
+    let wrong = json!({"hosts": [side], "width": 3.0, "lamellas": [40, 40]});
+    assert!(env.run("archbuilder.precast.divide", wrong).is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}

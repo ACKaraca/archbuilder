@@ -142,6 +142,7 @@ pub mod solar;
 pub mod spaces;
 pub mod split_layers;
 pub mod stair;
+pub mod stair_frame;
 pub mod stats;
 pub mod structural;
 pub mod structure;
@@ -294,6 +295,7 @@ pub fn registry() -> Result<Registry> {
     sun::register(&mut registry)?;
     color_scheme::register(&mut registry)?;
     stair::register(&mut registry)?;
+    stair_frame::register(&mut registry)?;
     run::register(&mut registry)?;
     circuit::register(&mut registry)?;
     sizing::register(&mut registry)?;

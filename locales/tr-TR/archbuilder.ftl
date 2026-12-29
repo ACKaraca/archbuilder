@@ -2211,6 +2211,7 @@ cmd-prompt-param =
         [boundary] Sınırı girin.
         [building] Binayı girin.
         [categories] Kategorileri girin.
+        [carriage] Taşıyıcının türünü girin.
         [case] Yük durumunu girin.
         [category] Kategoriyi girin.
         [cell] Hücreyi girin.
@@ -4450,3 +4451,58 @@ ab-register-opening = Düşülen boşluk
 ab-register-shape = Birleşim, kesim ve eğim
 ab-register-total = Toplam { $sum } × çarpan { $factor } = { $quantity } { $unit }
 ab-register-save = Metraj Cetvelini Kaydet…
+ab-tool-stair-build = Merdiven Taşıyıcısı
+ab-tool-stair-build-hint = Merdiven için betonarme plak ya da kiriş ve basamak seç, taşıyıp taşımadığını gör
+ab-prop-stair-carriage = Taşıyıcı
+ab-prop-stair-string-width = Kiriş ya da limon genişliği
+ab-prop-stair-string-depth = Kiriş ya da limon yüksekliği
+ab-prop-stair-tread-plate = Basamak levhası kalınlığı
+ab-prop-stair-open-risers = Rıhtsız
+ab-prop-stair-tread-material = Basamak malzemesi
+ab-stairs-title = Merdiven Taşıyıcısı
+ab-stairs-select = Görünümde bir merdiven seçin.
+ab-stairs-slab = Betonarme plak
+ab-stairs-two-beams = Basamakların altında iki kiriş
+ab-stairs-middle-beam = Ortada tek kiriş
+ab-stairs-cheeks = Basamakların iki ucunda limon
+ab-stairs-width = Kiriş genişliği (mm)
+ab-stairs-depth = Kiriş yüksekliği (mm)
+ab-stairs-plate = Basamak kalınlığı (mm)
+ab-stairs-open = Basamaklar arasında rıht olmasın
+ab-stairs-material = Malzeme
+ab-stairs-treads = Basamaklar
+ab-stairs-same = Merdivenle aynı
+ab-stairs-apply = Uygula
+ab-stairs-live = Hareketli yük (kN/m²)
+ab-stairs-run = { $run }. kol ({ $span } m), { $what }
+ab-stairs-no-bars = donatı yok
+ab-stairs-bars = { $spacing } cm Arayla ø{ $bar } Donatı Yerleştir
+ab-stairs-holds = Merdiven bu yükü taşıyor.
+ab-stairs-weak = Merdiven bu yükü taşımıyor. %100 üzerindekiler yetersiz.
+ab-stairs-hint = Bu bir ön hesaptır. Son ölçülere mühendis karar verir.
+ab-stairs-use-bars = donatı
+ab-stairs-use-depth = plak kalınlığı
+ab-stairs-use-beam = kiriş eğilmesi
+ab-stairs-use-shear = kiriş kesmesi
+ab-stairs-use-sag = kiriş sehimi
+ab-stairs-use-tread = basamak eğilmesi
+ab-stairs-use-tread-sag = basamak sehimi
+ab-precast-timber = Çapraz lamine ahşap (CLT)
+ab-precast-lamellas = Lameller (mm)
+ab-precast-lamellas-wrong = 10 ile 60 mm arasında 3, 5, 7 ya da 9 lamel yazın, örneğin 40-20-40.
+ab-precast-live = Döşemede hareketli yük (kN/m²)
+ab-precast-load = Duvara gelen yük (kN/m)
+ab-precast-used = { $what } %{ $part }
+ab-precast-too-large = Ahşap paneller genelde en çok 16 × 3,5 m üretilir. Paneli küçültün.
+ab-precast-bending = Eğilme
+ab-precast-shear = Kesme
+ab-precast-sag = Sehim
+ab-precast-swing = Titreşim
+ab-precast-buckling = Burkulma
+ab-film-clouds = Bulut (%)
+ab-film-hour = Saat
+ab-film-own-hour = Görünümden başka bir saat
+ab-film-sky-file = Gökyüzü resmi
+ab-film-sky-choose = Gökyüzü Seç…
+ab-film-sky-turn = Gökyüzünü döndür (°)
+ab-film-sky-hint = Çepeçevre, genişliği yüksekliğinin iki katı olan .hdr, .png veya .jpg görüntü. İçindeki güneş, o saatte güneşin durduğu yöne çevrilir.

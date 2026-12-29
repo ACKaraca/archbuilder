@@ -71,6 +71,7 @@ pub(crate) fn running_prompt() -> &'static str {
 /// The words of the command line that the buttons of the application start besides registered
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
+    "stairframe",
     "electric",
     "pressure",
     "firesafety",
@@ -2073,6 +2074,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             "precast",
                             "precast",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-stair-build",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-stair-build-hint",
+                            }),
+                            "stairframe",
+                            "stair-build",
                             ButtonSize::Small,
                         ),
                     ],
@@ -4427,6 +4439,7 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "stair-build",
         "bilingual",
         "kitchen",
         "designs",

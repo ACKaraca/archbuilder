@@ -55,8 +55,13 @@ fn drawing(piece: &Piece) -> Option<String> {
     for at in &panel.lifts {
         out.circle("LIFTING", *at, 0.1);
     }
+    let lamellas = if panel.lamellas.is_none() {
+        String::new()
+    } else {
+        format!("  CLT {}", panel.lamellas)
+    };
     let text = format!(
-        "{} x{}  {:.0}x{:.0}x{:.0}  {:.0} kg",
+        "{} x{}  {:.0}x{:.0}x{:.0}{lamellas}  {:.0} kg",
         piece.mark,
         piece.panels.len(),
         panel.size[0] * 1000.0,
@@ -104,9 +109,9 @@ fn plans(ctx: &Context<'_>, pieces: &[Piece]) -> Vec<(String, Drawing)> {
 
 fn list(pieces: &[Piece], turkish: bool) -> String {
     let mut out = String::from(if turkish {
-        "\u{feff}Poz;Adet;Uzunluk (mm);Yükseklik ya da genişlik (mm);Kalınlık (mm);Alan (m²);Beton;Birim ağırlık (kg);Toplam (kg);Kaldırma ankrajı;Ankraj sınıfı (t)\r\n"
+        "\u{feff}Poz;Adet;Uzunluk (mm);Yükseklik ya da genişlik (mm);Kalınlık (mm);Alan (m²);Malzeme;Lameller (mm);Birim ağırlık (kg);Toplam (kg);Kaldırma ankrajı;Ankraj sınıfı (t)\r\n"
     } else {
-        "\u{feff}Mark;Count;Length (mm);Height or width (mm);Thickness (mm);Area (m²);Concrete;Mass each (kg);Total (kg);Lifting anchors;Anchor class (t)\r\n"
+        "\u{feff}Mark;Count;Length (mm);Height or width (mm);Thickness (mm);Area (m²);Material;Lamellas (mm);Mass each (kg);Total (kg);Lifting anchors;Anchor class (t)\r\n"
     });
     #[allow(clippy::cast_precision_loss, reason = "a count of panels")]
     let count = |n: usize| n as f64;
@@ -116,7 +121,7 @@ fn list(pieces: &[Piece], turkish: bool) -> String {
         };
         let _ = write!(
             out,
-            "{};{};{:.0};{:.0};{:.0};{:.2};{};{:.0};{:.0};{};{}\r\n",
+            "{};{};{:.0};{:.0};{:.0};{:.2};{};{};{:.0};{:.0};{};{}\r\n",
             piece.mark,
             piece.panels.len(),
             panel.size[0] * 1000.0,
@@ -124,6 +129,8 @@ fn list(pieces: &[Piece], turkish: bool) -> String {
             panel.thickness * 1000.0,
             panel.area,
             cell(&panel.concrete),
+            // A formula or a date is what a spreadsheet reads from a dash between numbers.
+            panel.lamellas.to_string().replace('-', " / "),
             panel.mass,
             panel.mass * count(piece.panels.len()),
             panel.lifts.len(),

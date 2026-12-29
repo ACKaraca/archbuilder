@@ -1759,6 +1759,27 @@ dashed where one side only was seen. Leave some out and make the rest. **Expect:
    storey, count and sizes, and doors and windows taken off as negative entries; the sum times the factor is the quantity of the work.
 2. Press **Save Measurement Book**. **Expect:** a spreadsheet with a sheet of all entries and a summary, with the same sums.
 
+### 5.113 A stair of timber or steel
+
+1. Select a stair and open **Stair Structure** on the Structure tab. Choose **Two beams under the treads**, a timber for the material and press
+   **Apply**. **Expect:** beams, treads and risers in 3D; the percentages of each flight in the window.
+2. Make the beams 6 cm deep. **Expect:** percentages over 100 and the note that the stair does not carry the load. Tick **No risers between the
+   treads** and apply. **Expect:** the stair is open between its treads.
+3. Choose **Cast slab** and apply, then press the button that places bars. **Expect:** bars in the flights and landings, and the note that the
+   stair carries the load.
+
+### 5.114 Panels of cross-laminated timber
+
+Select a floor, open **Precast**, tick **Cross-laminated timber (CLT)**, choose `40-20-40-20-40` and press **Divide**. **Expect:** panels in
+the list with the most used value first and the others in the hover text. Choose thinner lamellas and divide again. **Expect:** higher values
+and a warning sign over 100 %.
+
+### 5.115 Sky, clouds and hour in a picture
+
+1. Open **Picture** in a 3D view, choose **Photorealistic, draft** as the rendering, set the clouds to 50 % and the hour to 18:00, and save. **Expect:**
+   clouds in the sky and long, warm light. At 100 % clouds nothing throws a sharp shadow.
+2. Choose a picture of the sky (`.hdr`, twice as wide as high) and save again. **Expect:** that sky behind the building and its light on it.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

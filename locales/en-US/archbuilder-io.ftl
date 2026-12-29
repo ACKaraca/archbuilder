@@ -274,3 +274,4 @@ ab-cmd-sheet-texts-description = Lists every text of the sheets with what the se
 ab-cmd-bill-export-register-label = Export measurement book
 ab-cmd-bill-export-register-description = Writes how the quantity of every work comes out of the elements as a spreadsheet workbook.
 ab-io-register-empty = The project has no works. Make the bill of quantities first.
+ab-io-sky-invalid = The sky cannot be used: it has to be a picture all around, a .hdr, .png or .jpg file twice as wide as high and at most 8192 pixels wide.

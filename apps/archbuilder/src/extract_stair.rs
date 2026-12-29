@@ -11,6 +11,7 @@ use arc_gpu::Extraction;
 use archbuilder_model::material::element_material;
 use archbuilder_model::spatial;
 use archbuilder_model::stair::Placed;
+use archbuilder_model::stair_frame::Build;
 use archbuilder_model::types::{FLOOR, LEVEL, STAIR, STOREY};
 
 use crate::material_panel::cover_solids;
@@ -20,6 +21,14 @@ pub const COLOR: Color = Color {
     r: 0.72,
     g: 0.70,
     b: 0.66,
+    a: 1.0,
+};
+
+/// The color of beams and treads without a material: timber.
+const TIMBER: Color = Color {
+    r: 0.40,
+    g: 0.22,
+    b: 0.09,
     a: 1.0,
 };
 
@@ -44,10 +53,25 @@ pub fn extract_stair(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> R
         return Ok(Extraction::default());
     };
     let mut extraction = Extraction::default();
-    let solids = layout.solids(placed.base)?;
+    let [solids, boards] = if layout.stair.build.framed() {
+        layout.framed_solids(placed.base)?
+    } else {
+        [layout.solids(placed.base)?, Vec::new()]
+    };
     let rails = layout.railing_solids(placed.base)?;
     let material = element_material(snapshot, STAIR, object);
-    for (look, solids) in [((material.as_str(), COLOR), solids), (("", RAILING), rails)] {
+    // The usual color of a stair of members is the one of timber, unless its material says else.
+    let color = if layout.stair.build.framed() {
+        TIMBER
+    } else {
+        COLOR
+    };
+    let treads = Build::treads_of(&object.values, &material);
+    for (look, solids) in [
+        ((material.as_str(), color), solids),
+        ((treads, color), boards),
+        (("", RAILING), rails),
+    ] {
         cover_solids(
             &mut extraction,
             snapshot,

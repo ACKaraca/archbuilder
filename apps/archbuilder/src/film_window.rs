@@ -3,6 +3,8 @@
 //! session; the time is the view's.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 
 use arc_app::shell::{Action, PanelContext};
 use arc_ui::Intent;
@@ -124,6 +126,28 @@ const RENDERINGS: [(&str, Message); 4] = [
         },
     ),
 ];
+const CLOUDS: Message = Message {
+    message_id: "ab-film-clouds",
+};
+const HOUR: Message = Message {
+    message_id: "ab-film-hour",
+};
+const OWN_HOUR: Message = Message {
+    message_id: "ab-film-own-hour",
+};
+const SKY_FILE: Message = Message {
+    message_id: "ab-film-sky-file",
+};
+#[cfg(windows)]
+const SKY_CHOOSE: Message = Message {
+    message_id: "ab-film-sky-choose",
+};
+const SKY_TURN: Message = Message {
+    message_id: "ab-film-sky-turn",
+};
+const SKY_HINT: Message = Message {
+    message_id: "ab-film-sky-hint",
+};
 /// The sizes offered, in pixels.
 const SIZES: [(u32, u32); 6] = [
     (1280, 720),
@@ -134,7 +158,6 @@ const SIZES: [(u32, u32); 6] = [
     (1080, 1920),
 ];
 
-#[derive(Clone, Copy)]
 struct Choice {
     open: bool,
     size: usize,
@@ -142,13 +165,23 @@ struct Choice {
     rendering: usize,
     /// Whether the picture shows everything around the eye.
     around: bool,
+    /// The part of the sky that clouds cover, in percent.
+    clouds: f64,
+    /// The hour of the sun, unless it is the one of the view.
+    hour: Option<f64>,
+    /// The file with a picture of the sky, and how far it is turned, in degrees.
+    sky: String,
+    turn: f64,
+    /// The file being chosen beside the window.
+    choosing: Option<Receiver<Option<PathBuf>>>,
     /// The time being typed or dragged, until it is written.
     seconds: Option<f64>,
 }
 
 thread_local! {
     static CHOICE: RefCell<Choice> = const {
-        RefCell::new(Choice { open: false, size: 1, background: 0, rendering: 0, around: false, seconds: None })
+        RefCell::new(Choice { open: false, size: 1, background: 0, rendering: 0, around: false, clouds: 0.0, hour: None,
+            sky: String::new(), turn: 0.0, choosing: None, seconds: None })
     };
 }
 
@@ -220,7 +253,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>, shown: Option<&Shown>) {
 }
 
 /// `command` with the size and the background that are chosen.
-fn sized(command: &str, choice: Choice) -> Intent {
+fn sized(command: &str, choice: &Choice) -> Intent {
     let (width, height) = SIZES.get(choice.size).copied().unwrap_or((1920, 1080));
     let background = BACKGROUNDS.get(choice.background).map_or("sky", |b| b.0);
     Intent::new(command)
@@ -274,6 +307,10 @@ fn picture(ui: &mut Ui, choice: &mut Choice, say: Say<'_>, started: &mut Vec<Int
         &mut choice.rendering,
     );
     ui.checkbox(&mut choice.around, say(&AROUND, &[]));
+    let traced = choice.around || choice.rendering != 0;
+    if traced {
+        air(ui, choice, say);
+    }
     let hint = if choice.around {
         &AROUND_HINT
     } else if choice.rendering == 0 {
@@ -284,11 +321,85 @@ fn picture(ui: &mut Ui, choice: &mut Choice, say: Say<'_>, started: &mut Vec<Int
     kit::note(ui, &say(hint, &[]));
     if kit::primary(ui, &say(&SAVE_PICTURE, &[]), true).clicked() {
         let rendering = RENDERINGS.get(choice.rendering).map_or("view", |r| r.0);
-        started.push(
-            sized(SAVE_IMAGE, *choice)
-                .with("rendering", rendering)
-                .with("around", choice.around),
-        );
+        let mut intent = sized(SAVE_IMAGE, choice)
+            .with("rendering", rendering)
+            .with("around", choice.around);
+        if traced {
+            intent = intent.with("clouds", choice.clouds / 100.0);
+            if let Some(hour) = choice.hour {
+                intent = intent.with("time", clock(hour));
+            }
+            let sky = choice.sky.trim();
+            if !sky.is_empty() {
+                intent = intent.with("sky", sky).with("sky_turn", choice.turn);
+            }
+        }
+        started.push(intent);
+    }
+}
+
+/// The hour `hour` of the day as `HH:MM`.
+fn clock(hour: f64) -> String {
+    let minutes = (hour.clamp(0.0, 23.99) * 60.0).round();
+    format!("{:02.0}:{:02.0}", (minutes / 60.0).floor(), minutes % 60.0)
+}
+
+/// The sky of a photorealistic picture: the hour, the clouds and the file of a picture of it.
+fn air(ui: &mut Ui, choice: &mut Choice, say: Say<'_>) {
+    let mut own = choice.hour.is_some();
+    if ui.checkbox(&mut own, say(&OWN_HOUR, &[])).changed() {
+        choice.hour = own.then_some(12.0);
+    }
+    if let Some(hour) = &mut choice.hour {
+        kit::field(ui, &say(&HOUR, &[]), |ui, label| {
+            ui.add(
+                egui::Slider::new(hour, 0.0..=23.75)
+                    .step_by(0.25)
+                    .custom_formatter(|v, _| clock(v))
+                    .custom_parser(|text| {
+                        let (hour, minute) = archbuilder_model::sun::parse_time(text.trim())?;
+                        Some(f64::from(hour) + f64::from(minute) / 60.0)
+                    }),
+            )
+            .labelled_by(label);
+        });
+    }
+    if let Some(chosen) = &choice.choosing {
+        match chosen.try_recv() {
+            Ok(file) => {
+                if let Some(file) = file {
+                    choice.sky = file.display().to_string();
+                }
+                choice.choosing = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => choice.choosing = None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+    kit::field(ui, &say(&SKY_FILE, &[]), |ui, label| {
+        ui.add(kit::edit(&mut choice.sky).desired_width(ui.available_width()))
+            .labelled_by(label);
+    });
+    #[cfg(windows)]
+    if ui.button(say(&SKY_CHOOSE, &[])).clicked() && choice.choosing.is_none() {
+        choice.choosing = Some(crate::library_window::aside(ui.ctx(), || {
+            rfd::FileDialog::new()
+                .add_filter("HDR, PNG, JPEG", &["hdr", "png", "jpg", "jpeg"])
+                .pick_file()
+        }));
+    }
+    let named = !choice.sky.trim().is_empty();
+    let (label, value, range) = if named {
+        (&SKY_TURN, &mut choice.turn, -180.0..=180.0)
+    } else {
+        (&CLOUDS, &mut choice.clouds, 0.0..=100.0)
+    };
+    kit::field(ui, &say(label, &[]), |ui, label| {
+        ui.add(egui::Slider::new(value, range).max_decimals(0))
+            .labelled_by(label);
+    });
+    if named {
+        kit::note(ui, &say(&SKY_HINT, &[]));
     }
 }
 
@@ -350,6 +461,6 @@ fn walked(
         }
     });
     if kit::primary(ui, &say(&SAVE_MOVIE, &[]), true).clicked() {
-        started.push(sized(SAVE_VIDEO, *choice));
+        started.push(sized(SAVE_VIDEO, choice));
     }
 }

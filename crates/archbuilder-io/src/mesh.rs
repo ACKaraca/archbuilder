@@ -30,6 +30,7 @@ use archbuilder_model::element_type::{Layers, TypeKind, type_of};
 use archbuilder_model::family::def::{Detail, ViewKind};
 use archbuilder_model::insert::{self, Insert, Role};
 use archbuilder_model::material::{Library, element_material, part_material};
+use archbuilder_model::stair_frame::Build;
 use archbuilder_model::texture::{self, Covering};
 use archbuilder_model::types::{
     BEAM, BEAM_SYSTEM, CEILING, COLUMN, COMPONENT, CONNECTION, DOOR, DORMER, ELEVATOR, FLOOR,
@@ -642,12 +643,14 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
             let Ok(layout) = &placed.layout else {
                 return Ok(None);
             };
-            out.extend(
-                layout
-                    .solids(placed.base)?
-                    .into_iter()
-                    .map(|s| ("stair".into(), s)),
-            );
+            if layout.stair.build.framed() {
+                let [carrying, boards] = layout.framed_solids(placed.base)?;
+                out.extend(carrying.into_iter().map(|s| ("stair".into(), s)));
+                out.extend(boards.into_iter().map(|s| ("treads".into(), s)));
+            } else {
+                let solids = layout.solids(placed.base)?.into_iter();
+                out.extend(solids.map(|s| ("stair".into(), s)));
+            }
             out.extend(
                 layout
                     .railing_solids(placed.base)?
@@ -794,7 +797,11 @@ fn dress(
     if types::material_slot(key).is_some() {
         let own = element_material(snapshot, key, object);
         for (part, _) in bodies.iter_mut().filter(|(p, _)| p != "railing") {
-            named(part, &own);
+            if part == "treads" {
+                named(part, Build::treads_of(&object.values, &own));
+            } else {
+                named(part, &own);
+            }
         }
         return;
     }

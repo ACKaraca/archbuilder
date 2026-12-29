@@ -1645,3 +1645,5 @@ ab-cmd-mass-add-variants-description = Verilen kütleleri, birden çoksa yeni bi
 ab-cmd-kitchen-lay-out-label = Mutfağı Yerleştir
 ab-cmd-kitchen-lay-out-description = Odanın duvarları boyunca mutfak modüllerini dizer; evye pencerenin altına, ocak ondan uzağa gelir.
 ab-cmd-kitchen-no-room = Odanın hiçbir duvarında bu modüllere yer yok. Başka bir biçim seçin ya da boy dolaplarını çıkarın.
+ab-cmd-stair-build-label = Merdiven taşıyıcısı
+ab-cmd-stair-build-description = Merdivenleri betonarme plak ya da kiriş ve basamaklarla kurar.

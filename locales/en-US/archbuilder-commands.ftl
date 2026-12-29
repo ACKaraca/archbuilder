@@ -1646,3 +1646,5 @@ ab-cmd-mass-add-variants-description = Makes the given volumes as masses, severa
 ab-cmd-kitchen-lay-out-label = Lay Out Kitchen
 ab-cmd-kitchen-lay-out-description = Puts fitted units along the walls of a room, with the sink under the window and the hob away from it.
 ab-cmd-kitchen-no-room = No wall of the room has a place for these units. Choose another shape or leave out the tall units.
+ab-cmd-stair-build-label = Build Stair
+ab-cmd-stair-build-description = Builds stairs as a cast slab or of beams and treads.

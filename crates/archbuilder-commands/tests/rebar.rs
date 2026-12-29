@@ -187,3 +187,96 @@ fn a_tag_gives_the_positions_of_a_set() {
         json!({"view": view.to_string(), "element": made["members"][0]}),
     );
 }
+
+#[test]
+fn the_bars_of_a_cast_stair_run_into_its_landing_and_stay_inside_it() {
+    let env = Env::new();
+    let stair = run(
+        &env,
+        "archbuilder.stair.create",
+        json!({"start": [0.0, 0.0], "to": [1.0, 0.0], "shape": "u_turn"}),
+    )["stair"]
+        .clone();
+    let made = run(
+        &env,
+        "archbuilder.rebar.area",
+        json!({"hosts": [stair], "bar": 0.012, "spacing": 0.15, "face": "both"}),
+    );
+    let s = env.snapshot();
+    let object = spatial::get(&s, id(&stair)).unwrap();
+    let placed = archbuilder_model::stair::Placed::of(&s, &object).unwrap();
+    let layout = placed.layout.clone().unwrap();
+    let solids = layout.solids(placed.base).unwrap();
+    for set in made["members"].as_array().unwrap() {
+        let all = bars(&env, set);
+        assert!(all.len() > 40, "{}", all.len());
+        // Every bar lies in the concrete all along: of the runs or of the landing.
+        for bar in &all {
+            for pair in bar.path.windows(2) {
+                for k in 0..=20 {
+                    let p = pair[0] + (pair[1] - pair[0]) * (f64::from(k) / 20.0);
+                    let near = |s: &arc_geom::Polyhedron| {
+                        let m = s.vertices();
+                        let of = |f: fn(&arc_base::math::Point3) -> f64| {
+                            m.iter()
+                                .map(f)
+                                .fold((f64::MAX, f64::MIN), |r, v| (r.0.min(v), r.1.max(v)))
+                        };
+                        let inside = |v: f64, r: (f64, f64)| v > r.0 - 1e-6 && v < r.1 + 1e-6;
+                        inside(p.x, of(|p| p.x))
+                            && inside(p.y, of(|p| p.y))
+                            && inside(p.z, of(|p| p.z))
+                    };
+                    assert!(solids.iter().any(near), "{p:?} {:?}", bar.path);
+                }
+            }
+        }
+        // Some run from the lower flight to the far part of the landing.
+        let landing = layout.runs[0].length;
+        let far = |b: &&Bar| b.path[0].x < 0.5 && b.path[b.path.len() - 1].x > landing + 0.1;
+        assert!(all.iter().filter(far).count() >= 6);
+    }
+    let check = run(&env, "archbuilder.rebar.check", json!({}));
+    let rows = check["rows"].as_array().unwrap();
+    let own: Vec<&Value> = rows.iter().filter(|r| r["element"] == stair).collect();
+    assert_eq!(own.len(), 1, "{check}");
+    assert_eq!(own[0]["verdict"], "enough", "{check}");
+    // A stair of members takes no bars.
+    env.run(
+        "archbuilder.property.set",
+        json!({"objects": [stair], "field": "carriage", "value": "cheeks"}),
+    )
+    .unwrap();
+    assert!(bars(&env, &made["members"][0]).is_empty());
+}
+
+#[test]
+fn a_stair_is_built_of_steel_beams_and_boards_and_told_when_it_is_too_weak() {
+    use archbuilder_model::stair_check::{self, Load, Made};
+    let env = Env::new();
+    let params = json!({"start": [0.0, 0.0], "to": [1.0, 0.0], "shape": "u_turn"});
+    let stair = run(&env, "archbuilder.stair.create", params)["stair"].clone();
+    let build = |depth: f64| {
+        run(
+            &env,
+            "archbuilder.stair.build",
+            json!({"stairs": [stair], "carriage": "two_beams", "beam_width": 0.012,
+                   "beam_depth": depth, "plate": 0.04, "open": true, "material": "Steel",
+                   "tread_material": "Oak"}),
+        )
+    };
+    assert_eq!(build(0.05)["weak"], json!([stair]));
+    assert_eq!(build(0.25)["weak"], json!([]));
+    let s = env.snapshot();
+    let object = spatial::get(&s, id(&stair)).unwrap();
+    let checked = stair_check::check(&s, &object, &Load::default()).unwrap();
+    assert_eq!(checked.made, Made::Steel);
+    let names = archbuilder_model::material::used_names(&s);
+    assert!(names.iter().any(|n| n == "Oak"), "{names:?}");
+    // A cast slab again, which has no bars yet.
+    let cast = json!({"stairs": [stair], "carriage": "slab"});
+    assert_eq!(
+        run(&env, "archbuilder.stair.build", cast)["weak"],
+        json!([stair])
+    );
+}

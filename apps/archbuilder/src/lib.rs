@@ -153,6 +153,7 @@ pub mod snap;
 mod solar_window;
 pub mod stair_tool;
 pub mod stair_view;
+mod stair_window;
 mod style_menu;
 mod sun_path;
 mod targets_window;

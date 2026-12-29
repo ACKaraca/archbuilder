@@ -672,6 +672,13 @@ pub fn used_names(snapshot: &Snapshot) -> Vec<String> {
             }
         }
     }
+    for object in spatial::objects(snapshot, types::STAIR) {
+        let name = types::text(&object.values, types::stair::TREAD_MATERIAL).unwrap_or_default();
+        if !name.trim().is_empty() {
+            out.entry(names::fold(name.trim()))
+                .or_insert_with(|| name.trim().to_owned());
+        }
+    }
     for object in spatial::objects(snapshot, types::COMPONENT) {
         let text = types::text(&object.values, types::component::PART_MATERIALS);
         for (_, name) in parts_of(text.unwrap_or_default()) {

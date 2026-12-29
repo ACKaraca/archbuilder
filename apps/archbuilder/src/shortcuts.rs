@@ -127,6 +127,8 @@ pub mod ui {
     pub const BILINGUAL: &str = "archbuilder.sheet.bilingual_window";
     /// Opens or closes the window of the kitchen.
     pub const KITCHEN: &str = "archbuilder.room.kitchen_window";
+    /// Opens or closes the window of how a stair is built.
+    pub const STAIR_BUILD: &str = "archbuilder.structure.stair_window";
     /// Opens or closes the window of the precast panels.
     pub const PRECAST: &str = "archbuilder.structure.precast_window";
     /// Opens or closes the window of the cables and trays.

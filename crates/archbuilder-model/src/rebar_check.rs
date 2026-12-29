@@ -14,7 +14,7 @@ use crate::foundation::{Foundation, FoundationKind};
 use crate::frame_diagram::Solved;
 use crate::profile::{Material, Section, Shape};
 use crate::rebar::{self, BarLayout, MeshFace, Rebar};
-use crate::types::{self, BEAM, COLUMN, FLOOR, FOUNDATION, REBAR, WALL};
+use crate::types::{self, BEAM, COLUMN, FLOOR, FOUNDATION, REBAR, STAIR, WALL};
 use crate::{material, spatial, structural};
 
 /// The partial factors of concrete and steel, and the elastic modulus of steel in MPa.
@@ -264,7 +264,7 @@ pub fn check(snapshot: &Snapshot, frame: Option<&Solved>, options: &Options) -> 
         }
     }
     let mut out = Vec::new();
-    for key in [COLUMN, BEAM, FLOOR, WALL, FOUNDATION] {
+    for key in [COLUMN, BEAM, FLOOR, WALL, FOUNDATION, STAIR] {
         for host in spatial::objects(snapshot, key) {
             let own = sets.get(&host.id).map_or(&[][..], Vec::as_slice);
             let name = types::text(&host.values, 0).unwrap_or_default();
@@ -274,6 +274,7 @@ pub fn check(snapshot: &Snapshot, frame: Option<&Solved>, options: &Options) -> 
                 // Whether a slab, a wall or a footing is to be reinforced is not known from it.
                 _ if own.is_empty() && !is_retaining(host.0) => {}
                 FLOOR => out.extend(slab(snapshot, host, own)),
+                STAIR => out.extend(stair(snapshot, host)),
                 WALL => out.extend(wall(snapshot, host, own).into_iter().flatten()),
                 _ => out.extend(footing(snapshot, host, own, options)),
             }
@@ -529,6 +530,54 @@ fn slab(snapshot: &Snapshot, host: (&Object, &str), sets: &[(Rebar, Arc<Object>)
     let given = mesh(sets, &[MeshFace::First]);
     let most = Some(MOST * floor.floor.thickness);
     Some(row(host, Place::Mesh, given, (least, most), (None, false)))
+}
+
+/// The bars at the underside of a cast stair, for a meter of its width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Slab {
+    /// The steel that is there, in square meters.
+    pub given: f64,
+    /// What the moment needs.
+    pub needed: f64,
+    /// The least.
+    pub least: f64,
+    /// The depth of the bars below the roots of the steps, in meters.
+    pub depth: f64,
+    /// Whether the slab is too thin for the moment.
+    pub small: bool,
+}
+
+/// The bars of the stair `host` with a slab of `waist` for the moment `moment` on a meter.
+pub(crate) fn stair_slab(snapshot: &Snapshot, host: &Object, waist: f64, moment: f64) -> Slab {
+    let sets: Sets = spatial::objects(snapshot, REBAR)
+        .into_iter()
+        .filter_map(|o| Some((Rebar::from_values(&o.values)?, o)))
+        .filter(|(s, _)| s.host == host.id && s.face == MeshFace::First)
+        .collect();
+    let first = sets.first().map(|s| &s.0);
+    let depth = (waist - first.map_or(0.035, |s| s.cover + s.diameter / 2.0)).max(0.01);
+    let strengths = Strengths::of(snapshot, host, first);
+    let (needed, small) = strengths.for_moment(moment, 1.0, depth);
+    Slab {
+        given: mesh(&sets, &[MeshFace::First]),
+        needed,
+        least: strengths.least_in_tension(1.0, depth),
+        depth,
+        small,
+    }
+}
+
+fn stair(snapshot: &Snapshot, host: (&Object, &str)) -> Option<Row> {
+    let load = crate::stair_check::Load::default();
+    let slab = crate::stair_check::check(snapshot, host.0, &load)?.slab?;
+    let needed = (Some(slab.needed), slab.small);
+    Some(row(
+        host,
+        Place::Mesh,
+        slab.given,
+        (slab.least, None),
+        needed,
+    ))
 }
 
 fn wall(

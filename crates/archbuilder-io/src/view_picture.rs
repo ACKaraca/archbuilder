@@ -103,6 +103,7 @@ fn scene(snapshot: &Snapshot, seen: &Seen) -> Option<Scene> {
         sun: archbuilder_model::sun::toward(Coordinates::of(snapshot).true_north, &seen.look.sun),
         section: seen.section,
         sky: false,
+        air: crate::photo::Air::default(),
     })
 }
 

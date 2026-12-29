@@ -39,7 +39,7 @@ use arc_doc::{Object, Snapshot, Value};
 use arc_geom::{Curve2, Loop2, PlaneFrame, Polyhedron, Region, RegionPart, Segment2, extrude};
 
 use crate::spatial;
-use crate::stair_frame::{Build, Form, Part, Stepped};
+use crate::stair_frame::{Build, Form, Part, Role, Stepped};
 use crate::stair_winding::{self, Spiral};
 use crate::types::{self, level, stair};
 
@@ -422,10 +422,11 @@ impl Stair {
             moved.top_level = None;
         }
         let mut out = moved.values(name);
-        out.resize(out.len().max(stair::OPEN_RISERS + 1), None);
+        out.resize(out.len().max(stair::TREAD_MATERIAL + 1), None);
         // Kept for every shape and construction, so that a stair turned back into a spiral has it.
-        for at in stair::RADIUS..=stair::OPEN_RISERS {
-            out[at] = values.get(at).cloned().flatten();
+        let kept = out.iter_mut().enumerate();
+        for (at, value) in kept.filter(|(at, _)| *at >= stair::RADIUS) {
+            *value = values.get(at).cloned().flatten();
         }
         out[stair::HEADROOM] = values.get(stair::HEADROOM).cloned().flatten();
         let lines = run_lines(values);
@@ -1387,6 +1388,34 @@ impl Layout {
             {
                 out.push(side_solid(run, &outline, from, width, base)?);
             }
+        }
+        Ok(out)
+    }
+
+    /// The solids of a stair of members: what carries, then the treads, risers and plates.
+    ///
+    /// # Errors
+    /// The solid kernel's errors.
+    pub fn framed_solids(&self, base: f64) -> Result<[Vec<Polyhedron>; 2]> {
+        let mut out = [Vec::new(), Vec::new()];
+        let mut put = |parts: Vec<Part>, solids: Vec<Polyhedron>| {
+            for (part, solid) in parts.into_iter().zip(solids) {
+                let board = matches!(part.role, Role::Tread | Role::Riser);
+                out[usize::from(board)].push(solid);
+            }
+        };
+        for run in &self.runs {
+            put(self.run_parts(run), self.run_solids(run, base)?);
+        }
+        let own = std::iter::once((&self.landing, self.landing_top));
+        for (corners, top) in own.chain(self.landings.iter().map(|(c, top)| (c, *top))) {
+            put(
+                self.landing_parts(corners, top),
+                self.landing_solids(corners, top, base)?,
+            );
+        }
+        if let Some((outline, height)) = self.column() {
+            out[0].push(slab(&outline, base, height)?);
         }
         Ok(out)
     }
