@@ -66,6 +66,9 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::results_window::show(ui, cx, shown.as_ref());
     crate::performance_window::show(ui, cx);
     crate::comfort_window::show(ui, cx);
+    crate::maintenance_window::show(ui, cx);
+    crate::compare_window::show(ui, cx);
+    crate::scan_window::show(ui, cx);
     crate::electric_window::show(ui, cx);
     crate::pressure_window::show(ui, cx);
     crate::rebar_window::show(ui, cx);

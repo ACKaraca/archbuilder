@@ -243,6 +243,9 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("results" | "sonuclar" | "sonuçlar", []) => Intent::new(ui::RESULTS),
         ("performance" | "performans", []) => Intent::new(ui::PERFORMANCE),
         ("comfort" | "konfor", []) => Intent::new(ui::COMFORT),
+        ("scanbuild" | "taramadan", []) => Intent::new(ui::SCAN),
+        ("designs" | "tasarimlar" | "tasarımlar", []) => Intent::new(ui::COMPARE),
+        ("maintenance" | "bakim" | "bakım", []) => Intent::new(ui::MAINTENANCE),
         ("ratios" | "emsal", []) => Intent::new(ui::TARGETS),
         ("permit" | "ruhsat", []) => Intent::new(ui::PERMIT),
         ("layers" | "katman", []) => Intent::new(archbuilder_commands::split_layers::SPLIT_LAYERS),
@@ -1508,6 +1511,18 @@ impl WallInteraction {
             }
             ui::PERFORMANCE => {
                 crate::performance_window::toggle();
+                Ok(())
+            }
+            ui::SCAN => {
+                crate::scan_window::toggle();
+                Ok(())
+            }
+            ui::COMPARE => {
+                crate::compare_window::toggle();
+                Ok(())
+            }
+            ui::MAINTENANCE => {
+                crate::maintenance_window::toggle();
                 Ok(())
             }
             ui::COMFORT => {

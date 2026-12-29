@@ -49,7 +49,12 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 119] = [
+const HEADERS: [(&str, &str, &str); 124] = [
+    ("serial", "Serial number", "Seri no"),
+    ("installed", "Installed", "Montaj tarihi"),
+    ("warranty", "Warranty until", "Garanti bitişi"),
+    ("last_service", "Last service", "Son bakım"),
+    ("next_service", "Next service", "Sonraki bakım"),
     ("room", "Room", "Mahal"),
     ("surface", "Surface", "Yüzey"),
     ("size", "Sides (mm)", "Kenarlar (mm)"),

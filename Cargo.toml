@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.2.29"
+version = "0.2.30"
 edition = "2024"
 rust-version = "1.93"
 license = "Apache-2.0"
@@ -49,6 +49,8 @@ sha2 = "0.10"
 getrandom = "0.3"
 # Draws pages of PDF underlays (archbuilder-io only, behind `pdf_page`).
 hayro = "0.10.0"
+# The QR codes of the labels of the equipment (archbuilder-io only, behind `labels`).
+qrcodegen = "1.8.0"
 # Reads E57 and packed LAS scans (archbuilder-io only, behind `cloud`).
 e57 = "0.11.15"
 laz = "0.14.0"

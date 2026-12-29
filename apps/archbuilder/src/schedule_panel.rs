@@ -296,7 +296,7 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 121] = [
+const COLUMNS: [(&str, Message); 126] = [
     (
         "room",
         Message {
@@ -1021,6 +1021,36 @@ const COLUMNS: [(&str, Message); 121] = [
         "perimeter",
         Message {
             message_id: "ab-schedule-col-perimeter",
+        },
+    ),
+    (
+        "serial",
+        Message {
+            message_id: "ab-schedule-col-serial",
+        },
+    ),
+    (
+        "installed",
+        Message {
+            message_id: "ab-schedule-col-installed",
+        },
+    ),
+    (
+        "warranty",
+        Message {
+            message_id: "ab-schedule-col-warranty",
+        },
+    ),
+    (
+        "last_service",
+        Message {
+            message_id: "ab-schedule-col-last-service",
+        },
+    ),
+    (
+        "next_service",
+        Message {
+            message_id: "ab-schedule-col-next-service",
         },
     ),
 ];

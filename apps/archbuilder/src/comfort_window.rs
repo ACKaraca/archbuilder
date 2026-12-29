@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use arc_app::shell::{Action, PanelContext};
 use arc_base::ObjectId;
-use arc_base::math::Point3;
+use arc_base::math::{Point3, Vector3};
 use arc_doc::Snapshot;
 use arc_ui::egui::{self, Color32, Sense, Ui, Vec2};
 use arc_ui::{Intent, OverlayColor, ProductOverlay};
@@ -303,6 +303,9 @@ struct Running {
 /// The storey, and whether it is a plan, of the colors drawn on the walls.
 type Place = (Option<ObjectId>, bool);
 
+/// The color on a piece of a facade, and the direction to its outside.
+type Colored = ([f64; 2], ProductOverlay);
+
 struct Window {
     open: bool,
     tab: Tab,
@@ -312,7 +315,9 @@ struct Window {
     season: usize,
     running: Option<Running>,
     outcome: Option<Outcome>,
-    drawn: Option<(Place, Vec<ProductOverlay>)>,
+    drawn: Option<(Place, Vec<Colored>)>,
+    /// The way the view looks, on the plan.
+    forward: [f64; 2],
     /// The settings of the project, and those in the fields.
     kept: Option<Settings>,
     edited: Settings,
@@ -327,6 +332,7 @@ thread_local! {
         running: None,
         outcome: None,
         drawn: None,
+        forward: [0.0; 2],
         kept: None,
         edited: Settings::default(),
     });
@@ -452,31 +458,39 @@ fn strip(spot: &Spot, plan: bool) -> ProductOverlay {
     .colored(OverlayColor::Rgba([r, g, b, if plan { 255 } else { 200 }]))
 }
 
-/// The colors on the outside walls of `storey`, of all without one, while the window shows the
-/// sun of `snapshot`; in a plan the lowest piece of every wall as a strip beside it.
+/// Remembers the direction a view looks along: the sides turned away from it are not colored.
+pub fn seen_along(forward: Vector3) {
+    WINDOW.with_borrow_mut(|w| w.forward = [forward.x, forward.y]);
+}
+
+/// The hours of sun while the window shows them: over the outside walls of the plan of `storey`,
+/// or in 3D on every facade that faces the viewer.
 pub fn overlays(snapshot: &Snapshot, storey: Option<ObjectId>, plan: bool) -> Vec<ProductOverlay> {
     WINDOW.with_borrow_mut(|w| {
         if !w.open {
             return Vec::new();
         }
-        let place = (storey, plan);
+        let place = (storey.filter(|_| plan), plan);
         let Some(Figures::Sun(rooms)) = w.current(snapshot) else {
             return Vec::new();
         };
-        if let Some((of, strips)) = &w.drawn
-            && *of == place
-        {
-            return strips.clone();
+        if w.drawn.as_ref().is_none_or(|(of, _)| *of != place) {
+            let out = rooms
+                .iter()
+                .filter(|r| place.0.is_none() || r.storey == place.0)
+                .flat_map(|r| &r.spots)
+                .filter(|s| !plan || s.foot)
+                .map(|s| (s.normal, strip(s, plan)))
+                .collect();
+            w.drawn = Some((place, out));
         }
-        let out: Vec<_> = rooms
+        let faces = |n: &[f64; 2]| plan || n[0] * w.forward[0] + n[1] * w.forward[1] < 0.0;
+        w.drawn
             .iter()
-            .filter(|r| storey.is_none() || r.storey == storey)
-            .flat_map(|r| &r.spots)
-            .filter(|s| !plan || s.foot)
-            .map(|s| strip(s, plan))
-            .collect();
-        w.drawn = Some((place, out.clone()));
-        out
+            .flat_map(|(_, strips)| strips)
+            .filter(|(normal, _)| faces(normal))
+            .map(|(_, strip)| strip.clone())
+            .collect()
     })
 }
 

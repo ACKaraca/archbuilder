@@ -585,7 +585,7 @@ pub fn language(ctx: &Context<'_>) -> String {
         .unwrap_or_default()
 }
 
-fn next_free_name(used: &[StoreyLevel], language: &str) -> String {
+pub(crate) fn next_free_name(used: &[StoreyLevel], language: &str) -> String {
     let taken = |name: &str| {
         used.iter().any(|s| {
             types::text(&s.storey.values, storey::NAME).is_some_and(|n| names::same(n, name))
@@ -602,7 +602,7 @@ const STOREY_APART: f64 = 0.01;
 
 /// Refuses `meters` as the elevation of a storey of `building` when a storey other than the one on
 /// `level` lies there.
-fn elevation_free(
+pub(crate) fn elevation_free(
     snapshot: &Snapshot,
     building: ObjectId,
     level: Option<ObjectId>,

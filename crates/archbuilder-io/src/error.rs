@@ -106,6 +106,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-no-such-day",
     };
+    /// No component to make labels for, or too many.
+    pub const NO_LABELS: ErrorCode = ErrorCode {
+        code: "ab.io.no_labels",
+        category: Category::InvalidInput,
+        message_id: "ab-io-no-labels",
+    };
     /// The file is not a BCF file that can be read.
     pub const BCF_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.bcf_unreadable",

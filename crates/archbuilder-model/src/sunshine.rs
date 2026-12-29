@@ -17,6 +17,8 @@ use crate::{spatial, types};
 pub const LEAST: f64 = 1.5;
 /// The steps of an hour.
 const STEPS: u32 = 4;
+/// The hours each direction of [`ways`] stands for.
+pub(crate) const HOURS_OF_A_WAY: f64 = 0.25;
 /// The sun this low is behind the horizon of most places, in degrees.
 const LOWEST: f64 = 5.0;
 /// The largest distance of two points on a facade.
@@ -55,7 +57,7 @@ pub struct Sunny {
 }
 
 /// The sun on a day over the year: its ways through the sky, a quarter of an hour each.
-fn ways(latitude: f64, north: f64, month: u32, day: u32) -> Vec<[f64; 3]> {
+pub(crate) fn ways(latitude: f64, north: f64, month: u32, day: u32) -> Vec<[f64; 3]> {
     let before: u32 = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
         .iter()
         .take(month.saturating_sub(1) as usize)

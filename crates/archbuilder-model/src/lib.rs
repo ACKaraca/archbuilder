@@ -68,6 +68,7 @@ pub mod cleanup;
 pub mod climate;
 pub mod color_scheme;
 pub mod column_details;
+pub mod compare;
 pub mod connection;
 pub mod contact;
 pub mod coordinates;
@@ -131,7 +132,9 @@ pub mod link;
 pub mod loads;
 pub mod low_voltage;
 mod made;
+pub mod maintenance;
 pub mod mass;
+pub mod massing;
 pub mod material;
 pub mod mep_calc;
 pub mod model_view;
@@ -172,6 +175,7 @@ pub mod roof_extrusion;
 pub mod room;
 pub mod room_labels;
 pub mod run;
+pub mod scan_build;
 pub mod schedule;
 mod schedule_docs;
 pub mod section_datums;
@@ -497,6 +501,12 @@ pub mod defaults {
             ("elevation", false) => "Elevation",
             ("section", true) => "Kesit",
             ("section", false) => "Section",
+            ("room", true) => "Mahal",
+            ("room", false) => "Room",
+            ("finishes", true) => "Bitişler",
+            ("finishes", false) => "Finishes",
+            ("equipment", true) => "Donatı",
+            ("equipment", false) => "Equipment",
             ("parts", true) => "Parça Listesi",
             ("parts", false) => "Parts List",
             ("cuts", true) => "Kesim Listesi",

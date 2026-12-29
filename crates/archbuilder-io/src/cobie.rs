@@ -9,6 +9,7 @@ use arc_command::{CommandSpec, Context, Permission, Registry, UndoBehavior};
 use arc_doc::{Object, Snapshot, Value};
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::insert::Insert;
+use archbuilder_model::maintenance::Upkeep;
 use archbuilder_model::network::Network;
 use archbuilder_model::types::{self, project};
 use archbuilder_model::wall::{Wall, inside_outline};
@@ -426,6 +427,8 @@ fn export(ctx: &mut Context<'_>, p: ExportCobie) -> Result<CobieExported> {
         "TypeName",
         "Space",
         "Description",
+        "SerialNumber",
+        "InstallationDate",
     ])];
     let (mut type_names, mut component_names) = (BTreeSet::new(), BTreeSet::new());
     let mut named: BTreeMap<ObjectId, String> = BTreeMap::new();
@@ -468,7 +471,17 @@ fn export(ctx: &mut Context<'_>, p: ExportCobie) -> Result<CobieExported> {
             let name = unique(&mut component_names, &own);
             let (storey, points) = place(&snapshot, &object);
             let space = space_at(&placed, storey, &points);
-            components.push(line(&[&name, by, on, &type_name, &space, label]));
+            let upkeep = Some(&object)
+                .filter(|_| key == types::COMPONENT)
+                .map(|o| Upkeep::of(o))
+                .unwrap_or_default();
+            let serial = Some(upkeep.serial.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(NONE);
+            let installed = upkeep.installed.as_deref().unwrap_or(NONE);
+            components.push(line(&[
+                &name, by, on, &type_name, &space, label, serial, installed,
+            ]));
             parts.insert(object.id, name);
         }
     }

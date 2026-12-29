@@ -457,7 +457,7 @@ pub(crate) fn drafting_view(
     create(ctx, PLAN_VIEW, Some(storey), values)
 }
 
-fn create_interior(ctx: &mut Context<'_>, p: CreateInterior) -> Result<InteriorMade> {
+pub(crate) fn create_interior(ctx: &mut Context<'_>, p: CreateInterior) -> Result<InteriorMade> {
     let record = expect(ctx.snapshot(), p.room.0, ROOM)?;
     let not_enclosed = || Error::new(codes::ROOM_NOT_ENCLOSED);
     let storey = record.header.owner.ok_or_else(not_enclosed)?;

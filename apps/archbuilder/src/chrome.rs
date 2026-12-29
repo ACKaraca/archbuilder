@@ -79,6 +79,9 @@ pub const TYPED_WORDS: &[&str] = &[
     "rebarcheck",
     "performance",
     "comfort",
+    "maintenance",
+    "scanbuild",
+    "designs",
     "ratios",
     "permit",
     "renumber",
@@ -666,6 +669,17 @@ fn services_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-maintenance",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-maintenance-hint",
+                        }),
+                        "maintenance",
+                        "maintenance",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-run-openings",
                         },
                         Some(Message {
@@ -1193,6 +1207,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-designs",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-designs-hint",
+                            }),
+                            "designs",
+                            "designs",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-separation",
                             },
                             Some(Message {
@@ -1438,6 +1463,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_io::scan_terrain::FROM_SCAN,
                             "terrain-scan",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-scan-build",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-scan-build-hint",
+                            }),
+                            "scanbuild",
+                            "scan-build",
                             ButtonSize::Small,
                         ),
                     ],
@@ -4326,6 +4362,9 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "designs",
+        "scan-build",
+        "maintenance",
         "comfort",
         "precast",
         "bending",

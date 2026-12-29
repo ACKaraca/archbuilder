@@ -356,7 +356,15 @@ pub(crate) fn moved_values(
     let bad = || Error::new(codes::KIND_MISMATCH);
     if key == MASS {
         let mass = Mass::from_values(values).ok_or_else(bad)?;
-        Ok(mass.moved(xf, name).values())
+        let mut moved = mass.moved(xf, name).values();
+        // A copy stays in the design option.
+        if let Some(slot) = moved.get_mut(archbuilder_model::types::mass::OPTION) {
+            *slot = values
+                .get(archbuilder_model::types::mass::OPTION)
+                .cloned()
+                .flatten();
+        }
+        Ok(moved)
     } else if key == SEPARATION {
         let line = Separation::from_values(values).ok_or_else(bad)?;
         Ok(line.moved(xf).values(name))

@@ -412,7 +412,8 @@ pub fn setback_outline(values: &[Option<Value>]) -> Option<Vec<[f64; 2]>> {
 }
 
 /// The corners of a property line that closes, without the repeated end.
-fn parcel(values: &[Option<Value>]) -> Option<Vec<[f64; 2]>> {
+#[must_use]
+pub fn parcel(values: &[Option<Value>]) -> Option<Vec<[f64; 2]>> {
     let mut points = topo::line_points(values)?;
     topo::measure(&points).area?;
     points.pop();

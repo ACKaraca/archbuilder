@@ -46,6 +46,7 @@ third_party = [
   "hayro",
   "image",
   "laz",
+  "qrcodegen",
   "rfd",
   "rustls",
   "rustls-native-certs",

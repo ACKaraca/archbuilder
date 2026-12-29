@@ -269,6 +269,23 @@ fn stopped() -> Error {
     Error::new(arc_base::error::codes::CANCELLED)
 }
 
+/// The parameters of `intent`. The command line gives every value as text: numbers and yes or no
+/// are read out of it.
+fn read<T: serde::de::DeserializeOwned>(intent: &Intent) -> Result<T> {
+    let mut params = intent.params.clone();
+    for (key, value) in &mut params {
+        let read = value
+            .as_str()
+            .filter(|_| key != "path")
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+            .filter(|v| v.is_number() || v.is_boolean());
+        if let Some(read) = read {
+            *value = read;
+        }
+    }
+    serde_json::from_value(params.into()).map_err(|e| Error::new(PARAMS_INVALID).with_source(e))
+}
+
 impl WallInteraction {
     /// The view of the 3D view of the viewport; a drawing says why there is no picture of it.
     fn view_3d(&mut self, cx: &InteractionContext<'_>) -> Option<Option<ObjectId>> {
@@ -376,8 +393,7 @@ impl WallInteraction {
         cx: &InteractionContext<'_>,
         intent: &Intent,
     ) -> Result<()> {
-        let mut p: SaveImage = serde_json::from_value(intent.params.clone().into())
-            .map_err(|e| Error::new(PARAMS_INVALID).with_source(e))?;
+        let mut p: SaveImage = read(intent)?;
         if p.around {
             p.height = p.width / 2;
             if p.rendering == Rendering::View {
@@ -454,8 +470,7 @@ impl WallInteraction {
         cx: &InteractionContext<'_>,
         intent: &Intent,
     ) -> Result<()> {
-        let p: SaveVideo = serde_json::from_value(intent.params.clone().into())
-            .map_err(|e| Error::new(PARAMS_INVALID).with_source(e))?;
+        let p: SaveVideo = read(intent)?;
         p.check()?;
         let Some(view) = self.view_3d(cx) else {
             return Ok(());
@@ -491,8 +506,7 @@ impl WallInteraction {
         cx: &InteractionContext<'_>,
         intent: &Intent,
     ) -> Result<()> {
-        let p: SavePresentation = serde_json::from_value(intent.params.clone().into())
-            .map_err(|e| Error::new(PARAMS_INVALID).with_source(e))?;
+        let p: SavePresentation = read(intent)?;
         p.check()?;
         let Some(view) = self.view_3d(cx) else {
             return Ok(());

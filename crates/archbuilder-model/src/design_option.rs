@@ -10,7 +10,7 @@ use arc_base::ObjectId;
 use arc_doc::{Object, Snapshot, Value};
 
 use crate::spatial;
-use crate::types::{OPTION, OPTION_SET, PARAMETER_HOSTS, design_option as field, option_set};
+use crate::types::{MASS, OPTION, OPTION_SET, PARAMETER_HOSTS, design_option as field, option_set};
 
 /// The name of the element field.
 pub const FIELD: &str = "option";
@@ -71,11 +71,16 @@ pub fn editing(snapshot: &Snapshot) -> Option<ObjectId> {
         .map(|o| o.id)
 }
 
+/// The types whose elements belong to an option.
+pub fn hosts() -> impl Iterator<Item = &'static str> {
+    PARAMETER_HOSTS.into_iter().chain([MASS])
+}
+
 /// The field position of the option of elements of type `key`.
 #[must_use]
 pub fn slot(snapshot: &Snapshot, key: &str) -> Option<usize> {
-    PARAMETER_HOSTS
-        .contains(&key)
+    hosts()
+        .any(|k| k == key)
         .then(|| crate::phase::field_at(snapshot, key, FIELD))
         .flatten()
 }
@@ -115,8 +120,7 @@ pub fn hidden_elements(snapshot: &Snapshot) -> BTreeSet<ObjectId> {
         return BTreeSet::new();
     }
     let visible = visible(snapshot);
-    PARAMETER_HOSTS
-        .iter()
+    hosts()
         .flat_map(|k| spatial::objects_raw(snapshot, k))
         .filter(|o| hidden(snapshot, o, &visible))
         .map(|o| o.id)

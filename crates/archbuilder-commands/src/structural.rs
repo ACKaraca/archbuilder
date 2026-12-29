@@ -426,7 +426,7 @@ fn refuse_double(snapshot: &Snapshot, storey: ObjectId, column: &Column) -> Resu
     }
 }
 
-fn create_column(ctx: &mut Context<'_>, p: ColumnParams) -> Result<MemberCreated> {
+pub(crate) fn create_column(ctx: &mut Context<'_>, p: ColumnParams) -> Result<MemberCreated> {
     let at = p.at.filter(|_| p.grids.is_none()).ok_or_else(invalid)?;
     let (storey, mut column) = column_at(ctx, &p)?;
     column.at = at;

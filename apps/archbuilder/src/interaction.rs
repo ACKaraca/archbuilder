@@ -7290,6 +7290,7 @@ impl WallInteraction {
     /// middle come from the camera each time. Other views clear it.
     fn update_view(&mut self, cx: &InteractionContext<'_>, event: Option<&PointerEvent>) {
         let camera = cx.camera();
+        crate::comfort_window::seen_along(camera.forward());
         let arc_geom::Projection::Orthographic { height } = camera.projection() else {
             crate::room_view::shared().set_view(None);
             return;

@@ -1679,6 +1679,33 @@ Select a straight wall and a flat floor, open **Precast**, type a width and choo
 elevation and keep clear of the openings, the list has the marks and masses, and **Write Panel Files** makes a zip. **Cast in Place** takes the
 panels away. **Bending File** writes an `.abs` file with a line for each position of the rebar schedule.
 
+### 5.102 Comfort, wind and sun
+
+Import a weather file in **Performance**, then open **Comfort**. **Expect:** the hours each room is too warm, how people feel by month, a wind rose
+by season, and on the last tab the hours of sun as colors on the outside walls.
+
+### 5.103 A picture all around and a page to send
+
+1. Put a camera in a room, open **Picture**, choose **All around** and save. **Expect:** a picture twice as wide as high that a 360° viewer turns.
+2. Write the presentation page and open it in a browser. **Expect:** the building turns while the pointer moves over it.
+
+### 5.104 Upkeep and room sheets
+
+1. Select a component with a room around it, open **Maintenance** and fill in the installation and an interval. **Expect:** the day it is due.
+2. Choose the room sheet of a room. **Expect:** a sheet with plan, views, finishes and equipment.
+3. Write the labels and print the page. **Expect:** a phone reads the mark, the serial number and the room from each QR code.
+
+### 5.105 A building from a scan
+
+Link a scan of a building seen from inside, open **Scan to Building** and choose **Find**. **Expect:** walls, columns and floors drawn over the points,
+dashed where one side only was seen. Leave some out and make the rest. **Expect:** walls on the storeys at their heights; one undo removes all.
+
+### 5.106 Comparing designs
+
+1. Draw a closed property line, open **Compare Designs**, choose **Volumes for the Site** and **Find the Best**. **Expect:** ten volumes; the one
+   under the pointer shows in the view.
+2. Make three of them. **Expect:** a set of options; **Design Options** lists them with area and storeys, and a click shows another one.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
