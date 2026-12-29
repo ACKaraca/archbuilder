@@ -750,6 +750,7 @@ fn beam_of(ctx: &mut Context<'_>, s: &BeamParams, brace: bool) -> Result<(Object
         cut_back: s.cut_back.unwrap_or(true),
         bend: 0.0,
         holes: Vec::new(),
+        kinks: Vec::new(),
     };
     Ok((storey.id, beam))
 }

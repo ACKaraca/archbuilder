@@ -458,6 +458,7 @@ pub(crate) fn over(
         cut_back: false,
         bend: 0.0,
         holes: Vec::new(),
+        kinks: Vec::new(),
     };
     let room = wall.height - opening.top();
     Some(((host.id, wall.thickness, room), host.header.owner?, beam))

@@ -338,6 +338,12 @@ pub enum ItemKind {
     Keynotes,
     /// The symbols and systems of the service plans on the sheet.
     Legend,
+    /// The development ratios and the areas of the project.
+    Figures,
+    /// The setting out of the columns by storey.
+    Columns,
+    /// The long section and the cross sections of a road.
+    Road,
 }
 
 impl ItemKind {
@@ -351,6 +357,9 @@ impl ItemKind {
             Self::SingleLine => "single_line",
             Self::Keynotes => "keynotes",
             Self::Legend => "legend",
+            Self::Figures => "figures",
+            Self::Columns => "columns",
+            Self::Road => "road",
         }
     }
 
@@ -364,6 +373,9 @@ impl ItemKind {
             Self::SingleLine,
             Self::Keynotes,
             Self::Legend,
+            Self::Figures,
+            Self::Columns,
+            Self::Road,
         ]
         .into_iter()
         .find(|k| k.name() == name)
@@ -381,7 +393,7 @@ pub struct Item {
     /// The y on the sheet, in millimeters: the top of a schedule, legend or list, else the center of
     /// the symbol.
     pub y: f64,
-    /// The schedule shown.
+    /// The schedule or the road shown.
     pub schedule: Option<ObjectId>,
     /// The viewport whose scale a scale bar measures; for a legend and for keynotes, any viewport of the sheet.
     pub viewport: Option<ObjectId>,
@@ -463,8 +475,17 @@ pub fn next_item_order(snapshot: &Snapshot, sheet: ObjectId) -> i64 {
 pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error> {
     let item = Item::from_values(&object.values)?;
     let ok = match item.kind {
-        ItemKind::Schedule => item.schedule.is_some(),
-        ItemKind::NorthArrow | ItemKind::SingleLine => true,
+        ItemKind::Schedule | ItemKind::Road => {
+            let wanted = if item.kind == ItemKind::Road {
+                types::SITE_REGION
+            } else {
+                types::SCHEDULE
+            };
+            item.schedule
+                .and_then(|id| spatial::type_of(snapshot, id))
+                .is_some_and(|key| key == wanted)
+        }
+        ItemKind::NorthArrow | ItemKind::SingleLine | ItemKind::Figures | ItemKind::Columns => true,
         ItemKind::ScaleBar | ItemKind::Legend | ItemKind::Keynotes => item
             .viewport
             .and_then(|v| spatial::get(snapshot, v))

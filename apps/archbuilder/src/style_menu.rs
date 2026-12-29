@@ -66,10 +66,12 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::performance_window::show(ui, cx);
     crate::electric_window::show(ui, cx);
     crate::pressure_window::show(ui, cx);
+    crate::rebar_window::show(ui, cx);
     crate::egress_window::show(ui, cx);
     crate::publish_window::show(ui, cx);
     crate::macro_window::show(ui, cx);
     crate::targets_window::show(ui, cx);
+    crate::permit_window::show(ui, cx);
     crate::numbering_window::show(ui, cx);
     crate::key_table_window::show(ui, cx);
     crate::detail_window::show(ui, cx);

@@ -52,6 +52,48 @@ fn runs_get_openings_in_walls_and_floors_once() {
 }
 
 #[test]
+fn a_duct_through_a_curved_wall_gets_an_opening_on_the_curve() {
+    let env = Env::new();
+    // A half circle of radius 3 around (3, 0), bulging to negative y; the duct passes it twice.
+    env.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [6.0, 0.0], "bulge": 1.0, "height": 3.0}),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.duct.create",
+        json!({"points": [[-2.0, -1.5], [8.0, -1.5]], "elevation": 2.4, "width": 0.3, "height": 0.2}),
+    )
+    .unwrap();
+    let made = env
+        .run("archbuilder.run.openings", json!({}))
+        .unwrap()
+        .value;
+    assert_eq!(made["openings"].as_array().unwrap().len(), 2, "{made}");
+    // 30 degrees from each end of the arc.
+    let s = env.snapshot();
+    let mut at: Vec<f64> =
+        archbuilder_model::spatial::objects(&s, archbuilder_model::types::WALL_OPENING)
+            .iter()
+            .map(|o| {
+                archbuilder_model::insert::Insert::of(&s, o)
+                    .unwrap()
+                    .distance
+            })
+            .collect();
+    at.sort_by(f64::total_cmp);
+    let sixth = 3.0 * std::f64::consts::PI / 6.0;
+    for (found, wanted) in at.iter().zip([sixth, 5.0 * sixth]) {
+        assert!((found - wanted).abs() < 0.02, "{at:?}");
+    }
+    let again = env
+        .run("archbuilder.run.openings", json!({}))
+        .unwrap()
+        .value;
+    assert!(again["openings"].as_array().unwrap().is_empty(), "{again}");
+}
+
+#[test]
 fn a_hung_pipe_lists_its_hangers_and_spools() {
     let env = Env::new();
     env.run(

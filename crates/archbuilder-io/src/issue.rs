@@ -33,6 +33,8 @@ pub const ISSUE_DELETE: &str = "archbuilder.issue.delete";
 pub const ISSUE_FROM_CLASHES: &str = "archbuilder.issue.from_clashes";
 /// The identifier of the command that makes issues of what is in the way of a wheelchair.
 pub const ISSUE_FROM_ACCESS: &str = "archbuilder.issue.from_access";
+/// The identifier of the check of the building code.
+pub const ISSUE_FROM_CODE: &str = "archbuilder.issue.from_code";
 /// Records an issue for each information requirement the model fails.
 pub const ISSUE_FROM_IDS: &str = "archbuilder.issue.from_ids";
 /// Records an issue for each rule of the project its IFC file does not meet.
@@ -489,13 +491,7 @@ fn from_access(ctx: &mut Context<'_>, p: AccessParams) -> Result<Issued> {
         ..usual
     };
     let language = spatial::language(ctx.snapshot()).unwrap_or("en-US");
-    let known: BTreeSet<(String, Vec<ObjectId>)> = spatial::objects(ctx.snapshot(), ISSUE)
-        .iter()
-        .filter_map(|o| {
-            let name = types::text(&o.values, field::NAME)?;
-            Some((name.to_owned(), elements_of(&o.values)))
-        })
-        .collect();
+    let known = known(ctx.snapshot());
     let mut made = Vec::new();
     for found in barriers(ctx.snapshot(), &rules) {
         let title = format!(
@@ -520,6 +516,96 @@ fn from_access(ctx: &mut Context<'_>, p: AccessParams) -> Result<Issued> {
             Some(value) => format!("{} {sign} {}", say(value), say(found.asked)),
             None => say(found.asked),
         };
+        let record = Record {
+            title,
+            note,
+            status: "open".to_owned(),
+            elements: vec![found.object],
+            point: Some(found.at),
+            guid: None,
+            source: None,
+        };
+        made.push(IdParam(create_record(ctx, &record)?));
+    }
+    Ok(Issued { issues: made })
+}
+
+/// The titles of the issues there are, each with its elements.
+fn known(snapshot: &arc_doc::Snapshot) -> BTreeSet<(String, Vec<ObjectId>)> {
+    spatial::objects(snapshot, ISSUE)
+        .iter()
+        .filter_map(|o| {
+            let name = types::text(&o.values, field::NAME)?;
+            Some((name.to_owned(), elements_of(&o.values)))
+        })
+        .collect()
+}
+
+/// Parameters of `archbuilder.issue.from_code`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CodeParams {
+    /// Whether the buildings are public or commercial; without it a building with no bedroom is.
+    #[serde(default)]
+    pub public: Option<bool>,
+    /// The least window area as a part of the floor of a living room or bedroom, such as 0.1;
+    /// not checked without it.
+    #[serde(default)]
+    pub window: Option<f64>,
+    /// The least headroom over a stair in meters; not checked without it.
+    #[serde(default)]
+    pub headroom: Option<f64>,
+}
+
+fn from_code(ctx: &mut Context<'_>, p: CodeParams) -> Result<Issued> {
+    use archbuilder_model::building_code::{Rules, Topic, check};
+    use archbuilder_model::defaults::{code_room, code_topic};
+    ctx.checkpoint()?;
+    let given = |value: Option<f64>, most: f64| match value {
+        None => Ok(0.0),
+        Some(v) if v > 0.0 && v <= most => Ok(v),
+        Some(_) => Err(Error::new(arc_command::error::codes::PARAMS_INVALID)),
+    };
+    let rules = Rules {
+        public: p.public,
+        window: given(p.window, 1.0)?,
+        headroom: given(p.headroom, 5.0)?,
+    };
+    let language = spatial::language(ctx.snapshot()).unwrap_or("en-US");
+    let known = known(ctx.snapshot());
+    let mut made = Vec::new();
+    for found in check(ctx.snapshot(), &rules) {
+        let name = code_room(language, &found.name).unwrap_or(&found.name);
+        let title = clip(
+            &format!("{} ({name})", code_topic(language, found.topic)),
+            MAX_TITLE,
+        );
+        if known.contains(&(title.clone(), vec![found.object])) {
+            continue;
+        }
+        let say = |v: f64| match found.topic {
+            Topic::Area | Topic::Missing => format!("{v:.2} m²"),
+            Topic::Window => format!("{:.1} %", v * 100.0),
+            Topic::Riser | Topic::Stride => format!("{v:.3} m"),
+            _ => format!("{v:.2} m"),
+        };
+        let above = found.topic.at_most() || found.value.is_some_and(|v| v > found.asked);
+        let mut note = match found.value {
+            Some(value) => {
+                let sign = if above { '>' } else { '<' };
+                format!("{} {sign} {}", say(value), say(found.asked))
+            }
+            None if found.asked > 0.0 => format!("≥ {}", say(found.asked)),
+            None => String::new(),
+        };
+        let article = found.topic.article();
+        if !article.is_empty() {
+            if !note.is_empty() {
+                note.push('\n');
+            }
+            note.push_str("Planlı Alanlar İmar Yönetmeliği, md. ");
+            note.push_str(article);
+        }
         let record = Record {
             title,
             note,
@@ -977,6 +1063,21 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             }
             .message_id,
             from_access,
+        )
+        .with_permissions(edit),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            ISSUE_FROM_CODE,
+            Msg {
+                message_id: "ab-cmd-issue-from-code-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-issue-from-code-description",
+            }
+            .message_id,
+            from_code,
         )
         .with_permissions(edit),
     )?;

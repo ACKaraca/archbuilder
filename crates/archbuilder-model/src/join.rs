@@ -21,6 +21,9 @@
 //! - [`JoinStyle::Butt`] and [`JoinStyle::Square`] at a corner of two walls make this wall stop at
 //!   the face of the other, which runs through to the far face of this one. Both ends butt is
 //!   the miter by choice, whatever the build-ups.
+//! - Where three or more ends meet, an end with a choice stops at the ends without one: those
+//!   join among themselves first, or one alone runs through; then come the butt ends, the wall
+//!   with priority before the other, and last the square ones.
 //! - [`JoinStyle::Disallowed`] takes the end out of every join.
 //! - A miter that would reach more than [`MITER_LIMIT`] times the larger thickness past the end
 //!   falls back to a butt where the ends leave the choice. A corner that reaches farther than a
@@ -201,6 +204,18 @@ impl Ray {
         ])
     }
 
+    /// The four corners of the wall with this end at `corners` and the other end cut square.
+    fn body(&self, corners: Corners) -> [P; 4] {
+        let far = along(self.point, self.dir, self.length);
+        let n = left(self.dir);
+        [
+            corners[0],
+            corners[1],
+            along(far, n, self.lo),
+            along(far, n, self.hi),
+        ]
+    }
+
     /// Whether `corners` stay within the reach this wall allows and no more than `past` meters
     /// beyond its end.
     pub(crate) fn fits(&self, corners: Corners, past: f64) -> bool {
@@ -214,6 +229,11 @@ impl Ray {
 /// The corners of the rays of a node of two or more ends, in the order of `rays`; `None` when
 /// the node cannot be joined without a spike or an overlap.
 fn resolve_node(rays: &[Ray]) -> Option<Vec<Corners>> {
+    if ordered(rays)
+        && let Some(done) = in_order(rays)
+    {
+        return Some(done);
+    }
     // Three or more ends with a straight run: the run passes flush and the others stop at it.
     if rays.len() >= 3
         && let Some((i, j, through)) = straight(rays)
@@ -280,6 +300,132 @@ fn resolve_node(rays: &[Ray]) -> Option<Vec<Corners>> {
     let mut corners = resolve_node(&rest)?;
     corners.insert(k, out.square());
     Some(corners)
+}
+
+/// Whether an end stops at the walls that go before it.
+fn stopping(r: &Ray) -> bool {
+    matches!(r.style, JoinStyle::Butt | JoinStyle::Square)
+}
+
+/// Whether the ends of a node of three or more walls say in which order they join: some stop and
+/// some do not. A straight run without a choice passes as it always does, and the others stop.
+pub(crate) fn ordered(rays: &[Ray]) -> bool {
+    rays.len() >= 3
+        && rays.iter().any(stopping)
+        && !rays.iter().all(stopping)
+        && straight(rays).is_none_or(|(i, j, _)| stopping(&rays[i]) || stopping(&rays[j]))
+}
+
+/// The corners of a node whose ends have an order: the ends without a choice join first (one
+/// alone runs through to the far faces of the others), then the butt ends stop at what is there,
+/// the one with priority before the other, and last the square ends, cut square across.
+fn in_order(rays: &[Ray]) -> Option<Vec<Corners>> {
+    let (mut last, first): (Vec<usize>, Vec<usize>) =
+        (0..rays.len()).partition(|&k| stopping(&rays[k]));
+    last.sort_by(|&i, &j| {
+        let (a, b) = (&rays[i], &rays[j]);
+        let square = |r: &Ray| r.style == JoinStyle::Square;
+        square(a)
+            .cmp(&square(b))
+            .then_with(|| match through_first(a, b) {
+                Some(true) => std::cmp::Ordering::Less,
+                Some(false) => std::cmp::Ordering::Greater,
+                None => b.length.total_cmp(&a.length).then(a.wall.cmp(&b.wall)),
+            })
+    });
+    let mut done: Vec<Option<Corners>> = vec![None; rays.len()];
+    if let [k] = first.as_slice() {
+        done[*k] = Some(run_through(&rays[*k], rays));
+    } else {
+        let some: Vec<Ray> = first.iter().map(|&k| rays[k]).collect();
+        for (k, corners) in first.iter().zip(resolve_node(&some)?) {
+            done[*k] = Some(corners);
+        }
+    }
+    for k in last {
+        let before: Vec<[P; 4]> = rays
+            .iter()
+            .zip(&done)
+            .filter_map(|(r, c)| c.map(|c| r.body(c)))
+            .collect();
+        done[k] = Some(stop_at(&rays[k], &before)?);
+    }
+    done.into_iter().collect()
+}
+
+/// The end of the wall that goes before all others of its node: it reaches the far faces of the
+/// walls that stop at it, as far as it may.
+fn run_through(first: &Ray, rays: &[Ray]) -> Corners {
+    let back = |c: &Corners| {
+        c.iter()
+            .map(|p| dot(sub(*p, first.point), first.dir))
+            .sum::<f64>()
+    };
+    rays.iter()
+        .filter(|r| r.wall != first.wall)
+        .filter_map(|r| {
+            let turn = cross(first.dir, r.dir);
+            if turn.abs() < PARALLEL {
+                return None;
+            }
+            let corners = first.cut_along(r.face(if turn > 0.0 { r.hi } else { r.lo }))?;
+            first
+                .fits(corners, STOP_LIMIT * (first.thickness + r.thickness))
+                .then_some(corners)
+        })
+        .chain([first.square()])
+        .min_by(|a, b| back(a).total_cmp(&back(b)))
+        .unwrap_or_else(|| first.square())
+}
+
+/// The end of `r` stopped at the bodies `before` it: cut along the edge of one of them that
+/// leaves the least open, or square across where no edge clears them all.
+fn stop_at(r: &Ray, before: &[[P; 4]]) -> Option<Corners> {
+    let normal = left(r.dir);
+    // The bodies as seen from the end: how far along the wall, and how far across.
+    let seen = |p: P| [dot(sub(p, r.point), r.dir), dot(sub(p, r.point), normal)];
+    // The points a cut must not pass: where the bodies meet the two faces, and their corners
+    // between the faces.
+    let mut keep: Vec<P> = Vec::new();
+    let mut edges: Vec<(P, P)> = Vec::new();
+    for body in before {
+        for k in 0..4 {
+            let (a, b) = (seen(body[k]), seen(body[(k + 1) % 4]));
+            // A corner on a face counts: the first wall reaches exactly to the far face of another.
+            if a[1] >= r.lo - PARALLEL && a[1] <= r.hi + PARALLEL {
+                keep.push(a);
+            }
+            for face in [r.lo, r.hi] {
+                if (a[1] - face) * (b[1] - face) < 0.0 {
+                    let t = (face - a[1]) / (b[1] - a[1]);
+                    keep.push([a[0] + (b[0] - a[0]) * t, face]);
+                }
+            }
+            if (b[1] - a[1]).abs() > PARALLEL {
+                edges.push((a, b));
+            }
+        }
+    }
+    let farthest = keep.iter().map(|p| p[0]).reduce(f64::max)?;
+    let cut = edges
+        .into_iter()
+        .map(|(a, b)| {
+            let at = |across: f64| a[0] + (b[0] - a[0]) * (across - a[1]) / (b[1] - a[1]);
+            (
+                at(r.hi),
+                at(r.lo),
+                keep.iter().all(|p| at(p[1]) >= p[0] - JOIN_TOLERANCE),
+            )
+        })
+        .filter(|(_, _, clear)| *clear && r.style != JoinStyle::Square)
+        .map(|(l, h, _)| (l, h))
+        .chain([(farthest, farthest)])
+        .min_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)))?;
+    let corners = [
+        along(along(r.point, r.dir, cut.0), normal, r.hi),
+        along(along(r.point, r.dir, cut.1), normal, r.lo),
+    ];
+    r.fits(corners, STOP_LIMIT * r.thickness).then_some(corners)
 }
 
 /// Whether neither end of a corner of two walls says how it joins.

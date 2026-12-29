@@ -24,6 +24,14 @@ pub(crate) struct Seen<'a> {
     source: &'a dyn ViewSource,
     ids: Vec<ObjectId>,
     made: RefCell<HashMap<ObjectId, SourceObject>>,
+    shapes: Vec<Shape>,
+}
+
+impl Seen<'_> {
+    /// The triangles of everything the view shows, hidden or not, in view coordinates.
+    pub(crate) fn triangles(&self) -> impl Iterator<Item = &[Point3; 3]> {
+        self.shapes.iter().flat_map(|s| &s.triangles)
+    }
 }
 
 impl ViewSource for Seen<'_> {
@@ -92,17 +100,19 @@ impl Shape {
 }
 
 /// The nearest surface in each cell.
-struct Nearest {
-    x: f64,
-    y: f64,
-    cell: f64,
-    columns: usize,
+pub(crate) struct Nearest {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) cell: f64,
+    pub(crate) columns: usize,
     rows: usize,
-    depth: Vec<f64>,
+    pub(crate) depth: Vec<f64>,
+    /// The number each surface was added with.
+    who: Vec<u32>,
 }
 
 /// The whole number of `value`, at least zero and at most `most`.
-fn index(value: f64, most: usize) -> usize {
+pub(crate) fn index(value: f64, most: usize) -> usize {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -118,18 +128,29 @@ impl Nearest {
         let fold = |of: fn(&Shape) -> f64, pick: fn(f64, f64) -> f64, start: f64| {
             shapes.iter().map(of).fold(start, pick)
         };
-        let x = fold(|s| s.low.x, f64::min, f64::INFINITY);
-        let y = fold(|s| s.low.y, f64::min, f64::INFINITY);
-        let width = fold(|s| s.high.x, f64::max, f64::NEG_INFINITY) - x;
-        let height = fold(|s| s.high.y, f64::max, f64::NEG_INFINITY) - y;
+        let low = [
+            fold(|s| s.low.x, f64::min, f64::INFINITY),
+            fold(|s| s.low.y, f64::min, f64::INFINITY),
+        ];
+        let high = [
+            fold(|s| s.high.x, f64::max, f64::NEG_INFINITY),
+            fold(|s| s.high.y, f64::max, f64::NEG_INFINITY),
+        ];
+        Self::over(low, high, CELLS, FINEST)
+    }
+
+    /// A grid over the rectangle from `low` to `high` with at most about `cells` cells, none
+    /// smaller than `finest`; `None` for a rectangle without an area.
+    pub(crate) fn over([x, y]: [f64; 2], high: [f64; 2], cells: f64, finest: f64) -> Option<Self> {
+        let (width, height) = (high[0] - x, high[1] - y);
         if !(width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0) {
             return None;
         }
         // A long and flat drawing has no more than the number of cells in a row either.
-        let cell = (width * height / CELLS)
+        let cell = (width * height / cells)
             .sqrt()
             .max(width.max(height) / 10_000.0)
-            .max(FINEST);
+            .max(finest);
         let columns = index((width / cell).ceil(), 20_000).max(1);
         let rows = index((height / cell).ceil(), 20_000).max(1);
         Some(Self {
@@ -139,12 +160,42 @@ impl Nearest {
             columns,
             rows,
             depth: vec![f64::NEG_INFINITY; columns.checked_mul(rows)?],
+            who: vec![0; columns.checked_mul(rows)?],
         })
     }
 
-    /// Puts a triangle in the cells whose middle it covers.
+    /// The width and the height of the grid.
     #[expect(clippy::cast_precision_loss, reason = "the number of a cell is small")]
-    fn add(&mut self, triangle: &[Point3; 3]) {
+    pub(crate) fn size(&self) -> (f64, f64) {
+        (
+            self.columns as f64 * self.cell,
+            self.rows as f64 * self.cell,
+        )
+    }
+
+    /// The cell with the point `x`, `y`.
+    pub(crate) fn cell(&self, x: f64, y: f64) -> Option<usize> {
+        let (column, row) = ((x - self.x) / self.cell, (y - self.y) / self.cell);
+        if !(column >= 0.0 && row >= 0.0) {
+            return None;
+        }
+        let (column, row) = (index(column, self.columns), index(row, self.rows));
+        (column < self.columns && row < self.rows).then_some(row * self.columns + column)
+    }
+
+    /// The middle of the surface in `cell`, with the number of the surface.
+    #[expect(clippy::cast_precision_loss, reason = "the number of a cell is small")]
+    pub(crate) fn at(&self, cell: usize) -> Option<(Point3, u32)> {
+        let z = self.depth.get(cell).copied().filter(|z| z.is_finite())?;
+        let (column, row) = (cell % self.columns, cell / self.columns);
+        let x = self.x + (column as f64 + 0.5) * self.cell;
+        let y = self.y + (row as f64 + 0.5) * self.cell;
+        Some((Point3::new(x, y, z), *self.who.get(cell)?))
+    }
+
+    /// Puts a triangle with its number in the cells whose middle it covers.
+    #[expect(clippy::cast_precision_loss, reason = "the number of a cell is small")]
+    pub(crate) fn add(&mut self, triangle: &[Point3; 3], number: u32) {
         let p = triangle.map(|p| {
             [
                 (p.x - self.x) / self.cell - 0.5,
@@ -181,13 +232,19 @@ impl Nearest {
             let start = row * self.columns;
             let cells = start + index(from.ceil(), self.columns)
                 ..start + index(to.floor() + 1.0, self.columns);
-            let Some(cells) = self.depth.get_mut(cells.clone()).map(|c| (c, cells.start)) else {
+            let (Some(depths), Some(numbers)) = (
+                self.depth.get_mut(cells.clone()),
+                self.who.get_mut(cells.clone()),
+            ) else {
                 continue;
             };
             let z = p[0][2] + gy * (y - p[0][1]) - gx * p[0][0];
-            for (i, depth) in cells.0.iter_mut().enumerate() {
-                let x = (cells.1 - start + i) as f64;
-                *depth = depth.max(z + gx * x);
+            for (i, (depth, who)) in depths.iter_mut().zip(numbers).enumerate() {
+                let x = (cells.start - start + i) as f64;
+                let z = z + gx * x;
+                if z > *depth {
+                    (*depth, *who) = (z, number);
+                }
             }
         }
     }
@@ -245,7 +302,7 @@ pub(crate) fn seen<'a>(source: &'a dyn ViewSource, def: &ViewDef) -> Result<Seen
     if let Some(mut nearest) = Nearest::new(&shapes) {
         for triangle in shapes.iter().flat_map(|s| &s.triangles) {
             if triangle.iter().all(|p| p.z <= cut) {
-                nearest.add(triangle);
+                nearest.add(triangle, 0);
             }
         }
         let mut hidden: HashMap<ObjectId, Vec<usize>> = HashMap::new();
@@ -269,6 +326,7 @@ pub(crate) fn seen<'a>(source: &'a dyn ViewSource, def: &ViewDef) -> Result<Seen
         source,
         ids,
         made: RefCell::new(made),
+        shapes,
     })
 }
 

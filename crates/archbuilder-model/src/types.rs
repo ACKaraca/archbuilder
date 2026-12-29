@@ -1196,6 +1196,8 @@ pub mod plan_view {
     pub const DRAFTING: usize = 34;
     /// The graphics of single elements in this view; appended in schema 1.10.
     pub const ELEMENT_OVERRIDES: usize = 35;
+    /// The lines drawn another way ([`crate::linework`]), as text; a late field.
+    pub const LINEWORK: usize = 36;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -1337,6 +1339,8 @@ pub mod model_view {
     pub const SHOW_PIPES: usize = 46;
     /// Whether trays, conduits and circuits are drawn; appended in schema 1.4.
     pub const SHOW_ELECTRICAL: usize = 47;
+    /// The lines drawn another way ([`crate::linework`]), as text; a late field.
+    pub const LINEWORK: usize = 48;
 }
 
 /// Field positions of `archbuilder.section_type`.
@@ -1445,6 +1449,8 @@ pub mod beam {
     pub const HOLES: usize = 21;
     /// The material of the whole element, by name; a late field.
     pub const MATERIAL: usize = 22;
+    /// The points where its axis breaks.
+    pub const KINKS: usize = 23;
 }
 
 /// Field positions of `archbuilder.foundation`.
@@ -1707,7 +1713,7 @@ pub mod sheet_item {
     pub const X: usize = 1;
     /// The y on the sheet, in millimeters: the top of a schedule, else the center of the symbol.
     pub const Y: usize = 2;
-    /// The schedule shown (a schedule item).
+    /// The schedule shown (a schedule item) or the road (its sections).
     pub const SCHEDULE: usize = 3;
     /// The viewport whose scale a scale bar measures (a scale bar).
     pub const VIEWPORT: usize = 4;
@@ -2291,6 +2297,10 @@ pub mod site_region {
     pub const CROSS: usize = 17;
     /// Whether a road falls to its right side only.
     pub const ONE_SIDED: usize = 18;
+    /// The radius of the vertical curves of a road, in meters.
+    pub const CURVE: usize = 19;
+    /// The heights of a road, records of the way along its axis and the height.
+    pub const HEIGHTS: usize = 20;
 }
 
 /// Field positions of `archbuilder.mass`.
@@ -3390,8 +3400,9 @@ fn sheet_item_fields() -> Vec<FieldDecl> {
             .with_bound(real((-100_000.0, 100_000.0)))
             .in_aspect("geometry")
     };
-    // An item whose schedule or viewport is gone goes with it.
+    // An item whose schedule, road or viewport is gone goes with it.
     let mut schedule = reference_to(SCHEDULE);
+    schedule.targets.extend(TypeKey::new(SITE_REGION));
     schedule.rule.on_delete = OnDelete::Cascade;
     schedule.rule.cardinality = Cardinality::Optional;
     let mut viewport = reference_to(SHEET_VIEWPORT);
@@ -5086,6 +5097,13 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 .in_aspect("geometry"),
             optional_length("length", crate::elevator::LENGTH_RANGE),
         ]],
+        PLAN_VIEW | MODEL_VIEW => vec![vec![
+            text_field(crate::linework::FIELD, crate::linework::MAX_BYTES).in_aspect("graphics"),
+        ]],
+        VIEW_FILTER => vec![vec![text_field(
+            "conditions",
+            crate::filter_rule::MAX_BYTES,
+        )]],
         FAMILY_TYPE => vec![vec![text_field("photometry", crate::photometry::MAX_BYTES)]],
         PROJECT => vec![
             vec![text_field("performance", 1024)],
@@ -5124,17 +5142,33 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         }
         SITE_REGION => {
             use crate::road::{GRADE_RANGE, RADIUS_RANGE, WIDTH_RANGE};
-            vec![vec![
-                optional_length("road_width", WIDTH_RANGE),
-                optional_length("walk_width", (0.0, WIDTH_RANGE.1)),
-                optional_length("road_radius", RADIUS_RANGE),
-                optional_number("road_grade", GRADE_RANGE),
-                optional_number("batter", crate::grading::BATTER_RANGE),
-                optional_number("cross_slope", crate::road::CROSS_RANGE),
-                FieldDecl::new("one_sided", ValueType::Bool)
-                    .optional()
-                    .in_aspect("geometry"),
-            ]]
+            let height = ValueType::Record(vec![
+                length_field("along", Some(real(COORDINATE_RANGE))),
+                length_field("height", Some(real(COORDINATE_RANGE))),
+            ]);
+            let heights = FieldDecl::new("road_heights", ValueType::List(Box::new(height)))
+                .optional()
+                .with_bound(Bound::Length {
+                    max: crate::road::MAX_HEIGHTS as u64,
+                })
+                .in_aspect("geometry");
+            vec![
+                vec![
+                    optional_length("road_width", WIDTH_RANGE),
+                    optional_length("walk_width", (0.0, WIDTH_RANGE.1)),
+                    optional_length("road_radius", RADIUS_RANGE),
+                    optional_number("road_grade", GRADE_RANGE),
+                    optional_number("batter", crate::grading::BATTER_RANGE),
+                    optional_number("cross_slope", crate::road::CROSS_RANGE),
+                    FieldDecl::new("one_sided", ValueType::Bool)
+                        .optional()
+                        .in_aspect("geometry"),
+                ],
+                vec![
+                    optional_length("curve_radius", crate::road::CURVE_RANGE),
+                    heights,
+                ],
+            ]
         }
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![crate::material::texture_fields()],
@@ -5185,9 +5219,18 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![optional_length("bend", crate::structural::BEND_RANGE)],
             vec![crate::structural::holes_field()],
             material_field(),
+            vec![crate::structural::kinks_field()],
         ],
         FOUNDATION => vec![crate::foundation::stem_fields(), material_field()],
         MASS => vec![crate::mass::late_fields()],
+        CIRCUIT => vec![vec![
+            text_field("curve", 1),
+            FieldDecl::new("residual", ValueType::F64)
+                .optional()
+                .with_bound(real(crate::protection::RESIDUAL_RANGE))
+                .in_aspect("data"),
+        ]],
+        RUN => vec![vec![text_field("hanger_group", NAME_BYTES)]],
         ANNOTATION => vec![crate::annotation::late_fields()],
         BEAM_SYSTEM => vec![vec![
             FieldDecl::new("both_ways", ValueType::Bool)
@@ -5245,6 +5288,8 @@ pub mod run {
     pub const HANGER_SPACING: usize = 11;
     /// Whether it is pinned.
     pub const PINNED: usize = 12;
+    /// The name its hangers share with other runs.
+    pub const HANGER_GROUP: usize = 17;
 }
 
 /// The field positions of a run type record.
@@ -5447,6 +5492,10 @@ pub mod circuit {
     pub const WIRE: usize = 4;
     /// The devices.
     pub const LOADS: usize = 5;
+    /// The curve of the breaker, `B`, `C` or `D`; `C` without it.
+    pub const CURVE: usize = 6;
+    /// The residual current that opens it, in milliamperes; no device without it.
+    pub const RESIDUAL: usize = 7;
 }
 
 fn system_fields() -> Vec<FieldDecl> {
@@ -5729,7 +5778,39 @@ mod tests {
             ("pinned", insert::PINNED),
             ("fire_rating", insert::FIRE_RATING),
         ];
-        let expect: [(&str, &[(&str, usize)]); 33] = [
+        let expect: [(&str, &[(&str, usize)]); 35] = [
+            (
+                CIRCUIT,
+                &[
+                    ("name", circuit::NAME),
+                    ("panel", circuit::PANEL),
+                    ("slot", circuit::SLOT),
+                    ("breaker", circuit::BREAKER),
+                    ("wire_size", circuit::WIRE),
+                    ("loads", circuit::LOADS),
+                    ("curve", circuit::CURVE),
+                    ("residual", circuit::RESIDUAL),
+                ],
+            ),
+            (
+                RUN,
+                &[
+                    ("name", run::NAME),
+                    ("domain", run::DOMAIN),
+                    ("shape", run::SHAPE),
+                    ("path", run::PATH),
+                    ("width", run::WIDTH),
+                    ("height", run::HEIGHT),
+                    ("diameter", run::DIAMETER),
+                    ("insulation", run::INSULATION),
+                    ("lining", run::LINING),
+                    ("system", run::SYSTEM),
+                    ("run_type", run::RUN_TYPE),
+                    ("hanger_spacing", run::HANGER_SPACING),
+                    ("pinned", run::PINNED),
+                    ("hanger_group", run::HANGER_GROUP),
+                ],
+            ),
             (
                 SHEET_VIEWPORT,
                 &[
@@ -5927,6 +6008,8 @@ mod tests {
                     ("batter", site_region::BATTER),
                     ("cross_slope", site_region::CROSS),
                     ("one_sided", site_region::ONE_SIDED),
+                    ("curve_radius", site_region::CURVE),
+                    ("road_heights", site_region::HEIGHTS),
                 ],
             ),
             (

@@ -58,12 +58,14 @@ pub mod analytical;
 pub mod annotation;
 pub mod area;
 pub mod bodies;
+pub mod building_code;
 pub mod cad_layers;
 pub mod ceiling;
 pub mod circuit;
 pub mod classification;
 pub mod cleanup;
 pub mod color_scheme;
+pub mod column_details;
 pub mod connection;
 pub mod coordinates;
 pub mod corner;
@@ -87,7 +89,10 @@ pub mod expr;
 pub mod fabrication;
 pub mod face_region;
 pub mod family;
+pub mod figures;
+pub mod filter_rule;
 pub mod finish;
+pub mod fitting;
 pub mod floor;
 pub mod floor_edge;
 pub mod foreign;
@@ -101,6 +106,7 @@ pub mod graphics;
 pub mod ground_map;
 pub mod group;
 pub mod hand;
+pub mod hanger;
 pub mod headroom;
 pub mod health;
 pub mod hold;
@@ -111,6 +117,7 @@ pub mod key_table;
 pub mod keynote;
 pub mod layered;
 pub mod leaves;
+pub mod linework;
 pub mod link;
 pub mod loads;
 mod made;
@@ -132,15 +139,18 @@ pub mod plan;
 pub mod pressure;
 pub mod price_list;
 pub mod profile;
+pub mod protection;
 pub mod publish_setup;
 pub mod quantity;
 pub mod railing;
 pub mod ramp;
 pub mod rebar;
+pub mod rebar_check;
 pub mod recognize;
 pub mod requirement;
 pub mod revision;
 pub mod road;
+pub mod road_profile;
 pub mod roof;
 pub mod roof_edge;
 pub mod roof_extrusion;
@@ -234,7 +244,7 @@ pub mod defaults {
         storeys: ["Zemin Kat", "1. Kat", "2. Kat"],
     };
 
-    fn turkish(language: &str) -> bool {
+    pub(crate) fn turkish(language: &str) -> bool {
         language
             .get(..2)
             .is_some_and(|l| l.eq_ignore_ascii_case("tr"))
@@ -835,6 +845,50 @@ pub mod defaults {
             (false, Barrier::Slope) => "Access: steep ramp",
             (false, Barrier::Car) => "Access: small elevator car",
         }
+    }
+
+    /// The title of the issue the check of the building code makes of a finding.
+    #[must_use]
+    pub fn code_topic(language: &str, topic: crate::building_code::Topic) -> &'static str {
+        use crate::building_code::Topic;
+        let (en, tr) = match topic {
+            Topic::Missing => ("Code: room missing", "Yönetmelik: eksik mahal"),
+            Topic::Area => ("Code: small room", "Yönetmelik: küçük mahal"),
+            Topic::Side => ("Code: narrow room", "Yönetmelik: dar mahal"),
+            Topic::Height => ("Code: low room", "Yönetmelik: alçak mahal"),
+            Topic::Hall => ("Code: narrow hall", "Yönetmelik: dar hol veya koridor"),
+            Topic::Light => ("Code: no window", "Yönetmelik: penceresiz oda"),
+            Topic::Window => ("Code: small windows", "Yönetmelik: küçük pencere"),
+            Topic::StairWidth => ("Code: narrow stair", "Yönetmelik: dar merdiven"),
+            Topic::Riser => ("Code: high steps", "Yönetmelik: yüksek basamak"),
+            Topic::Tread => ("Code: short steps", "Yönetmelik: dar basamak"),
+            Topic::Stride => ("Code: stride (2a+b)", "Yönetmelik: basamak formülü (2a+b)"),
+            Topic::Headroom => ("Code: low headroom", "Yönetmelik: merdivende baş mesafesi"),
+            Topic::Door => ("Code: narrow door", "Yönetmelik: dar kapı"),
+            Topic::DoorHeight => ("Code: low door", "Yönetmelik: alçak kapı"),
+            Topic::Entrance => ("Code: narrow entrance", "Yönetmelik: dar giriş kapısı"),
+            Topic::Railing => ("Code: low railing", "Yönetmelik: alçak korkuluk"),
+            Topic::Gap => (
+                "Code: gaps in a railing",
+                "Yönetmelik: korkulukta geniş aralık",
+            ),
+            Topic::Elevator => ("Code: elevator missing", "Yönetmelik: asansör gerekli"),
+        };
+        if turkish(language) { tr } else { en }
+    }
+
+    /// The kind of a room a dwelling misses, by its word in [`crate::building_code::Finding`].
+    #[must_use]
+    pub fn code_room(language: &str, kind: &str) -> Option<&'static str> {
+        let (en, tr) = match kind {
+            "living" => ("living room", "oturma odası"),
+            "bedroom" => ("bedroom", "yatak odası"),
+            "kitchen" => ("kitchen", "mutfak"),
+            "bath" => ("bathroom", "banyo"),
+            "wc" => ("toilet", "tuvalet"),
+            _ => return None,
+        };
+        Some(if turkish(language) { tr } else { en })
     }
 
     /// The name of the column numbered `n` in `language`: `Column 2`, `Kolon 2`.

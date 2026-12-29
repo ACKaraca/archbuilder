@@ -247,6 +247,19 @@ pub struct Run {
     pub run_type: Option<ObjectId>,
     /// The spacing of hangers along it; zero places none.
     pub hanger_spacing: f64,
+    /// The name its hangers share with other runs beside it.
+    pub hanger_group: Option<String>,
+}
+
+/// An end of a run: where it is, which way the body lies and how its section stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EndFrame {
+    /// The end of the centerline.
+    pub point: [f64; 3],
+    /// The direction from the end into the body.
+    pub inward: [f64; 3],
+    /// The direction of the width of the section.
+    pub across: [f64; 3],
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -261,7 +274,7 @@ fn mul(a: [f64; 3], s: f64) -> [f64; 3] {
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -362,6 +375,10 @@ impl Run {
             system: reference(run::SYSTEM),
             run_type: reference(run::RUN_TYPE),
             hanger_spacing: m(run::HANGER_SPACING).unwrap_or(0.0),
+            hanger_group: types::text(values, run::HANGER_GROUP)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned),
         })
     }
 
@@ -384,7 +401,7 @@ impl Run {
     /// The field values of a record of this run named `name`.
     #[must_use]
     pub fn values(&self, name: &str) -> Vec<Option<Value>> {
-        let mut values: Vec<Option<Value>> = vec![None; run::PINNED + 1];
+        let mut values: Vec<Option<Value>> = vec![None; run::HANGER_GROUP + 1];
         values[run::NAME] = Some(Value::String(name.to_owned()));
         values[run::DOMAIN] = Some(Value::Enum(self.domain.code()));
         values[run::SHAPE] = Some(Value::Enum(self.shape.code()));
@@ -397,6 +414,7 @@ impl Run {
         values[run::SYSTEM] = self.system.map(Value::Reference);
         values[run::RUN_TYPE] = self.run_type.map(Value::Reference);
         values[run::HANGER_SPACING] = Some(types::length(self.hanger_spacing));
+        values[run::HANGER_GROUP] = self.hanger_group.clone().map(Value::String);
         values
     }
 
@@ -594,6 +612,42 @@ impl Run {
         }
     }
 
+    /// The outline of the section `grow` meters outside its outer surface; a tray's is its box.
+    #[must_use]
+    pub fn outline(&self, grow: f64) -> Vec<[f64; 2]> {
+        let mut around = self.clone();
+        around.insulation += grow;
+        if self.domain == Domain::Tray || self.shape == Shape::Ladder {
+            (around.domain, around.shape) = (Domain::Duct, Shape::Rect);
+        }
+        around.profiles().into_iter().next().unwrap_or_default()
+    }
+
+    /// The start (0) or the end (1) of the run, its path lifted by `base`.
+    #[must_use]
+    pub fn end_frame(&self, base: f64, end: usize) -> Option<EndFrame> {
+        let dirs: Vec<[f64; 3]> = self
+            .path
+            .windows(2)
+            .map(|w| unit(sub(w[1], w[0])))
+            .collect();
+        let (first, last) = (*dirs.first()?, *dirs.last()?);
+        let (mut across, mut up) = frame(first);
+        let (point, inward) = if end == 0 {
+            (*self.path.first()?, first)
+        } else {
+            for w in dirs.windows(2) {
+                (across, up) = carried(across, up, w[0], w[1]);
+            }
+            (*self.path.last()?, mul(last, -1.0))
+        };
+        Some(EndFrame {
+            point: add(point, [0.0, 0.0, base]),
+            inward,
+            across,
+        })
+    }
+
     /// The solids of the run with its path lifted by `base`: each profile swept along the path,
     /// mitered at the bends; the rungs of a ladder.
     ///
@@ -696,23 +750,27 @@ impl Run {
             .collect()
     }
 
-    /// The heights of the hangers' attachment on the centerline: a point every
-    /// [`Run::hanger_spacing`] along each segment that is not steep, the first half a spacing in.
+    /// The places of the hangers on the centerline: a point every [`Run::hanger_spacing`] along
+    /// each segment that is not steep, the first half a spacing in. Each with its distance along
+    /// the path and the segment it is on.
     #[must_use]
-    pub fn hangers(&self) -> Vec<[f64; 3]> {
+    pub fn hangers(&self) -> Vec<([f64; 3], f64, usize)> {
         let mut out = Vec::new();
+        let mut before = 0.0;
         if self.hanger_spacing < 0.1 {
             return out;
         }
-        for w in self.path.windows(2) {
+        for (k, w) in self.path.windows(2).enumerate() {
             let length = distance(w[0], w[1]);
             let d = unit(sub(w[1], w[0]));
-            if d[2].abs() > 0.7 {
+            let start = before;
+            before += length;
+            if d[2].abs() > STEEP {
                 continue;
             }
             let mut at = (self.hanger_spacing / 2.0).min(length / 2.0);
             while at < length && out.len() < 10_000 {
-                out.push(add(w[0], mul(d, at)));
+                out.push((add(w[0], mul(d, at)), start + at, k));
                 at += self.hanger_spacing;
             }
         }
@@ -768,10 +826,64 @@ pub fn offset(path: &[[f64; 2]], d: f64) -> Vec<[f64; 2]> {
         .collect()
 }
 
+/// The rise per length from which a segment is a riser.
+pub(crate) const STEEP: f64 = 0.7;
+
+/// The directions across and up of a section that is swept along `dir`.
+pub(crate) fn frame(dir: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let mut across = unit(cross([0.0, 0.0, 1.0], dir));
+    if norm(across) < 0.5 {
+        across = [1.0, 0.0, 0.0];
+    }
+    (across, unit(cross(dir, across)))
+}
+
+/// `v` turned as little as needed to stand square to `dir`.
+pub(crate) fn square_to(v: [f64; 3], dir: [f64; 3]) -> [f64; 3] {
+    let flat = sub(v, mul(dir, dot(v, dir)));
+    if norm(flat) < 1.0e-6 {
+        frame(dir).0
+    } else {
+        unit(flat)
+    }
+}
+
+/// The frame of a section carried around the bend from `incoming` to `outgoing`.
+fn carried(
+    across: [f64; 3],
+    up: [f64; 3],
+    incoming: [f64; 3],
+    outgoing: [f64; 3],
+) -> ([f64; 3], [f64; 3]) {
+    let axis = cross(incoming, outgoing);
+    let s = norm(axis);
+    if s <= 1.0e-9 {
+        return (across, up);
+    }
+    let k = mul(axis, 1.0 / s);
+    let c = dot(incoming, outgoing);
+    let rotate = |v: [f64; 3]| {
+        unit(add(
+            add(mul(v, c), mul(cross(k, v), s)),
+            mul(k, dot(k, v) * (1.0 - c)),
+        ))
+    };
+    (rotate(across), rotate(up))
+}
+
 /// The solid of `profile` (`[across, up]` points) swept along `path`, mitered at its bends.
 /// `None` when the path is too short for its miters or has fewer than two points.
 #[must_use]
 pub fn sweep(path: &[[f64; 3]], profile: &[[f64; 2]]) -> Option<Result<Polyhedron>> {
+    sweep_from(path, profile, None)
+}
+
+/// [`sweep`] with the section standing with its width toward `across` at the start.
+pub(crate) fn sweep_from(
+    path: &[[f64; 3]],
+    profile: &[[f64; 2]],
+    across: Option<[f64; 3]>,
+) -> Option<Result<Polyhedron>> {
     let n = path.len();
     let m = profile.len();
     if n < 2 || m < 3 {
@@ -779,11 +891,13 @@ pub fn sweep(path: &[[f64; 3]], profile: &[[f64; 2]]) -> Option<Result<Polyhedro
     }
     let dirs: Vec<[f64; 3]> = path.windows(2).map(|w| unit(sub(w[1], w[0]))).collect();
     let first = dirs[0];
-    let mut across = unit(cross([0.0, 0.0, 1.0], first));
-    if norm(across) < 0.5 {
-        across = [1.0, 0.0, 0.0];
-    }
-    let mut up = unit(cross(first, across));
+    let (mut across, mut up) = match across {
+        Some(v) => {
+            let v = square_to(v, first);
+            (v, unit(cross(first, v)))
+        }
+        None => frame(first),
+    };
     let mut rings: Vec<Vec<[f64; 3]>> = Vec::with_capacity(n);
     for i in 0..n {
         let incoming = dirs[i.saturating_sub(1)];
@@ -803,34 +917,16 @@ pub fn sweep(path: &[[f64; 3]], profile: &[[f64; 2]]) -> Option<Result<Polyhedro
             })
             .collect();
         rings.push(ring);
-        // Carry the frame around the bend.
-        let axis = cross(incoming, outgoing);
-        let s = norm(axis);
-        if s > 1.0e-9 {
-            let k = mul(axis, 1.0 / s);
-            let c = dot(incoming, outgoing);
-            let rotate = |v: [f64; 3]| {
-                add(
-                    add(mul(v, c), mul(cross(k, v), s)),
-                    mul(k, dot(k, v) * (1.0 - c)),
-                )
-            };
-            across = unit(rotate(across));
-            up = unit(rotate(up));
-        }
+        (across, up) = carried(across, up, incoming, outgoing);
     }
     let crossed = (0..n - 1)
         .any(|k| (0..m).any(|j| dot(sub(rings[k + 1][j], rings[k][j]), dirs[k]) <= 1.0e-6));
     if crossed {
         return None;
     }
-    let vertices: Vec<Point3> = rings
-        .iter()
-        .flatten()
-        .map(|p| Point3::new(p[0], p[1], p[2]))
-        .collect();
-    let at = |ring: usize, j: usize| u32::try_from(ring * m + j % m).unwrap_or(u32::MAX);
-    let mut loops: Vec<Vec<u32>> = Vec::with_capacity((n - 1) * m + 2);
+    let vertices: Vec<[f64; 3]> = rings.into_iter().flatten().collect();
+    let at = |ring: usize, j: usize| ring * m + j % m;
+    let mut loops: Vec<Vec<usize>> = Vec::with_capacity((n - 1) * m + 2);
     for k in 0..n - 1 {
         for j in 0..m {
             loops.push(vec![at(k, j), at(k, j + 1), at(k + 1, j + 1), at(k + 1, j)]);
@@ -838,25 +934,32 @@ pub fn sweep(path: &[[f64; 3]], profile: &[[f64; 2]]) -> Option<Result<Polyhedro
     }
     loops.push((0..m).rev().map(|j| at(0, j)).collect());
     loops.push((0..m).map(|j| at(n - 1, j)).collect());
+    Some(solid(&vertices, &loops))
+}
+
+/// The solid with the faces `loops`, all of them turned when they look inward.
+pub(crate) fn solid(vertices: &[[f64; 3]], loops: &[Vec<usize>]) -> Result<Polyhedron> {
+    let points: Vec<Point3> = vertices
+        .iter()
+        .map(|p| Point3::new(p[0], p[1], p[2]))
+        .collect();
     let build = |flip: bool| {
         let faces = loops
             .iter()
             .map(|l| {
-                let mut l = l.clone();
+                let mut l: Vec<u32> = l
+                    .iter()
+                    .map(|i| u32::try_from(*i).unwrap_or(u32::MAX))
+                    .collect();
                 if flip {
                     l.reverse();
                 }
                 PolyFace::new(l)
             })
             .collect();
-        Polyhedron::new(
-            vertices.clone(),
-            faces,
-            &Tolerance::DEFAULT,
-            &Limits::DEFAULT,
-        )
+        Polyhedron::new(points.clone(), faces, &Tolerance::DEFAULT, &Limits::DEFAULT)
     };
-    Some(build(false).or_else(|_| build(true)))
+    build(false).or_else(|_| build(true))
 }
 
 /// A system: a named group of runs and equipment of one class.
@@ -1065,6 +1168,7 @@ mod tests {
             system: None,
             run_type: None,
             hanger_spacing: 0.0,
+            hanger_group: None,
         }
     }
 

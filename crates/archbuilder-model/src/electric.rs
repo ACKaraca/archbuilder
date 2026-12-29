@@ -20,6 +20,7 @@ use crate::family::loaded::{self, Component};
 use crate::floor::inside;
 use crate::performance::{cross, grid};
 use crate::photometry::Spread;
+use crate::protection::Supply;
 use crate::room::{self, State};
 use crate::types::{self, COMPONENT, PROJECT, STOREY, family_type, project};
 use crate::{names, spatial};
@@ -102,6 +103,9 @@ pub struct Settings {
     /// The boards on one phase, by identifier; others have three.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub single: BTreeSet<String>,
+    /// What the building is fed by.
+    #[serde(skip_serializing_if = "Supply::is_usual")]
+    pub supply: Supply,
 }
 
 impl Default for Settings {
@@ -116,6 +120,7 @@ impl Default for Settings {
             desk: 0.85,
             rooms: BTreeMap::new(),
             single: BTreeSet::new(),
+            supply: Supply::default(),
         }
     }
 }
@@ -151,6 +156,7 @@ impl Settings {
             && (0.0..=1.0).contains(&self.reserve)
             && (0.1..=1.0).contains(&self.upkeep)
             && (0.0..=2.0).contains(&self.desk)
+            && self.supply.valid()
             && self.rooms.len() <= MAX_NAMED
             && self.single.len() <= MAX_NAMED
             && self

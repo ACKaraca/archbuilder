@@ -6,6 +6,7 @@
 //!   points until Enter; the keyword `elevation` changes the height, which puts a riser there.
 //! - `archbuilder.run.slope`: falls a run by a percentage toward its start or its end.
 //! - `archbuilder.run.move_point`: what the drag handles run.
+//! - `archbuilder.run.share_hangers`: hangs runs beside each other on channels they share.
 //! - `archbuilder.system.create`, `assign` and `delete`: a named system of one class.
 //! - `archbuilder.run_type.define`: a material and roughness runs refer to.
 
@@ -19,7 +20,6 @@ use arc_command::{
     CommandSpec, Context, IdParam, Permission, QuantityParam, Registry, UndoBehavior,
 };
 use arc_doc::{FieldPath, Snapshot, Value};
-use archbuilder_model::fabrication;
 use archbuilder_model::family::loaded;
 use archbuilder_model::floor::{Floor, Vertex};
 use archbuilder_model::network::{self, FittingKind, Issue, Network};
@@ -29,6 +29,7 @@ use archbuilder_model::run::{self, Class, Domain, Run, RunType, Shape};
 use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{self, PROJECT, RUN, RUN_TYPE, SYSTEM};
 use archbuilder_model::{defaults, names, spatial};
+use archbuilder_model::{fabrication, hanger};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
@@ -226,6 +227,7 @@ fn create_run(ctx: &mut Context<'_>, p: CreateRun, domain: Domain) -> Result<Run
         system,
         run_type,
         hanger_spacing: meters(ctx, p.hanger_spacing.as_ref(), 0.0)?,
+        hanger_group: None,
     };
     if !new.sizes_ok() {
         return Err(Error::new(archbuilder_model::error::codes::RUN_INVALID));
@@ -1087,6 +1089,10 @@ pub struct FabricatedRun {
     pub hangers: usize,
     /// The length of rod of its hangers together, in meters.
     pub rod: f64,
+    /// The weight of a meter of it with what is in it, in newtons.
+    pub weight: f64,
+    /// The largest load of one of its hangers, in newtons.
+    pub load: f64,
     /// The spool lengths in order, in meters.
     pub spools: Vec<f64>,
 }
@@ -1110,7 +1116,7 @@ fn run_fabrication(ctx: &Context<'_>, p: &RunFabrication) -> Result<Fabrication>
     let mut found = run::all(snapshot);
     found.retain(|d| !phase::is_demolished(snapshot, d.id));
     found.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
-    let mut csv = String::from("run,part,number,length_m,x_m,y_m,z_m\n");
+    let mut csv = String::from("run,part,number,length_m,x_m,y_m,z_m,load_n,rod\n");
     let runs = found
         .into_iter()
         .map(|d| {
@@ -1128,29 +1134,133 @@ fn run_fabrication(ctx: &Context<'_>, p: &RunFabrication) -> Result<Fabrication>
             let spools = fabrication::spools(&d, stock);
             for (k, length) in spools.iter().enumerate() {
                 csv.push_str(&format!(
-                    "\"{safe}{text}\",spool,{},{length:.3},,,\n",
+                    "\"{safe}{text}\",spool,{},{length:.3},,,,,\n",
                     k + 1
                 ));
             }
-            let hangers = fabrication::hangers(snapshot, &d);
+            // A shared hanger is listed with the run it belongs to.
+            let hangers = hanger::of_run(snapshot, d.id);
             for (k, h) in hangers.iter().enumerate() {
                 let [x, y, z] = h.point;
+                let rod = h.rods.iter().map(|r| r.length).fold(0.0, f64::max);
+                let thread = match h.thread() {
+                    _ if h.rods.is_empty() => String::new(),
+                    Some(size) => format!("M{size}"),
+                    None => ">M20".to_owned(),
+                };
+                let part = match h.kind {
+                    hanger::HangerKind::Single => "hanger",
+                    hanger::HangerKind::Shared => "shared hanger",
+                    hanger::HangerKind::Clamp => "riser clamp",
+                };
                 csv.push_str(&format!(
-                    "\"{safe}{text}\",hanger,{},{:.3},{x:.3},{y:.3},{z:.3}\n",
+                    "\"{safe}{text}\",{part},{},{rod:.3},{x:.3},{y:.3},{z:.3},{:.0},{thread}\n",
                     k + 1,
-                    h.rod
+                    h.load
                 ));
             }
             FabricatedRun {
                 run: IdParam(d.id),
-                name: d.name,
+                name: d.name.clone(),
                 hangers: hangers.len(),
-                rod: hangers.iter().map(|h| h.rod).sum(),
+                rod: hangers.iter().flat_map(|h| &h.rods).map(|r| r.length).sum(),
+                weight: hanger::weight(snapshot, &d),
+                load: hangers.iter().map(|h| h.load).fold(0.0, f64::max),
                 spools,
             }
         })
         .collect();
     Ok(Fabrication { runs, csv })
+}
+
+/// The identifier of the command that hangs runs on shared hangers.
+pub const SHARE_HANGERS: &str = "archbuilder.run.share_hangers";
+/// The spacing of shared hangers when no run has one, in meters.
+const SHARED_SPACING: f64 = 2.0;
+
+/// Parameters of `archbuilder.run.share_hangers`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShareHangers {
+    /// The runs; else the selected ones.
+    #[serde(default)]
+    pub runs: Option<Vec<IdParam>>,
+    /// The spacing of the hangers; else the one the runs have, else 2 m.
+    #[serde(default)]
+    pub spacing: Option<QuantityParam>,
+    /// Gives the runs hangers of their own again.
+    #[serde(default)]
+    pub release: bool,
+}
+
+/// What `archbuilder.run.share_hangers` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct HangersShared {
+    /// The runs.
+    pub runs: Vec<IdParam>,
+    /// The hangers that hold more than one of them.
+    pub shared: usize,
+}
+
+fn share_hangers(ctx: &mut Context<'_>, p: ShareHangers) -> Result<HangersShared> {
+    let mut ids: Vec<ObjectId> = match p.runs {
+        Some(runs) => runs.into_iter().map(|r| r.0).collect(),
+        None => ctx.selection().to_vec(),
+    };
+    ids.retain(|id| spatial::type_of(ctx.snapshot(), *id).as_deref() == Some(RUN));
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.len() < if p.release { 1 } else { 2 } {
+        return Err(Error::new(crate::error::codes::TWO_RUNS));
+    }
+    let runs = ids
+        .iter()
+        .map(|id| run_of(ctx, Some(IdParam(*id))).map(|r| r.1))
+        .collect::<Result<Vec<_>>>()?;
+    if p.release {
+        for id in &ids {
+            ctx.txn()?
+                .modify(*id, FieldPath::new("hanger_group"), None)?;
+        }
+    } else {
+        let held = runs.iter().map(|r| r.hanger_spacing).find(|s| *s > 0.0);
+        let spacing = meters(ctx, p.spacing.as_ref(), held.unwrap_or(SHARED_SPACING))?;
+        let taken: Vec<String> = run::all(ctx.snapshot())
+            .into_iter()
+            .filter_map(|d| d.run.hanger_group)
+            .collect();
+        let name = (1..=taken.len() + 1)
+            .map(|n| n.to_string())
+            .find(|n| !taken.contains(n))
+            .unwrap_or_default();
+        for (id, run) in ids.iter().zip(&runs) {
+            let mut changed = run.clone();
+            changed.hanger_spacing = spacing;
+            if !changed.sizes_ok() {
+                return Err(Error::new(archbuilder_model::error::codes::RUN_INVALID));
+            }
+            let txn = ctx.txn()?;
+            txn.modify(
+                *id,
+                FieldPath::new("hanger_group"),
+                Some(Value::String(name.clone())),
+            )?;
+            txn.modify(
+                *id,
+                FieldPath::new("hanger_spacing"),
+                Some(types::length(spacing)),
+            )?;
+        }
+    }
+    ensure_valid(ctx)?;
+    let shared = hanger::hangers(ctx.snapshot())
+        .iter()
+        .filter(|h| h.runs.len() > 1 && h.runs.iter().any(|r| ids.contains(r)))
+        .count();
+    Ok(HangersShared {
+        runs: ids.into_iter().map(IdParam).collect(),
+        shared,
+    })
 }
 
 /// Registers the commands of this module.
@@ -1301,6 +1411,18 @@ fn register_edits(registry: &mut Registry) -> Result<()> {
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read]),
     )?;
+    registry.register(CommandSpec::new(
+        SHARE_HANGERS,
+        Msg {
+            message_id: "ab-cmd-share-hangers-label",
+        }
+        .message_id,
+        Msg {
+            message_id: "ab-cmd-share-hangers-description",
+        }
+        .message_id,
+        |ctx: &mut Context<'_>, p: ShareHangers| share_hangers(ctx, p),
+    ))?;
     registry.register(CommandSpec::new(
         RUN_OPENINGS,
         Msg {

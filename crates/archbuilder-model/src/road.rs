@@ -24,6 +24,13 @@ pub const RADIUS_RANGE: (f64, f64) = (0.0, 1000.0);
 pub const GRADE_RANGE: (f64, f64) = (0.005, 0.5);
 /// The range of the fall across the road, as rise over run.
 pub const CROSS_RANGE: (f64, f64) = (0.0, 0.12);
+/// The range of the radius of the vertical curves, in meters.
+pub const CURVE_RANGE: (f64, f64) = (0.0, 100_000.0);
+/// The most places along one road with a height of their own.
+pub const MAX_HEIGHTS: usize = 200;
+/// How far the line of a road with vertical curves may leave the ground made even, in meters, to
+/// need fewer changes of its slope.
+const PLAY: f64 = 0.15;
 /// How far a sidewalk stands over the road, in meters.
 pub const CURB: f64 = 0.12;
 /// The longest stretch of a road with one slope, in meters.
@@ -50,6 +57,19 @@ pub struct Road {
     pub cross: f64,
     /// Whether it falls to its right side only.
     pub one_sided: bool,
+    /// The radius of the vertical curves where the slope along the road changes; 0 for none.
+    pub curve: f64,
+}
+
+/// A place where the slope along a road changes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Break {
+    /// How far along the axis it lies.
+    pub at: f64,
+    /// The height where the two slopes meet; the road itself passes it on the curve.
+    pub z: f64,
+    /// Half the length of the curve.
+    pub half: f64,
 }
 
 impl Default for Road {
@@ -62,16 +82,17 @@ impl Default for Road {
             batter: 1.5,
             cross: 0.0,
             one_sided: false,
+            curve: 0.0,
         }
     }
 }
 
 /// One cross section: a point of the axis and the vector to its left that is one meter off the
 /// axis on both sides of a corner.
-#[derive(Debug, Clone, Copy)]
-struct Station {
-    at: P,
-    left: P,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Station {
+    pub(crate) at: P,
+    pub(crate) left: P,
 }
 
 fn distance(a: P, b: P) -> f64 {
@@ -96,13 +117,14 @@ impl Road {
             batter: number(field::BATTER).unwrap_or(default.batter),
             cross: number(field::CROSS).unwrap_or(default.cross),
             one_sided: matches!(values.get(field::ONE_SIDED), Some(Some(Value::Bool(true)))),
+            curve: get(field::CURVE).unwrap_or(0.0),
         })
     }
 
     /// Writes the road into the record `values`.
     pub fn write(&self, values: &mut Vec<Option<Value>>) {
-        if values.len() <= field::ONE_SIDED {
-            values.resize(field::ONE_SIDED + 1, None);
+        if values.len() <= field::CURVE {
+            values.resize(field::CURVE + 1, None);
         }
         for (at, value) in [
             (field::ROAD_WIDTH, types::length(self.width)),
@@ -117,6 +139,11 @@ impl Road {
                 *slot = Some(value);
             }
         }
+        if self.curve > 0.0
+            && let Some(slot) = values.get_mut(field::CURVE)
+        {
+            *slot = Some(types::length(self.curve));
+        }
     }
 
     /// Whether every size is in its range.
@@ -129,6 +156,7 @@ impl Road {
             && within(self.grade, GRADE_RANGE)
             && within(self.batter, grading::BATTER_RANGE)
             && within(self.cross, CROSS_RANGE)
+            && within(self.curve, CURVE_RANGE)
     }
 
     /// Half of the whole width.
@@ -318,12 +346,20 @@ impl Road {
 
     /// The road laid on the ground: the bed at the height of the ground under the axis, made even
     /// so that no stretch is steeper than its slope, and at the height of the roads `before` where
-    /// it meets them. `None` away from the ground.
-    pub(crate) fn bed(&self, points: &[P], ground: &[&[Piece]], before: &[Bed]) -> Option<Bed> {
-        let stations = with_edges(self.stations(points), before);
+    /// it meets them. `heights` are the places along the axis with a height of their own: between
+    /// them it runs straight. `None` away from the ground.
+    pub(crate) fn bed(
+        &self,
+        points: &[P],
+        heights: &[P],
+        ground: &[&[Piece]],
+        before: &[Bed],
+    ) -> Option<Bed> {
+        let stations = with_places(self.stations(points), heights);
+        let stations = with_edges(stations, before);
         let axis: Vec<P> = stations.iter().map(|s| s.at).collect();
         // Off the terrain there is nothing to lay the road into.
-        let mut z = even(&axis, &grading::heights(ground, &axis)?, self.grade);
+        let ground = grading::heights(ground, &axis)?;
         let mut run = 0.0;
         let along: Vec<f64> = axis
             .iter()
@@ -334,6 +370,17 @@ impl Road {
                 run
             })
             .collect();
+        let mut z = even(&axis, &ground, self.grade);
+        let mut breaks = Vec::new();
+        if self.curve > 0.0 || !heights.is_empty() {
+            let line = if heights.is_empty() {
+                straightened(&along, &z)
+            } else {
+                through_heights(heights, &along, &ground)
+            };
+            breaks = curved(&line, self.curve);
+            z = along.iter().map(|s| height_at(&breaks, *s)).collect();
+        }
         let met: Vec<(f64, f64)> = axis
             .iter()
             .zip(&along)
@@ -349,21 +396,171 @@ impl Road {
             road: *self,
             stations,
             z,
+            along,
+            breaks,
         })
     }
 }
 
 /// A road at its heights.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Bed {
-    road: Road,
-    stations: Vec<Station>,
-    z: Vec<f64>,
+    pub(crate) road: Road,
+    pub(crate) stations: Vec<Station>,
+    pub(crate) z: Vec<f64>,
+    /// How far along the axis each station lies.
+    pub(crate) along: Vec<f64>,
+    /// The changes of the slope with the two ends; empty for a road that follows the ground.
+    pub(crate) breaks: Vec<Break>,
+}
+
+/// The fewest points of the line through `z` over `along` that stay within [`PLAY`] of it.
+fn straightened(along: &[f64], z: &[f64]) -> Vec<P> {
+    let line: Vec<P> = along.iter().zip(z).map(|(s, z)| [*s, *z]).collect();
+    let mut keep = vec![false; line.len()];
+    let mut open = vec![(0, line.len().saturating_sub(1))];
+    while let Some((i, j)) = open.pop() {
+        let (Some(&a), Some(&b)) = (line.get(i), line.get(j)) else {
+            continue;
+        };
+        for k in [i, j] {
+            if let Some(slot) = keep.get_mut(k) {
+                *slot = true;
+            }
+        }
+        let far = (i + 1..j)
+            .filter_map(|k| {
+                let p = line.get(k)?;
+                let t = (p[0] - a[0]) / (b[0] - a[0]).max(1.0e-9);
+                Some((k, (p[1] - a[1] - (b[1] - a[1]) * t).abs()))
+            })
+            .max_by(|x, y| x.1.total_cmp(&y.1));
+        if let Some((k, _)) = far.filter(|(_, d)| *d > PLAY) {
+            open.extend([(i, k), (k, j)]);
+        }
+    }
+    line.into_iter()
+        .zip(keep)
+        .filter_map(|(p, keep)| keep.then_some(p))
+        .collect()
+}
+
+/// The line through `heights`, from the ground at an end of the road that has none.
+fn through_heights(heights: &[P], along: &[f64], ground: &[f64]) -> Vec<P> {
+    /// Closer to the end of the road than this, a height is that of the end.
+    const END: f64 = 0.5;
+    let length = along.last().copied().unwrap_or_default();
+    let mut line: Vec<P> = heights
+        .iter()
+        .map(|h| [h[0].clamp(0.0, length), h[1]])
+        .collect();
+    line.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    line.dedup_by(|a, b| a[0] - b[0] < END);
+    if let (Some(first), Some(z)) = (line.first_mut(), ground.first()) {
+        if first[0] < END {
+            first[0] = 0.0;
+        } else {
+            line.insert(0, [0.0, *z]);
+        }
+    }
+    if let (Some(last), Some(z)) = (line.last_mut(), ground.last()) {
+        if length - last[0] < END {
+            last[0] = length;
+        } else {
+            line.push([length, *z]);
+        }
+    }
+    line
+}
+
+fn slope(a: P, b: P) -> f64 {
+    (b[1] - a[1]) / (b[0] - a[0]).max(1.0e-9)
+}
+
+/// The points of `line` with curves of `radius` as far as the stretches beside them are long
+/// enough: two curves share the stretch between them.
+fn curved(line: &[P], radius: f64) -> Vec<Break> {
+    (0..line.len())
+        .filter_map(|k| {
+            let p = *line.get(k)?;
+            let beside = k
+                .checked_sub(1)
+                .and_then(|j| line.get(j))
+                .zip(line.get(k + 1));
+            let half = beside.map_or(0.0, |(a, b)| {
+                (radius * (slope(p, *b) - slope(*a, p)).abs() / 2.0)
+                    .min((p[0] - a[0]) / 2.0)
+                    .min((b[0] - p[0]) / 2.0)
+            });
+            Some(Break {
+                at: p[0],
+                z: p[1],
+                half,
+            })
+        })
+        .collect()
+}
+
+/// The height of the line with the curves `breaks` at `s` along the road.
+pub(crate) fn height_at(breaks: &[Break], s: f64) -> f64 {
+    let Some(k) = breaks
+        .windows(2)
+        .position(|w| s <= w[1].at)
+        .or(breaks.len().checked_sub(2))
+    else {
+        return breaks.first().map_or(0.0, |b| b.z);
+    };
+    let point = |k: usize| breaks.get(k).map(|b| [b.at, b.z]);
+    let (Some(a), Some(b)) = (point(k), point(k + 1)) else {
+        return 0.0;
+    };
+    let straight = a[1] + slope(a, b) * (s - a[0]);
+    // Inside a curve it is a parabola from the straight before it to the one after it.
+    for j in [k, k + 1] {
+        let Some(it) = breaks.get(j).filter(|b| (s - b.at).abs() < b.half) else {
+            continue;
+        };
+        if let (Some(p), Some(q), Some(r)) =
+            (j.checked_sub(1).and_then(point), point(j), point(j + 1))
+        {
+            let from = s - it.at + it.half;
+            let turn = slope(q, r) - slope(p, q);
+            return q[1] + slope(p, q) * (s - q[0]) + turn * from * from / (4.0 * it.half);
+        }
+    }
+    straight
 }
 
 /// The height of the first of `beds` that `p` lies on.
 fn met(beds: &[Bed], p: P) -> Option<f64> {
     beds.iter().find_map(|b| b.height(p))
+}
+
+/// The stations of an axis with one more at each of the places `heights` along it.
+fn with_places(stations: Vec<Station>, heights: &[P]) -> Vec<Station> {
+    let mut places: Vec<f64> = heights.iter().map(|h| h[0]).collect();
+    places.sort_by(f64::total_cmp);
+    let mut places = places.into_iter().peekable();
+    let mut run = 0.0;
+    let mut out: Vec<Station> = Vec::with_capacity(stations.len() + heights.len());
+    for next in stations {
+        if let Some(last) = out.last().copied() {
+            let length = distance(last.at, next.at);
+            while let Some(at) = places.next_if(|at| *at < run + length) {
+                let t = (at - run) / length;
+                if t * length > 1.0e-3 && (1.0 - t) * length > 1.0e-3 {
+                    let between = |k: usize| last.at[k] + (next.at[k] - last.at[k]) * t;
+                    out.push(Station {
+                        at: [between(0), between(1)],
+                        ..next
+                    });
+                }
+            }
+            run += length;
+        }
+        out.push(next);
+    }
+    out
 }
 
 /// The stations of an axis with one more at each place where it comes onto one of `beds` or leaves
@@ -399,7 +596,7 @@ fn with_edges(stations: Vec<Station>, beds: &[Bed]) -> Vec<Station> {
 
 impl Bed {
     /// The height of the road at `p`; `None` beside it.
-    fn height(&self, p: P) -> Option<f64> {
+    pub(crate) fn height(&self, p: P) -> Option<f64> {
         const PLAY: f64 = 0.02;
         let (off, z, left) = self
             .stations
@@ -418,6 +615,22 @@ impl Bed {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))?;
         (off <= self.road.half() + PLAY).then(|| z + self.road.fall(if left { off } else { -off }))
+    }
+
+    /// How far along the axis the point next to `p` lies.
+    pub(crate) fn way(&self, p: P) -> Option<f64> {
+        self.stations
+            .windows(2)
+            .zip(self.along.windows(2))
+            .map(|(s, along)| {
+                let (a, b) = (s[0].at, s[1].at);
+                let (t, l) = foot(a, b, p);
+                let t = (t / l).clamp(0.0, 1.0);
+                let on = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                (distance(p, on), along[0] + (along[1] - along[0]) * t)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, along)| along)
     }
 
     /// What the road lays into the ground beside the roads `before`.
@@ -763,6 +976,109 @@ pub fn all(snapshot: &arc_doc::Snapshot) -> Vec<(arc_base::ObjectId, Region)> {
         .collect()
 }
 
+/// Where two roads meet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Crossing {
+    /// The two roads.
+    pub roads: [arc_base::ObjectId; 2],
+    /// Where their axes cross, or where one ends on the other.
+    pub center: P,
+    /// Where the edges of their carriageways cross.
+    pub corners: Vec<P>,
+}
+
+/// Where the lines `a` and `b` cross.
+fn crossed(a: &[P], b: &[P]) -> Vec<P> {
+    let mut out = Vec::new();
+    for s in a.windows(2) {
+        for t in b.windows(2) {
+            let (u, v) = (
+                [s[1][0] - s[0][0], s[1][1] - s[0][1]],
+                [t[1][0] - t[0][0], t[1][1] - t[0][1]],
+            );
+            let turn = u[0] * v[1] - u[1] * v[0];
+            if turn.abs() < 1.0e-9 {
+                continue;
+            }
+            let w = [t[0][0] - s[0][0], t[0][1] - s[0][1]];
+            let (i, j) = (
+                (w[0] * v[1] - w[1] * v[0]) / turn,
+                (w[0] * u[1] - w[1] * u[0]) / turn,
+            );
+            let within = -1.0e-9..=1.0 + 1.0e-9;
+            if within.contains(&i) && within.contains(&j) {
+                out.push([s[0][0] + u[0] * i, s[0][1] + u[1] * i]);
+            }
+        }
+    }
+    out.dedup_by(|a, b| distance(*a, *b) < 1.0e-6);
+    out
+}
+
+/// The crossings of the roads of the document.
+#[must_use]
+pub fn crossings(snapshot: &arc_doc::Snapshot) -> Vec<Crossing> {
+    let roads: Vec<(arc_base::ObjectId, Road, Vec<P>)> = all(snapshot)
+        .into_iter()
+        .filter_map(|(id, r)| Some((id, r.road?, r.points)))
+        .collect();
+    let mut out = Vec::new();
+    for (j, (second, b, points)) in roads.iter().enumerate() {
+        let (axis, lane) = (
+            b.axis(points),
+            b.band(points, -b.width / 2.0, b.width / 2.0),
+        );
+        for (first, a, others) in roads.iter().take(j) {
+            let (before, theirs) = (
+                a.axis(others),
+                a.band(others, -a.width / 2.0, a.width / 2.0),
+            );
+            if !grading::near(&lane, &theirs) {
+                continue;
+            }
+            let mut centers = crossed(&before, &axis);
+            for (line, inside) in [(&axis, &theirs), (&before, &lane)] {
+                for end in [line.first(), line.last()].into_iter().flatten() {
+                    let known = centers
+                        .iter()
+                        .any(|c| distance(*c, *end) < a.width.max(b.width));
+                    if !known && topo::contains(inside, *end) {
+                        centers.push(*end);
+                    }
+                }
+            }
+            let sides = |r: &Road, points: &[P]| {
+                [-r.width / 2.0, r.width / 2.0].map(|d| r.beside(points, d))
+            };
+            let mut corners = Vec::new();
+            for one in &sides(a, others) {
+                for two in &sides(b, points) {
+                    corners.extend(crossed(one, two));
+                }
+            }
+            let nearest = |p: &P| {
+                centers
+                    .iter()
+                    .enumerate()
+                    .min_by(|x, y| distance(*x.1, *p).total_cmp(&distance(*y.1, *p)))
+                    .map(|(k, _)| k)
+            };
+            out.extend(centers.iter().enumerate().map(|(k, center)| {
+                Crossing {
+                    roads: [*first, *second],
+                    center: *center,
+                    corners: corners
+                        .iter()
+                        .filter(|p| nearest(p) == Some(k))
+                        .copied()
+                        .collect(),
+                }
+            }));
+        }
+    }
+    out
+}
+
 /// The road `id` as it lies beside the others: what it covers and the lines of the other roads.
 #[must_use]
 pub fn layout(snapshot: &arc_doc::Snapshot, id: arc_base::ObjectId) -> (Layout, Vec<Layout>) {
@@ -822,6 +1138,27 @@ mod tests {
     }
 
     #[test]
+    fn slopes_meet_in_curves_that_pass_their_break() {
+        let breaks = curved(&[[0.0, 0.0], [50.0, 2.5], [100.0, 0.0]], 200.0);
+        // Half of 200 m times the change of 10 percent.
+        assert!((breaks[1].half - 10.0).abs() < 1.0e-9);
+        // The road passes L² / 8R below the point where the slopes meet.
+        assert!((height_at(&breaks, 50.0) - 2.25).abs() < 1.0e-9);
+        assert!((height_at(&breaks, 40.0) - 2.0).abs() < 1.0e-9);
+        assert!((height_at(&breaks, 60.0) - 2.0).abs() < 1.0e-9);
+        assert!((height_at(&breaks, 90.0) - 0.5).abs() < 1.0e-9);
+        // A curve does not reach over the middle of the stretch beside it.
+        let long = curved(&[[0.0, 0.0], [50.0, 2.5], [100.0, 0.0]], 9000.0);
+        assert!((long[1].half - 25.0).abs() < 1.0e-9);
+        // An end without a height starts from the ground.
+        let line = through_heights(&[[20.0, 3.0]], &[0.0, 50.0], &[1.0, 2.0]);
+        assert_eq!(line, [[0.0, 1.0], [20.0, 3.0], [50.0, 2.0]]);
+        let bumps: Vec<f64> = (0..11).map(|k| f64::from(k % 2) * 0.1).collect();
+        let along: Vec<f64> = (0..11).map(f64::from).collect();
+        assert_eq!(straightened(&along, &bumps).len(), 2);
+    }
+
+    #[test]
     fn heights_are_made_even_to_the_slope() {
         let axis: Vec<P> = (0..11).map(|k| [f64::from(k), 0.0]).collect();
         let mut z = vec![0.0; 11];
@@ -850,6 +1187,7 @@ mod tests {
             material: String::new(),
             stalls: None,
             road: Some(road),
+            heights: Vec::new(),
         };
         let roads = [
             (id(1), region(vec![[-30.0, 0.0], [30.0, 0.0]], road)),

@@ -571,6 +571,11 @@ pub fn subtract_convex(
             let (Some(&a), Some(&b)) = (cut.get(k), cut.get((k + 1) % n)) else {
                 continue;
             };
+            // As in `clip_convex`: a doubled corner has no side.
+            let e = sub(b, a);
+            if e[0].abs().max(e[1].abs()) < 1e-9 {
+                continue;
+            }
             let outside = half(&rest, a, b, false);
             if outside.len() >= 3 && double_area(&outside) > tolerance * tolerance {
                 out.push(outside);
@@ -600,6 +605,7 @@ mod tests {
             [0.0, 2.0],
         ];
         assert!((double_area(&clip_convex(&square, &clip)) - 8.0).abs() < 1e-9);
+        assert!(subtract_convex(vec![square.to_vec()], &clip, 1e-6).is_empty());
     }
 
     #[test]

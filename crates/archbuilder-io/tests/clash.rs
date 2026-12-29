@@ -346,3 +346,84 @@ fn the_rules_of_the_project_become_a_file_and_find_what_is_missing() {
     assert_eq!(passed["passed"], json!(true), "{passed}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_dwelling_is_held_against_the_building_code_and_a_finding_is_recorded_once() {
+    let dir = std::env::temp_dir();
+    let env = Env::new(&dir);
+    // A bedroom 2 m wide without a window, a hall of about 1 m and a living room.
+    for (a, b) in [
+        ([0.0, 0.0], [9.0, 0.0]),
+        ([9.0, 0.0], [9.0, 4.0]),
+        ([9.0, 4.0], [0.0, 4.0]),
+        ([0.0, 4.0], [0.0, 0.0]),
+        ([3.3, 0.0], [3.3, 4.0]),
+    ] {
+        env.wall(a, b);
+    }
+    let made = env
+        .run(
+            "archbuilder.wall.create",
+            json!({"start": [2.2, 0.0], "end": [2.2, 4.0]}),
+        )
+        .unwrap();
+    env.run(
+        "archbuilder.door.place",
+        json!({"wall": made["wall"], "distance": 2.0, "width": 0.8, "height": 2.0}),
+    )
+    .unwrap();
+    for (name, at) in [
+        ("Yatak Odası", [1.0, 2.0]),
+        ("Hol", [2.75, 2.0]),
+        ("Salon", [6.0, 2.0]),
+    ] {
+        let room = env
+            .run("archbuilder.room.place", json!({"points": [at]}))
+            .unwrap()["rooms"][0]
+            .clone();
+        env.run(
+            "archbuilder.object.rename",
+            json!({"object": room, "name": name}),
+        )
+        .unwrap();
+    }
+    let found = || {
+        use archbuilder_model::building_code::{Rules, Topic, check};
+        let s = env.document.snapshot();
+        check(&s, &Rules::default())
+            .into_iter()
+            .map(|f| (f.topic, f.name))
+            .collect::<Vec<(Topic, String)>>()
+    };
+    use archbuilder_model::building_code::Topic;
+    let all = found();
+    for (topic, name) in [
+        (Topic::Area, "Yatak Odası"),
+        (Topic::Side, "Yatak Odası"),
+        (Topic::Light, "Yatak Odası"),
+        (Topic::Light, "Salon"),
+        (Topic::Hall, "Hol"),
+        (Topic::Missing, "kitchen"),
+        (Topic::Missing, "bath"),
+    ] {
+        assert!(
+            all.contains(&(topic, name.to_owned())),
+            "{topic:?} {name}: {all:?}"
+        );
+    }
+    let count = |t: Topic| all.iter().filter(|f| f.0 == t).count();
+    assert_eq!((count(Topic::Door), count(Topic::DoorHeight)), (1, 1));
+    // The living room is large, wide and high enough, and one dwelling needs no elevator.
+    assert!(!all.contains(&(Topic::Area, "Salon".to_owned())), "{all:?}");
+    assert_eq!((count(Topic::Height), count(Topic::Elevator)), (0, 0));
+    let issues = |params: Json| {
+        let made = env.run("archbuilder.issue.from_code", params).unwrap();
+        made["issues"].as_array().unwrap().len()
+    };
+    assert_eq!(issues(json!({})), all.len());
+    assert_eq!(issues(json!({})), 0);
+    assert!(
+        env.run("archbuilder.issue.from_code", json!({"window": 2.0}))
+            .is_err()
+    );
+}

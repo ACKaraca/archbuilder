@@ -49,7 +49,7 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 90] = [
+const HEADERS: [(&str, &str, &str); 96] = [
     ("code", "Item no.", "Poz no"),
     ("unit", "Unit", "Birim"),
     ("quantity", "Quantity", "Miktar"),
@@ -108,6 +108,8 @@ const HEADERS: [(&str, &str, &str); 90] = [
     ("voltage", "Voltage (V)", "Gerilim (V)"),
     ("current", "Current (A)", "Akım (A)"),
     ("breaker", "Breaker (A)", "Sigorta (A)"),
+    ("curve", "Curve", "Eğri"),
+    ("residual", "Residual current (mA)", "Kaçak akım (mA)"),
     ("wire", "Wire (mm2)", "Kesit (mm2)"),
     ("kind", "Kind", "Tür"),
     ("scale", "Scale", "Ölçek"),
@@ -133,6 +135,10 @@ const HEADERS: [(&str, &str, &str); 90] = [
     ("angle", "Angle (°)", "Açı (°)"),
     ("radius", "Radius", "Yarıçap"),
     ("stock", "Bar", "Boy"),
+    ("thread", "Rod", "Çubuk"),
+    ("rod", "Rod length", "Çubuk boyu"),
+    ("channel", "Channel length", "Profil boyu"),
+    ("hanger_load", "Load (kN)", "Yük (kN)"),
     ("pieces", "Pieces", "Parçalar"),
     ("rest", "Rest", "Kalan"),
     ("host", "Element", "Eleman"),
@@ -655,9 +661,16 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
         let viewports = sheet::viewports(snapshot, object.id);
         let items = sheet::items(snapshot, object.id);
         if viewports.is_empty()
-            && !items
-                .iter()
-                .any(|(_, i)| matches!(i.kind, ItemKind::Schedule | ItemKind::SingleLine))
+            && !items.iter().any(|(_, i)| {
+                matches!(
+                    i.kind,
+                    ItemKind::Schedule
+                        | ItemKind::SingleLine
+                        | ItemKind::Figures
+                        | ItemKind::Columns
+                        | ItemKind::Road
+                )
+            })
         {
             out.push(format!("{number}: an empty sheet"));
         }
@@ -762,6 +775,22 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
                 ["en", "tr"].map(|l| crate::keynote::list(snapshot, viewport, item.size, l).height);
             let width = crate::keynote::list_width(item.size);
             [item.x, item.y - en.max(tr), item.x + width, item.y]
+        }
+        ItemKind::Figures => {
+            let [en, tr] = ["en", "tr"].map(|l| crate::figures::table(snapshot, item.size, l));
+            let height = en.height.max(tr.height);
+            [item.x, item.y - height, item.x + en.width, item.y]
+        }
+        ItemKind::Columns => {
+            let d = crate::column_details::table(snapshot, item.size, "en");
+            [item.x, item.y - d.height, item.x + d.width, item.y]
+        }
+        ItemKind::Road => {
+            let Some(road) = item.schedule else {
+                return point;
+            };
+            let d = crate::road_profile::drawing(snapshot, road, item.size, "en");
+            [item.x, item.y - d.height, item.x + d.width, item.y]
         }
         ItemKind::Legend => {
             let (w, h) = item

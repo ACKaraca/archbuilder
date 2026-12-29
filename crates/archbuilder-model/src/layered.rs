@@ -496,7 +496,10 @@ fn layout_with(
                 f[usize::from(r.at_end)] = false;
             }
         }
-        if through.is_none() && members.len() >= 3 && join::straight(&members).is_none() {
+        if through.is_none()
+            && members.len() >= 3
+            && (join::straight(&members).is_none() || join::ordered(&members))
+        {
             centers.extend(star_center(&members, walls, specs, &feet));
             if plain_stars.contains(&(first.wall, first.at_end)) {
                 continue;
@@ -1870,6 +1873,46 @@ mod tests {
         assert_tiles(&[a, b], &[c.clone(), p.clone()], "butt");
         a.start_join = JoinStyle::Square;
         assert_tiles(&[a, b], &[c, p], "square");
+    }
+
+    #[test]
+    fn walls_that_meet_in_an_order_leave_no_overlap_and_the_first_runs_through() {
+        let (c, p) = (cavity(), partition());
+        let specs = [c.clone(), p.clone(), p.clone()];
+        for angles in [
+            [90.0, 210.0, 330.0],
+            [0.0, 127.0, 233.0],
+            [0.0, 90.0, 180.0],
+            [0.0, 60.0, 130.0],
+            [10.0, 100.0, 235.0],
+        ] {
+            for first in 0..3 {
+                for last in (0..3).filter(|k| *k != first) {
+                    let mut walls: Vec<Wall> = angles
+                        .iter()
+                        .zip(&specs)
+                        .map(|(a, s)| spec_wall([0.0, 0.0], polar(*a, 3.0), s))
+                        .collect();
+                    let free = join::footprints(&walls);
+                    for (k, w) in walls.iter_mut().enumerate() {
+                        w.start_join = match k {
+                            _ if k == first => JoinStyle::Auto,
+                            _ if k == last => JoinStyle::Square,
+                            _ => JoinStyle::Butt,
+                        };
+                    }
+                    let feet = join::footprints(&walls);
+                    assert_ne!(feet, free, "{angles:?} {first} {last}");
+                    for i in 0..3 {
+                        for j in i + 1..3 {
+                            let shared = convex_overlap(&feet[i], &feet[j]).unwrap_or(0.0);
+                            assert!(shared < 1e-6, "{angles:?} {first} {last}: {i}x{j} {shared}");
+                        }
+                    }
+                    assert_tiles(&walls, &specs, "star");
+                }
+            }
+        }
     }
 
     #[test]

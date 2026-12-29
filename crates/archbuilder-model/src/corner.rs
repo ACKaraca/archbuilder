@@ -12,7 +12,7 @@
 //! For two walls the list holds the join without a choice (the miter for two of one build-up,
 //! else the wall with priority running through), the miter by choice, each wall running through
 //! with the other stopped at its face (butt, and cut square where that differs), and no join. For more walls it holds the
-//! join of all, the join without each one of them, and no join. At a T the wall that runs through
+//! join of all, the orders in which one runs through and the others stop at it, the join without each one of them, and no join. At a T the wall that runs through
 //! has no end there and nothing to choose: the list is about the ends that stop at it.
 //!
 //! The ends of a corner may have styles that no entry of the list gives (two of four ends taken
@@ -67,6 +67,10 @@ pub enum Kind {
     Butt,
     /// One wall stops, cut square across, where it first touches the other.
     Square,
+    /// Of three or more walls one runs through; the others stop at it, one after the other.
+    First,
+    /// As [`Self::First`], with one wall last, cut square across.
+    Last,
     /// One wall is left out and the others join.
     Without,
     /// No wall joins.
@@ -82,6 +86,8 @@ impl Kind {
             Self::Miter => "miter",
             Self::Butt => "butt",
             Self::Square => "square",
+            Self::First => "first",
+            Self::Last => "last",
             Self::Without => "without",
             Self::Apart => "apart",
         }
@@ -93,7 +99,8 @@ impl Kind {
 pub struct Arrangement {
     /// What it does.
     pub kind: Kind,
-    /// The wall it is about: the one that stops (butt, square) or is left out.
+    /// The wall it is about: the one that stops (butt, square, last), runs
+    /// through (first) or is left out.
     pub wall: Option<ObjectId>,
     /// The join style of each end, in the order of [`Corner::ends`].
     pub styles: Vec<JoinStyle>,
@@ -261,6 +268,20 @@ pub fn arrangements(snapshot: &Snapshot, corner: &Corner) -> Vec<Arrangement> {
     ] {
         for k in 0..n {
             candidates.push((kind, Some(corner.ends[k].wall), one(k, style)));
+        }
+    }
+    // The order of three or more: one wall runs through and the others stop at it, and of three
+    // walls the last of them can be chosen too.
+    if n > 2 {
+        for k in 0..n {
+            let mut styles = all(JoinStyle::Butt);
+            styles[k] = JoinStyle::Auto;
+            candidates.push((Kind::First, Some(corner.ends[k].wall), styles.clone()));
+            for last in (0..n).filter(|j| n == 3 && *j != k) {
+                let mut styles = styles.clone();
+                styles[last] = JoinStyle::Square;
+                candidates.push((Kind::Last, Some(corner.ends[last].wall), styles));
+            }
         }
     }
     candidates.push((Kind::Apart, None, all(JoinStyle::Disallowed)));

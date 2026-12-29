@@ -365,3 +365,142 @@ fn a_line_type_breaks_the_lines_of_its_category_only() {
     assert_eq!(pieces("wall", Json::Null), usual);
     assert_eq!(pieces("roof", json!("dashed")), usual);
 }
+
+#[test]
+fn a_filter_of_rows_takes_what_its_groups_say_until_a_rule_replaces_it() {
+    let env = Env(common::Env::new());
+    let (first, second) = walls(&env);
+    let view = env.view();
+    let snapshot = env.0.snapshot();
+    let wall = spatial::get(&snapshot, first).unwrap();
+    let name = types::text(&wall.values, 0).unwrap();
+    env.run(
+        "archbuilder.view_filter.create",
+        json!({"name": "F", "categories": ["wall", "rebar"], "conditions": {
+            "conditions": [{"field": "height", "test": "more", "value": "1.5"}],
+            "groups": [{"any": true, "conditions": [
+                {"field": "name", "test": "is", "value": name.to_lowercase()},
+                {"field": "name", "test": "contains", "value": "nothing like it"}
+            ]}]
+        }}),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.view.set_filter",
+        json!({"view": view.to_string(), "filter": "F", "color": "#ff0000"}),
+    )
+    .unwrap();
+    assert!(env.red(view, first) && !env.red(view, second));
+    env.run(
+        "archbuilder.view_filter.set",
+        json!({"filter": "F", "rule": format!("name != \"{name}\"")}),
+    )
+    .unwrap();
+    assert!(!env.red(view, first) && env.red(view, second));
+    // Neither both nor a group with nothing in it.
+    for bad in [
+        json!({"rule": "true", "conditions": {"conditions": [{"field": "name", "test": "filled"}]}}),
+        json!({"conditions": {"groups": []}}),
+    ] {
+        let mut params = json!({"filter": "F"});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        assert!(env.run("archbuilder.view_filter.set", params).is_err());
+    }
+}
+
+#[test]
+fn a_template_is_tried_without_taking_the_place_of_the_views_own() {
+    let env = Env(common::Env::new());
+    let (first, _) = walls(&env);
+    let view = env.view();
+    let template = env
+        .run(
+            "archbuilder.view_template.create",
+            json!({"name": "T", "view": view.to_string()}),
+        )
+        .unwrap()["template"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    env.run(
+        "archbuilder.view.set_override",
+        json!({"view": template, "category": "wall", "color": "#ff0000"}),
+    )
+    .unwrap();
+    let tried = |value: Json| {
+        env.run(
+            "archbuilder.view.set_setting",
+            json!({"view": view.to_string(), "key": "temp.template", "value": value}),
+        )
+        .unwrap();
+    };
+    assert!(!env.red(view, first));
+    tried(json!(template));
+    assert!(env.red(view, first));
+    tried(Json::Null);
+    assert!(!env.red(view, first));
+    // A template that is given for good ends the try.
+    tried(json!(template));
+    env.run(
+        "archbuilder.view_template.apply",
+        json!({"views": [view.to_string()]}),
+    )
+    .unwrap();
+    assert!(!env.red(view, first));
+}
+
+#[test]
+fn a_line_picked_in_the_plan_is_hidden_in_that_view_only_and_comes_back() {
+    use archbuilder_model::linework;
+    let env = Env(common::Env::new());
+    let (_, first) = walls(&env);
+    let view = env.view();
+    let pick = || {
+        let snapshot = env.0.snapshot();
+        let object = spatial::get(&snapshot, view).unwrap();
+        let built = archbuilder_model::plan::build(
+            &snapshot,
+            &object,
+            &archbuilder_model::plan::Filter::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        let results: Vec<_> = built.results().into_iter().collect();
+        linework::pick(&results, [1.0, -0.1], 0.06, &|id| id == first)
+    };
+    let hit = pick().unwrap();
+    assert_eq!(hit.elements, [first]);
+    let long = (hit.ends[1][0] - hit.ends[0][0]).abs();
+    assert!(long > 3.0, "{hit:?}");
+    // Half of it is hidden: what is left is as much shorter.
+    let stretch = json!([{
+        "element": first.to_string(), "from": [0.5, hit.ends[0][1]], "to": [2.5, hit.ends[0][1]],
+    }]);
+    let set = |more: Json| {
+        let mut params = json!({"view": view.to_string(), "lines": stretch});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        env.run("archbuilder.view.set_lines", params)
+    };
+    set(json!({"hidden": true})).unwrap();
+    assert!(pick().is_none());
+    set(json!({"color": "#ff0000", "weight": 0.7, "line_type": "dashed"})).unwrap();
+    assert!(pick().is_some() && env.red(view, first));
+    set(json!({})).unwrap();
+    assert!(!env.red(view, first));
+    assert!(((pick().unwrap().ends[1][0] - pick().unwrap().ends[0][0]).abs() - long).abs() < 1e-9);
+    assert!(set(json!({"weight": 9.0})).is_err());
+    // An element that is gone takes its stretches with it when the list is written next.
+    env.undo();
+    env.run(
+        "archbuilder.view.set_lines",
+        json!({"view": view.to_string()}),
+    )
+    .unwrap();
+    assert!(!env.red(view, first));
+}

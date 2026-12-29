@@ -9,6 +9,7 @@ use arc_ui::{PointerEvent, PointerKind};
 
 use super::{PICK_PIXELS, WallInteraction};
 use crate::geometry_tools::{Reply, Scene, command_of};
+use crate::line_tool::Drawn;
 
 impl WallInteraction {
     /// Starts the tool of `command` when it is one of joins, cuts, corners or face regions.
@@ -80,6 +81,9 @@ impl WallInteraction {
             .pixels_per_unit
             .filter(|p| *p > 0.0)
             .map_or(0.05, |p| PICK_PIXELS / p);
+        if self.geometry.on_lines() {
+            return Some(self.line_pointer(cx, event, model, aperture));
+        }
         let plan = self.habits.plan;
         // In a 3D view the element the view ray meets, at the point it meets it.
         let drawing = self
@@ -137,6 +141,39 @@ impl WallInteraction {
             }
             _ => Some(false),
         }
+    }
+
+    /// The pointer of the tool of single lines at the model point `model`; true for a click.
+    fn line_pointer(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        event: &PointerEvent,
+        model: arc_base::math::Point3,
+        aperture: f64,
+    ) -> bool {
+        let click = event.kind == PointerKind::Click;
+        if !(event.kind == PointerKind::Move
+            || (click && event.button == Some(PointerButton::Primary)))
+        {
+            return false;
+        }
+        let Ok(document) = cx.document() else {
+            return false;
+        };
+        let snapshot = document.snapshot();
+        let drawn = self
+            .habits
+            .plan
+            .or(self.habits.model)
+            .and_then(|view| Drawn::of(&snapshot, view, self.habits.plan.is_some()));
+        let at = drawn.as_ref().map_or([model.x, model.y], |d| d.at(model));
+        let vis = &self.habits.vis;
+        let shown = |id| vis.shows(&snapshot, id);
+        let reply = self
+            .geometry
+            .line_pointer(drawn.as_ref(), (at, aperture), &shown, click);
+        self.geometry_reply(cx, reply);
+        click
     }
 
     /// A typed line or a chosen option while a tool runs; an empty line is Enter.

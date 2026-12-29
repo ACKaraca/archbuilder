@@ -51,7 +51,7 @@ use archbuilder_commands::coordinates::COORDINATES_QUERY;
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
 use archbuilder_commands::measure::MEASURE;
-use archbuilder_commands::member_shape::{BEAM_BEND, COLUMN_LEAN};
+use archbuilder_commands::member_shape::{BEAM_BEND, BEAM_CRANK, COLUMN_LEAN};
 use archbuilder_commands::modify::MODIFY_MOVE;
 use archbuilder_commands::outline;
 use archbuilder_commands::roof::ROOF_CREATE;
@@ -89,10 +89,12 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 23] = [
+const PROMPTED: [&str; 25] = [
+    archbuilder_commands::road_levels::ROAD_LEVEL,
     archbuilder_commands::walk::VIEW_CREATE_WALK,
     COLUMN_LEAN,
     BEAM_BEND,
+    BEAM_CRANK,
     archbuilder_commands::vault::VAULT_CREATE,
     archbuilder_commands::vault::DOME_CREATE,
     archbuilder_commands::wall_band::WALL_ADD_BAND,
@@ -224,8 +226,14 @@ const DATUM_COMMANDS: [&str; 3] = [
 const ESCAPE_SAID: Message = Message {
     message_id: "ab-escape-said",
 };
+const CODE_SAID: Message = Message {
+    message_id: "ab-code-said",
+};
 const ACCESS_SAID: Message = Message {
     message_id: "ab-access-said",
+};
+const HANGERS_SAID: Message = Message {
+    message_id: "ab-hangers-said",
 };
 const OPENINGS_SAID: Message = Message {
     message_id: "ab-openings-said",
@@ -2794,6 +2802,7 @@ impl Interaction for WallInteraction {
                     || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE
                     || text.trim() == archbuilder_commands::loads::SPACE_LOADS
                     || text.trim() == archbuilder_commands::run::RUN_OPENINGS
+                    || text.trim() == archbuilder_commands::run::SHARE_HANGERS
                     || text.trim()
                         == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {
@@ -4954,6 +4963,7 @@ impl WallInteraction {
             ),
             (COLUMN_LEAN, archbuilder_model::types::COLUMN, "columns"),
             (BEAM_BEND, archbuilder_model::types::BEAM, "beams"),
+            (BEAM_CRANK, archbuilder_model::types::BEAM, "beams"),
         ];
         if let Some((_, kind, param)) = shaped.iter().find(|(c, ..)| *c == command) {
             let ids: Vec<String> = cx
@@ -4968,6 +4978,13 @@ impl WallInteraction {
                 ));
             }
             preset.insert((*param).into(), serde_json::json!(ids));
+        }
+        if command == archbuilder_commands::road_levels::ROAD_LEVEL {
+            let roads = archbuilder_model::road::all(&snapshot);
+            let is = |id: &&ObjectId| roads.iter().any(|(road, _)| road == *id);
+            if let Some(id) = cx.selection().iter().find(is) {
+                preset.insert("road".into(), serde_json::Value::from(id.to_string()));
+            }
         }
         if command == archbuilder_io::underlay::UNDERLAY_ALIGN {
             // The selected one; the command finds the only one of the project itself.
@@ -5133,9 +5150,15 @@ impl WallInteraction {
     fn say_ways(&mut self, cx: &InteractionContext<'_>, command: &str, value: &serde_json::Value) {
         use arc_base::error::Value as Argument;
         let escape = command == archbuilder_commands::travel::TRAVEL_ESCAPE;
-        if !escape && command != archbuilder_io::issue::ISSUE_FROM_ACCESS {
+        let said = if escape {
+            &ESCAPE_SAID
+        } else if command == archbuilder_io::issue::ISSUE_FROM_ACCESS {
+            &ACCESS_SAID
+        } else if command == archbuilder_io::issue::ISSUE_FROM_CODE {
+            &CODE_SAID
+        } else {
             return;
-        }
+        };
         let list = |key: &str| {
             let list = value.get(key).and_then(serde_json::Value::as_array);
             list.map(Vec::as_slice).unwrap_or_default()
@@ -5144,12 +5167,12 @@ impl WallInteraction {
             return;
         };
         let count = |key: &str| Argument::Int(i64::try_from(list(key).len()).unwrap_or(0));
-        let said = if escape {
-            l.message(ESCAPE_SAID.message_id, &[("over", count("over"))])
+        let (key, list_of) = if escape {
+            ("over", "over")
         } else {
-            l.message(ACCESS_SAID.message_id, &[("count", count("issues"))])
+            ("count", "issues")
         };
-        let Some(text) = said else {
+        let Some(text) = l.message(said.message_id, &[(key, count(list_of))]) else {
             return;
         };
         let mut lines = vec![text];
@@ -5335,6 +5358,18 @@ impl WallInteraction {
                 ("blocked", count("blocked")),
             ];
             if let Some(text) = l.message(OPENINGS_SAID.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::run::SHARE_HANGERS
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let shared = value
+                .get("shared")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let arguments = [("shared", arc_base::error::Value::Int(shared))];
+            if let Some(text) = l.message(HANGERS_SAID.message_id, &arguments) {
                 self.push_notice(text);
             }
         }

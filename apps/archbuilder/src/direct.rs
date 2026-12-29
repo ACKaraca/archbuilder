@@ -268,6 +268,13 @@ pub enum HandleKind {
         /// The wall.
         wall: ObjectId,
     },
+    /// An end of a column (0 its base, 1 its top) or of a beam (0 the start, 1 the end).
+    MemberEnd {
+        /// The member.
+        member: ObjectId,
+        /// The end.
+        end: usize,
+    },
     /// The rotation of the selection.
     Rotate,
     /// The hand of a door or window.
@@ -409,6 +416,12 @@ enum What {
     },
     Top {
         wall: ObjectId,
+    },
+    MemberEnd {
+        member: ObjectId,
+        end: usize,
+        /// Whether the end goes up and down: that of a column.
+        upright: bool,
     },
     Rotate {
         objects: Vec<ObjectId>,
@@ -862,6 +875,36 @@ fn path_ghost(points: &[V2], z: f64) -> ProductOverlay {
     }
 }
 
+/// The ends of a column or of a beam in the model, and whether it is a column.
+fn member_ends(snapshot: &Snapshot, id: ObjectId) -> Option<([V3; 2], bool)> {
+    use archbuilder_model::structural::{Beam, Column};
+    let object = spatial::get(snapshot, id)?;
+    let storey = spatial::get(snapshot, object.header.owner?)?;
+    let level = spatial::storey_elevation(snapshot, &storey);
+    if kind_of(snapshot, id).as_deref() == Some(types::COLUMN) {
+        let c = Column::from_values(&object.values)?;
+        let (base, top) = c.span(snapshot, level)?;
+        let [x, y] = c.at;
+        return Some(([[x, y, base], [x + c.lean[0], y + c.lean[1], top]], true));
+    }
+    let b = Beam::from_values(&object.values)?;
+    Some((
+        [
+            [b.start[0], b.start[1], level + b.start_z],
+            [b.end[0], b.end[1], level + b.end_z],
+        ],
+        false,
+    ))
+}
+
+/// The elevation at which the upright line through `m` comes closest to the view ray.
+fn height_on([x, y]: V2, (o, d): Ray) -> Option<f64> {
+    let w = sub3([x, y, 0.0], o);
+    let (b, c, e, dd) = (d[2], dot3(d, d), dot3(d, w), w[2]);
+    let denom = c - b * b;
+    (denom.abs() >= 1.0e-12).then(|| (b * e - c * dd) / denom)
+}
+
 /// The handles of the selection.
 #[must_use]
 #[allow(clippy::too_many_lines, reason = "one arm per kind of object")]
@@ -925,6 +968,16 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
                 }
             }
             Some(RAMP) => out.extend(ramp_handles(snapshot, *id)),
+            Some(types::COLUMN | types::BEAM) => {
+                if let Some((ends, upright)) = member_ends(snapshot, *id)
+                    && !(upright && frame.top)
+                {
+                    out.extend(ends.into_iter().enumerate().map(|(end, at)| Handle {
+                        kind: HandleKind::MemberEnd { member: *id, end },
+                        at,
+                    }));
+                }
+            }
             // The line of a section is drawn in the plans only.
             Some(types::MODEL_VIEW) if frame.top => {
                 let cut = archbuilder_model::model_view::settings(snapshot, *id)
@@ -1514,6 +1567,24 @@ fn level_scene(i: &Input<'_>, objects: &[ObjectId], exclude: &[ObjectId], at: V2
         .unwrap_or_default();
     scene.ends.push([0.0, 0.0]);
     scene
+}
+
+/// `z` at the elevation of a storey or a level close to it, else in steps of [`HEIGHT_STEP`].
+fn near_level(snapshot: &Snapshot, z: f64) -> f64 {
+    const NEAR: f64 = 0.15;
+    let storeys = spatial::objects(snapshot, types::STOREY);
+    let levels = spatial::objects(snapshot, types::LEVEL);
+    storeys
+        .iter()
+        .map(|s| spatial::storey_elevation(snapshot, s))
+        .chain(
+            levels
+                .iter()
+                .filter_map(|l| types::meters(&l.values, types::level::ELEVATION)),
+        )
+        .filter(|e| (e - z).abs() < NEAR)
+        .min_by(|a, b| (a - z).abs().total_cmp(&(b - z).abs()))
+        .unwrap_or_else(|| (z / HEIGHT_STEP).round() * HEIGHT_STEP)
 }
 
 /// Where a dragged point lands on `scene`; none while snapping is off.
@@ -2223,6 +2294,7 @@ impl Direct {
     }
 
     /// A press of the primary button. Whether the engine claims it.
+    #[allow(clippy::too_many_lines, reason = "one step after the other")]
     pub fn press(&mut self, i: &Input<'_>) -> bool {
         self.drag = None;
         self.edit = None;
@@ -2256,6 +2328,11 @@ impl Direct {
         let what = match hit {
             Hit::Handle(HandleKind::End { wall, end }) => end_drag(i, wall, end),
             Hit::Handle(HandleKind::Top { wall }) => What::Top { wall },
+            Hit::Handle(HandleKind::MemberEnd { member, end }) => What::MemberEnd {
+                member,
+                end,
+                upright: kind_of(i.snapshot, member).as_deref() == Some(types::COLUMN),
+            },
             Hit::Handle(HandleKind::ArcMiddle(wall)) => What::Bulge { wall },
             Hit::Handle(HandleKind::ArcCenter(wall)) => What::Move {
                 objects: vec![wall],
@@ -2557,17 +2634,13 @@ impl Direct {
                 out = dragged;
             }
             What::Top { wall } => {
-                let (Some(w), Some((o, d))) = (wall_of(snapshot, *wall), i.ray) else {
+                let (Some(w), Some(ray)) = (wall_of(snapshot, *wall), i.ray) else {
                     return;
                 };
                 let m = at_wall(&w.wall, w.wall.length() / 2.0, middle(&w.wall));
-                let w0 = sub3([m[0], m[1], 0.0], o);
-                let (b, c, e, dd) = (d[2], dot3(d, d), dot3(d, w0), w0[2]);
-                let denom = c - b * b;
-                if denom.abs() < 1.0e-12 {
+                let Some(z) = height_on(m, ray) else {
                     return;
-                }
-                let z = (b * e - c * dd) / denom;
+                };
                 let step = if i.free { 0.001 } else { HEIGHT_STEP };
                 let height = (((z - w.base) / step).round() * step)
                     .clamp(types::HEIGHT_RANGE.0, types::HEIGHT_RANGE.1);
@@ -2671,6 +2744,40 @@ impl Direct {
                 }
                 out.ghost = vec![roof_ghost(&moved, drag.z)];
                 out.label = Some((p3(at, drag.z), length_text(distance, i.unit, i.separator)));
+            }
+            What::MemberEnd { member, end, .. } => {
+                let Some((ends, upright)) = member_ends(snapshot, *member) else {
+                    return;
+                };
+                let (from, other) = (ends[(*end).min(1)], ends[1 - (*end).min(1)]);
+                let place = if upright {
+                    let Some(z) = i.ray.and_then(|ray| height_on([from[0], from[1]], ray)) else {
+                        return;
+                    };
+                    let z = if i.free {
+                        (z / 0.001).round() * 0.001
+                    } else {
+                        near_level(snapshot, z)
+                    };
+                    out.height = z;
+                    [from[0], from[1], z]
+                } else {
+                    let scene = level_scene(i, &[*member], &[], at);
+                    let hit = land(i, &scene, at, Some([other[0], other[1]]), None, false);
+                    out.to = hit.as_ref().map_or(at, |h| h.point);
+                    out.snap = hit.as_ref().map(|h| (h.kind, h.point));
+                    [out.to[0], out.to[1], from[2]]
+                };
+                let length = dot3(sub3(place, other), sub3(place, other)).sqrt();
+                let moved = sub3(place, from);
+                out.valid = dot3(moved, moved) > 1.0e-18
+                    && length >= archbuilder_model::structural::LENGTH_RANGE.0;
+                let point = |p: V3| Point3::new(p[0], p[1], p[2]);
+                out.ghost.push(ProductOverlay::Line {
+                    from: point(other),
+                    to: point(place),
+                });
+                out.label = Some((point(place), length_text(length, i.unit, i.separator)));
             }
             What::RampEnd { ramp, end } => {
                 let Some(r) = ramp_of(snapshot, *ramp) else {
@@ -2993,6 +3100,21 @@ impl Direct {
                     "objects": [wall.to_string()], "field": "height", "value": out.height
                 }),
             },
+            What::MemberEnd {
+                member,
+                end,
+                upright,
+            } => {
+                let end = if *end == 0 { "start" } else { "end" };
+                Command {
+                    name: archbuilder_commands::member_shape::MEMBER_MOVE_END,
+                    params: if *upright {
+                        json!({"member": member.to_string(), "end": end, "z": out.height})
+                    } else {
+                        json!({"member": member.to_string(), "end": end, "to": out.to})
+                    },
+                }
+            }
             What::RampEnd { ramp, end } => Command {
                 name: archbuilder_commands::circulation::RAMP_MOVE_END,
                 params: json!({
@@ -3233,6 +3355,7 @@ impl Direct {
                 | What::RoofVertex { roof: wall, .. }
                 | What::RoofEdge { roof: wall, .. }
                 | What::RampEnd { ramp: wall, .. }
+                | What::MemberEnd { member: wall, .. }
                 | What::RampWidth { ramp: wall }
                 | What::Cut { view: wall, .. }
                 | What::RailingPoint { railing: wall, .. },
@@ -3516,6 +3639,7 @@ fn shape(frame: &Frame, h: &Handle) -> Vec<Point3> {
         HandleKind::RoofVertex { .. }
         | HandleKind::RampStart(_)
         | HandleKind::RampEnd(_)
+        | HandleKind::MemberEnd { .. }
         | HandleKind::RailingPoint { .. } => vec![[-r, -r], [r, -r], [r, r], [-r, r]],
         HandleKind::Cut {
             grip: Grip::Start | Grip::End,

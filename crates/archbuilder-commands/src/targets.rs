@@ -73,6 +73,18 @@ pub struct SetTargets {
     /// The room program, in place of the one before.
     #[serde(default)]
     pub program: Option<Vec<ProgramLine>>,
+    /// The town and the quarter of the plot in the land register.
+    #[serde(default)]
+    pub town: Option<String>,
+    /// Its map sheet.
+    #[serde(default)]
+    pub map: Option<String>,
+    /// Its block.
+    #[serde(default)]
+    pub block: Option<String>,
+    /// Its parcel.
+    #[serde(default)]
+    pub parcel: Option<String>,
 }
 
 /// What `archbuilder.project.set_targets` returns.
@@ -110,6 +122,16 @@ fn set(ctx: &mut Context<'_>, p: SetTargets) -> Result<TargetsSet> {
                 beside: l.beside.trim().to_owned(),
             })
             .collect();
+    }
+    for (field, given) in [
+        (&mut new.entry.town, p.town),
+        (&mut new.entry.map, p.map),
+        (&mut new.entry.block, p.block),
+        (&mut new.entry.parcel, p.parcel),
+    ] {
+        if let Some(given) = given {
+            given.trim().clone_into(field);
+        }
     }
     let text = new
         .to_text()

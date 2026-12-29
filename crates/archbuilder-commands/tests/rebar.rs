@@ -45,15 +45,17 @@ fn long_bars_are_made_of_pieces_that_overlap() {
     let set = &made["members"][0];
     let s = env.snapshot();
     let d = Rebar::from_values(&spatial::get(&s, id(set)).unwrap().values).unwrap();
-    // 1.5 x 33.8 diameters of 16 mm, in whole centimeters.
-    assert!(near(d.lap(), 0.82), "{}", d.lap());
+    // 1.5 x 30 diameters of 16 mm in the C30/37 of the section, in whole centimeters; a weaker
+    // concrete holds less.
+    assert!(near(d.lap(30.0), 0.73), "{}", d.lap(30.0));
+    assert!(near(d.lap(25.0), 0.82), "{}", d.lap(25.0));
     let long = bars(&env, set);
     let count = usize::try_from(2 * d.count_x + 2 * (d.count_y - 2)).unwrap();
     assert_eq!(long.len(), 2 * count);
     assert!(long.iter().all(|b| b.length <= 12.0 + 1.0e-6));
     // Two pieces hold the bar with its bends and one lap.
     let one = 19.924 + 2.0 * (0.192 - 0.032);
-    assert!(near(long[0].length + long[1].length, one + 0.82));
+    assert!(near(long[0].length + long[1].length, one + 0.73));
     assert_eq!((long[0].bend.code, long[1].bend.code), ("11", "11"));
     // The next bar is lapped at the other end.
     assert!(near(long[0].length, 12.0) && near(long[2].length, 12.0));
@@ -72,7 +74,7 @@ fn long_bars_are_made_of_pieces_that_overlap() {
     );
     let set = spatial::get(&env.snapshot(), id(&made["members"][0])).unwrap();
     let d = Rebar::from_values(&set.values).unwrap();
-    assert!(near(d.extension, d.lap()) && d.lap() > 0.95);
+    assert!(near(d.extension, d.lap(30.0)) && d.lap(30.0) > 0.8);
 }
 
 #[test]

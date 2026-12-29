@@ -367,49 +367,26 @@ impl Review {
     /// keeps the rest of the window closed until they are all done: what a person changed in
     /// between would be a part of the same undo step.
     pub fn advance(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, tab: TabId) -> Option<Verdict> {
-        const FRAME: Duration = Duration::from_millis(100);
         let (applying, cancel) = self.applying.as_mut()?;
-        let localize = cx.localize;
-        let (done, all) = applying.progress();
-        egui::Modal::new(egui::Id::unique("archbuilder-assist-apply")).show(ui.ctx(), |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().color(cx.colors.accent));
-                let args = [("done", count(done)), ("all", count(all))];
-                ui.label(say(localize, &STEPS, &args));
-                if ui.button(say(localize, &STOP, &[])).clicked() {
-                    cancel.cancel();
-                }
-            });
-        });
-        ui.ctx().request_repaint();
-        let start = Instant::now();
-        let document = cx.app.tab(tab).ok()?.document();
-        let registry = &cx.app.product().headless().registry;
-        while start.elapsed() < FRAME {
-            let applied = match applying.step(registry, document) {
-                Ok(None) => continue,
-                Ok(Some(applied)) => Ok(applied),
-                Err(error) => Err(error),
-            };
-            let back = applying.takes_all_back();
-            self.applying = None;
-            if applied
-                .as_ref()
-                .is_err_and(|e| back && e.code() != STALE.code)
-                && let Some(proposal) = &mut self.outcome.proposal
-            {
-                // The content is what the proposal was made for, so it can be applied again.
-                proposal.base_revision = document.snapshot().revision();
-            }
-            if applied.is_ok() {
-                cx.actions
-                    .push(Action::Line(arc_ui::LineAction::Invoke(Intent::new(
-                        crate::shortcuts::ui::ZOOM_EXTENTS,
-                    ))));
-            }
-            return Some(Verdict::Applied(applied));
+        let applied = advance(ui, cx, tab, (applying, cancel))?;
+        let back = applying.takes_all_back();
+        self.applying = None;
+        if applied
+            .as_ref()
+            .is_err_and(|e| back && e.code() != STALE.code)
+            && let Some(proposal) = &mut self.outcome.proposal
+            && let Ok(tab) = cx.app.tab(tab)
+        {
+            // The content is what the proposal was made for, so it can be applied again.
+            proposal.base_revision = tab.document().snapshot().revision();
         }
-        None
+        if applied.is_ok() {
+            cx.actions
+                .push(Action::Line(arc_ui::LineAction::Invoke(Intent::new(
+                    crate::shortcuts::ui::ZOOM_EXTENTS,
+                ))));
+        }
+        Some(Verdict::Applied(applied))
     }
 
     /// Gets ready to run the chosen items on the document ([`Self::advance`] runs them).
@@ -420,31 +397,15 @@ impl Review {
         proposal: &Proposal,
         whole: bool,
     ) -> Result<(Applying, Cancel)> {
-        let tab = cx.app.tab(tab)?;
-        let product = cx.app.product().headless();
-        // A document without edits refuses the commands: the session may only read.
-        let permissions: &[Permission] = if tab.is_read_only() {
-            &[Permission::Read]
-        } else {
-            &[Permission::Read, Permission::Edit]
-        };
-        let mut session = Session::new(Surface::Ui, permissions.iter().copied());
-        session.clock = Arc::clone(&product.clock);
         // A designed building is whole; single changes are collected until somebody looked at them.
         let set = say(cx.localize, &REVIEW_SET, &[]);
-        let cancel = Cancel::new();
-        let applying = Applying::new(
-            tab.document(),
-            &session,
-            proposal,
-            &ApplyOptions {
-                group: "assist",
-                only: (!whole).then_some(&self.chosen),
-                review_set: self.outcome.design.is_none().then_some(set.as_str()),
-                cancel: cancel.clone(),
-            },
-        )?;
-        Ok((applying, cancel))
+        let options = ApplyOptions {
+            group: "assist",
+            only: (!whole).then_some(&self.chosen),
+            review_set: self.outcome.design.is_none().then_some(set.as_str()),
+            cancel: Cancel::new(),
+        };
+        begin(cx, tab, proposal, &options)
     }
 
     fn facts(&self, ui: &mut Ui, cx: &PanelContext<'_>) {
@@ -620,6 +581,61 @@ fn remark(finding: &Finding, localize: &dyn Localize) -> String {
             ("room", Value::from(room)),
         ],
     )
+}
+
+/// Gets ready to run `proposal` on the document of `tab`; [`advance`] runs it.
+pub(crate) fn begin(
+    cx: &PanelContext<'_>,
+    tab: TabId,
+    proposal: &Proposal,
+    options: &ApplyOptions<'_>,
+) -> Result<(Applying, Cancel)> {
+    let tab = cx.app.tab(tab)?;
+    // A document without edits refuses the commands: the session may only read.
+    let permissions: &[Permission] = if tab.is_read_only() {
+        &[Permission::Read]
+    } else {
+        &[Permission::Read, Permission::Edit]
+    };
+    let mut session = Session::new(Surface::Ui, permissions.iter().copied());
+    session.clock = Arc::clone(&cx.app.product().headless().clock);
+    let applying = Applying::new(tab.document(), &session, proposal, options)?;
+    Ok((applying, options.cancel.clone()))
+}
+
+/// Runs the next commands of `applying` for a part of a second, with how far it is and the button
+/// that stops it over the window; the end of the run once it is there.
+pub(crate) fn advance(
+    ui: &Ui,
+    cx: &PanelContext<'_>,
+    tab: TabId,
+    (applying, cancel): (&mut Applying, &Cancel),
+) -> Option<Result<Applied>> {
+    const FRAME: Duration = Duration::from_millis(100);
+    let localize = cx.localize;
+    let (done, all) = applying.progress();
+    egui::Modal::new(egui::Id::unique("archbuilder-assist-apply")).show(ui.ctx(), |ui| {
+        ui.horizontal(|ui| {
+            ui.add(egui::Spinner::new().color(cx.colors.accent));
+            let args = [("done", count(done)), ("all", count(all))];
+            ui.label(say(localize, &STEPS, &args));
+            if ui.button(say(localize, &STOP, &[])).clicked() {
+                cancel.cancel();
+            }
+        });
+    });
+    ui.ctx().request_repaint();
+    let start = Instant::now();
+    let document = cx.app.tab(tab).ok()?.document();
+    let registry = &cx.app.product().headless().registry;
+    while start.elapsed() < FRAME {
+        match applying.step(registry, document) {
+            Ok(None) => {}
+            Ok(Some(applied)) => return Some(Ok(applied)),
+            Err(error) => return Some(Err(error)),
+        }
+    }
+    None
 }
 
 /// The first objects an item touches, by name.

@@ -613,6 +613,8 @@ pub struct Graded {
     pub pieces: Vec<Piece>,
     /// Per pad and road, in the order given; where they overlap the earlier one counts.
     pub earthwork: Vec<(ObjectId, Earthwork)>,
+    /// The roads at their heights.
+    pub(crate) beds: Vec<(ObjectId, crate::road::Bed)>,
 }
 
 /// The integral of `max(height, 0)` over the convex polygon; `height` is affine.
@@ -671,16 +673,18 @@ pub fn grade(
     }
     let layouts = crate::road::layouts(roads);
     let mut beds: Vec<crate::road::Bed> = Vec::new();
+    let mut of: Vec<ObjectId> = Vec::new();
     for ((id, region), layout) in roads.iter().zip(&layouts) {
         let bed = region
             .road
-            .and_then(|r| r.bed(&region.points, &[&rest, &graded], &beds));
+            .and_then(|r| r.bed(&region.points, &region.heights, &[&rest, &graded], &beds));
         let Some(bed) = bed else {
             continue;
         };
         let mut work = Earthwork::default();
         let shape = bed.shape(&beds);
         beds.push(bed);
+        of.push(*id);
         let corners = layout
             .corners
             .iter()
@@ -697,6 +701,7 @@ pub fn grade(
     Ok(Graded {
         pieces: rest,
         earthwork,
+        beds: of.into_iter().zip(beds).collect(),
     })
 }
 

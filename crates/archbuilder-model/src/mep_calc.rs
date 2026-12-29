@@ -225,6 +225,25 @@ pub fn breaker_for(amperes: f64) -> Option<f64> {
     BREAKERS.into_iter().find(|b| *b >= amperes)
 }
 
+/// The current a conductor of `area` square millimeters carries; that of the next smaller one of
+/// the table, and none under it.
+#[must_use]
+pub fn capacity(area: f64, poles: u32) -> f64 {
+    AMPACITY
+        .iter()
+        .rev()
+        .find(|(a, ..)| *a <= area + 1.0e-9)
+        .map_or(
+            0.0,
+            |(_, two, three)| if poles >= 3 { *three } else { *two },
+        )
+}
+
+/// The cross sections conductors are made in, in square millimeters.
+pub fn wires() -> impl Iterator<Item = f64> {
+    AMPACITY.into_iter().map(|(area, ..)| area)
+}
+
 /// The smallest conductor that carries `breaker` amperes and loses no more than `drop` percent.
 #[must_use]
 pub fn wire_for(

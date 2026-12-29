@@ -12,11 +12,15 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use arc_ui::egui::{self, Color32, Sense, Ui, Vec2};
 use arc_ui::{Intent, ProductOverlay};
-use archbuilder_commands::electric::{ELECTRIC_SETTINGS, LIGHT_LAYOUT, PANEL_BALANCE};
+use archbuilder_commands::circuit::CIRCUIT_SET;
+use archbuilder_commands::electric::{
+    ELECTRIC_SETTINGS, LIGHT_LAYOUT, PANEL_BALANCE, PANEL_PROTECT,
+};
 use archbuilder_commands::structure::OBJECT_SELECT;
 use archbuilder_io::light::{LIGHT_CLEAR_FILE, LIGHT_READ_FILE};
 use archbuilder_model::circuit::{self, Board};
 use archbuilder_model::electric::{self, LUX_RANGE, Lit, Settings};
+use archbuilder_model::protection::{self, Check, Curve, Finding, Protection, Supply};
 use archbuilder_model::units;
 
 use crate::performance_window::{Message, Say, blend, plain, squares};
@@ -133,6 +137,121 @@ const LIMITS_LIGHT: Message = Message {
 const LIMITS_PANELS: Message = Message {
     message_id: "ab-electric-limits-panels",
 };
+const PROTECTION: Message = Message {
+    message_id: "ab-electric-protection",
+};
+const CHECK_LINE: Message = Message {
+    message_id: "ab-electric-check-line",
+};
+const CIRCUIT_LINE: Message = Message {
+    message_id: "ab-electric-circuit-line",
+};
+const END_LINE: Message = Message {
+    message_id: "ab-electric-end-line",
+};
+const SELECTIVE_ALL: Message = Message {
+    message_id: "ab-electric-selective-all",
+};
+const SELECTIVE_TO: Message = Message {
+    message_id: "ab-electric-selective-to",
+};
+const SELECTIVE_NOT: Message = Message {
+    message_id: "ab-electric-selective-not",
+};
+const PANEL_SHORT: Message = Message {
+    message_id: "ab-electric-panel-short",
+};
+const SERVICE_WIRE: Message = Message {
+    message_id: "ab-electric-service-wire",
+};
+const ALL_GOOD: Message = Message {
+    message_id: "ab-electric-all-good",
+};
+const ADD_RESIDUAL: Message = Message {
+    message_id: "ab-electric-add-residual",
+};
+const FIT_WIRES: Message = Message {
+    message_id: "ab-electric-fit-wires",
+};
+const OWN_EARTH: Message = Message {
+    message_id: "ab-electric-own-earth",
+};
+const LIMITS_PROTECTION: Message = Message {
+    message_id: "ab-electric-limits-protection",
+};
+const CURVE: Message = Message {
+    message_id: "ab-electric-curve",
+};
+const RESIDUAL: Message = Message {
+    message_id: "ab-electric-residual",
+};
+const NO_DEVICE: Message = Message {
+    message_id: "ab-electric-no-device",
+};
+
+/// What the check finds, in words.
+const FINDINGS: [(Finding, Message); 10] = [
+    (
+        Finding::Overload,
+        Message {
+            message_id: "ab-electric-finding-overload",
+        },
+    ),
+    (
+        Finding::Conductor,
+        Message {
+            message_id: "ab-electric-finding-conductor",
+        },
+    ),
+    (
+        Finding::Disconnection,
+        Message {
+            message_id: "ab-electric-finding-disconnection",
+        },
+    ),
+    (
+        Finding::Energy,
+        Message {
+            message_id: "ab-electric-finding-energy",
+        },
+    ),
+    (
+        Finding::Residual,
+        Message {
+            message_id: "ab-electric-finding-residual",
+        },
+    ),
+    (
+        Finding::Selectivity,
+        Message {
+            message_id: "ab-electric-finding-selectivity",
+        },
+    ),
+    (
+        Finding::ResidualSelectivity,
+        Message {
+            message_id: "ab-electric-finding-residual-selectivity",
+        },
+    ),
+    (
+        Finding::Drop,
+        Message {
+            message_id: "ab-electric-finding-drop",
+        },
+    ),
+    (
+        Finding::Service,
+        Message {
+            message_id: "ab-electric-finding-service",
+        },
+    ),
+    (
+        Finding::Main,
+        Message {
+            message_id: "ab-electric-finding-main",
+        },
+    ),
+];
 /// The names of the classes of load, in their order.
 const CLASSES: [Message; 4] = [
     Message {
@@ -216,6 +335,49 @@ const SETTINGS: [Setting; 7] = [
     ),
 ];
 
+const SUPPLY: [Setting; 5] = [
+    (
+        "transformer",
+        Message {
+            message_id: "ab-electric-transformer",
+        },
+        Supply::RANGES[0],
+        |s| &mut s.supply.transformer,
+    ),
+    (
+        "impedance",
+        Message {
+            message_id: "ab-electric-impedance",
+        },
+        Supply::RANGES[1],
+        |s| &mut s.supply.impedance,
+    ),
+    (
+        "service_length",
+        Message {
+            message_id: "ab-electric-service-length",
+        },
+        Supply::RANGES[2],
+        |s| &mut s.supply.length,
+    ),
+    (
+        "service_wire",
+        Message {
+            message_id: "ab-electric-service-wire-size",
+        },
+        Supply::RANGES[3],
+        |s| &mut s.supply.wire,
+    ),
+    (
+        "earth",
+        Message {
+            message_id: "ab-electric-earth",
+        },
+        Supply::RANGES[4],
+        |s| &mut s.supply.earth,
+    ),
+];
+
 /// The light where the colors of the map change, in lux, with their colors.
 const COLORS: [(f64, [u8; 3]); 6] = [
     (0.0, [52, 60, 120]),
@@ -228,8 +390,8 @@ const COLORS: [(f64, [u8; 3]); 6] = [
 
 struct Outcome {
     of: Snapshot,
-    /// The rooms and the panels; `None` when the work broke off.
-    figures: Option<(Vec<Lit>, Vec<Board>)>,
+    /// The rooms, the panels and the check of their breakers; `None` when the work broke off.
+    figures: Option<(Vec<Lit>, Vec<Board>, Protection)>,
 }
 
 struct Running {
@@ -239,9 +401,19 @@ struct Running {
     done: Receiver<Outcome>,
 }
 
+/// What the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Light,
+    Panels,
+    Protection,
+}
+
 struct Window {
     open: bool,
-    panels: bool,
+    page: Page,
+    /// The circuit whose check is shown.
+    circuit: Option<ObjectId>,
     running: Option<Running>,
     outcome: Option<Outcome>,
     /// The map of the storey it was drawn for.
@@ -258,7 +430,8 @@ struct Window {
 thread_local! {
     static WINDOW: RefCell<Window> = RefCell::new(Window {
         open: false,
-        panels: false,
+        page: Page::Light,
+        circuit: None,
         running: None,
         outcome: None,
         drawn: None,
@@ -281,8 +454,8 @@ pub fn overlays(snapshot: &Snapshot, storey: Option<ObjectId>) -> Vec<ProductOve
         let current = w
             .outcome
             .as_ref()
-            .filter(|o| w.open && !w.panels && o.of.ptr_eq(snapshot));
-        let Some((rooms, _)) = current.and_then(|o| o.figures.as_ref()) else {
+            .filter(|o| w.open && w.page == Page::Light && o.of.ptr_eq(snapshot));
+        let Some((rooms, ..)) = current.and_then(|o| o.figures.as_ref()) else {
             return Vec::new();
         };
         if let Some((of, map)) = &w.drawn
@@ -342,7 +515,7 @@ impl Window {
         std::thread::spawn(move || {
             let go_on = || !stop.load(Ordering::Relaxed);
             let rooms = electric::rooms(&of, &Settings::of(&of), &go_on);
-            let figures = Some((rooms, circuit::boards(&of)));
+            let figures = Some((rooms, circuit::boards(&of), protection::of(&of)));
             // The window may have been closed meanwhile.
             let _ = send.send(Outcome { of, figures });
             ctx.request_repaint();
@@ -394,8 +567,9 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut w.panels, false, say.text(&LIGHT));
-                    ui.selectable_value(&mut w.panels, true, say.text(&PANELS));
+                    ui.selectable_value(&mut w.page, Page::Light, say.text(&LIGHT));
+                    ui.selectable_value(&mut w.page, Page::Panels, say.text(&PANELS));
+                    ui.selectable_value(&mut w.page, Page::Protection, say.text(&PROTECTION));
                 });
                 w.follow(&snapshot, ui.ctx());
                 let settings = Settings::of(&snapshot);
@@ -409,10 +583,10 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 );
                 kit::note(
                     ui,
-                    &say.text(if w.panels {
-                        &LIMITS_PANELS
-                    } else {
-                        &LIMITS_LIGHT
+                    &say.text(match w.page {
+                        Page::Light => &LIMITS_LIGHT,
+                        Page::Panels => &LIMITS_PANELS,
+                        Page::Protection => &LIMITS_PROTECTION,
                     }),
                 );
             });
@@ -442,16 +616,19 @@ fn body(
             kit::note(ui, &say.text(&FAILED));
             Vec::new()
         }
-        Some((_, boards)) if w.panels && boards.is_empty() => {
+        Some((_, boards, _)) if w.page != Page::Light && boards.is_empty() => {
             kit::note(ui, &say.text(&NO_PANELS));
             Vec::new()
         }
-        Some((rooms, _)) if !w.panels && rooms.is_empty() => {
+        Some((rooms, ..)) if w.page == Page::Light && rooms.is_empty() => {
             kit::note(ui, &say.text(&NO_ROOMS));
             Vec::new()
         }
-        Some((_, boards)) if w.panels => panels(ui, w, boards, settings, (say, started)),
-        Some((rooms, _)) => light(ui, w, (rooms, selected), settings, (say, started)),
+        Some((rooms, boards, found)) => match w.page {
+            Page::Light => light(ui, w, (rooms, selected), settings, (say, started)),
+            Page::Panels => panels(ui, w, boards, settings, (say, started)),
+            Page::Protection => protect(ui, w, found, (say, started)),
+        },
     };
     w.outcome = Some(outcome);
     if !rows.is_empty() && ui.button(say.text(&COPY)).clicked() {
@@ -765,26 +942,208 @@ fn one_panel(ui: &mut Ui, board: &Board, settings: &Settings, (say, started): Ou
     });
 }
 
+/// The check of the breakers: the circuits with something wrong first, and the chosen one.
+fn protect(
+    ui: &mut Ui,
+    w: &mut Window,
+    found: &Protection,
+    (say, started): Out<'_>,
+) -> Vec<Vec<String>> {
+    let t = arc_ui::theme::tokens(ui);
+    let kilo = |v: f64| say.number(v / 1000.0, 1);
+    for p in &found.panels {
+        let numbers = [
+            ("name", p.name.clone()),
+            ("current", kilo(p.most)),
+            (
+                "breaking",
+                p.breaking
+                    .map_or_else(|| "> 100".to_owned(), |b| say.number(b, 0)),
+            ),
+            ("drop", say.number(p.drop, 1)),
+        ];
+        ui.add(egui::Label::new(say.with(&PANEL_SHORT, &numbers)).wrap());
+        for finding in &p.findings {
+            kit::note(ui, &words(*finding, say));
+        }
+        if let Some(wire) = p.service.filter(|_| p.findings.contains(&Finding::Service)) {
+            let value = say.number(wire, 0);
+            kit::muted(ui, say.with(&SERVICE_WIRE, &[("value", value)]));
+        }
+    }
+    let mut order: Vec<&Check> = found.circuits.iter().collect();
+    order.sort_by_key(|c| c.findings.is_empty());
+    egui::ScrollArea::vertical()
+        .id_salt("electric-protection")
+        .max_height(t.metrics.row_height * 7.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for c in order {
+                let numbers = [
+                    ("breaker", c.breaker.clone()),
+                    ("count", c.findings.len().to_string()),
+                ];
+                let note = say.with(&CHECK_LINE, &numbers);
+                let bad = !c.findings.is_empty();
+                let row = kit::Row {
+                    label: &c.name,
+                    icon: Some(if bad { "warnings" } else { "check" }),
+                    tint: bad.then_some(t.colors.warning),
+                    note: &note,
+                    selected: w.circuit == Some(c.id),
+                    ..kit::Row::default()
+                };
+                if kit::row(ui, &row, |_| {}).clicked() {
+                    w.circuit = Some(c.id);
+                    started.push(select(c.panel));
+                }
+            }
+        });
+    if let Some(c) = found.circuits.iter().find(|c| Some(c.id) == w.circuit) {
+        one_circuit(ui, c, (say, started));
+    }
+    let needs = |f: &[Finding]| {
+        found
+            .circuits
+            .iter()
+            .any(|c| c.findings.iter().any(|x| f.contains(x)))
+    };
+    ui.horizontal_wrapped(|ui| {
+        for (name, key, on) in [
+            (&ADD_RESIDUAL, "residual", needs(&[Finding::Residual])),
+            (&FIT_WIRES, "wires", needs(&CONDUCTOR)),
+        ] {
+            if ui
+                .add_enabled(on, egui::Button::new(say.text(name)))
+                .clicked()
+            {
+                started.push(Intent::new(PANEL_PROTECT).with(key, true));
+            }
+        }
+    });
+    found
+        .circuits
+        .iter()
+        .map(|c| {
+            vec![
+                c.name.clone(),
+                c.breaker.clone(),
+                plain(c.residual, 0, say),
+                plain(c.least, 0, say),
+                plain(c.opens, 0, say),
+                plain(c.drop, 2, say),
+                c.findings
+                    .iter()
+                    .map(|f| words(*f, say))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ]
+        })
+        .collect()
+}
+
+/// What a larger conductor puts right.
+const CONDUCTOR: [Finding; 4] = [
+    Finding::Conductor,
+    Finding::Disconnection,
+    Finding::Energy,
+    Finding::Drop,
+];
+
+fn words(finding: Finding, say: &Say<'_>) -> String {
+    FINDINGS
+        .iter()
+        .find(|(f, _)| *f == finding)
+        .map_or_else(String::new, |(_, m)| say.text(m))
+}
+
+/// The check of the chosen circuit, its curve and its device for residual current.
+fn one_circuit(ui: &mut Ui, c: &Check, (say, started): Out<'_>) {
+    let numbers = [
+        ("least", say.number(c.least, 0)),
+        ("opens", say.number(c.opens, 0)),
+        ("drop", say.number(c.drop, 1)),
+    ];
+    kit::muted(ui, say.with(&END_LINE, &numbers));
+    // The finding says it with its reason.
+    if !c.findings.contains(&Finding::Selectivity) {
+        let text = match c.selective {
+            None => say.text(&SELECTIVE_ALL),
+            Some(to) if to > 0.0 => say.with(&SELECTIVE_TO, &[("value", say.number(to, 0))]),
+            Some(_) => say.text(&SELECTIVE_NOT),
+        };
+        kit::muted(ui, text);
+    }
+    if c.findings.is_empty() {
+        kit::muted(ui, say.text(&ALL_GOOD));
+    }
+    for finding in &c.findings {
+        kit::note(ui, &words(*finding, say));
+    }
+    if let Some(wire) = c
+        .wire
+        .filter(|_| c.findings.iter().any(|f| CONDUCTOR.contains(f)))
+    {
+        let value = say.number(wire, 1);
+        kit::muted(ui, say.with(&CIRCUIT_LINE, &[("value", value)]));
+    }
+    let set = || Intent::new(CIRCUIT_SET).with("circuit", c.id.to_string());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(say.text(&CURVE));
+        for curve in Curve::ALL {
+            let on = c.breaker.starts_with(curve.name());
+            if ui.radio(on, curve.name()).clicked() && !on {
+                started.push(set().with("curve", curve.name()));
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(say.text(&RESIDUAL));
+        for value in [0.0, 30.0, 100.0, 300.0] {
+            let on = (c.residual - value).abs() < 0.5;
+            let text = if value > 0.0 {
+                say.number(value, 0)
+            } else {
+                say.text(&NO_DEVICE)
+            };
+            if ui.radio(on, text).clicked() && !on {
+                started.push(set().with("residual", value));
+            }
+        }
+    });
+}
+
 fn edit(ui: &mut Ui, w: &mut Window, kept: &Settings, say: &Say<'_>, started: &mut Vec<Intent>) {
     // The settings changed elsewhere, or were undone: the fields follow.
     if w.kept.as_ref() != Some(kept) {
         w.kept = Some(kept.clone());
         w.edited = kept.clone();
     }
-    for (_, name, (low, high), of) in &SETTINGS {
+    let fields: &[Setting] = if w.page == Page::Protection {
+        &SUPPLY
+    } else {
+        &SETTINGS
+    };
+    for (_, name, (low, high), of) in fields {
         kit::field(ui, &say.text(name), |ui, label| {
             ui.add(
                 egui::DragValue::new(of(&mut w.edited))
-                    .speed(0.01)
+                    .speed(if *high > 2.0 { 1.0 } else { 0.01 })
                     .range(*low..=*high),
             )
             .labelled_by(label);
         });
     }
+    if w.page == Page::Protection {
+        ui.checkbox(&mut w.edited.supply.own_earth, say.text(&OWN_EARTH));
+    }
     if kit::primary(ui, &say.text(&KEEP), w.edited != *kept).clicked() {
         let mut intent = Intent::new(ELECTRIC_SETTINGS);
         let (mut new, mut old) = (w.edited.clone(), kept.clone());
-        for (key, _, _, of) in &SETTINGS {
+        if new.supply.own_earth != old.supply.own_earth {
+            intent = intent.with("own_earth", new.supply.own_earth);
+        }
+        for (key, _, _, of) in SETTINGS.iter().chain(&SUPPLY) {
             let value = *of(&mut new);
             if (value - *of(&mut old)).abs() > 0.0 {
                 intent = intent.with(key, value);

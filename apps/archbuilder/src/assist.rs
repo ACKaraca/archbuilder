@@ -8,7 +8,7 @@
 mod drawing;
 mod form;
 mod markdown;
-mod review;
+pub(crate) mod review;
 mod route;
 mod settings;
 mod store;
@@ -999,7 +999,7 @@ fn said_before(lines: &[Line]) -> Option<String> {
 }
 
 /// The text of an error; for a building that could not be made, with the reason.
-fn error_line(error: &Error, localize: &dyn Localize) -> String {
+pub(crate) fn error_line(error: &Error, localize: &dyn Localize) -> String {
     let text = error_text(error, localize);
     match error.source().and_then(|s| s.downcast_ref::<Error>()) {
         Some(cause) => format!("{text} {}", error_text(cause, localize)),

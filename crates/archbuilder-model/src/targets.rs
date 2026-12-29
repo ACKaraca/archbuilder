@@ -52,6 +52,26 @@ pub struct Line {
     pub beside: String,
 }
 
+/// The entry of the plot in the land register.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Plot {
+    /// The town and the quarter.
+    pub town: String,
+    /// The map sheet.
+    pub map: String,
+    /// The block.
+    pub block: String,
+    /// The parcel.
+    pub parcel: String,
+}
+
+impl Plot {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// What the project is held against.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -72,6 +92,9 @@ pub struct Targets {
     pub below: bool,
     /// The room program.
     pub program: Vec<Line>,
+    /// The entry of the plot in the land register.
+    #[serde(skip_serializing_if = "Plot::is_empty")]
+    pub entry: Plot,
 }
 
 impl Targets {
@@ -110,6 +133,10 @@ impl Targets {
                 .factors
                 .iter()
                 .all(|(k, v)| name(k) && (0.0..=10.0).contains(v))
+            && [&self.entry.town, &self.entry.map]
+                .into_iter()
+                .chain([&self.entry.block, &self.entry.parcel])
+                .all(|s| name(s))
             && self.program.len() <= MAX_LINES
             && self.program.iter().all(|l| {
                 !l.room.trim().is_empty()

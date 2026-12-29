@@ -221,3 +221,72 @@ fn a_project_without_a_lamp_gets_the_one_of_the_library() {
         .value;
     assert!(!made["lamps"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn breakers_are_checked_from_the_transformer_to_the_last_socket() {
+    let house = House::new();
+    let load = |va: f64| json!({ "apparent_load": va });
+    let main = house.place("panel_board", [0.0, 0.0], json!({}));
+    let sub = house.place("panel_board", [10.0, 0.0], json!({}));
+    let lamp = house.place("luminaire", [12.0, 0.0], load(500.0));
+    let far = house.place("socket", [90.0, 0.0], load(1000.0));
+    let lamps = house.circuit(&sub, &[&lamp]);
+    let sockets = house.circuit(&sub, &[&far]);
+    let feeder = house.circuit(&main, &[&sub]);
+    let check = |id: &str| {
+        house.run("archbuilder.panel.protection", json!({}))["circuits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["circuit"] == id)
+            .unwrap()
+            .clone()
+    };
+    let has = |c: &Json, what: &str| c["findings"].as_array().unwrap().contains(&json!(what));
+
+    let first = check(&sockets);
+    // 80 m of 2.5 mm2 there and back give less than the 160 A that open a C16.
+    assert_eq!(first["breaker"], "C16");
+    near(&first["opens"], 160.0);
+    assert!(first["short_circuit"].as_f64().unwrap() < 160.0, "{first}");
+    assert!(has(&first, "disconnection") && has(&first, "residual"));
+    // The feeder has the same breaker.
+    assert!(has(&first, "selectivity"));
+    assert!(!has(&check(&lamps), "residual"));
+
+    // A steeper breaker opens on half the current; one of 32 A in front stays closed longer.
+    house.run(
+        "archbuilder.circuit.set",
+        json!({"circuit": sockets, "curve": "B"}),
+    );
+    near(&check(&sockets)["opens"], 80.0);
+    house.run(
+        "archbuilder.circuit.set",
+        json!({"circuit": feeder, "breaker": 32.0, "wire_size": 6.0}),
+    );
+    assert!(!has(&check(&sockets), "selectivity"));
+    near(&check(&sockets)["selective_to"], 160.0);
+
+    let before = house.env.dump();
+    let done = house.run(
+        "archbuilder.panel.protect",
+        json!({"residual": true, "wires": true}),
+    );
+    assert!(done["changed"].as_u64().unwrap() >= 1, "{done}");
+    let after = check(&sockets);
+    near(&after["residual"], 30.0);
+    for what in ["residual", "disconnection", "conductor", "energy", "drop"] {
+        assert!(!has(&after, what), "{what}: {after}");
+    }
+    house.env.document.undo().wait().unwrap();
+    assert_eq!(house.env.dump(), before);
+
+    // With an earth of its own every circuit needs a device.
+    house.run(
+        "archbuilder.electric.settings",
+        json!({"own_earth": true, "earth": 20.0}),
+    );
+    assert!(has(&check(&lamps), "residual"));
+    let wrong = json!({"circuit": lamps, "curve": "Z"});
+    assert!(house.env.run("archbuilder.circuit.set", wrong).is_err());
+}

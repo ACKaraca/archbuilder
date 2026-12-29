@@ -132,7 +132,7 @@ pub fn crossed(snapshot: &Snapshot, run: ObjectId) -> Vec<Penetration> {
         } else {
             let high = d.run.outer().1;
             for (wall, w, level) in &shell.walls {
-                if let Some([distance, width, z]) = pass(&d, [p, q], w, *level) {
+                for [distance, width, z] in passes(&d, [p, q], w, *level) {
                     out.openings.push(Penetration::Wall {
                         run,
                         wall: *wall,
@@ -156,6 +156,27 @@ fn is_riser(p: [f64; 3], q: [f64; 3]) -> bool {
 /// Where the segment from `p` to `q` of the run `d` passes the wall `w` of a storey at `level`: the
 /// distance from the wall's start, the width it takes along the wall and its height above the
 /// wall's base.
+/// An arc wall is passed facet by facet, so a run can pass it twice.
+fn passes(d: &Derived, segment: [[f64; 3]; 2], w: &Wall, level: f64) -> Vec<[f64; 3]> {
+    if !w.is_arc() {
+        return pass(d, segment, w, level).into_iter().collect();
+    }
+    let facets = w.facets();
+    let step = w.length() / facets.len().max(1) as f64;
+    let mut out: Vec<[f64; 3]> = Vec::new();
+    for (k, facet) in facets.iter().enumerate() {
+        if let Some([at, width, z]) = pass(d, segment, facet, level) {
+            let distance = step * (k as f64 + at / facet.length().max(f64::MIN_POSITIVE));
+            // Through the edge of two facets it passes once.
+            if out.last().is_none_or(|o| (o[0] - distance).abs() > 1.0e-6) {
+                out.push([distance, width, z]);
+            }
+        }
+    }
+    out
+}
+
+/// [`passes`] for one straight wall.
 fn pass(d: &Derived, [p, q]: [[f64; 3]; 2], w: &Wall, level: f64) -> Option<[f64; 3]> {
     let (t, u) = crossing([p[0], p[1]], [q[0], q[1]], w.start, w.end)?;
     let z = p[2] + t * (q[2] - p[2]) - level - w.base_offset;
@@ -192,15 +213,21 @@ fn walls(snapshot: &Snapshot) -> Vec<(ObjectId, Wall, f64)> {
         for (id, _) in &found {
             *facets.entry(*id).or_default() += 1;
         }
-        // shortcut: arc walls get no opening; add it when openings can follow an arc.
-        walls.extend(
-            found
-                .into_iter()
-                .filter(|(id, _)| {
-                    facets.get(id) == Some(&1) && !crate::phase::is_demolished(snapshot, *id)
-                })
-                .map(|(id, w)| (id, w, level)),
-        );
+        // An arc wall comes as its facets and is taken whole, once.
+        for (id, w) in found {
+            let whole = match facets.remove(&id) {
+                None => continue,
+                Some(1) => Some(w),
+                Some(_) => spatial::get(snapshot, id)
+                    .and_then(|o| Wall::of(snapshot, &o))
+                    .filter(Wall::is_arc),
+            };
+            if let Some(whole) = whole
+                && !crate::phase::is_demolished(snapshot, id)
+            {
+                walls.push((id, whole, level));
+            }
+        }
     }
     walls
 }
@@ -242,37 +269,36 @@ impl Shell {
         let high = d.run.outer().1;
         let holes = &self.holes;
         for (id, w, level) in &self.walls {
-            let Some([distance, width, z]) = pass(d, [p, q], w, *level) else {
-                continue;
-            };
-            let width = width + 2.0 * clearance;
-            let height = high + 2.0 * clearance;
-            let sill = z - high / 2.0 - clearance;
-            let length = w.length();
-            let open = holes.iter().any(|(host, i, _)| {
-                host == id
-                    && (i.distance - distance).abs() <= i.width / 2.0
-                    && i.sill <= z
-                    && i.sill + i.height >= z
-            });
-            if open {
-                continue;
+            for [distance, width, z] in passes(d, [p, q], w, *level) {
+                let width = width + 2.0 * clearance;
+                let height = high + 2.0 * clearance;
+                let sill = z - high / 2.0 - clearance;
+                let length = w.length();
+                let open = holes.iter().any(|(host, i, _)| {
+                    host == id
+                        && (i.distance - distance).abs() <= i.width / 2.0
+                        && i.sill <= z
+                        && i.sill + i.height >= z
+                });
+                if open {
+                    continue;
+                }
+                let (left, right) = (distance - width / 2.0, distance + width / 2.0);
+                let across = holes.iter().any(|(host, i, _)| {
+                    host == id && (i.distance - distance).abs() < (i.width + width) / 2.0
+                });
+                if across || left < 0.0 || right > length || sill + height > w.height {
+                    out.blocked.push((d.id, *id));
+                    continue;
+                }
+                add_wall(
+                    &mut out.openings,
+                    d.id,
+                    *id,
+                    [left, right],
+                    [sill.max(0.0), sill + height],
+                );
             }
-            let (left, right) = (distance - width / 2.0, distance + width / 2.0);
-            let across = holes.iter().any(|(host, i, _)| {
-                host == id && (i.distance - distance).abs() < (i.width + width) / 2.0
-            });
-            if across || left < 0.0 || right > length || sill + height > w.height {
-                out.blocked.push((d.id, *id));
-                continue;
-            }
-            add_wall(
-                &mut out.openings,
-                d.id,
-                *id,
-                [left, right],
-                [sill.max(0.0), sill + height],
-            );
         }
     }
 

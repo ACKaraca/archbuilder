@@ -711,3 +711,88 @@ fn a_3d_view_takes_the_building_apart() {
         assert!(env.run("archbuilder.view.displace", bad).is_err());
     }
 }
+
+#[test]
+fn an_elevation_is_presented_with_shadows_an_outline_and_far_lines_that_fade() {
+    use arc_draft::display::Shape;
+    const SET: &str = "archbuilder.view.set_presentation";
+    let env = Env::new();
+    let walls = env.room();
+    let made = env
+        .run("archbuilder.view.create_elevations", json!({}))
+        .unwrap();
+    let south: ObjectId = made.value["views"][2].as_str().unwrap().parse().unwrap();
+    // A wall behind the room, higher than it, and one before its south side.
+    let storey = spatial::get(&env.document.snapshot(), walls[0])
+        .unwrap()
+        .header
+        .owner
+        .unwrap();
+    for (a, b, height) in [
+        ([-3.0, 9.0], [9.0, 9.0], 6.0),
+        ([1.0, -1.0], [2.0, -1.0], 1.5),
+    ] {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"storey": storey.to_string(), "start": a, "end": b, "height": height}),
+        )
+        .unwrap();
+    }
+    let draw = || {
+        let s = env.document.snapshot();
+        let view = spatial::get(&s, south).unwrap();
+        plan::build_vertical(&s, &view, &Filter::default(), &Cancel::new()).unwrap()
+    };
+    let shadow = |d: &arc_view::ViewResult| {
+        assert_eq!(d.list.primitives.len(), d.links.len());
+        d.list.primitives.iter().find_map(|p| match &p.shape {
+            Shape::Region(region) if p.source == south => Some(
+                region
+                    .parts()
+                    .iter()
+                    .map(|p| p.outer().signed_area())
+                    .sum::<f64>(),
+            ),
+            _ => None,
+        })
+    };
+    let heaviest = |d: &arc_view::ViewResult| {
+        d.list
+            .primitives
+            .iter()
+            .filter_map(|p| p.lineweight.as_ref()?.value)
+            .fold(0.0, f64::max)
+    };
+    let plain = draw();
+    assert_eq!(shadow(&plain), None);
+    env.run(SET, json!({"view": south.to_string(), "shadows": true}))
+        .unwrap();
+    // The low wall, 0.8 m before the room, throws a shadow as far aside and down on it.
+    let area = shadow(&draw()).unwrap();
+    assert!(area > 0.4 && area < 1.0, "{area}");
+    env.run(
+        SET,
+        json!({"view": south.to_string(), "shadows": false, "outline": 1.0, "fade": 80}),
+    )
+    .unwrap();
+    let drawn = draw();
+    assert_eq!(shadow(&drawn), None);
+    assert!(heaviest(&drawn) > 2.0 * heaviest(&plain));
+    let faint = |d: &arc_view::ViewResult| {
+        d.list
+            .primitives
+            .iter()
+            .any(|p| p.color.as_ref().is_some_and(|c| c.value.rgba.a < 0.5))
+    };
+    assert!(faint(&drawn) && !faint(&plain));
+    // A plan has no presentation, and undo takes this one back.
+    let s = env.document.snapshot();
+    let ground = archbuilder_model::view::of_storey(&s, storey)[0].id;
+    assert!(
+        env.run(SET, json!({"view": ground.to_string(), "shadows": true}))
+            .is_err()
+    );
+    env.undo();
+    env.undo();
+    assert_eq!(draw().list.primitives.len(), plain.list.primitives.len());
+}

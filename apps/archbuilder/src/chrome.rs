@@ -76,8 +76,10 @@ pub const TYPED_WORDS: &[&str] = &[
     "firesafety",
     "publish",
     "results",
+    "rebarcheck",
     "performance",
     "ratios",
+    "permit",
     "renumber",
     "keys",
     "details",
@@ -612,6 +614,17 @@ fn services_tab() -> CommandTab {
                         }),
                         archbuilder_commands::run_drawings::RUN_DRAW_PARTS,
                         "run-parts",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-share-hangers",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-share-hangers-hint",
+                        }),
+                        archbuilder_commands::run::SHARE_HANGERS,
+                        "hanger-share",
                         ButtonSize::Small,
                     ),
                 ],
@@ -1205,6 +1218,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-road-level",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-road-level-hint",
+                            }),
+                            archbuilder_commands::road_levels::ROAD_LEVEL,
+                            "road-level",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-road-heights",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-road-heights-hint",
+                            }),
+                            archbuilder_commands::road_levels::ROAD_MARK_HEIGHTS,
+                            "road-heights",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-plant",
                             },
                             Some(Message {
@@ -1223,6 +1258,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::earth::EXCAVATE,
                             "excavate",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-shore",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-shore-hint",
+                            }),
+                            archbuilder_commands::shoring::SHORE,
+                            "shore",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -1565,6 +1611,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-beam-crank",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-crank-hint",
+                            }),
+                            archbuilder_commands::member_shape::BEAM_CRANK,
+                            "beam-crank",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-beam-hole",
                             },
                             Some(Message {
@@ -1780,6 +1837,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             "results",
                             "results",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-rebar-check",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-rebar-check-hint",
+                            }),
+                            "rebarcheck",
+                            "rebar-check",
                             ButtonSize::Large,
                         ),
                     ],
@@ -2244,6 +2312,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             "visibility",
                             "view-graphics",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-lines",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-lines-hint",
+                            }),
+                            archbuilder_commands::linework::SET_LINES,
+                            "linework",
                             ButtonSize::Small,
                         ),
                     ],
@@ -3499,6 +3578,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-code-check",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-code-check-hint",
+                            }),
+                            archbuilder_io::issue::ISSUE_FROM_CODE,
+                            "code-check",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-check-ids",
                             },
                             None,
@@ -3569,6 +3659,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         message_id: "ab-group-publish",
                     },
                     vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-permit",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-permit-hint",
+                            }),
+                            "permit",
+                            "permit",
+                            ButtonSize::Large,
+                        ),
                         icon_button(
                             Message {
                                 message_id: "ab-tool-publish-pdf",
@@ -4094,6 +4195,11 @@ pub fn icons() -> Vec<(String, String)> {
         "floor-ribs",
         "retaining-wall",
         "beam-bend",
+        "beam-crank",
+        "road-level",
+        "road-heights",
+        "shore",
+        "hanger-share",
         "roof-edge",
         "stair-sketch",
         "separation",
@@ -4169,6 +4275,7 @@ pub fn icons() -> Vec<(String, String)> {
         "zoom-extents",
         "view-3d-new",
         "view-graphics",
+        "linework",
         "legend",
         "reveal-hidden",
         "revision-new",
@@ -4225,13 +4332,16 @@ pub fn icons() -> Vec<(String, String)> {
         "print",
         "analytical-solve",
         "results",
+        "rebar-check",
         "performance",
         "electric",
         "ratios",
+        "permit",
         "renumber",
         "macros",
         "graphs",
         "check-rules",
+        "code-check",
         "circuit",
         "compare",
         "dimension-angle",

@@ -21,8 +21,8 @@ const WEIGHTS: [f64; 8] = [0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0, 3.0];
 /// The weight silhouettes get when they are switched on.
 const WEIGHT: f64 = 0.7;
 
-struct Message {
-    message_id: &'static str,
+pub(crate) struct Message {
+    pub(crate) message_id: &'static str,
 }
 
 const TITLE: Message = Message {
@@ -443,7 +443,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>, shown: Option<&Shown>) {
     });
 }
 
-type Say<'a> = &'a dyn Fn(&Message) -> String;
+pub(crate) type Say<'a> = &'a dyn Fn(&Message) -> String;
 
 /// A choice that is on or off, gray with the reason where it does not apply. Whether it changed.
 fn check(ui: &mut Ui, say: Say<'_>, on: &mut bool, text: &Message, why: Why) -> bool {
@@ -596,7 +596,7 @@ fn run_day(ui: &mut Ui, running: &mut Option<f64>, sun: &mut sun::Setting, say: 
 }
 
 /// The time, date and place of the sun.
-fn sun_options(ui: &mut Ui, sun: &mut sun::Setting, say: Say<'_>, separator: char) {
+pub(crate) fn sun_options(ui: &mut Ui, sun: &mut sun::Setting, say: Say<'_>, separator: char) {
     /// Minutes between two steps of the time slider.
     const STEP: u32 = 5;
     kit::field(ui, &say(&SUN_TIME), |ui, label| {

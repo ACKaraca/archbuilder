@@ -83,6 +83,15 @@ const SHEET_SINGLE_LINE: Message = Message {
 const SHEET_KEYNOTES: Message = Message {
     message_id: "ab-sheet-add-keynotes",
 };
+const SHEET_COLUMNS: Message = Message {
+    message_id: "ab-sheet-columns",
+};
+const SHEET_ROAD: Message = Message {
+    message_id: "ab-sheet-road",
+};
+const SHEET_FIGURES: Message = Message {
+    message_id: "ab-sheet-figures",
+};
 const SHEET_LEGEND: Message = Message {
     message_id: "ab-sheet-add-legend",
 };
@@ -619,6 +628,31 @@ impl SheetsBranch {
                             }
                         }
                     });
+                    let roads = archbuilder_model::road::all(snapshot);
+                    if !roads.is_empty() {
+                        ui.menu_button(say(cx.localize, &SHEET_ROAD), |ui| {
+                            for (id, _) in roads {
+                                let name = archbuilder_model::spatial::get(snapshot, id)
+                                    .and_then(|o| {
+                                        archbuilder_model::types::text(&o.values, 0)
+                                            .map(str::to_owned)
+                                    })
+                                    .unwrap_or_default();
+                                if ui.button(name).clicked() {
+                                    let intent = place_intent(
+                                        snapshot,
+                                        object.id,
+                                        ItemKind::Road,
+                                        None,
+                                        None,
+                                    );
+                                    cx.actions
+                                        .push(Action::Intent(intent.with("road", id.to_string())));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
                     if ui.button(say(cx.localize, &SHEET_NORTH_ARROW)).clicked() {
                         cx.actions.push(Action::Intent(place_intent(
                             snapshot,
@@ -634,8 +668,13 @@ impl SheetsBranch {
                         (&SHEET_SINGLE_LINE, ItemKind::SingleLine),
                         (&SHEET_LEGEND, ItemKind::Legend),
                         (&SHEET_KEYNOTES, ItemKind::Keynotes),
+                        (&SHEET_FIGURES, ItemKind::Figures),
+                        (&SHEET_COLUMNS, ItemKind::Columns),
                     ] {
-                        let of_views = kind != ItemKind::SingleLine;
+                        let of_views = !matches!(
+                            kind,
+                            ItemKind::SingleLine | ItemKind::Figures | ItemKind::Columns
+                        );
                         if (first.is_some() || !of_views)
                             && ui.button(say(cx.localize, label)).clicked()
                         {
@@ -731,6 +770,9 @@ impl SheetsBranch {
                         ItemKind::SingleLine => say(cx.localize, &ITEM_SINGLE_LINE),
                         ItemKind::Keynotes => say(cx.localize, &SHEET_KEYNOTES),
                         ItemKind::Legend => say(cx.localize, &ITEM_LEGEND),
+                        ItemKind::Figures => say(cx.localize, &SHEET_FIGURES),
+                        ItemKind::Columns => say(cx.localize, &SHEET_COLUMNS),
+                        ItemKind::Road => say(cx.localize, &SHEET_ROAD),
                     };
                     let icon = match item.kind {
                         ItemKind::Schedule => "schedule",
@@ -739,6 +781,8 @@ impl SheetsBranch {
                         ItemKind::SingleLine => "circuit",
                         ItemKind::Keynotes => "tag",
                         ItemKind::Legend => "legend",
+                        ItemKind::Figures | ItemKind::Columns => "schedule",
+                        ItemKind::Road => "road",
                     };
                     let row = kit::row(ui, &part(&name, icon), |_| {});
                     row.context_menu(|ui| {

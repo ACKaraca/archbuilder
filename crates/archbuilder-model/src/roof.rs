@@ -741,7 +741,7 @@ impl Surface {
     }
 
     /// The slab over the outline as convex pieces, each with its underside and top planes.
-    fn slab_pieces(&self) -> Vec<Piece> {
+    pub(crate) fn slab_pieces(&self) -> Vec<Piece> {
         let lift = self.base - self.drop;
         let tops = cells(&self.over, lift);
         let mut out = Vec::new();

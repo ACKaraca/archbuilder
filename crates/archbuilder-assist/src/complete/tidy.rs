@@ -132,6 +132,14 @@ fn pages(snapshot: &Snapshot) -> Vec<Page> {
         .iter()
         .filter_map(|object| {
             let paper = Sheet::from_values(&object.values)?;
+            let items: Vec<(ObjectId, Item)> = sheet::items(snapshot, object.id)
+                .into_iter()
+                .map(|(o, i)| (o.id, i))
+                .collect();
+            // The front sheet of a permit set stays as it was laid out.
+            if items.iter().any(|(_, i)| i.kind == ItemKind::Figures) {
+                return None;
+            }
             let views = sheet::viewports(snapshot, object.id)
                 .into_iter()
                 .map(|p| {
@@ -152,10 +160,6 @@ fn pages(snapshot: &Snapshot) -> Vec<Page> {
                             == Some(types::PLAN_VIEW),
                     }
                 })
-                .collect();
-            let items = sheet::items(snapshot, object.id)
-                .into_iter()
-                .map(|(o, i)| (o.id, i))
                 .collect();
             Some(Page {
                 id: object.id,

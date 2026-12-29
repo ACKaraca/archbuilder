@@ -207,6 +207,18 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "curve_radius",
+        Message {
+            message_id: "ab-prop-curve-radius",
+        },
+    ),
+    (
+        "road_heights",
+        Message {
+            message_id: "ab-prop-road-heights",
+        },
+    ),
+    (
         "road_length",
         Message {
             message_id: "ab-prop-road-length",
@@ -294,6 +306,12 @@ const LABELS: &[(&str, Message)] = &[
         "hanger_spacing",
         Message {
             message_id: "ab-prop-run-hanger-spacing",
+        },
+    ),
+    (
+        "hanger_group",
+        Message {
+            message_id: "ab-prop-run-hanger-group",
         },
     ),
     (
@@ -3298,6 +3316,12 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "kinks",
+        Message {
+            message_id: "ab-prop-struct-kinks",
+        },
+    ),
+    (
         "bend",
         Message {
             message_id: "ab-prop-struct-bend",
@@ -3982,6 +4006,12 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "shoring",
+        Message {
+            message_id: "ab-tool-shore",
+        },
+    ),
+    (
         "purlin",
         Message {
             message_id: "ab-prop-struct-purlin",
@@ -4124,6 +4154,7 @@ fn view_rows(
         "dependent",
         "drafting",
         "element_overrides",
+        "linework",
     ] {
         if let Some(at) = fields.iter().position(|f| f.name == name) {
             fields.remove(at);
@@ -5457,6 +5488,8 @@ fn shown(
                                 "batter",
                                 "cross_slope",
                                 "one_sided",
+                                "curve_radius",
+                                "road_heights",
                             ]);
                         }
                         if r.stalls.is_none() {

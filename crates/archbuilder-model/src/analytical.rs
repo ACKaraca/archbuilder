@@ -199,13 +199,15 @@ fn axes(snapshot: &Snapshot) -> Vec<Axis> {
         }
     }
     for object in spatial::objects(snapshot, BEAM) {
-        let parts = Beam::from_values(&object.values).and_then(|b| {
-            Some((
-                structural::section(snapshot, b.section)?,
-                structural::level_of(snapshot, &object)?,
-                b,
-            ))
-        });
+        let parts = Beam::from_values(&object.values)
+            .filter(|b| b.usage != structural::BeamUsage::Shoring)
+            .and_then(|b| {
+                Some((
+                    structural::section(snapshot, b.section)?,
+                    structural::level_of(snapshot, &object)?,
+                    b,
+                ))
+            });
         if let Some((section, level, b)) = parts {
             // A bent beam is a chain of straight ones.
             out.extend(b.axis(level).windows(2).map(|p| Axis {

@@ -16,6 +16,7 @@ use arc_solve::Value as SolveValue;
 use arc_view::{GraphicOverride, Overrides};
 
 use crate::expr::{DataType, Evaluated, Formula};
+use crate::filter_rule::Conditions;
 use crate::model_view::VisualStyle;
 use crate::types::{self, OBJECT_STYLE, VIEW_FILTER, VIEW_TEMPLATE};
 use crate::view::{Category, Detail};
@@ -37,6 +38,8 @@ pub mod filter_field {
     pub const CATEGORIES: usize = 1;
     /// The rule.
     pub const RULE: usize = 2;
+    /// The conditions ([`crate::filter_rule`]), as text, which come before the rule; a late field.
+    pub const CONDITIONS: usize = 3;
 }
 
 /// Field positions of `archbuilder.view_template`. A field that is absent is not controlled by
@@ -129,7 +132,7 @@ impl LineType {
     }
 
     /// What names the line type in a drawing.
-    fn id(self) -> ObjectId {
+    pub(crate) fn id(self) -> ObjectId {
         ObjectId::from_u128(u128::from(self.code()))
     }
 
@@ -146,6 +149,22 @@ impl LineType {
             None => &[],
         }
     }
+}
+
+/// The setting of a view that holds how far one sees through the elements of `category` in 3D.
+#[must_use]
+pub fn transparency_setting(category: Category) -> String {
+    format!("alpha.{}", category.key())
+}
+
+/// How far one sees through the elements of `category` in the 3D view `view`, in percent.
+#[must_use]
+pub fn transparency(snapshot: &Snapshot, view: &Object, category: Category) -> u8 {
+    spatial::type_of(snapshot, view.id)
+        .and_then(|key| view_settings::slot(&key))
+        .and_then(|at| view_settings::get(&view.values, at, &transparency_setting(category)))
+        .and_then(|v| v.parse::<u8>().ok())
+        .map_or(0, |v| v.min(100))
 }
 
 /// The components of a `#rrggbb` color; `None` for anything else.
@@ -393,7 +412,22 @@ pub fn slots(view_key: &str) -> Option<[usize; 3]> {
     }
 }
 
-/// The template the view record with `values` of type `view_key` is bound to.
+/// The setting of a view that names the template it tries, in place of its own.
+pub const TRIED: &str = "temp.template";
+
+/// The template the view record with `values` of type `view_key` tries for the moment.
+#[must_use]
+pub fn tried(snapshot: &Snapshot, view_key: &str, values: &[Option<Value>]) -> Option<ObjectId> {
+    let text = view_settings::get(values, view_settings::slot(view_key)?, TRIED)?;
+    let id = spatial::objects(snapshot, VIEW_TEMPLATE)
+        .iter()
+        .find(|t| t.id.to_string() == text)?
+        .id;
+    Some(id)
+}
+
+/// The template the view record with `values` of type `view_key` is drawn with: the one it tries,
+/// else the one it is bound to.
 #[must_use]
 pub fn template_of(
     snapshot: &Snapshot,
@@ -401,11 +435,13 @@ pub fn template_of(
     values: &[Option<Value>],
 ) -> Option<Template> {
     let [template, ..] = slots(view_key)?;
-    let Some(Some(Value::Reference(id))) = values.get(template) else {
-        return None;
+    let bound = || match values.get(template) {
+        Some(Some(Value::Reference(id))) => Some(*id),
+        _ => None,
     };
-    (spatial::type_of(snapshot, *id).as_deref() == Some(VIEW_TEMPLATE))
-        .then(|| spatial::get(snapshot, *id))
+    let id = tried(snapshot, view_key, values).or_else(bound)?;
+    (spatial::type_of(snapshot, id).as_deref() == Some(VIEW_TEMPLATE))
+        .then(|| spatial::get(snapshot, id))
         .flatten()
         .map(|t| Template::from_values(&t.values))
 }
@@ -546,8 +582,37 @@ impl<'a> Elements<'a> {
     }
 }
 
+/// What says which elements a filter takes.
+enum Rule {
+    Formula(Box<Formula>),
+    Conditions(Conditions),
+}
+
+impl Rule {
+    fn of(values: &[Option<Value>]) -> Option<Self> {
+        if let Some(text) = types::text(values, filter_field::CONDITIONS) {
+            return Conditions::read(text).map(Self::Conditions);
+        }
+        let rule = types::text(values, filter_field::RULE)?;
+        Some(Self::Formula(Box::new(Formula::new(rule, None).ok()?)))
+    }
+
+    fn takes(&self, values: &BTreeMap<String, SolveValue>) -> bool {
+        match self {
+            Self::Formula(rule) => {
+                let names = |name: &str| Ok(values.get(name).cloned());
+                matches!(
+                    rule.evaluate(&names, DataType::Boolean),
+                    Ok(Evaluated::Bool(true))
+                )
+            }
+            Self::Conditions(rows) => rows.hold(values),
+        }
+    }
+}
+
 /// The filters of `graphics` with their records read.
-fn rules(snapshot: &Snapshot, graphics: &Graphics) -> Vec<(Vec<Category>, Formula, Override)> {
+fn rules(snapshot: &Snapshot, graphics: &Graphics) -> Vec<(Vec<Category>, Rule, Override)> {
     graphics
         .filters
         .iter()
@@ -559,8 +624,7 @@ fn rules(snapshot: &Snapshot, graphics: &Graphics) -> Vec<(Vec<Category>, Formul
             let categories = categories_of(
                 types::text(&filter.values, filter_field::CATEGORIES).unwrap_or_default(),
             );
-            let rule = types::text(&filter.values, filter_field::RULE)?;
-            Some((categories, Formula::new(rule, None).ok()?, o.clone()))
+            Some((categories, Rule::of(&filter.values)?, o.clone()))
         })
         .collect()
 }
@@ -575,6 +639,8 @@ pub(crate) fn problem(key: &str, object: &Object) -> Option<arc_base::Error> {
             let rule = types::text(v, filter_field::RULE);
             named.is_none_or(|c| c.is_empty())
                 || rule.is_none_or(|r| Formula::new(r, None).is_err())
+                || types::text(v, filter_field::CONDITIONS)
+                    .is_some_and(|t| Conditions::read(t).is_none())
         }
         OBJECT_STYLE => {
             types::text(v, style_field::CATEGORY)
@@ -715,8 +781,7 @@ pub fn apply(
                 continue;
             }
             let values = values.get_or_insert_with(|| elements.of(&object));
-            let names = |name: &str| Ok(values.get(name).cloned());
-            if let Ok(Evaluated::Bool(true)) = rule.evaluate(&names, DataType::Boolean) {
+            if rule.takes(values) {
                 matched = matched.or(&o.graphic());
             }
         }
