@@ -2615,3 +2615,38 @@ fn chains_of_a_facade_take_new_openings_in() {
     assert!(!new.is_empty() && new.iter().all(|w| objects.contains(w)));
     assert_eq!(now, count);
 }
+
+#[test]
+fn chosen_rooms_are_furnished_without_a_model() {
+    use archbuilder_assist::agent::furnishing::{LeftOut, choices, furnish, of_name};
+    use archbuilder_assist::plan::Use;
+
+    let m = Model::drawn();
+    let snapshot = m.document.snapshot();
+    let named = |name: &str| {
+        let rooms = spatial::objects(&snapshot, types::ROOM);
+        let text =
+            |o: &arc_doc::Object| types::text(&o.values, types::room::NAME).map(str::to_owned);
+        rooms
+            .iter()
+            .find(|o| text(o).as_deref() == Some(name))
+            .unwrap()
+            .id
+    };
+    let (bedroom, kitchen) = (named("Bedroom"), named("Kitchen"));
+    let make = |rooms: &[(ObjectId, Option<Use>)]| {
+        furnish(&m.registry, &snapshot, "en", 7, rooms, &Cancel::new()).unwrap()
+    };
+    // Another use than the name tells is taken.
+    let (as_named, left) = make(&[(bedroom, of_name("Bedroom")), (kitchen, Some(Use::Kitchen))]);
+    assert!(left.is_empty());
+    let (as_office, _) = make(&[(bedroom, Some(Use::Office))]);
+    let (as_named, as_office) = (as_named.unwrap(), as_office.unwrap());
+    assert!(as_named.created > as_office.created && as_office.created > 0);
+    // An empty room has nothing to take away.
+    let (none, _) = make(&[(bedroom, None)]);
+    assert!(none.is_none());
+    let (_, left) = make(&[(kitchen, Some(Use::Stair))]);
+    assert_eq!(left, [(kitchen, LeftOut::NoSpace)]);
+    assert!(choices().contains(&Use::Classroom) && !choices().contains(&Use::Stair));
+}

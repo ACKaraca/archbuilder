@@ -308,6 +308,16 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         }
         ("precast" | "prefabrik", []) => Intent::new(ui::PRECAST),
         ("cables" | "kablolar" | "kablotavası" | "kablotavasi", []) => Intent::new(ui::CABLES),
+        ("gas" | "gaz" | "dogalgaz" | "doğalgaz", []) => Intent::new(ui::GAS),
+        ("plantroom" | "kazandairesi" | "hidrofor" | "sudeposu", []) => Intent::new(ui::PLANT_ROOM),
+        ("furnish" | "tefris" | "tefriş", []) => Intent::new(ui::FURNISH),
+        ("lettering" | "tabela" | "harf", []) => Intent::new(ui::LETTERING),
+        ("fireplace" | "somine" | "şömine" | "pool" | "havuz", []) => Intent::new(ui::HEARTH),
+        ("escapelights" | "acilaydinlatma" | "acilaydınlatma", []) => {
+            Intent::new(ui::ESCAPE_LIGHTING)
+        }
+        ("seating" | "oditoryum" | "tribun" | "tribün", []) => Intent::new(ui::SEATING),
+        ("bridges" | "isikoprusu" | "ısıköprüsü", []) => Intent::new(ui::BRIDGES),
         ("lowvoltage" | "zayifakim" | "zayıfakım", []) => Intent::new(ui::LOW_VOLTAGE),
         ("typical" | "tipikkat", []) => Intent::new(ui::TYPICAL),
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
@@ -1688,6 +1698,38 @@ impl WallInteraction {
             }
             ui::CABLES => {
                 crate::cable_window::toggle();
+                Ok(())
+            }
+            ui::GAS => {
+                crate::gas_window::toggle();
+                Ok(())
+            }
+            ui::PLANT_ROOM => {
+                crate::plant_room_window::toggle();
+                Ok(())
+            }
+            ui::FURNISH => {
+                crate::furnish_window::toggle();
+                Ok(())
+            }
+            ui::SEATING => {
+                crate::seating_window::toggle();
+                Ok(())
+            }
+            ui::LETTERING => {
+                crate::lettering_window::toggle();
+                Ok(())
+            }
+            ui::HEARTH => {
+                crate::hearth_window::toggle();
+                Ok(())
+            }
+            ui::ESCAPE_LIGHTING => {
+                crate::escape_window::toggle();
+                Ok(())
+            }
+            ui::BRIDGES => {
+                crate::bridges_window::toggle();
                 Ok(())
             }
             ui::LOW_VOLTAGE => {

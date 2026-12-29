@@ -94,6 +94,9 @@ const SHEET_SINGLE_LINE: Message = Message {
 const SHEET_RISERS: Message = Message {
     message_id: "ab-sheet-add-risers",
 };
+const ITEM_ISOMETRIC: Message = Message {
+    message_id: "ab-sheet-item-isometric",
+};
 const SHEET_KEYNOTES: Message = Message {
     message_id: "ab-sheet-add-keynotes",
 };
@@ -869,6 +872,7 @@ impl SheetsBranch {
                         ItemKind::ScaleBar => say(cx.localize, &ITEM_SCALE_BAR),
                         ItemKind::SingleLine => say(cx.localize, &ITEM_SINGLE_LINE),
                         ItemKind::Risers => say(cx.localize, &SHEET_RISERS),
+                        ItemKind::Isometric => say(cx.localize, &ITEM_ISOMETRIC),
                         ItemKind::Keynotes => say(cx.localize, &SHEET_KEYNOTES),
                         ItemKind::Legend => say(cx.localize, &ITEM_LEGEND),
                         ItemKind::Figures => say(cx.localize, &SHEET_FIGURES),
@@ -881,6 +885,7 @@ impl SheetsBranch {
                         ItemKind::NorthArrow => "recenter",
                         ItemKind::ScaleBar => "units",
                         ItemKind::SingleLine | ItemKind::Risers => "circuit",
+                        ItemKind::Isometric => "isometric",
                         ItemKind::Keynotes => "tag",
                         ItemKind::Legend => "legend",
                         ItemKind::Figures | ItemKind::Columns | ItemKind::Payment => "schedule",

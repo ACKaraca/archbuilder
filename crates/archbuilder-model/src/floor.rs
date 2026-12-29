@@ -712,6 +712,12 @@ pub(crate) fn inside(points: &[[f64; 2]], p: [f64; 2]) -> bool {
     result
 }
 
+/// Whether two loops have neither an edge nor a part of their inside in common.
+pub(crate) fn loops_apart(a: &[[f64; 2]], b: &[[f64; 2]]) -> bool {
+    let holds = |l: &[[f64; 2]], of: &[[f64; 2]]| of.first().is_some_and(|p| inside(l, *p));
+    !loops_touch(a, b) && !holds(a, b) && !holds(b, a)
+}
+
 /// Whether two loops cross or touch each other.
 fn loops_touch(a: &[[f64; 2]], b: &[[f64; 2]]) -> bool {
     (0..a.len()).any(|i| {

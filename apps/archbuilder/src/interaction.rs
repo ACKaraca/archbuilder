@@ -2836,6 +2836,7 @@ impl Interaction for WallInteraction {
                     || text.trim() == archbuilder_commands::set_drawings::SET_DRAW
                     || text.trim() == archbuilder_commands::run_drawings::RUN_DRAW_PARTS
                     || text.trim() == archbuilder_commands::run_drawings::RUN_DRAW_RISERS
+                    || text.trim() == archbuilder_commands::run_drawings::RUN_DRAW_ISOMETRIC
                     || text.trim() == archbuilder_commands::sun::SUN_STUDY
                     || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
                     || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE
@@ -5091,7 +5092,11 @@ impl WallInteraction {
             || command == archbuilder_commands::run::PIPE_CREATE
             || command == archbuilder_commands::run::TRAY_CREATE
             || command == archbuilder_commands::run::CONDUIT_CREATE
-            || command == archbuilder_commands::walk::VIEW_CREATE_WALK)
+            || command == archbuilder_commands::walk::VIEW_CREATE_WALK
+            || command == archbuilder_commands::seating::SEATING_PLACE
+            || command == archbuilder_commands::lettering::LETTERING_PLACE
+            || command == archbuilder_commands::hearth::FIREPLACE_PLACE
+            || command == archbuilder_commands::hearth::POOL_CREATE)
             && let Some((storey, _)) = self.working_storey(&snapshot, cx.selection())
         {
             preset.insert("storey".into(), serde_json::Value::from(storey.to_string()));

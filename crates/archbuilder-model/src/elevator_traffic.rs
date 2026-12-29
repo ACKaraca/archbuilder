@@ -164,7 +164,7 @@ pub struct Building {
 
 /// The people that live or work on `storey`: one more than the bedrooms for every kitchen, or
 /// what the rooms say, or one on every ten square meters.
-fn people(
+pub(crate) fn people(
     snapshot: &Snapshot,
     storey: ObjectId,
     spaces: &BTreeMap<ObjectId, (ObjectId, loads::Space)>,

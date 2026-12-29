@@ -215,6 +215,10 @@ pub struct Stretch {
     pub base: f64,
     /// Its height.
     pub height: f64,
+    /// The wall.
+    pub wall: ObjectId,
+    /// The thickness of the wall.
+    pub depth: f64,
 }
 
 /// Glass in an outside wall of a room.
@@ -232,6 +236,8 @@ pub struct Opening {
     pub sill: f64,
     /// The thickness of the wall it is in.
     pub depth: f64,
+    /// The wall it is in.
+    pub wall: ObjectId,
 }
 
 /// A door, a window or a panel of a curtain wall: the place of its middle along the wall, its
@@ -494,6 +500,7 @@ impl Shell<'_> {
                             height: hole.height,
                             sill: level + w.base_offset + hole.sill,
                             depth: w.thickness,
+                            wall: side.wall,
                         });
                     }
                     Filling::Door | Filling::Panel => through += opening * design.door,
@@ -519,6 +526,8 @@ impl Shell<'_> {
                 normal: side.normal,
                 base: level,
                 height,
+                wall: side.wall,
+                depth: thickness,
             });
         }
         through

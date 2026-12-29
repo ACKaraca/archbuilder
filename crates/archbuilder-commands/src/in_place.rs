@@ -240,7 +240,7 @@ fn value_invalid() -> Error {
     Error::new(codes::VALUE_INVALID)
 }
 
-fn number(v: f64) -> Stored {
+pub(crate) fn number(v: f64) -> Stored {
     Stored::Literal(Evaluated::Number(v))
 }
 
@@ -248,7 +248,7 @@ fn turkish(ctx: &Context<'_>) -> bool {
     language(ctx).to_ascii_lowercase().starts_with("tr")
 }
 
-fn meters(ctx: &Context<'_>, q: Option<&QuantityParam>, or: f64) -> Result<f64> {
+pub(crate) fn meters(ctx: &Context<'_>, q: Option<&QuantityParam>, or: f64) -> Result<f64> {
     let v = q.map_or(Ok(or), |q| crate::length(ctx, q).map(|q| q.value()))?;
     if v.is_finite() {
         Ok(v)
@@ -286,7 +286,7 @@ fn low_and_high(points: &[P]) -> (P, P) {
 }
 
 /// A profile of fixed points, counterclockwise.
-fn profile(key: String, axis: Axis, mut points: Vec<P>) -> ProfileDef {
+pub(crate) fn profile(key: String, axis: Axis, mut points: Vec<P>) -> ProfileDef {
     if floor::signed_area(&points) < 0.0 {
         points.reverse();
     }
@@ -299,7 +299,7 @@ fn profile(key: String, axis: Axis, mut points: Vec<P>) -> ProfileDef {
 }
 
 /// Fixed corners in their order, rounded with `radius`.
-fn vertices(points: Vec<P>, radius: Option<f64>) -> Vec<Vertex> {
+pub(crate) fn vertices(points: Vec<P>, radius: Option<f64>) -> Vec<Vertex> {
     points
         .into_iter()
         .map(|[u, v]| Vertex {
@@ -319,7 +319,7 @@ fn radius_of(ctx: &Context<'_>, q: Option<&QuantityParam>) -> Result<Option<f64>
     Ok((r > 0.0).then_some(r))
 }
 
-fn form(key: String, profile: String, from: &str) -> FormDef {
+pub(crate) fn form(key: String, profile: String, from: &str) -> FormDef {
     FormDef {
         key,
         kind: FormKind::Solid,
@@ -424,7 +424,7 @@ fn add_body(
 }
 
 /// A definition without geometry, with one type.
-fn empty(
+pub(crate) fn empty(
     ctx: &mut Context<'_>,
     category: Option<&str>,
     name: Option<String>,
@@ -491,7 +491,7 @@ fn empty(
 }
 
 /// Loads `def` as a new family; its record and the first of its types.
-fn load(ctx: &mut Context<'_>, def: &Definition) -> Result<(ObjectId, ObjectId)> {
+pub(crate) fn load(ctx: &mut Context<'_>, def: &Definition) -> Result<(ObjectId, ObjectId)> {
     commit(
         ctx,
         CommitFamily {
@@ -660,6 +660,39 @@ fn sweep(ctx: &mut Context<'_>, p: SweepBody) -> Result<Drawn> {
         )
     });
     put(ctx, &def, storey.id, at, offset)
+}
+
+/// Places a family of bodies that run level beside each other: each is an outline `[v, z]` from
+/// `u` to `u` of the frame at `origin`, whose `u` runs along `along` and whose `v` goes to its left.
+pub(crate) fn beside(
+    ctx: &mut Context<'_>,
+    (storey, offset): (ObjectId, f64),
+    (origin, along): (P, P),
+    bodies: &[([f64; 2], Vec<P>)],
+    name: String,
+) -> Result<ObjectId> {
+    let mut def = empty(ctx, None, Some(name))?;
+    for (k, ([from, to], outline)) in bodies.iter().enumerate() {
+        let (path, section) = (format!("path{}", k + 1), format!("section{}", k + 1));
+        let on = |u: f64| [along[0] * u, along[1] * u];
+        def.profiles.push(ProfileDef {
+            open: true,
+            vertices: vertices(vec![on(*from), on(*to)], None),
+            ..profile(path.clone(), Axis::Z, Vec::new())
+        });
+        def.profiles
+            // A section goes to the right of its path.
+            .push(profile(
+                section.clone(),
+                Axis::X,
+                outline.iter().map(|p| [-p[0], p[1]]).collect(),
+            ));
+        def.forms.push(FormDef {
+            path: Some(path),
+            ..form(format!("body{}", k + 1), section, origin_key(Axis::Z))
+        });
+    }
+    Ok(put(ctx, &def, storey, origin, offset)?.component.0)
 }
 
 /// The component a body is added to or cut from, with its family and definition.

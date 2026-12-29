@@ -177,6 +177,7 @@ fn one(ctx: &mut Context<'_>, id: ObjectId) -> Result<ObjectId> {
             kind: "schedule".to_owned(),
             schedule: Some(IdParam(schedule)),
             road: None,
+            system: None,
             viewport: None,
             x: Some(BORDER + TITLE / 4.0),
             y: Some(y),

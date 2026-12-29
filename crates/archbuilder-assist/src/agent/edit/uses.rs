@@ -117,6 +117,11 @@ const WORDS: &[(Use, &[&str])] = &[
     ),
 ];
 
+/// The uses names tell.
+pub(in crate::agent) fn all() -> impl Iterator<Item = Use> {
+    WORDS.iter().map(|(u, _)| *u)
+}
+
 /// The use a room's name tells.
 pub(in crate::agent) fn of_name(name: &str) -> Option<Use> {
     let name = fold(name);

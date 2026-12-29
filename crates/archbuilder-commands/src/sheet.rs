@@ -16,7 +16,7 @@ use arc_doc::{FieldPath, Value};
 use archbuilder_model::sheet::{self, Item, ItemKind, Sheet, Viewport};
 use archbuilder_model::sheet_layout;
 use archbuilder_model::types::{
-    PLAN_VIEW, SCHEDULE, SHEET, SHEET_ITEM, SHEET_SET as SHEET_SET_TYPE, SHEET_VIEWPORT,
+    PLAN_VIEW, SCHEDULE, SHEET, SHEET_ITEM, SHEET_SET as SHEET_SET_TYPE, SHEET_VIEWPORT, SYSTEM,
 };
 use archbuilder_model::{drawing, spatial};
 use schemars::JsonSchema;
@@ -357,7 +357,7 @@ pub struct RemoveView {
 pub struct PlaceItem {
     /// The sheet.
     pub sheet: IdParam,
-    /// `schedule`, `north_arrow`, `scale_bar`, `single_line`, `risers`, `legend`, `keynotes`,
+    /// `schedule`, `north_arrow`, `scale_bar`, `single_line`, `risers`, `isometric` (of a system), `legend`, `keynotes`,
     /// `figures` (the development ratios and the areas of the project), `columns` (the setting
     /// out of the columns), `payment` (the last interim payment) or `road` (the long section and
     /// the cross sections of a road).
@@ -368,6 +368,9 @@ pub struct PlaceItem {
     /// The road a `road` item shows; else the selected one, else the first.
     #[serde(default)]
     pub road: Option<IdParam>,
+    /// The system an `isometric` item shows.
+    #[serde(default)]
+    pub system: Option<IdParam>,
     /// The viewport, on the same sheet, whose scale a `scale_bar` measures; any one of the sheet
     /// for `keynotes` and for a `legend`, which finds its own place without `x` and `y`.
     #[serde(default)]
@@ -615,6 +618,10 @@ pub(crate) fn place_item(ctx: &mut Context<'_>, p: PlaceItem) -> Result<ItemPlac
     let schedule = match (kind, p.schedule) {
         (ItemKind::Schedule, Some(s)) => Some(expect(ctx.snapshot(), s.0, SCHEDULE)?.id),
         (ItemKind::Schedule, None) => return Err(Error::new(codes::VALUE_INVALID)),
+        (ItemKind::Isometric, _) => {
+            let system = p.system.ok_or_else(|| Error::new(codes::VALUE_INVALID))?;
+            Some(expect(ctx.snapshot(), system.0, SYSTEM)?.id)
+        }
         (ItemKind::Road, _) => Some(crate::earth::road_of(ctx, p.road)?),
         _ => None,
     };

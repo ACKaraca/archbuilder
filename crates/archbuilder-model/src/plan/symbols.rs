@@ -106,7 +106,7 @@ pub enum Sign {
 }
 
 /// The symbols told apart by the predefined type a family names for exchange files.
-const BY_TYPE: [(&str, Sign); 30] = [
+const BY_TYPE: [(&str, Sign); 32] = [
     ("PULLBOX", Sign::Junction),
     ("STOPCOCK", Sign::BallValve),
     ("CHECK", Sign::CheckValve),
@@ -116,6 +116,8 @@ const BY_TYPE: [(&str, Sign); 30] = [
     ("STRAINER", Sign::Strainer),
     ("WATERMETER", Sign::Meter),
     ("ENERGYMETER", Sign::Meter),
+    ("GASMETER", Sign::Meter),
+    ("SAFETYCUTOFF", Sign::ControlValve),
     ("BALANCINGDAMPER", Sign::Damper),
     ("FIREDAMPER", Sign::FireDamper),
     ("SMOKEDAMPER", Sign::FireDamper),
@@ -322,7 +324,7 @@ impl Sign {
             "ALARMPANEL" => return Some(Self::AlarmPanel),
             "HOSEREEL" => return Some(Self::HoseReel),
             "FIREEXTINGUISHER" => return Some(Self::Extinguisher),
-            "MANIFOLD" => return None,
+            "MANIFOLD" | "GASHOB" | "GRILLE" | "FLUETERMINAL" => return None,
             _ => {}
         }
         if let Some((_, sign)) = BY_TYPE.iter().find(|(name, _)| *name == named) {

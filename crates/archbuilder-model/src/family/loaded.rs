@@ -664,10 +664,15 @@ pub fn check_components(snapshot: &Snapshot, only: Option<&[ObjectId]>) -> Resul
                     Some(arc_base::error::Value::Text(t)) => t.clone(),
                     _ => String::new(),
                 };
+                let cause = match e.arguments().get("reason") {
+                    Some(arc_base::error::Value::Text(t)) => t.clone(),
+                    _ => String::new(),
+                };
                 Error::new(codes::FAMILY_EVALUATION)
                     .with_arg("instance", id)
                     .with_arg("reason", e.code())
                     .with_arg("form", form)
+                    .with_arg("cause", cause)
             });
         }
     }

@@ -10,7 +10,7 @@ use super::{
 };
 
 /// The accessories that stand in a run: key, category, length, entity and predefined type.
-const IN_LINE: [(&str, Category, f64, &str, &str); 18] = {
+const IN_LINE: [(&str, Category, f64, &str, &str); 20] = {
     use Category::{DuctAccessory as Duct, ElectricalEquipment as Cable, PipeAccessory as Pipe};
     [
         ("valve", Pipe, 0.12, "IfcValve", "ISOLATING"),
@@ -28,6 +28,8 @@ const IN_LINE: [(&str, Category, f64, &str, &str); 18] = {
         ("strainer", Pipe, 0.12, "IfcFilter", "STRAINER"),
         ("water_meter", Pipe, 0.19, "IfcFlowMeter", "WATERMETER"),
         ("energy_meter", Pipe, 0.19, "IfcFlowMeter", "ENERGYMETER"),
+        ("gas_meter", Pipe, 0.25, "IfcFlowMeter", "GASMETER"),
+        ("quake_valve", Pipe, 0.16, "IfcValve", "SAFETYCUTOFF"),
         ("volume_damper", Duct, 0.15, "IfcDamper", "BALANCINGDAMPER"),
         ("fire_damper", Duct, 0.3, "IfcDamper", "FIREDAMPER"),
         ("smoke_damper", Duct, 0.3, "IfcDamper", "SMOKEDAMPER"),
@@ -48,10 +50,11 @@ const IN_LINE: [(&str, Category, f64, &str, &str); 18] = {
 
 /// The devices that stand by themselves: key, category, width, depth, height, entity and type.
 type Device = (&'static str, Category, [f64; 3], &'static str, &'static str);
-const DEVICES: [Device; 24] = {
+const DEVICES: [Device; 35] = {
     use Category::{
-        DataDevice as Data, ElectricalEquipment as Equipment, FireAlarmDevice as Fire,
-        LightingFixture as Light, MechanicalEquipment as Mechanical, Sprinkler as Water,
+        AirTerminal as Air, DataDevice as Data, ElectricalEquipment as Equipment,
+        FireAlarmDevice as Fire, LightingFixture as Light, MechanicalEquipment as Mechanical,
+        Sprinkler as Water,
     };
     [
         (
@@ -216,8 +219,95 @@ const DEVICES: [Device; 24] = {
             "IfcCommunicationsAppliance",
             "NETWORKHUB",
         ),
+        (
+            "combi_boiler",
+            Mechanical,
+            [0.42, 0.33, 0.72],
+            "IfcBoiler",
+            "COMBI",
+        ),
+        (
+            "gas_water_heater",
+            Mechanical,
+            [0.36, 0.25, 0.65],
+            "IfcBoiler",
+            "GASWATERHEATER",
+        ),
+        (
+            "gas_hob",
+            Mechanical,
+            [0.58, 0.51, 0.06],
+            "IfcUnitaryEquipment",
+            "GASHOB",
+        ),
+        (
+            "gas_detector",
+            Fire,
+            [0.1, 0.05, 0.12],
+            "IfcSensor",
+            "GASSENSOR",
+        ),
+        (
+            "co_detector",
+            Fire,
+            [0.1, 0.05, 0.1],
+            "IfcSensor",
+            "COSENSOR",
+        ),
+        (
+            "wall_flue",
+            Mechanical,
+            [0.1, 0.5, 0.1],
+            "IfcUnitaryEquipment",
+            "FLUETERMINAL",
+        ),
+        (
+            "vent_grille",
+            Air,
+            [0.2, 0.03, 0.15],
+            "IfcAirTerminal",
+            "GRILLE",
+        ),
+        (
+            "water_tank",
+            Mechanical,
+            [2.0, 1.5, 2.0],
+            "IfcUnitaryEquipment",
+            "WATERTANK",
+        ),
+        (
+            "booster_set",
+            Mechanical,
+            [1.2, 0.7, 1.2],
+            "IfcPump",
+            "BOOSTERSET",
+        ),
+        (
+            "hot_water_store",
+            Mechanical,
+            [0.8, 0.8, 1.6],
+            "IfcUnitaryEquipment",
+            "HOTWATERSTORE",
+        ),
+        (
+            "expansion_vessel",
+            Mechanical,
+            [0.6, 0.6, 0.9],
+            "IfcUnitaryEquipment",
+            "EXPANSIONVESSEL",
+        ),
     ]
 };
+
+/// Whether every piece of the family `key` has its own size: a terminal is as long as the wall it
+/// goes through is thick, and tanks are as large as the building asks.
+pub(super) fn is_sized_by_piece(key: &str) -> bool {
+    is_in_line(key)
+        || matches!(
+            key,
+            "wall_flue" | "water_tank" | "booster_set" | "hot_water_store" | "expansion_vessel"
+        )
+}
 
 /// Whether the family `key` stands in a run and takes its size.
 pub(super) fn is_in_line(key: &str) -> bool {
@@ -315,6 +405,13 @@ fn pipe(key: &str) -> Vec<Part> {
             (l(-0.05), h(0.3, 0.0)),
         )),
         "water_meter" => out.push(stem(0.045, 0.0, 0.05)),
+        // The case hangs in front of the pipe.
+        "gas_meter" => out.push(bx(
+            about(w(0.5, 0.0), 0.1),
+            (d(0.0, -0.08), d(1.0, 0.08)),
+            (l(-0.26), l(-0.03)),
+        )),
+        "quake_valve" => out.push(stem(0.04, 0.0, 0.07)),
         "energy_meter" => out.push(bx(
             about(w(0.5, 0.0), 0.06),
             about(d(0.5, 0.0), 0.04),
@@ -379,6 +476,71 @@ fn device(key: &str) -> Vec<Part> {
             disc_of(0.5, (h(0.4, 0.0), h(1.0, 0.0))),
             disc_of(0.3, (l(0.0), h(0.4, 0.0))),
         ],
+        "wall_flue" => vec![
+            Part {
+                round: true,
+                axis: Axis::Y,
+                x: FW,
+                y: FD,
+                z: FH,
+                cut: false,
+                slot: super::BODY,
+            },
+            // The cage at its outer end.
+            Part {
+                round: true,
+                axis: Axis::Y,
+                x: (l(-0.02), w(1.0, 0.02)),
+                y: (l(0.0), l(0.05)),
+                z: (l(-0.02), h(1.0, 0.02)),
+                cut: false,
+                slot: super::BODY,
+            },
+        ],
+        "gas_hob" => {
+            let mut out = vec![bx(FW, FD, (l(0.0), h(0.7, 0.0)))];
+            for (x, y) in [(0.27, 0.28), (0.73, 0.28), (0.27, 0.72), (0.73, 0.72)] {
+                out.push(disc(
+                    about(w(x, 0.0), 0.08),
+                    about(d(y, 0.0), 0.08),
+                    (h(0.7, 0.0), h(1.0, 0.0)),
+                ));
+            }
+            out
+        }
+        "water_tank" => vec![
+            bx(FW, FD, (l(0.1), h(1.0, 0.0))),
+            // Two beams under it and the cover of the way in.
+            bx((w(0.1, 0.0), w(0.2, 0.0)), FD, (l(0.0), l(0.1))),
+            bx((w(0.8, 0.0), w(0.9, 0.0)), FD, (l(0.0), l(0.1))),
+            disc(
+                about(w(0.5, 0.0), 0.3),
+                about(d(0.5, 0.0), 0.3),
+                (h(1.0, 0.0), h(1.0, 0.06)),
+            ),
+        ],
+        "booster_set" => {
+            let mut out = vec![
+                bx(FW, FD, (l(0.0), l(0.1))),
+                bx(
+                    (w(0.35, 0.0), w(0.65, 0.0)),
+                    (d(1.0, -0.15), d(1.0, 0.0)),
+                    (l(0.1), h(1.0, 0.0)),
+                ),
+            ];
+            for x in [0.2, 0.5, 0.8] {
+                out.push(disc(
+                    about(w(x, 0.0), 0.1),
+                    about(d(0.4, 0.0), 0.1),
+                    (l(0.1), h(0.8, 0.0)),
+                ));
+            }
+            out
+        }
+        "hot_water_store" | "expansion_vessel" => vec![
+            disc_of(0.4, (l(0.0), l(0.1))),
+            disc_of(0.5, (l(0.1), h(1.0, 0.0))),
+        ],
         "access_point" => vec![disc_of(0.5, FH)],
         "water_heater" => vec![disc_of(0.5, FH)],
         "fire_extinguisher" => vec![
@@ -406,6 +568,7 @@ fn device(key: &str) -> Vec<Part> {
 }
 
 /// Where runs join the family `key`.
+#[allow(clippy::too_many_lines, reason = "one table")]
 pub(super) fn joints(key: &str) -> Vec<Joint> {
     let (mx, my, mz) = (w(0.5, 0.0), d(0.5, 0.0), h(0.5, 0.0));
     if let Some((_, category, ..)) = IN_LINE.iter().find(|f| f.0 == key) {
@@ -470,7 +633,75 @@ pub(super) fn joints(key: &str) -> Vec<Joint> {
                 "heating_return",
             ),
         ],
-        "fire_extinguisher" => Vec::new(),
+        "combi_boiler" => {
+            let mut out: Vec<Joint> = [
+                (0.12, "out", 0.022, "heating_supply"),
+                (0.3, "out", 0.015, "hot_water"),
+                (0.5, "in", 0.02, "gas"),
+                (0.7, "in", 0.015, "cold_water"),
+                (0.88, "in", 0.022, "heating_return"),
+            ]
+            .into_iter()
+            .map(|(x, flow, size, class)| {
+                ("pipe", flow, "z-", [w(x, 0.0), my, l(0.0)], size, class)
+            })
+            .collect();
+            out.push(("duct", "out", "z+", top, 0.1, "exhaust"));
+            out
+        }
+        "gas_water_heater" => vec![
+            (
+                "pipe",
+                "in",
+                "z-",
+                [w(0.2, 0.0), my, l(0.0)],
+                0.015,
+                "cold_water",
+            ),
+            ("pipe", "in", "z-", [w(0.5, 0.0), my, l(0.0)], 0.02, "gas"),
+            (
+                "pipe",
+                "out",
+                "z-",
+                [w(0.8, 0.0), my, l(0.0)],
+                0.015,
+                "hot_water",
+            ),
+            ("duct", "out", "z+", top, 0.13, "exhaust"),
+        ],
+        "gas_hob" => vec![(
+            "pipe",
+            "in",
+            "y+",
+            [w(0.85, 0.0), d(1.0, 0.0), h(0.3, 0.0)],
+            0.015,
+            "gas",
+        )],
+        "wall_flue" => vec![("duct", "in", "y+", back, 0.1, "exhaust")],
+        "water_tank" => vec![
+            ("pipe", "in", "z+", top, 0.032, "cold_water"),
+            (
+                "pipe",
+                "out",
+                "x+",
+                [w(1.0, 0.0), my, l(0.2)],
+                0.05,
+                "cold_water",
+            ),
+        ],
+        "booster_set" => [("in", "x-", l(0.0)), ("out", "x+", w(1.0, 0.0))]
+            .map(|(flow, way, x)| ("pipe", flow, way, [x, my, l(0.2)], 0.05, "cold_water"))
+            .to_vec(),
+        "hot_water_store" => [
+            ("in", "x-", l(0.0), 0.15, "cold_water"),
+            ("out", "x-", l(0.0), 0.9, "hot_water"),
+            ("in", "x+", w(1.0, 0.0), 0.6, "heating_supply"),
+            ("out", "x+", w(1.0, 0.0), 0.2, "heating_return"),
+        ]
+        .map(|(flow, way, x, z, class)| ("pipe", flow, way, [x, my, h(z, 0.0)], 0.028, class))
+        .to_vec(),
+        "expansion_vessel" => vec![("pipe", "both", "z+", top, 0.022, "heating_return")],
+        "vent_grille" | "fire_extinguisher" => Vec::new(),
         key if DEVICES.iter().any(|f| f.0 == key) => {
             vec![("cable", "in", "z+", top, 0.02, "")]
         }
@@ -525,6 +756,16 @@ pub(super) fn ratings(key: &str) -> &'static [Rating] {
             ("voltage", "Voltage (V)", "Gerilim (V)", 230.0),
             ("poles", "Poles", "Kutup sayısı", 1.0),
         ],
+        "combi_boiler" => &[("gas_flow", "Gas flow (m³/h)", "Gaz debisi (m³/h)", 2.8)],
+        "gas_water_heater" => &[("gas_flow", "Gas flow (m³/h)", "Gaz debisi (m³/h)", 2.4)],
+        "gas_hob" => &[("gas_flow", "Gas flow (m³/h)", "Gaz debisi (m³/h)", 1.0)],
+        "gas_meter" => &[(
+            "greatest_flow",
+            "Greatest flow (m³/h)",
+            "En büyük debi (m³/h)",
+            6.0,
+        )],
+        "booster_set" => load!(1500.0, 400.0, 3.0),
         "ev_charger" => load!(7400.0, 230.0, 1.0),
         "water_heater" => load!(2000.0, 230.0, 1.0),
         "split_outdoor" => load!(1500.0, 230.0, 1.0),

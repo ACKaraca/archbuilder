@@ -102,12 +102,20 @@ pub const TYPED_WORDS: &[&str] = &[
     "frame",
     "drainage",
     "firewater",
+    "gas",
+    "plantroom",
     "lowvoltage",
     "cables",
     "kitchen",
     "bilingual",
     "precast",
     "envelope",
+    "seating",
+    "lettering",
+    "fireplace",
+    "escapelights",
+    "furnish",
+    "bridges",
     "solar",
     "freeform",
     "lateral",
@@ -696,6 +704,39 @@ fn services_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-escape-lights",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-escape-lights-hint",
+                        }),
+                        "escapelights",
+                        "escape-lighting",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-gas",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-gas-hint",
+                        }),
+                        "gas",
+                        "gas",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-plant-room",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-plant-room-hint",
+                        }),
+                        "plantroom",
+                        "plant-room",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-low-voltage",
                         },
                         Some(Message {
@@ -736,6 +777,17 @@ fn services_tab() -> CommandTab {
                         }),
                         "envelope",
                         "envelope",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-bridges",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-bridges-hint",
+                        }),
+                        "bridges",
+                        "bridges",
                         ButtonSize::Large,
                     ),
                     icon_button(
@@ -824,6 +876,17 @@ fn services_tab() -> CommandTab {
                         }),
                         archbuilder_commands::run_drawings::RUN_DRAW_RISERS,
                         "circuit",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-run-draw-isometric",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-run-draw-isometric-hint",
+                        }),
+                        archbuilder_commands::run_drawings::RUN_DRAW_ISOMETRIC,
+                        "isometric",
                         ButtonSize::Small,
                     ),
                     icon_button(
@@ -1702,6 +1765,50 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             "kitchen",
                             "kitchen",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-furnish",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-furnish-hint",
+                            }),
+                            "furnish",
+                            "furnish",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-seating",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-seating-hint",
+                            }),
+                            "seating",
+                            "seating",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-lettering",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-lettering-hint",
+                            }),
+                            "lettering",
+                            "lettering",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-hearth",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-hearth-hint",
+                            }),
+                            "fireplace",
+                            "hearth",
                             ButtonSize::Large,
                         ),
                         icon_button(
@@ -4607,6 +4714,15 @@ pub fn icons() -> Vec<(String, String)> {
         "cable-tray",
         "fire-water",
         "low-voltage",
+        "gas",
+        "plant-room",
+        "seating",
+        "lettering",
+        "hearth",
+        "escape-lighting",
+        "furnish",
+        "bridges",
+        "isometric",
         "terrain-file",
         "setout",
         "sun-study",

@@ -94,6 +94,7 @@ pub mod elevator;
 pub mod elevator_traffic;
 pub mod envelope;
 pub mod error;
+pub mod escape_lighting;
 pub mod explode;
 pub mod expr;
 pub mod fabrication;
@@ -113,6 +114,7 @@ pub mod foundation;
 pub mod frame;
 pub mod frame_diagram;
 pub mod framing;
+pub mod gas;
 pub mod geo;
 pub mod grading;
 pub mod graph;
@@ -127,6 +129,7 @@ pub mod hold;
 pub mod hourly;
 pub mod insert;
 pub mod insulation;
+pub mod isometric;
 pub mod join;
 pub mod key_table;
 pub mod keynote;
@@ -163,6 +166,7 @@ pub mod photo_match;
 pub mod photometry;
 pub mod pick;
 pub mod plan;
+pub mod plant_room;
 pub mod precast;
 pub mod pressure;
 pub mod price_analysis;
@@ -189,12 +193,14 @@ pub mod roof_edge;
 pub mod roof_extrusion;
 pub mod room;
 pub mod room_labels;
+pub mod room_layout;
 pub mod room_survey;
 pub mod run;
 pub mod sash;
 pub mod scan_build;
 pub mod schedule;
 mod schedule_docs;
+pub mod seating;
 pub mod section_datums;
 pub mod selection;
 pub mod separation;
@@ -221,6 +227,7 @@ pub mod tag_layout;
 pub mod targets;
 pub mod terrain;
 pub mod texture;
+pub mod thermal_bridge;
 mod tidy;
 pub mod tiling;
 pub mod timber;
@@ -477,6 +484,16 @@ pub mod defaults {
             "Fabrication"
         };
         format!("{word} {n}")
+    }
+
+    /// The name of the sheet with the isometric of the system called `system`.
+    #[must_use]
+    pub fn isometric(language: &str, system: &str) -> String {
+        if turkish(language) {
+            format!("İzometri: {system}")
+        } else {
+            format!("Isometric: {system}")
+        }
     }
 
     /// The name of the sheet with the riser diagram.

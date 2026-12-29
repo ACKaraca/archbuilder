@@ -1764,7 +1764,7 @@ pub mod sheet_item {
     pub const X: usize = 1;
     /// The y on the sheet, in millimeters: the top of a schedule, else the center of the symbol.
     pub const Y: usize = 2;
-    /// The schedule shown (a schedule item) or the road (its sections).
+    /// The schedule shown (a schedule item), the road (its sections) or the system (its isometric).
     pub const SCHEDULE: usize = 3;
     /// The viewport whose scale a scale bar measures (a scale bar).
     pub const VIEWPORT: usize = 4;
@@ -3484,9 +3484,11 @@ fn sheet_item_fields() -> Vec<FieldDecl> {
             .with_bound(real((-100_000.0, 100_000.0)))
             .in_aspect("geometry")
     };
-    // An item whose schedule, road or viewport is gone goes with it.
+    // An item whose schedule, road, system or viewport is gone goes with it.
     let mut schedule = reference_to(SCHEDULE);
-    schedule.targets.extend(TypeKey::new(SITE_REGION));
+    schedule
+        .targets
+        .extend([SITE_REGION, SYSTEM].into_iter().flat_map(TypeKey::new));
     schedule.rule.on_delete = OnDelete::Cascade;
     schedule.rule.cardinality = Cardinality::Optional;
     let mut viewport = reference_to(SHEET_VIEWPORT);
