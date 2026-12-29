@@ -207,6 +207,18 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "curve_radius",
+        Message {
+            message_id: "ab-prop-curve-radius",
+        },
+    ),
+    (
+        "road_heights",
+        Message {
+            message_id: "ab-prop-road-heights",
+        },
+    ),
+    (
         "road_length",
         Message {
             message_id: "ab-prop-road-length",
@@ -3988,6 +4000,12 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "shoring",
+        Message {
+            message_id: "ab-tool-shore",
+        },
+    ),
+    (
         "purlin",
         Message {
             message_id: "ab-prop-struct-purlin",
@@ -5464,6 +5482,8 @@ fn shown(
                                 "batter",
                                 "cross_slope",
                                 "one_sided",
+                                "curve_radius",
+                                "road_heights",
                             ]);
                         }
                         if r.stalls.is_none() {

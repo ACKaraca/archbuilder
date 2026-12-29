@@ -1713,7 +1713,7 @@ pub mod sheet_item {
     pub const X: usize = 1;
     /// The y on the sheet, in millimeters: the top of a schedule, else the center of the symbol.
     pub const Y: usize = 2;
-    /// The schedule shown (a schedule item).
+    /// The schedule shown (a schedule item) or the road (its sections).
     pub const SCHEDULE: usize = 3;
     /// The viewport whose scale a scale bar measures (a scale bar).
     pub const VIEWPORT: usize = 4;
@@ -2297,6 +2297,10 @@ pub mod site_region {
     pub const CROSS: usize = 17;
     /// Whether a road falls to its right side only.
     pub const ONE_SIDED: usize = 18;
+    /// The radius of the vertical curves of a road, in meters.
+    pub const CURVE: usize = 19;
+    /// The heights of a road, records of the way along its axis and the height.
+    pub const HEIGHTS: usize = 20;
 }
 
 /// Field positions of `archbuilder.mass`.
@@ -3396,8 +3400,9 @@ fn sheet_item_fields() -> Vec<FieldDecl> {
             .with_bound(real((-100_000.0, 100_000.0)))
             .in_aspect("geometry")
     };
-    // An item whose schedule or viewport is gone goes with it.
+    // An item whose schedule, road or viewport is gone goes with it.
     let mut schedule = reference_to(SCHEDULE);
+    schedule.targets.extend(TypeKey::new(SITE_REGION));
     schedule.rule.on_delete = OnDelete::Cascade;
     schedule.rule.cardinality = Cardinality::Optional;
     let mut viewport = reference_to(SHEET_VIEWPORT);
@@ -5137,17 +5142,33 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         }
         SITE_REGION => {
             use crate::road::{GRADE_RANGE, RADIUS_RANGE, WIDTH_RANGE};
-            vec![vec![
-                optional_length("road_width", WIDTH_RANGE),
-                optional_length("walk_width", (0.0, WIDTH_RANGE.1)),
-                optional_length("road_radius", RADIUS_RANGE),
-                optional_number("road_grade", GRADE_RANGE),
-                optional_number("batter", crate::grading::BATTER_RANGE),
-                optional_number("cross_slope", crate::road::CROSS_RANGE),
-                FieldDecl::new("one_sided", ValueType::Bool)
-                    .optional()
-                    .in_aspect("geometry"),
-            ]]
+            let height = ValueType::Record(vec![
+                length_field("along", Some(real(COORDINATE_RANGE))),
+                length_field("height", Some(real(COORDINATE_RANGE))),
+            ]);
+            let heights = FieldDecl::new("road_heights", ValueType::List(Box::new(height)))
+                .optional()
+                .with_bound(Bound::Length {
+                    max: crate::road::MAX_HEIGHTS as u64,
+                })
+                .in_aspect("geometry");
+            vec![
+                vec![
+                    optional_length("road_width", WIDTH_RANGE),
+                    optional_length("walk_width", (0.0, WIDTH_RANGE.1)),
+                    optional_length("road_radius", RADIUS_RANGE),
+                    optional_number("road_grade", GRADE_RANGE),
+                    optional_number("batter", crate::grading::BATTER_RANGE),
+                    optional_number("cross_slope", crate::road::CROSS_RANGE),
+                    FieldDecl::new("one_sided", ValueType::Bool)
+                        .optional()
+                        .in_aspect("geometry"),
+                ],
+                vec![
+                    optional_length("curve_radius", crate::road::CURVE_RANGE),
+                    heights,
+                ],
+            ]
         }
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
         MATERIAL => vec![crate::material::texture_fields()],
@@ -5941,6 +5962,8 @@ mod tests {
                     ("batter", site_region::BATTER),
                     ("cross_slope", site_region::CROSS),
                     ("one_sided", site_region::ONE_SIDED),
+                    ("curve_radius", site_region::CURVE),
+                    ("road_heights", site_region::HEIGHTS),
                 ],
             ),
             (

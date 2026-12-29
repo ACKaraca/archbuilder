@@ -89,7 +89,8 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 24] = [
+const PROMPTED: [&str; 25] = [
+    archbuilder_commands::road_levels::ROAD_LEVEL,
     archbuilder_commands::walk::VIEW_CREATE_WALK,
     COLUMN_LEAN,
     BEAM_BEND,
@@ -4973,6 +4974,13 @@ impl WallInteraction {
                 ));
             }
             preset.insert((*param).into(), serde_json::json!(ids));
+        }
+        if command == archbuilder_commands::road_levels::ROAD_LEVEL {
+            let roads = archbuilder_model::road::all(&snapshot);
+            let is = |id: &&ObjectId| roads.iter().any(|(road, _)| road == *id);
+            if let Some(id) = cx.selection().iter().find(is) {
+                preset.insert("road".into(), serde_json::Value::from(id.to_string()));
+            }
         }
         if command == archbuilder_io::underlay::UNDERLAY_ALIGN {
             // The selected one; the command finds the only one of the project itself.

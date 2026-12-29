@@ -1530,6 +1530,16 @@ does not show the inner layers.
    the pressure under the base change with it.
 4. Give the material of a column a higher concrete class. **Expect:** the laps of its bars get shorter.
 
+### 5.78 Profiles of roads and shoring
+
+1. Create a road over sloped ground, choose **Road height**, click a point of the road and type a height. **Expect:** the road passes that height
+   there, and its slopes meet in a curve. A larger **vertical curve radius** in the properties makes the curve longer.
+2. Let two roads cross and choose **Mark heights**. **Expect:** the plan shows the height of the middle and of each corner of the crossing.
+3. Open a sheet, choose **Add**, then **Road sections** and the road. **Expect:** a drawing of the ground and the road along it with a table of
+   heights, and the cross sections under it.
+4. Excavate a pit and choose **Shoring** with it selected. **Expect:** bored piles with capping beams and anchors stand around the pit.
+   The sizes are a start and no design.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

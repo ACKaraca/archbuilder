@@ -140,6 +140,9 @@ coded! {
         Brace = 5, "brace";
         /// A beam over a door, a window or another opening of a wall.
         Lintel = 6, "lintel";
+        /// A member that holds back the sides of a pit: an anchor or a beam on its piles. It is no
+        /// part of the frame of the building.
+        Shoring = 7, "shoring";
     }
 }
 

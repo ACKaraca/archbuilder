@@ -1204,6 +1204,30 @@ fn structural_size(snapshot: &Snapshot, object: &Object) -> Option<String> {
 #[must_use]
 pub fn elevation_at(snapshot: &Snapshot, view: ObjectId, p: [f64; 2]) -> Option<f64> {
     let storey = spatial::get(snapshot, view)?.header.owner?;
+    floor_at(snapshot, storey, p).or_else(|| {
+        spatial::buildings(snapshot)
+            .iter()
+            .flat_map(|b| spatial::storeys(snapshot, b.id))
+            .find(|s| s.storey.id == storey)
+            .map(|s| s.elevation())
+    })
+}
+
+/// Whether a floor of any storey lies over or under `p`.
+fn is_built(snapshot: &Snapshot, p: [f64; 2]) -> bool {
+    spatial::objects(snapshot, crate::types::FLOOR)
+        .iter()
+        .filter_map(|f| crate::floor::Derived::of(snapshot, f))
+        .any(|f| {
+            f.boundary
+                .loops
+                .first()
+                .is_some_and(|outline| crate::topo::contains(outline, p))
+        })
+}
+
+/// The highest top of the floors of `storey` at `p`.
+fn floor_at(snapshot: &Snapshot, storey: ObjectId, p: [f64; 2]) -> Option<f64> {
     let floors = spatial::objects(snapshot, crate::types::FLOOR)
         .into_iter()
         .filter(|f| f.header.owner == Some(storey));
@@ -1235,13 +1259,7 @@ pub fn elevation_at(snapshot: &Snapshot, view: ObjectId, p: [f64; 2]) -> Option<
             }
         }
     }
-    top.or_else(|| {
-        spatial::buildings(snapshot)
-            .iter()
-            .flat_map(|b| spatial::storeys(snapshot, b.id))
-            .find(|s| s.storey.id == storey)
-            .map(|s| s.elevation())
-    })
+    top
 }
 
 struct Pen<'a> {
@@ -1257,6 +1275,8 @@ struct Pen<'a> {
     decimals: Option<u8>,
     /// What the shapes of the detail components drawn so far look like.
     looks: std::collections::HashMap<String, Option<crate::detail_part::Look>>,
+    /// The ground with its pits and roads, read by the first spot beside the building.
+    ground: std::cell::OnceCell<Vec<crate::terrain::Piece>>,
 }
 
 /// The segments of the parallel lines at `angle`, `spacing` apart, inside the loop `points`.
@@ -2322,6 +2342,17 @@ impl Pen<'_> {
         });
     }
 
+    /// The height of the ground at `p`, beside the building.
+    fn outside(&self, p: [f64; 2]) -> Option<f64> {
+        let ground = self
+            .ground
+            .get_or_init(|| crate::site_region::ground(self.snapshot));
+        let piece = ground
+            .iter()
+            .find(|g| crate::topo::contains(&g.points, p))?;
+        (!is_built(self.snapshot, p)).then(|| piece.plane.z(p))
+    }
+
     /// A marker with its tip on the point, and the elevation above it.
     fn spot(&mut self, id: ObjectId, a: &Annotation, view: ObjectId, orphaned: bool) {
         let Some(anchor) = a.anchors.first() else {
@@ -2350,7 +2381,9 @@ impl Pen<'_> {
             let z = if side {
                 p[1]
             } else {
-                elevation_at(self.snapshot, view, p).unwrap_or_default()
+                self.outside(p)
+                    .or_else(|| elevation_at(self.snapshot, view, p))
+                    .unwrap_or_default()
             };
             crate::section_datums::level_text("", z, units, self.separator)
                 .trim()
@@ -2670,6 +2703,7 @@ fn draw(
         plain: style.plain,
         decimals: style.decimals,
         looks: std::collections::HashMap::new(),
+        ground: std::cell::OnceCell::new(),
     };
     for entry in entries {
         let orphaned = entry.state(snapshot) == State::Orphaned;

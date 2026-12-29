@@ -268,3 +268,142 @@ fn a_map_of_the_ground_colors_the_plan() {
     assert!(map(json!({"by": "slope", "bands": [6, 3]})).is_err());
     assert!(spatial::objects(&env.snapshot(), PAD).is_empty());
 }
+
+/// The height of the ground of the document at `p`.
+fn height(env: &Env, p: [f64; 2]) -> f64 {
+    use archbuilder_model::site_region;
+    site_region::height(&site_region::ground(&env.snapshot()), p)
+}
+
+#[test]
+fn a_road_runs_straight_between_its_heights_with_curves() {
+    let env = Env::new();
+    terrain(&env, 0.0, 0.0);
+    let road = env
+        .run(
+            "archbuilder.road.create",
+            json!({"points": [[-20, 0], [40, 0]], "width": 6, "curve_radius": 0}),
+        )
+        .unwrap()
+        .value["element"]
+        .clone();
+    let level = |params: Json| env.run("archbuilder.road.level", params);
+    let made = level(json!({"road": road, "at": [10, 0.5], "height": 1.5})).unwrap();
+    assert_eq!(made.value["heights"], json!([[30.0, 1.5]]));
+    // From the ground at one end to the height and down again.
+    assert!((height(&env, [10.0, 0.0]) - 1.5).abs() < 0.01);
+    assert!((height(&env, [-5.0, 0.0]) - 0.75).abs() < 0.01);
+    assert!(number(&made.value, "fill") > 6.0 * 60.0 * 0.75);
+    // 10 percent of change on 200 m: 20 m long, 0.25 m under the point where the slopes meet.
+    level(json!({"road": road, "curve_radius": 200.0})).unwrap();
+    assert!((height(&env, [10.0, 0.0]) - 1.25).abs() < 0.01);
+    // A height next to another one takes its place; the end of the road takes one too.
+    level(json!({"road": road, "at": [11, 0], "height": -1.0})).unwrap();
+    let both = level(json!({"road": road, "at": [40, 0], "height": 0.5})).unwrap();
+    assert_eq!(both.value["heights"].as_array().unwrap().len(), 2);
+    assert!((height(&env, [39.99, 0.0]) - 0.5).abs() < 0.01);
+    level(json!({"road": road, "remove": true})).unwrap();
+    assert!(height(&env, [10.0, 0.0]).abs() < 1.0e-6);
+    assert!(level(json!({"road": road, "at": [0, 0]})).is_err());
+}
+
+#[test]
+fn a_crossing_has_its_heights_in_the_plan_and_in_the_section_of_the_road() {
+    let env = Env::new();
+    // 5 % along x.
+    terrain(&env, 0.0, 3.0);
+    let road = |points: Json| {
+        let params = json!({"points": points, "width": 6, "curve_radius": 100});
+        let made = env.run("archbuilder.road.create", params).unwrap();
+        id(&made.value["element"])
+    };
+    let first = road(json!([[-15, 10], [35, 10]]));
+    let second = road(json!([[10, 35], [10, -15]]));
+    let s = env.snapshot();
+    let crossings = archbuilder_model::road::crossings(&s);
+    assert_eq!(crossings.len(), 1);
+    assert_eq!(crossings[0].roads, [first, second]);
+    assert_eq!(crossings[0].corners.len(), 4);
+    let marked = env.run("archbuilder.road.mark_heights", json!({})).unwrap();
+    // The ends of both, the middle and the four corners; not twice.
+    assert_eq!(marked.value["annotations"].as_array().unwrap().len(), 9);
+    let again = env.run("archbuilder.road.mark_heights", json!({})).unwrap();
+    assert!(again.value["annotations"].as_array().unwrap().is_empty());
+    let view = id(&marked.value["view"]);
+    let drawn = archbuilder_model::annotation::drawing(&env.snapshot(), view, '.');
+    assert!(
+        drawn.texts.iter().any(|t| t.text.contains("1.50")),
+        "{:?}",
+        drawn.texts
+    );
+    // The section: 50 m on ground that rises by 2.5 m, crossed in the middle at 1.5 m.
+    let s = env.snapshot();
+    let profile = archbuilder_model::road_profile::profile(&s, first, 300.0).unwrap();
+    assert!((profile.length - 50.0).abs() < 1.0e-9);
+    let last = profile.line.last().unwrap();
+    assert!((last.ground - 2.75).abs() < 1.0e-6 && (last.road - 2.75).abs() < 0.01);
+    assert_eq!(profile.meetings.len(), 1);
+    assert!((profile.meetings[0].at - 25.0).abs() < 0.1);
+    assert!((profile.meetings[0].height - 1.5).abs() < 0.01);
+    assert_eq!(profile.sections.first().unwrap().at, 0.0);
+    // The second road lies level across a slope: as much cut as fill.
+    let across = archbuilder_model::road_profile::profile(&s, second, 300.0).unwrap();
+    let section = &across.sections[0];
+    // Two wedges of 3 m by 0.15 m and their banks of 1 : 1.5.
+    assert!(section.cut > 0.22 && section.cut < 0.3, "{section:?}");
+    assert!((section.cut - section.fill).abs() < 0.03);
+    let en = archbuilder_model::road_profile::drawing(&s, first, 0.0, "en");
+    assert!(en.texts.iter().any(|t| t.2 == "0+050"));
+    assert!(
+        en.lines
+            .iter()
+            .flat_map(|l| &l.0)
+            .all(|p| { p[0] >= -1.0e-6 && p[0] <= en.width && p[1] <= 0.0 && p[1] >= -en.height })
+    );
+}
+
+#[test]
+fn piles_and_anchors_hold_the_sides_of_a_pit_upright() {
+    use archbuilder_model::foundation::Foundation;
+    use archbuilder_model::structural::Beam;
+    use archbuilder_model::types::{BEAM, FOUNDATION};
+    let env = Env::new();
+    terrain(&env, 0.0, 0.0);
+    let none = env.run("archbuilder.site.shore", json!({}));
+    assert_eq!(none.unwrap_err().code(), "ab.cmd.nothing_selected");
+    env.run(
+        "archbuilder.pad.create",
+        json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8]], "elevation": -5.0,
+               "space": 0.4, "batter": 0.5}),
+    )
+    .unwrap();
+    let made = env.run("archbuilder.site.shore", json!({})).unwrap().value;
+    // The line of the piles is 0.7 m outside: 11.4 by 9.4 m, a pile at most every 0.8 m.
+    assert_eq!(made["piles"], json!(2 * (15 + 12)));
+    // Two rows, 1.5 and 4 m under the top, an anchor to every second pile.
+    assert_eq!(made["anchors"], json!(2 * 27));
+    let s = env.snapshot();
+    let piles = spatial::objects(&s, FOUNDATION);
+    let pile = Foundation::from_values(&piles[0].values).unwrap();
+    assert!((pile.length - number(&made, "pile_length")).abs() < 1.0e-9);
+    assert!(number(&made, "embed") > 0.5 && pile.length > 5.5);
+    let beams = spatial::objects(&s, BEAM);
+    assert_eq!(beams.len(), 4 + 54);
+    let falls = beams
+        .iter()
+        .filter_map(|b| Beam::from_values(&b.values))
+        .filter(|b| b.end_z < b.start_z)
+        .count();
+    assert_eq!(falls, 54);
+    // Upright sides, and nothing of it is a part of the frame.
+    let report = env.run("archbuilder.site.earthwork", json!({})).unwrap();
+    let area = 80.0 + 36.0 * 0.4 + std::f64::consts::PI * 0.16;
+    assert!((number(&report.value, "cut") - 5.0 * area).abs() < 0.2);
+    // A shallow pit gets no anchors, a deeper foot.
+    env.document.undo().wait().unwrap();
+    let free = env
+        .run("archbuilder.site.shore", json!({"anchor_rows": 0}))
+        .unwrap()
+        .value;
+    assert!(number(&free, "embed") > number(&made, "embed"));
+}

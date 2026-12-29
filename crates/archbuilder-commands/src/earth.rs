@@ -122,6 +122,15 @@ pub struct CreateRoad {
     /// Whether it falls to the right side of the axis only.
     #[serde(default)]
     pub one_sided: Option<bool>,
+    /// The radius of the vertical curves where its slope changes, in meters: the road then runs
+    /// straight between them. None when absent: it follows the ground.
+    #[serde(default)]
+    pub curve_radius: Option<f64>,
+    /// Heights on the way, `[along the axis, height]` in meters: the road runs straight between
+    /// them, from the ground at an end without one.
+    #[serde(default)]
+    #[schemars(length(max = 200))]
+    pub heights: Option<Vec<[f64; 2]>>,
     /// The material's name.
     #[serde(default)]
     pub material: Option<String>,
@@ -182,7 +191,7 @@ pub struct GroundMapped {
 }
 
 /// What the elements `ids` move in all terrains.
-fn moved(ctx: &Context<'_>, ids: &[ObjectId]) -> Result<Earthwork> {
+pub(crate) fn moved(ctx: &Context<'_>, ids: &[ObjectId]) -> Result<Earthwork> {
     let mut sum = Earthwork::default();
     let snapshot = ctx.snapshot();
     for terrain in spatial::objects(snapshot, TERRAIN) {
@@ -299,14 +308,20 @@ fn create_road(ctx: &mut Context<'_>, p: CreateRoad) -> Result<RoadCreated> {
         batter: p.batter.unwrap_or(default.batter),
         cross: p.cross_slope.map_or(default.cross, |c| c / 100.0),
         one_sided: p.one_sided.unwrap_or(default.one_sided),
+        curve: p.curve_radius.unwrap_or(default.curve),
     };
     road.is_valid().then_some(()).ok_or_else(invalid)?;
     let length = topo::measure(&road.axis(&p.points)).length;
+    let heights = p.heights.unwrap_or_default();
+    if heights.len() > road::MAX_HEIGHTS || !heights.iter().flatten().all(|v| v.is_finite()) {
+        return Err(invalid());
+    }
     let region = Region {
         points: p.points,
         material: p.material.unwrap_or_default(),
         stalls: None,
         road: Some(road),
+        heights,
     };
     let name = p
         .name
@@ -321,6 +336,22 @@ fn create_road(ctx: &mut Context<'_>, p: CreateRoad) -> Result<RoadCreated> {
         cut: work.cut,
         fill: work.fill,
     })
+}
+
+/// The road `given`, else the selected one, else the first.
+pub(crate) fn road_of(ctx: &Context<'_>, given: Option<IdParam>) -> Result<ObjectId> {
+    let roads = road::all(ctx.snapshot());
+    let is = |id: &ObjectId| roads.iter().any(|(r, _)| r == id);
+    match given {
+        Some(IdParam(id)) => Some(id).filter(is),
+        None => ctx
+            .selection()
+            .iter()
+            .copied()
+            .find(is)
+            .or_else(|| roads.first().map(|(id, _)| *id)),
+    }
+    .ok_or_else(|| Error::new(codes::KIND_MISMATCH))
 }
 
 fn map_ground(ctx: &mut Context<'_>, p: MapGround) -> Result<GroundMapped> {
@@ -442,6 +473,8 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                 "batter",
                 "cross_slope",
                 "one_sided",
+                "curve_radius",
+                "heights",
                 "material",
             ],
             shapes: false,

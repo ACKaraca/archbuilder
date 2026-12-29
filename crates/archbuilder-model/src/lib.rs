@@ -147,6 +147,7 @@ pub mod recognize;
 pub mod requirement;
 pub mod revision;
 pub mod road;
+pub mod road_profile;
 pub mod roof;
 pub mod roof_edge;
 pub mod roof_extrusion;

@@ -385,7 +385,10 @@ fn column_items(
     notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     use archbuilder_model::column_details::{Side, table};
-    let drawn = table(snapshot, item.size, language);
+    let drawn = match item.schedule {
+        Some(road) => archbuilder_model::road_profile::drawing(snapshot, road, item.size, language),
+        None => table(snapshot, item.size, language),
+    };
     let at = |p: [f64; 2]| (item.x + p[0], item.y + p[1]);
     let mut items = Vec::new();
     for (points, weight) in drawn.lines {
@@ -614,7 +617,9 @@ pub(crate) fn sheet_item_items(
             Kind::SingleLine => single_line_items(snapshot, fonts, object.id, &item, notes)?,
             Kind::Keynotes => keynote_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
             Kind::Legend => legend_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
-            Kind::Columns => column_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
+            Kind::Columns | Kind::Road => {
+                column_items(snapshot, fonts, object.id, &item, texts.0, notes)?
+            }
             Kind::Figures => figure_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
         });
     }
@@ -650,7 +655,9 @@ pub fn default_position(
             width - BORDER - 15.0,
             BORDER + BLOCK_HEIGHT + sheet::DEFAULT_ARROW_HEIGHT,
         ),
-        Kind::SingleLine | Kind::Figures | Kind::Columns => (BORDER + 5.0, height - BORDER - 5.0),
+        Kind::SingleLine | Kind::Figures | Kind::Columns | Kind::Road => {
+            (BORDER + 5.0, height - BORDER - 5.0)
+        }
         Kind::Keynotes => (
             width - BORDER - 5.0 - archbuilder_model::keynote::DEFAULT_WIDTH,
             height - BORDER - 5.0,

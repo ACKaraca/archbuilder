@@ -53,6 +53,8 @@ pub struct Region {
     pub stalls: Option<Stalls>,
     /// The road along `points`, which are its axis then.
     pub road: Option<Road>,
+    /// The places of a road with a height of their own: how far along the axis, and the height.
+    pub heights: Vec<[f64; 2]>,
 }
 
 impl Region {
@@ -78,6 +80,8 @@ impl Region {
                 .to_owned(),
             stalls,
             road: Road::from_values(values),
+            heights: topo::rows::<2>(values, field::HEIGHTS, crate::road::MAX_HEIGHTS)
+                .unwrap_or_default(),
         })
     }
 
@@ -98,6 +102,10 @@ impl Region {
         }
         if let Some(road) = self.road {
             road.write(&mut out);
+        }
+        if !self.heights.is_empty() {
+            out.resize(field::HEIGHTS + 1, None);
+            out[field::HEIGHTS] = Some(topo::list(&self.heights));
         }
         out
     }
@@ -485,6 +493,7 @@ mod tests {
             points: vec![[0.0, 0.0], [20.0, 0.0]],
             material: String::new(),
             road: None,
+            heights: Vec::new(),
             stalls: Some(Stalls {
                 width: 2.5,
                 depth: 5.0,

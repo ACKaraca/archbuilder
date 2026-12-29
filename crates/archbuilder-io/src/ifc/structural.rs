@@ -347,7 +347,10 @@ impl Mapper<'_> {
                 "Pset_ColumnCommon",
                 "Qto_ColumnBaseQuantities",
             ),
-            (_, Some(BeamUsage::Brace | BeamUsage::Purlin | BeamUsage::Tie)) => (
+            (
+                _,
+                Some(BeamUsage::Brace | BeamUsage::Purlin | BeamUsage::Tie | BeamUsage::Shoring),
+            ) => (
                 ElementKind::Member,
                 match usage {
                     Some(BeamUsage::Brace) => "BRACE",

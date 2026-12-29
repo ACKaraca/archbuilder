@@ -662,6 +662,7 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
                         | ItemKind::SingleLine
                         | ItemKind::Figures
                         | ItemKind::Columns
+                        | ItemKind::Road
                 )
             })
         {
@@ -776,6 +777,13 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
         }
         ItemKind::Columns => {
             let d = crate::column_details::table(snapshot, item.size, "en");
+            [item.x, item.y - d.height, item.x + d.width, item.y]
+        }
+        ItemKind::Road => {
+            let Some(road) = item.schedule else {
+                return point;
+            };
+            let d = crate::road_profile::drawing(snapshot, road, item.size, "en");
             [item.x, item.y - d.height, item.x + d.width, item.y]
         }
         ItemKind::Legend => {

@@ -1207,6 +1207,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-road-level",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-road-level-hint",
+                            }),
+                            archbuilder_commands::road_levels::ROAD_LEVEL,
+                            "road-level",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-road-heights",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-road-heights-hint",
+                            }),
+                            archbuilder_commands::road_levels::ROAD_MARK_HEIGHTS,
+                            "road-heights",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-plant",
                             },
                             Some(Message {
@@ -1225,6 +1247,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::earth::EXCAVATE,
                             "excavate",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-shore",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-shore-hint",
+                            }),
+                            archbuilder_commands::shoring::SHORE,
+                            "shore",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -4152,6 +4185,9 @@ pub fn icons() -> Vec<(String, String)> {
         "retaining-wall",
         "beam-bend",
         "beam-crank",
+        "road-level",
+        "road-heights",
+        "shore",
         "roof-edge",
         "stair-sketch",
         "separation",
