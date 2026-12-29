@@ -9,6 +9,7 @@ pub mod cad_layers;
 pub mod clash;
 pub mod cloud;
 pub mod cobie;
+pub mod comfort;
 pub mod command;
 pub mod compare;
 pub mod daylight;

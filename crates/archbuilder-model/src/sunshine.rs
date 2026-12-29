@@ -2,6 +2,7 @@
 //! in the way. A room is well placed when one of its windows gets an hour and a half on a day
 //! between February and the start of spring (EN 17037).
 
+use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use arc_base::ObjectId;
@@ -10,6 +11,7 @@ use arc_doc::Snapshot;
 use crate::coordinates::Coordinates;
 use crate::loads::{Opening, Stretch};
 use crate::performance::{self, Hidden, Settings};
+use crate::{spatial, types};
 
 /// The least hours of sun of a room.
 pub const LEAST: f64 = 1.5;
@@ -29,6 +31,8 @@ pub struct Spot {
     pub normal: [f64; 2],
     /// The width of the piece.
     pub width: f64,
+    /// Whether it is the lowest piece of its stretch of wall.
+    pub foot: bool,
     /// The area of the piece.
     pub area: f64,
     /// The hours of sun.
@@ -40,6 +44,8 @@ pub struct Spot {
 pub struct Sunny {
     /// The room.
     pub room: Option<ObjectId>,
+    /// Its storey.
+    pub storey: Option<ObjectId>,
     /// Its number and name.
     pub name: String,
     /// The hours of sun on the window that gets the most; `None` without a window.
@@ -109,12 +115,13 @@ fn on_wall(s: &Stretch, ways: &[[f64; 3]], hidden: Hidden<'_>, out: &mut Vec<Spo
                 (f64::from(i) + 0.5) / f64::from(along),
                 (f64::from(j) + 0.5) / f64::from(up),
             );
-            let [x, y] = [0, 1]
-                .map(|k: usize| s.from[k] + (s.to[k] - s.from[k]) * t + s.normal[k] * 0.02);
+            let [x, y] =
+                [0, 1].map(|k: usize| s.from[k] + (s.to[k] - s.from[k]) * t + s.normal[k] * 0.02);
             let at = [x, y, s.base + rise * s.height];
             out.push(Spot {
                 at,
                 normal: s.normal,
+                foot: j == 0,
                 width: length / f64::from(along),
                 area: length * s.height / f64::from(along * up),
                 hours: hours(at, s.normal, ways, hidden),
@@ -123,9 +130,9 @@ fn on_wall(s: &Stretch, ways: &[[f64; 3]], hidden: Hidden<'_>, out: &mut Vec<Spo
     }
 }
 
-/// The sun on the outside walls and the windows of every enclosed room on a day of `month` (from
-/// 1) at `latitude`; `hidden` says what stands in the way, and `go_on` is asked between rooms and
-/// ends the work when it says no.
+/// The sun on the outside walls and the windows of every enclosed room at `latitude`, on the day
+/// given by its month, from one, and its day. `hidden` says what stands in the way, and `go_on`
+/// is asked between rooms and ends the work when it says no.
 #[must_use]
 pub fn of(
     snapshot: &Snapshot,
@@ -135,6 +142,14 @@ pub fn of(
     go_on: &dyn Fn() -> bool,
 ) -> Option<Vec<Sunny>> {
     let ways = ways(latitude, Coordinates::of(snapshot).true_north, month, day);
+    let storeys: BTreeMap<ObjectId, ObjectId> = spatial::objects(snapshot, types::STOREY)
+        .iter()
+        .flat_map(|s| {
+            crate::room::of_storey(snapshot, s.id)
+                .into_iter()
+                .map(|r| (r.id, s.id))
+        })
+        .collect();
     performance::rooms(snapshot, &Settings::of(snapshot))
         .into_iter()
         .map(|load| {
@@ -149,6 +164,7 @@ pub fn of(
                         .iter()
                         .map(|w| on_window(w, &ways, hidden))
                         .reduce(f64::max),
+                    storey: load.room.and_then(|r| storeys.get(&r).copied()),
                     room: load.room,
                     name: load.name,
                     spots,
@@ -187,7 +203,11 @@ mod tests {
         let free = |_: [f64; 3], _: [f64; 3]| false;
         let on = |normal: [f64; 2]| hours([0.0; 3], normal, &ways, &free);
         // All day but the low sun on the south, half of it east and west, none north.
-        assert!((10.5..11.6).contains(&on([0.0, -1.0])), "{}", on([0.0, -1.0]));
+        assert!(
+            (10.5..11.6).contains(&on([0.0, -1.0])),
+            "{}",
+            on([0.0, -1.0])
+        );
         assert!((on([1.0, 0.0]) - on([-1.0, 0.0])).abs() < 0.26);
         assert!((5.0..6.0).contains(&on([1.0, 0.0])));
         assert!(on([0.0, 1.0]) < 0.3);

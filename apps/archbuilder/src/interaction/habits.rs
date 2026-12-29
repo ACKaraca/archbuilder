@@ -242,6 +242,7 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("play" | "oynat", []) => Intent::new(ui::PLAY),
         ("results" | "sonuclar" | "sonuçlar", []) => Intent::new(ui::RESULTS),
         ("performance" | "performans", []) => Intent::new(ui::PERFORMANCE),
+        ("comfort" | "konfor", []) => Intent::new(ui::COMFORT),
         ("ratios" | "emsal", []) => Intent::new(ui::TARGETS),
         ("permit" | "ruhsat", []) => Intent::new(ui::PERMIT),
         ("layers" | "katman", []) => Intent::new(archbuilder_commands::split_layers::SPLIT_LAYERS),
@@ -1507,6 +1508,10 @@ impl WallInteraction {
             }
             ui::PERFORMANCE => {
                 crate::performance_window::toggle();
+                Ok(())
+            }
+            ui::COMFORT => {
+                crate::comfort_window::toggle();
                 Ok(())
             }
             ui::PUBLISH => {

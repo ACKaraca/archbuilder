@@ -196,6 +196,25 @@ pub struct Load {
     pub windows: Vec<Opening>,
     /// The length of its outside walls.
     pub edge: f64,
+    /// Its outside walls.
+    pub facade: Vec<Stretch>,
+    /// The air in it, in cubic meters.
+    pub volume: f64,
+}
+
+/// A stretch of an outside wall along a room.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stretch {
+    /// Where it begins, on the outside face of the wall.
+    pub from: [f64; 2],
+    /// Where it ends.
+    pub to: [f64; 2],
+    /// The direction to the outside.
+    pub normal: [f64; 2],
+    /// The elevation of its foot.
+    pub base: f64,
+    /// Its height.
+    pub height: f64,
 }
 
 /// Glass in an outside wall of a room.
@@ -492,6 +511,15 @@ impl Shell<'_> {
             through += (gross - openings).max(0.0) * u.unwrap_or(PLAIN_WALL);
             load.wall_area += gross;
             load.edge += length;
+            let thickness = wall.map_or(0.0, |(_, w)| w.thickness);
+            let face = |p: [f64; 2]| [0, 1].map(|k| p[k] + side.normal[k] * thickness);
+            load.facade.push(Stretch {
+                from: face(side.from),
+                to: face(side.to),
+                normal: side.normal,
+                base: level,
+                height,
+            });
         }
         through
     }
@@ -612,6 +640,7 @@ pub fn of(snapshot: &Snapshot, design: &Design) -> Vec<Load> {
             load.conductance = through + ground;
             load.air = air;
             load.people = people;
+            load.volume = area * height;
             load.transmission = (through + ground) * cold;
             load.ventilation = air * cold;
             load.heating = (load.transmission + load.ventilation).max(0.0);

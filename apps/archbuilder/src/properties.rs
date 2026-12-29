@@ -4349,6 +4349,7 @@ const KEPT: &[(&str, &str)] = &[
     (types::PROJECT, "key_tables"),
     (types::PROJECT, "keynotes"),
     (types::PROJECT, "weather"),
+    (types::PROJECT, "air"),
     (types::PROJECT, "cad_layers"),
     (types::PROJECT, "classification"),
     (types::PROJECT, "requirements"),

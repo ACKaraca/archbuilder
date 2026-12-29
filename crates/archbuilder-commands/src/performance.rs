@@ -91,6 +91,18 @@ pub struct SetAnalysis {
     /// The share of the sun blinds keep out when it is strong, 0 to 1; the hourly figures only.
     #[serde(default)]
     pub blinds: Option<f64>,
+    /// The times an hour open windows change the air of a room; the comfort only.
+    #[serde(default)]
+    pub open_air: Option<f64>,
+    /// What people do, in met, 0.8 to 4; the comfort only.
+    #[serde(default)]
+    pub activity: Option<f64>,
+    /// What people wear on cold days, in clo; the comfort only.
+    #[serde(default)]
+    pub winter_clothes: Option<f64>,
+    /// What people wear on warm days, in clo; the comfort only.
+    #[serde(default)]
+    pub summer_clothes: Option<f64>,
 }
 
 /// What `archbuilder.analysis.settings` returns.
@@ -125,6 +137,10 @@ fn set(ctx: &mut Context<'_>, p: &SetAnalysis) -> Result<SetAnalysisResult> {
         (&mut new.bridge_edge, p.bridge_edge),
         (&mut new.night, p.night),
         (&mut new.blinds, p.blinds),
+        (&mut new.open_air, p.open_air),
+        (&mut new.activity, p.activity),
+        (&mut new.winter_clothes, p.winter_clothes),
+        (&mut new.summer_clothes, p.summer_clothes),
     ] {
         *value = given.unwrap_or(*value);
     }

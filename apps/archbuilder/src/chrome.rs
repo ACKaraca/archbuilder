@@ -78,6 +78,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "results",
     "rebarcheck",
     "performance",
+    "comfort",
     "ratios",
     "permit",
     "renumber",
@@ -650,6 +651,17 @@ fn services_tab() -> CommandTab {
                         }),
                         "performance",
                         "performance",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-comfort",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-comfort-hint",
+                        }),
+                        "comfort",
+                        "comfort",
                         ButtonSize::Large,
                     ),
                     icon_button(
@@ -4314,6 +4326,7 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "comfort",
         "precast",
         "bending",
         "steel-shop",

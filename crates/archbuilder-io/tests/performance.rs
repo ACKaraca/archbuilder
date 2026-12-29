@@ -331,6 +331,67 @@ fn hour_by_hour_a_steady_cold_costs_what_the_walls_lose_and_the_sun_warms() {
 }
 
 #[test]
+fn a_room_behind_glass_is_too_warm_and_its_south_side_gets_the_sun() {
+    let (env, walls) = Env::new();
+    let comfort = "archbuilder.analysis.comfort";
+    assert_eq!(
+        env.try_run(comfort, json!({})).unwrap_err().code(),
+        "ab.io.no_weather"
+    );
+    assert_eq!(
+        env.try_run("archbuilder.analysis.wind", json!({}))
+            .unwrap_err()
+            .code(),
+        "ab.io.no_wind"
+    );
+    let sunny = weather(|month, clock| {
+        let day = (8..18).contains(&clock);
+        let warm = if (5..10).contains(&month) { 26.0 } else { 5.0 };
+        let sun = if day { 600.0 } else { 0.0 };
+        (warm, sun, if day { 100.0 } else { 0.0 })
+    });
+    // The wind comes from the south-west.
+    read_weather(&env, &sunny.replace(",0,0,0,0\n", ",0,0,0,0,225,5\n"));
+    let room = |env: &Env| env.run(comfort, json!({}))["rooms"][0].clone();
+    let closed = room(&env);
+    env.run(
+        "archbuilder.window.place",
+        json!({"wall": walls[0], "distance": 2.6, "width": 3.0, "height": 1.5, "sill": 0.9}),
+    );
+    let of = |r: &Json, key: &str| r[key].as_f64().unwrap();
+    env.run("archbuilder.analysis.settings", json!({"open_air": 0.0}));
+    let shut = room(&env);
+    assert!(
+        of(&shut, "excess") > of(&closed, "excess") * 1.2,
+        "{shut} {closed}"
+    );
+    env.run("archbuilder.analysis.settings", json!({"open_air": 6.0}));
+    let aired = room(&env);
+    assert!(of(&aired, "excess") < of(&shut, "excess") * 0.7);
+    assert!((5.0..=12.0).contains(&of(&aired["warmest_at"], "month")));
+    assert!((0.0..=1.0).contains(&of(&aired, "comfortable")));
+
+    let wind = env.run("archbuilder.analysis.wind", json!({}));
+    assert_eq!(wind["hours"][10][2], json!(8760));
+    assert_eq!(wind["most"][2], json!(225.0));
+    assert_eq!(wind["humidity"][0].as_f64().unwrap(), 60.0);
+
+    let sun =
+        |env: &Env, month: u32| env.run("archbuilder.analysis.facade_sun", json!({"month": month}));
+    let march = sun(&env, 3);
+    assert!(of(&march["rooms"][0], "hours") > 9.0, "{march}");
+    assert!(march["sides"][2].as_f64() > march["sides"][1].as_f64());
+    assert!(march["sides"][0].as_f64().unwrap() < 0.5);
+    env.wall([-5.0, -2.0], [10.0, -2.0], &json!({"height": 8.0}));
+    let shaded = sun(&env, 12);
+    assert_eq!(shaded["rooms"][0]["enough"], json!(false), "{shaded}");
+    assert!(
+        env.try_run("archbuilder.analysis.facade_sun", json!({"month": 13}))
+            .is_err()
+    );
+}
+
+#[test]
 fn a_lamp_shines_and_dazzles_by_the_file_of_its_maker() {
     let (env, _) = Env::new();
     let loaded = env.run(

@@ -65,6 +65,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::film_window::show(ui, cx, shown.as_ref());
     crate::results_window::show(ui, cx, shown.as_ref());
     crate::performance_window::show(ui, cx);
+    crate::comfort_window::show(ui, cx);
     crate::electric_window::show(ui, cx);
     crate::pressure_window::show(ui, cx);
     crate::rebar_window::show(ui, cx);

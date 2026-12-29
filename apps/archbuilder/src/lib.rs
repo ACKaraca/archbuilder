@@ -49,6 +49,7 @@ pub mod circ_types;
 pub mod clipboard;
 mod cloud_view;
 pub mod color_legend;
+mod comfort_window;
 pub mod component_picker;
 pub mod corner_tool;
 pub mod datum_tool;
@@ -1768,6 +1769,11 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                 out.extend(performance_window::overlays(
                     &snapshot,
                     room_view::shared().active(),
+                ));
+                out.extend(comfort_window::overlays(
+                    &snapshot,
+                    room_view::shared().active(),
+                    planned,
                 ));
                 out.extend(electric_window::overlays(
                     &snapshot,

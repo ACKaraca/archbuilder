@@ -10,6 +10,7 @@ use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_commands::performance::ReportParams;
 use archbuilder_commands::run::project;
 use archbuilder_commands::structure::ensure_valid;
+use archbuilder_model::climate::Air;
 use archbuilder_model::hourly::{self, Building, Hourly, Peak};
 use archbuilder_model::performance::Settings;
 use archbuilder_model::weather::{MAX_BYTES, MAX_FILE_BYTES, Weather, date_of};
@@ -58,7 +59,11 @@ pub struct WeatherKept {
     pub place: Option<String>,
 }
 
-fn keep(ctx: &mut Context<'_>, weather: Option<&Weather>) -> Result<WeatherKept> {
+fn keep(
+    ctx: &mut Context<'_>,
+    weather: Option<&Weather>,
+    air: Option<String>,
+) -> Result<WeatherKept> {
     let text = weather.map(Weather::to_text);
     if text.as_ref().is_some_and(|t| t.len() as u64 > MAX_BYTES) {
         return Err(Error::new(crate::error::codes::WEATHER_FILE));
@@ -66,6 +71,8 @@ fn keep(ctx: &mut Context<'_>, weather: Option<&Weather>) -> Result<WeatherKept>
     let id = project(ctx.snapshot())?;
     ctx.txn()?
         .modify(id, FieldPath::new("weather"), text.map(Value::String))?;
+    ctx.txn()?
+        .modify(id, FieldPath::new("air"), air.map(Value::String))?;
     ensure_valid(ctx)?;
     Ok(WeatherKept {
         place: weather.map(|w| w.place.clone()),
@@ -79,9 +86,12 @@ fn import(ctx: &mut Context<'_>, p: &WeatherFile) -> Result<WeatherKept> {
         .take(MAX_FILE_BYTES)
         .read_to_end(&mut bytes)
         .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
-    let weather = Weather::read(&String::from_utf8_lossy(&bytes))
-        .ok_or_else(|| Error::new(crate::error::codes::WEATHER_FILE))?;
-    keep(ctx, Some(&weather))
+    let text = String::from_utf8_lossy(&bytes);
+    let weather =
+        Weather::read(&text).ok_or_else(|| Error::new(crate::error::codes::WEATHER_FILE))?;
+    // A file may leave out the wind.
+    let air = Air::read(&text).and_then(|a| a.to_text());
+    keep(ctx, Some(&weather), air)
 }
 
 /// The most that is needed at once.
@@ -225,7 +235,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-weather-remove-description",
         }
         .message_id,
-        |ctx: &mut Context<'_>, _: ReportParams| keep(ctx, None),
+        |ctx: &mut Context<'_>, _: ReportParams| keep(ctx, None, None),
     ))?;
     registry.register(
         CommandSpec::new(

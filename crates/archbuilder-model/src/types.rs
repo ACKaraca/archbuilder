@@ -816,6 +816,8 @@ pub mod project {
     pub const LATERAL: usize = 60;
     /// What the water against fire goes by ([`crate::fire_water::Rules`]), as JSON.
     pub const FIRE_WATER: usize = 61;
+    /// The wind and the damp of the place ([`crate::climate::Air`]), as JSON.
+    pub const AIR: usize = 62;
 }
 
 /// The longest project information text, in bytes.
@@ -5217,6 +5219,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![text_field("envelope", crate::envelope::MAX_BYTES)],
             vec![text_field("lateral", crate::lateral::MAX_BYTES)],
             vec![text_field("fire_water", crate::fire_water::MAX_BYTES)],
+            vec![text_field("air", crate::climate::MAX_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -6314,6 +6317,7 @@ mod tests {
                     ("envelope", project::ENVELOPE),
                     ("lateral", project::LATERAL),
                     ("fire_water", project::FIRE_WATER),
+                    ("air", project::AIR),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),
