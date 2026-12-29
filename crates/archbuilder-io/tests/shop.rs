@@ -70,6 +70,7 @@ fn length(part: &Part) -> f64 {
 }
 
 #[test]
+#[allow(clippy::cognitive_complexity, reason = "one case after the other")]
 fn a_frame_gives_its_members_plates_and_holes() {
     let dir = std::env::temp_dir().join(format!("archbuilder-steel-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -229,11 +230,11 @@ fn precast_panels_and_bent_bars_go_to_the_factory() {
     let mut archive = arc_io_common::zip::ZipArchive::open(&bytes, &options).unwrap();
     let names: Vec<String> = archive.entries().iter().map(|e| e.name.clone()).collect();
     assert_eq!(names.len(), 1 + found.pieces.len() + 1, "{names:?}");
-    for k in 1..names.len() {
+    for (k, name) in names.iter().enumerate().skip(1) {
         let dxf = archive.read_entry(k).unwrap();
         let mut options = arc_io_dxf::ReadOptions::default();
         let read = arc_io_dxf::read(&dxf, &mut options).unwrap();
-        assert!(!read.drawing.entities.is_empty(), "{}", names[k]);
+        assert!(!read.drawing.entities.is_empty(), "{name}");
     }
 
     let column = json!({"at": [30.0, 0.0], "section": "30x50", "height": 3.0});

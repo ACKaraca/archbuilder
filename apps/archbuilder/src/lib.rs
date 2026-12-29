@@ -85,7 +85,7 @@ pub mod family_editor;
 mod film_window;
 mod filter_editor;
 pub mod fire_water_window;
-mod floor_sketch;
+pub mod floor_sketch;
 pub mod floor_tool;
 mod frame_window;
 mod free_window;

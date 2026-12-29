@@ -602,8 +602,9 @@ fn far(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// The length of the cable of the loop from `from` through all `points`.
 fn loop_length(from: [f64; 3], points: Vec<[f64; 3]>) -> f64 {
     let way = loop_of(from, points);
-    way.array_windows::<2>()
-        .map(|[a, b]| far(*a, *b))
+    way.iter()
+        .zip(way.iter().skip(1))
+        .map(|(a, b)| far(*a, *b))
         .sum::<f64>()
         * SPARE
 }

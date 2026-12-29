@@ -15,6 +15,9 @@ use crate::complete::{Done, Finish, Part, Scene, complete, drawings, site, struc
 use crate::error::codes;
 use crate::steps::Step;
 
+/// What is told of a step: its command and how long it took.
+pub type Spent<'a> = &'a dyn Fn(&str, std::time::Duration);
+
 /// How to run.
 pub struct RunOptions<'a> {
     /// The seed of the new objects' identifiers.
@@ -28,7 +31,7 @@ pub struct RunOptions<'a> {
     /// Told the number of steps done and the number of all steps.
     pub progress: Option<&'a dyn Fn(usize, usize)>,
     /// Told the command of each step and how long it took.
-    pub spent: Option<&'a dyn Fn(&str, std::time::Duration)>,
+    pub spent: Option<Spent<'a>>,
     /// Names that already stand for identifiers.
     pub bound: BTreeMap<String, String>,
     /// The parts of a complete project to add after the steps, in the same undo step.

@@ -79,9 +79,9 @@ fn grid_points(snapshot: &Snapshot, building: ObjectId, z: f64, out: &mut Vec<Po
         .collect();
     for (i, (a, first)) in grids.iter().enumerate() {
         for (b, second) in grids.iter().skip(i + 1) {
-            for p in first.array_windows::<2>() {
-                for q in second.array_windows::<2>() {
-                    if let Some([x, y]) = datum::cross(*p, *q) {
+            for p in first.iter().zip(first.iter().skip(1)) {
+                for q in second.iter().zip(second.iter().skip(1)) {
+                    if let Some([x, y]) = datum::cross([*p.0, *p.1], [*q.0, *q.1]) {
                         out.push(Point {
                             kind: Kind::Grid,
                             name: format!("{a}/{b}"),

@@ -190,7 +190,7 @@ struct Ways {
 fn onto(path: &[P], p: P) -> (f64, f64) {
     let mut best = (0.0, f64::INFINITY);
     let mut done = 0.0;
-    for [a, b] in path.array_windows::<2>() {
+    for (a, b) in path.iter().zip(path.iter().skip(1)) {
         let (q, _) = run::nearest_on_segment(p, *a, *b);
         let off = manhattan(p, q);
         if off < best.1 {
@@ -526,7 +526,7 @@ pub fn report(snapshot: &Snapshot) -> Report {
     let mut cables = cables(snapshot);
     let mut lies: BTreeMap<usize, Vec<Lies>> = BTreeMap::new();
     for (i, cable) in cables.iter_mut().enumerate() {
-        for [a, b] in cable.points.array_windows::<2>() {
+        for (a, b) in cable.points.iter().zip(cable.points.iter().skip(1)) {
             let (length, stretches) = ways.leg(*a, *b, cable.service);
             cable.length += length * SPARE;
             for (run, from, to) in stretches {
