@@ -254,7 +254,12 @@ fn texts(
                 ui.horizontal(|ui| {
                     let half = ui.available_width() / 2.0 - 8.0;
                     let label = ui
-                        .add_sized([half, height], egui::Label::new(&text.text).truncate())
+                        .add_sized(
+                            [half, height],
+                            egui::Label::new(&text.text)
+                                .truncate()
+                                .halign(egui::Align::LEFT),
+                        )
                         .on_hover_text(&text.sheet);
                     let typed = w
                         .typed

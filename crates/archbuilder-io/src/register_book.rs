@@ -80,11 +80,11 @@ fn book(pages: &[Page], language: &str) -> Result<Vec<u8>> {
                 ["Storey", "Kat"],
                 ["Element", "Eleman"],
                 ["Count", "Adet"],
-                ["Length", "Boy"],
-                ["Width", "En"],
-                ["Height", "Yükseklik"],
-                ["Added", "Azı"],
-                ["Taken off", "Çoğu"],
+                ["Size 1", "Ölçü 1"],
+                ["Size 2", "Ölçü 2"],
+                ["Size 3", "Ölçü 3"],
+                ["Added", "Çoğu"],
+                ["Taken off", "Azı (minha)"],
             ]
             .map(|w| text(say(w)))
             .to_vec(),

@@ -313,7 +313,12 @@ impl Letters {
     /// the place of one.
     fn both(&self, text: &str, valign: VAlign) -> Option<(String, bool)> {
         let words = self.words.as_ref()?;
-        if let Some(second) = words.get(text) {
+        let whole = if text.contains('\n') {
+            words.written(text)
+        } else {
+            words.get(text)
+        };
+        if let Some(second) = whole {
             if words.alone {
                 return Some((second, false));
             }

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use arc_doc::Snapshot;
 use serde::{Deserialize, Serialize};
 
+use crate::family::library;
 use crate::types::project;
 use crate::{defaults, sheet_layout, spatial, types};
 
@@ -97,7 +98,8 @@ impl Words {
         let mut terms = HashMap::new();
         if known {
             let headers = sheet_layout::HEADERS.iter().map(|(_, en, tr)| (*en, *tr));
-            for (en, tr) in TERMS.iter().copied().chain(headers) {
+            let families = library::FAMILIES.iter().map(|(_, _, en, tr)| (*en, *tr));
+            for (en, tr) in TERMS.iter().copied().chain(headers).chain(families) {
                 let (from, to) = if turkish[0] { (tr, en) } else { (en, tr) };
                 terms.entry(fold(from, turkish[0])).or_insert(to);
             }
@@ -121,6 +123,12 @@ impl Words {
                 .entry(fold(from, self.turkish[0]))
                 .or_insert_with(|| to.to_owned());
         }
+    }
+
+    /// What the person wrote for the whole of `text`.
+    #[must_use]
+    pub fn written(&self, text: &str) -> Option<String> {
+        self.own.get(&fold(text, self.turkish[0])).cloned()
     }
 
     /// `text` in the second language; `None` when it is not known or reads the same.
@@ -240,6 +248,12 @@ fn is_sign(c: char) -> bool {
     )
 }
 
+/// Whether something in `text` reads differently in another language.
+#[must_use]
+pub fn has_words(text: &str) -> bool {
+    text.split_whitespace().any(|w| !is_code(w))
+}
+
 /// Whether a word reads the same in every language: a number, a sign, a unit or a code.
 fn is_code(word: &str) -> bool {
     let word = word.trim_matches(is_sign);
@@ -254,7 +268,7 @@ fn is_code(word: &str) -> bool {
 }
 
 /// The words of building drawings in English and Turkish.
-const TERMS: [(&str, &str); 309] = [
+const TERMS: [(&str, &str); 311] = [
     ("Living room", "Salon"),
     ("Living room", "Oturma odası"),
     ("Bedroom", "Yatak odası"),
@@ -262,6 +276,8 @@ const TERMS: [(&str, &str); 309] = [
     ("Children's room", "Çocuk odası"),
     ("Guest room", "Misafir odası"),
     ("Room", "Oda"),
+    ("Finishes", "Bitişler"),
+    ("Equipment", "Donanım"),
     ("Kitchen", "Mutfak"),
     ("Open kitchen", "Açık mutfak"),
     ("Dining room", "Yemek odası"),

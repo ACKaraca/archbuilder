@@ -510,7 +510,7 @@ pub mod defaults {
             ("room", false) => "Room",
             ("finishes", true) => "Bitişler",
             ("finishes", false) => "Finishes",
-            ("equipment", true) => "Donatı",
+            ("equipment", true) => "Donanım",
             ("equipment", false) => "Equipment",
             ("parts", true) => "Parça Listesi",
             ("parts", false) => "Parts List",

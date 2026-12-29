@@ -322,8 +322,9 @@ fn worked(
         let through = (measure == Measure::Volume).then_some(q.width).flatten();
         let mut openings: Vec<Entry> = Vec::new();
         for item in insert::openings_of(snapshot, object.id) {
-            let mut sizes = vec![item.width, item.height];
+            let mut sizes = vec![item.width];
             sizes.extend(through);
+            sizes.push(item.height);
             sizes.extend(by);
             let amount = -sizes.iter().product::<f64>();
             let alike = openings.iter_mut().find(|e| e.sizes == sizes);

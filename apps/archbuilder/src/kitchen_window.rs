@@ -75,8 +75,10 @@ const SHAPES: [(&str, Message); 4] = [
 
 struct Window {
     open: bool,
-    /// The room selected last.
+    /// The room the units go in.
     room: Option<ObjectId>,
+    /// The room selected last in the view.
+    selected: Option<ObjectId>,
     shape: &'static str,
     /// The refrigerator, the dishwasher, the tall oven and the wall cabinets.
     wishes: [bool; 4],
@@ -87,6 +89,7 @@ impl Window {
         Self {
             open: false,
             room: None,
+            selected: None,
             shape: "auto",
             wishes: [true, true, false, true],
         }
@@ -126,11 +129,20 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .as_ref()
             .and_then(|v| v.selection().iter().copied().find(is));
         // The room stays chosen when the new units are selected.
-        w.room = selected.or(w.room.filter(is));
-        let name = w
-            .room
-            .and_then(|id| spatial::get(&snapshot, id))
-            .map(|o| types::text(&o.values, 0).unwrap_or_default().to_owned());
+        w.room = w.room.filter(is);
+        if selected.is_some() && selected != w.selected {
+            w.room = selected;
+        }
+        w.selected = selected;
+        let mut rooms: Vec<(ObjectId, String)> = spatial::objects(&snapshot, ROOM)
+            .iter()
+            .map(|o| {
+                let text = |at| types::text(&o.values, at).unwrap_or_default();
+                let name = format!("{} {}", text(types::room::NUMBER), text(types::room::NAME));
+                (o.id, name.trim().to_owned())
+            })
+            .collect();
+        rooms.sort_by(|a, b| a.1.cmp(&b.1));
         let mut made = None;
         let mut stays = true;
         let row = arc_ui::theme::tokens(ui).metrics.row_height;
@@ -141,7 +153,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .resizable(false)
             .default_width(row * 14.0)
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
-            .show(ui.ctx(), |ui| made = form(ui, w, name, &say));
+            .show(ui.ctx(), |ui| made = form(ui, w, &rooms, &say));
         if !stays {
             *w = Window::new();
         }
@@ -149,11 +161,25 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     });
 }
 
-fn form(ui: &mut Ui, w: &mut Window, name: Option<String>, say: &Say<'_>) -> Option<Intent> {
-    match name {
-        Some(name) => drop(kit::note(ui, &say.with(&ROOM_NAME, &[("name", name)]))),
-        None => drop(kit::note(ui, &say.text(&SELECT))),
-    }
+fn form(
+    ui: &mut Ui,
+    w: &mut Window,
+    rooms: &[(ObjectId, String)],
+    say: &Say<'_>,
+) -> Option<Intent> {
+    let chosen = rooms.iter().find(|(id, _)| w.room == Some(*id));
+    let chosen = chosen.map_or_else(
+        || say.text(&SELECT),
+        |(_, name)| say.with(&ROOM_NAME, &[("name", name.clone())]),
+    );
+    egui::ComboBox::from_id_salt("ab-kitchen-room")
+        .width(ui.available_width())
+        .selected_text(chosen)
+        .show_ui(ui, |ui| {
+            for (id, name) in rooms {
+                ui.selectable_value(&mut w.room, Some(*id), name);
+            }
+        });
     for (shape, label) in &SHAPES {
         ui.radio_value(&mut w.shape, *shape, say.text(label));
     }

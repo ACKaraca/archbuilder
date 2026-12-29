@@ -102,6 +102,7 @@ fn set(ctx: &mut Context<'_>, p: SecondLanguage) -> Result<Changed> {
 pub fn read(snapshot: &Snapshot, language: &str) -> Result<Texts> {
     let texts = sheet_texts(snapshot, language)?
         .into_iter()
+        .filter(|(text, ..)| archbuilder_model::bilingual::has_words(text))
         .map(|(text, sheet, second)| SheetText {
             text,
             sheet,
