@@ -26,6 +26,7 @@ use archbuilder_model::{explode, graphics, hand, spatial, types};
 static TINTS: Mutex<Tints> = Mutex::new(Tints {
     of: None,
     colors: BTreeMap::new(),
+    clear: BTreeMap::new(),
     hidden: BTreeSet::new(),
     offsets: BTreeMap::new(),
     paint: Paint { all: None, hand: 0 },
@@ -85,6 +86,8 @@ struct Tints {
     /// What the tints were computed from.
     of: Option<(Snapshot, Option<ObjectId>, (VisualStyle, Look))>,
     colors: BTreeMap<ObjectId, Color>,
+    /// How far one sees through elements, in percent.
+    clear: BTreeMap<ObjectId, u8>,
     hidden: BTreeSet<ObjectId>,
     /// How far elements are drawn from their place.
     offsets: BTreeMap<ObjectId, [f64; 3]>,
@@ -121,7 +124,7 @@ pub fn refresh(
     {
         return (Vec::new(), tints.hidden.iter().copied().collect());
     }
-    let (mut colors, hidden) = compute(snapshot, view);
+    let (mut colors, clear, hidden) = compute(snapshot, view);
     for (id, rgba) in crate::versions::colors(snapshot) {
         colors.insert(id, Color::from_srgb8(rgba));
     }
@@ -129,6 +132,7 @@ pub fn refresh(
     let offsets = explode::offsets(snapshot, record.as_deref(), shown.1.explode);
     let paint = Paint::of(shown);
     let mut changed: BTreeSet<ObjectId> = differing(&tints.colors, &colors)
+        .chain(differing(&tints.clear, &clear))
         .chain(differing(&tints.offsets, &offsets))
         .collect();
     if paint != tints.paint {
@@ -147,6 +151,7 @@ pub fn refresh(
     *tints = Tints {
         of: Some((snapshot.clone(), view, shown)),
         colors,
+        clear,
         hidden,
         offsets,
         paint,
@@ -170,7 +175,11 @@ fn differing<'a, V: PartialEq>(
 fn compute(
     snapshot: &Snapshot,
     view: Option<ObjectId>,
-) -> (BTreeMap<ObjectId, Color>, BTreeSet<ObjectId>) {
+) -> (
+    BTreeMap<ObjectId, Color>,
+    BTreeMap<ObjectId, u8>,
+    BTreeSet<ObjectId>,
+) {
     let elements = || -> Vec<ObjectId> {
         types::ELEMENTS
             .iter()
@@ -183,8 +192,14 @@ fn compute(
     graphics::apply(snapshot, record.as_deref(), elements, &mut overrides);
     let mut colors = BTreeMap::new();
     let mut hidden = BTreeSet::new();
-    if overrides.by_object.is_empty() && overrides.by_category.is_empty() {
-        return (colors, hidden);
+    let mut clear = BTreeMap::new();
+    let through: BTreeMap<Category, u8> = record
+        .iter()
+        .flat_map(|v| Category::ALL.map(|c| (c, graphics::transparency(snapshot, v, c))))
+        .filter(|(_, percent)| *percent > 0)
+        .collect();
+    if overrides.by_object.is_empty() && overrides.by_category.is_empty() && through.is_empty() {
+        return (colors, clear, hidden);
     }
     for id in elements() {
         // An element without a category, such as the terrain, is hidden by itself only.
@@ -201,6 +216,9 @@ fn compute(
         else {
             continue;
         };
+        if let Some(percent) = through.get(&category) {
+            clear.insert(id, *percent);
+        }
         let o = overrides.of(id, category.key());
         if o.visible == Some(false) {
             hidden.insert(id);
@@ -213,15 +231,16 @@ fn compute(
             colors.insert(id, c);
         }
     }
-    (colors, hidden)
+    (colors, clear, hidden)
 }
 
 /// Draws `extraction` of the object `id` of type `key` as the open 3D view does: in its tint, by
 /// hand and away from its place.
 fn dress(id: ObjectId, key: &str, mut extraction: Extraction) -> Extraction {
-    let Ok((color, offset, paint)) = TINTS.lock().map(|t| {
+    let Ok((color, clear, offset, paint)) = TINTS.lock().map(|t| {
         (
             t.colors.get(&id).copied(),
+            t.clear.get(&id).copied(),
             t.offsets.get(&id).copied(),
             t.paint,
         )
@@ -232,8 +251,9 @@ fn dress(id: ObjectId, key: &str, mut extraction: Extraction) -> Extraction {
     let element = types::is_element(key) && key != types::ROOM;
     let all = paint.all.filter(|_| element);
     for item in &mut extraction.items {
-        // A tint is one color: it takes the place of a texture.
-        if (color.is_some() || all.is_some())
+        // A tint is one color: it takes the place of a texture, and so does an element one sees
+        // through.
+        if (color.is_some() || all.is_some() || clear.is_some())
             && let RenderItem::Surface(surface) = item
         {
             *item = RenderItem::Mesh(surface.mesh.clone());
@@ -245,6 +265,9 @@ fn dress(id: ObjectId, key: &str, mut extraction: Extraction) -> Extraction {
                     Some(c) => Color::new(c.r, c.g, c.b, instance.color.a),
                     None => color.unwrap_or(instance.color),
                 };
+                if let Some(percent) = clear {
+                    instance.color.a *= 1.0 - f32::from(percent) / 100.0;
+                }
             }
         }
     }

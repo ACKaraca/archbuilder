@@ -7,16 +7,16 @@ use arc_base::{Cancel, Error, ObjectId, Result};
 use arc_command::{Registry, Session};
 use arc_doc::Snapshot;
 use archbuilder_commands::element_type::standard_names;
-use archbuilder_model::{spatial, types};
+use archbuilder_model::{figures, schedule, sheet, spatial, types};
 use serde::Serialize;
 use serde_json::json;
 
 use super::offline::differences;
 use super::work::{Reach, Workspace, session};
-use super::{Outcome, Trace, findings_of};
+use super::{Outcome, Proposal, Trace, findings_of};
 use crate::plan::{Finding, Metrics, Severity};
 use crate::run::{RunOptions, Skipped};
-use crate::steps::Step;
+use crate::steps::{Step, reference};
 use crate::{Brief, FullBrief, Rules, Target, emit};
 
 /// The building of a proposal.
@@ -196,4 +196,135 @@ pub fn from_brief(
         stopped: None,
         trace: Trace::default(),
     })
+}
+
+/// The number of the sheet with the figures of the project.
+const PERMIT_SHEET: &str = "A-000";
+
+/// The set of sheets of a building permit as a proposal, without a model: the views, dimensions,
+/// tags, schedules and sheets that are missing, and before them a sheet with the figures of the
+/// project and the list of the sheets. What is there stays. `progress` is told the number of steps
+/// done and of all steps.
+///
+/// # Errors
+/// The errors of the steps; `base.cancelled`.
+pub fn permit(
+    registry: &Registry,
+    snapshot: &Snapshot,
+    language: &str,
+    seed: u64,
+    cancel: &Cancel,
+    progress: Option<&dyn Fn(usize, usize)>,
+) -> Result<Option<Proposal>> {
+    let mut workspace = Workspace::new(snapshot, seed)?;
+    let session = session(language)?;
+    let buildings: Vec<ObjectId> = spatial::buildings(snapshot).iter().map(|b| b.id).collect();
+    let reach = Reach {
+        objects: usize::MAX,
+        ..Reach::default()
+    };
+    let rules = Rules::named("default")?;
+    let turkish = language.starts_with("tr");
+    let parts = crate::complete::Finish {
+        parts: &[crate::complete::Part::Drawings],
+        rules: &rules,
+        turkish,
+        site: None,
+        street: None,
+        buildings: Some(&buildings),
+    };
+    let steps = |options: &RunOptions<'_>, steps: &[Step], workspace: &mut Workspace| {
+        let document = workspace.document();
+        crate::run::drive(registry, &document, steps, options, &mut |invocation| {
+            workspace
+                .run(registry, &session, &reach, invocation)
+                .map(|(value, ..)| value)
+        })
+    };
+    let options = RunOptions {
+        cancel: cancel.clone(),
+        progress,
+        finish: Some(parts),
+        ..RunOptions::new(snapshot.revision(), "permit")
+    };
+    steps(&options, &[], &mut workspace)?;
+    let front = front_sheet(&workspace.snapshot(), turkish);
+    let options = RunOptions {
+        finish: None,
+        ..options
+    };
+    steps(&options, &front, &mut workspace)?;
+    Ok(workspace.proposal(language))
+}
+
+/// The sheet with the figures of the project and the list of its sheets; none when a sheet has
+/// the figures already.
+fn front_sheet(snapshot: &Snapshot, turkish: bool) -> Vec<Step> {
+    let t = |en: &'static str, tr: &'static str| if turkish { tr } else { en };
+    let sheets = sheet::sheets(snapshot);
+    if sheets.iter().any(|s| {
+        sheet::items(snapshot, s.id)
+            .iter()
+            .any(|(_, i)| i.kind == sheet::ItemKind::Figures)
+    }) {
+        return Vec::new();
+    }
+    let taken: BTreeSet<String> = sheets
+        .iter()
+        .filter_map(|s| sheet::Sheet::from_values(&s.values))
+        .map(|s| s.number)
+        .collect();
+    let number = std::iter::once(PERMIT_SHEET.to_owned())
+        .chain((1..100).map(|n| format!("{PERMIT_SHEET}.{n}")))
+        .find(|n| !taken.contains(n))
+        .unwrap_or_default();
+    let drawn = figures::table(snapshot, 0.0, if turkish { "tr" } else { "en" });
+    // The smallest paper that takes the table inside its frame.
+    let (paper, top) = [("A3", 297.0), ("A2", 420.0), ("A1", 594.0)]
+        .into_iter()
+        .find(|(_, height)| drawn.height + 40.0 <= *height)
+        .unwrap_or(("A0", 841.0));
+    let at = [20.0, top - 20.0];
+    let place = |more: serde_json::Value| Step::new("archbuilder.sheet.place_item", more);
+    let on = reference("permit.sheet");
+    let mut out = vec![
+        Step::new(
+            "archbuilder.sheet.create",
+            json!({
+                "number": number,
+                "name": t("Project data and areas", "Proje bilgileri ve alanlar"),
+                "paper": paper,
+            }),
+        )
+        .bind("permit.sheet", "sheet"),
+        place(json!({"sheet": on, "kind": "figures", "x": at[0], "y": at[1]})),
+    ];
+    let lists = schedule::all(snapshot);
+    let listed = lists
+        .iter()
+        .find(|s| s.category == schedule::Category::Sheets);
+    let list = if let Some(list) = listed {
+        json!(list.id.to_string())
+    } else {
+        out.push(
+            Step::new(
+                "archbuilder.schedule.create",
+                json!({
+                    "name": t("Sheet list", "Pafta listesi"),
+                    "category": "sheets",
+                    "sort": ["number"],
+                }),
+            )
+            .bind("permit.list", "schedule"),
+        );
+        reference("permit.list")
+    };
+    let beside = at[0] + drawn.width + 15.0;
+    out.push(
+        place(json!({
+            "sheet": on, "kind": "schedule", "schedule": list, "x": beside, "y": at[1],
+        }))
+        .optional(),
+    );
+    out
 }

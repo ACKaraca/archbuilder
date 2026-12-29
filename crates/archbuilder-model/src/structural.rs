@@ -419,7 +419,7 @@ impl Column {
     }
 
     /// The plan outline of the section's loops.
-    fn plan_loops(&self, section: &Section) -> Vec<Vec<[f64; 2]>> {
+    pub(crate) fn plan_loops(&self, section: &Section) -> Vec<Vec<[f64; 2]>> {
         let (u, v) = self.axes();
         let c = self.center(section);
         section
@@ -1064,6 +1064,55 @@ impl Body {
         let prism = plan * (self.z.1 - self.z.0);
         self.solids.len() == 1 && (prism - self.volume).abs() <= 1.0e-6 * prism.max(1.0e-9)
     }
+
+    /// Whether the body stands or lies at an angle: a leaning column, and a straight beam that is
+    /// sloped or turned about its axis. Its plan over its heights says more than its body, so it
+    /// takes space from others by its [`Self::block`].
+    #[must_use]
+    pub fn is_slanted(&self) -> bool {
+        const LEVEL: f64 = 1.0e-6;
+        let (a, b, u) = self.frame;
+        if self.path.len() > 2 {
+            return false;
+        }
+        let Some(w) = (b - a).try_normalize(1.0e-12) else {
+            return false;
+        };
+        let upright = w.z.abs() > 1.0 - LEVEL;
+        let flat = w.z.abs() < LEVEL && (u.z.abs() < LEVEL || u.z.abs() > 1.0 - LEVEL);
+        !upright && !flat
+    }
+
+    /// Whether other bodies can take space from the body: one straight piece.
+    #[must_use]
+    pub fn can_give(&self) -> bool {
+        self.path.len() <= 2 && self.solids.len() == 1
+    }
+
+    /// The convex body around a straight member: the hull of its section along its axis, with the
+    /// ends of the member. `None` for a member on an arc.
+    #[must_use]
+    pub fn block(&self) -> Option<crate::bodies::Block> {
+        let (a, b, u) = self.frame;
+        let w = (b - a)
+            .try_normalize(1.0e-12)
+            .filter(|_| self.path.len() <= 2)?;
+        let v = w.cross(&u);
+        // A leaning column is cut level at its ends, a beam square to its axis.
+        let end = if self.path.len() == 2 {
+            Vector3::z()
+        } else {
+            w
+        };
+        let hull = convex_hull(self.section.loops().into_iter().next()?);
+        let mut planes = vec![(a, -end), (b, end)];
+        // The hull runs counterclockwise: outside is to the right of each side.
+        for (p, q) in hull.iter().zip(hull.iter().cycle().skip(1)) {
+            let normal = u * (q[1] - p[1]) - v * (q[0] - p[0]);
+            planes.push((a + u * p[0] + v * p[1], normal));
+        }
+        Some(crate::bodies::Block { planes })
+    }
 }
 
 /// The ends of a beam after the cuts against columns and the extensions, in model coordinates, on
@@ -1227,15 +1276,24 @@ pub fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
 
 /// `body` without the space its takers take.
 fn resolved(snapshot: &Snapshot, object: &Object, mut body: Body) -> Body {
-    // shortcut: of the structural kinds a column gives way, and a beam whose body is a level
-    // prism; upgrade when solids get a general difference.
-    let gives = match spatial::type_of(snapshot, object.id).as_deref() {
+    let prism = match spatial::type_of(snapshot, object.id).as_deref() {
         Some(COLUMN) => body.path.is_empty() && !body.shaped,
         Some(BEAM) => body.is_prism(),
-        _ => false,
+        _ => return body,
     };
-    if !gives {
-        return body;
+    let blocks = crate::bodies::blocks(snapshot, object.id);
+    if !prism {
+        if !body.can_give() {
+            return body;
+        }
+        // A body that is no prism is cut by the takers as convex blocks.
+        let blocks: Vec<_> = crate::bodies::takers(snapshot, object.id)
+            .iter()
+            .filter(|t| t.takes_from(0))
+            .flat_map(crate::bodies::Taker::blocks)
+            .chain(blocks)
+            .collect();
+        return without_blocks(body, &blocks);
     }
     let takers: Vec<crate::bodies::Taker> = crate::bodies::takers(snapshot, object.id)
         .into_iter()
@@ -1245,7 +1303,7 @@ fn resolved(snapshot: &Snapshot, object: &Object, mut body: Body) -> Body {
         return body;
     };
     let Some(region) = crate::bodies::region(outline).filter(|_| !takers.is_empty()) else {
-        return body;
+        return without_blocks(body, &blocks);
     };
     let whole = body.z.1 - body.z.0;
     let plan = |r: &arc_geom::Region| {
@@ -1281,6 +1339,22 @@ fn resolved(snapshot: &Snapshot, object: &Object, mut body: Body) -> Body {
         body.volume *= kept / full;
     }
     body.solids = solids;
+    without_blocks(body, &blocks)
+}
+
+/// `body` without the space of `blocks`; the volume keeps the share of the solids that is left.
+fn without_blocks(mut body: Body, blocks: &[crate::bodies::Block]) -> Body {
+    if blocks.is_empty() {
+        return body;
+    }
+    let total = |solids: &[Polyhedron]| solids.iter().map(Polyhedron::volume).sum::<f64>();
+    let whole = total(&body.solids);
+    for block in blocks {
+        body.solids = body.solids.iter().flat_map(|s| block.cut_from(s)).collect();
+    }
+    if whole > 0.0 {
+        body.volume *= total(&body.solids) / whole;
+    }
     body
 }
 

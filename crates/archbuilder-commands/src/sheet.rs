@@ -357,7 +357,9 @@ pub struct RemoveView {
 pub struct PlaceItem {
     /// The sheet.
     pub sheet: IdParam,
-    /// `schedule`, `north_arrow`, `scale_bar`, `single_line`, `legend` or `keynotes`.
+    /// `schedule`, `north_arrow`, `scale_bar`, `single_line`, `legend`, `keynotes`,
+    /// `figures` (the development ratios and the areas of the project) or `columns` (the setting
+    /// out of the columns).
     pub kind: String,
     /// The schedule a `schedule` item shows.
     #[serde(default)]

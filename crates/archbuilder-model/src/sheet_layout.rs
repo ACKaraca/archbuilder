@@ -655,9 +655,15 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
         let viewports = sheet::viewports(snapshot, object.id);
         let items = sheet::items(snapshot, object.id);
         if viewports.is_empty()
-            && !items
-                .iter()
-                .any(|(_, i)| matches!(i.kind, ItemKind::Schedule | ItemKind::SingleLine))
+            && !items.iter().any(|(_, i)| {
+                matches!(
+                    i.kind,
+                    ItemKind::Schedule
+                        | ItemKind::SingleLine
+                        | ItemKind::Figures
+                        | ItemKind::Columns
+                )
+            })
         {
             out.push(format!("{number}: an empty sheet"));
         }
@@ -762,6 +768,15 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
                 ["en", "tr"].map(|l| crate::keynote::list(snapshot, viewport, item.size, l).height);
             let width = crate::keynote::list_width(item.size);
             [item.x, item.y - en.max(tr), item.x + width, item.y]
+        }
+        ItemKind::Figures => {
+            let [en, tr] = ["en", "tr"].map(|l| crate::figures::table(snapshot, item.size, l));
+            let height = en.height.max(tr.height);
+            [item.x, item.y - height, item.x + en.width, item.y]
+        }
+        ItemKind::Columns => {
+            let d = crate::column_details::table(snapshot, item.size, "en");
+            [item.x, item.y - d.height, item.x + d.width, item.y]
         }
         ItemKind::Legend => {
             let (w, h) = item

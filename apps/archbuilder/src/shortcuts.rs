@@ -91,6 +91,8 @@ pub mod ui {
     pub const EGRESS: &str = "archbuilder.view.egress";
     /// Opens or closes the window of the development ratios and the room program.
     pub const TARGETS: &str = "archbuilder.project.targets_window";
+    /// Opens or closes the window of the permit drawings.
+    pub const PERMIT: &str = "archbuilder.project.permit_window";
     /// Opens or closes the window of the key tables.
     pub const KEY_TABLES: &str = "archbuilder.schedule.key_tables_window";
     /// Opens or closes the window of the detail library.

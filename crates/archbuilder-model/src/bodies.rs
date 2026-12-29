@@ -468,11 +468,9 @@ fn shared_exactly(a: &[Space], b: &[Space]) -> (f64, Vec<Vec<P>>, (f64, f64)) {
 }
 
 /// Whether the element `object` can give space to another body: a wall that stands upright
-/// without a profile, a column, a beam that is a level prism (a rectangular section, not turned
-/// and not sloped), a level floor and a roof. The solids of the others are not cut by a join or
+/// without a profile, a column, a straight beam, a level floor and a roof. The solids of the others are not cut by a join or
 /// a cut. A floor and a roof give way to some bodies only: see [`gives_way_to`].
-// shortcut: a leaning wall or column, a wall with a profile, a sloped floor and a beam whose body is not
-// a level prism give nothing; the commands refuse a join or a cut that would ask them to, until
+// shortcut: a leaning wall, a wall with a profile, a sloped floor and a beam on an arc give nothing; the commands refuse a join or a cut that would ask them to, until
 // solids get a general difference.
 #[must_use]
 pub fn gives_way(snapshot: &Snapshot, object: &Object) -> bool {
@@ -483,8 +481,12 @@ pub fn gives_way(snapshot: &Snapshot, object: &Object) -> bool {
                     .is_some_and(|p| p.fits(w.length(), w.height))
         }),
         Some(ROOF) => true,
-        Some(COLUMN) => structural::plain_body(snapshot, object).is_some_and(|b| b.path.is_empty()),
-        Some(BEAM) => structural::plain_body(snapshot, object).is_some_and(|b| b.is_prism()),
+        // A column with a capital gives way too: its whole body is one plan over its heights.
+        Some(COLUMN) => structural::plain_body(snapshot, object)
+            .is_some_and(|b| b.path.is_empty() || b.can_give()),
+        Some(BEAM) => {
+            structural::plain_body(snapshot, object).is_some_and(|b| b.is_prism() || b.can_give())
+        }
         Some(FLOOR) => crate::floor::Derived::plain(snapshot, object).is_some_and(|d| !d.sloped()),
         _ => false,
     }
@@ -586,10 +588,119 @@ pub fn gives_way_to(snapshot: &Snapshot, loser: &Object, winner: &Object) -> boo
     }
 }
 
-/// Whether the element `object` has a body that takes space: every kind but a roof.
+/// Whether the element `object` has a body that takes space from `loser`: every kind does, a
+/// roof only from a wall whose top is not attached to a roof (an attached wall ends below it).
 #[must_use]
-pub fn takes_space(snapshot: &Snapshot, object: &Object) -> bool {
-    spatial::type_of(snapshot, object.id).is_some_and(|k| KINDS.contains(&k.as_str()) && k != ROOF)
+pub fn takes_space_from(snapshot: &Snapshot, object: &Object, loser: &Object) -> bool {
+    let kind = |o: &Object| spatial::type_of(snapshot, o.id);
+    kind(object).is_some_and(|k| {
+        KINDS.contains(&k.as_str())
+            && (k != ROOF
+                || (kind(loser).as_deref() == Some(WALL)
+                    && crate::insert::attached_roof(snapshot, loser).is_none()))
+    })
+}
+
+/// A convex body as the planes around it: a point of each and its normal, which points out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    /// The planes.
+    pub planes: Vec<(arc_base::math::Point3, arc_base::math::Vector3)>,
+}
+
+impl Block {
+    /// `solid` without the space of the block, as the parts beside it. The solid as it is where
+    /// the two do not meet, and where the kernel cannot make a part.
+    #[must_use]
+    pub fn cut_from(&self, solid: &arc_geom::Polyhedron) -> Vec<arc_geom::Polyhedron> {
+        let whole = || vec![solid.clone()];
+        let apart = self.planes.iter().any(|(at, normal)| {
+            solid
+                .vertices()
+                .iter()
+                .all(|p| (p - at).dot(normal) >= -Tolerance::DEFAULT.linear * normal.norm())
+        });
+        if apart {
+            return whole();
+        }
+        let mut parts = Vec::new();
+        let mut rest = solid.clone();
+        for (at, normal) in &self.planes {
+            let Ok(plane) = arc_geom::Plane3::new(*at, *normal) else {
+                return whole();
+            };
+            let side = |keep| rest.clip(&plane, keep, 0, &Tolerance::DEFAULT, &Limits::DEFAULT);
+            let (Ok(beside), Ok(inner)) = (
+                side(arc_geom::ClipSide::Positive),
+                side(arc_geom::ClipSide::Negative),
+            ) else {
+                return whole();
+            };
+            parts.extend(beside);
+            match inner {
+                Some(inner) => rest = inner,
+                None => return whole(),
+            }
+        }
+        parts
+    }
+}
+
+/// The bodies at an angle that take their space from the element `id` by a join or a cut, each
+/// as a convex block; those that are a plan over heights are among the [`takers`].
+#[must_use]
+pub fn blocks(snapshot: &Snapshot, id: ObjectId) -> Vec<Block> {
+    winners(snapshot, id)
+        .into_iter()
+        .filter_map(|by| spatial::get(snapshot, by))
+        .filter_map(|by| slanted(snapshot, &by))
+        .collect()
+}
+
+/// The block of a leaning column and of a sloped or turned beam; `None` for every other body.
+fn slanted(snapshot: &Snapshot, object: &Object) -> Option<Block> {
+    let kind = spatial::type_of(snapshot, object.id)?;
+    if !matches!(kind.as_str(), COLUMN | BEAM) {
+        return None;
+    }
+    structural::plain_body(snapshot, object)
+        .filter(structural::Body::is_slanted)?
+        .block()
+}
+
+/// The bodies that take structure from the element `id`: its cutters and the bodies that run
+/// through it in an active join.
+fn winners(snapshot: &Snapshot, id: ObjectId) -> Vec<ObjectId> {
+    let (joins, cuts) = (joins(snapshot), cuts(snapshot));
+    let by_cut = cuts
+        .iter()
+        .filter(|c| c.target == id && cut_applies(snapshot, c))
+        .map(|c| c.cutter);
+    let by_join = joins
+        .iter()
+        .filter(|j| {
+            j.partner(id).is_some_and(|partner| {
+                !cuts.iter().any(|c| c.is_of(id, partner))
+                    && runs_through(snapshot, j) == partner
+                    && is_active(snapshot, j)
+            })
+        })
+        .filter_map(|j| j.partner(id));
+    by_cut.chain(by_join).collect()
+}
+
+/// The slabs of the roofs that take their space from the wall `id` by a join or a cut, each as
+/// convex pieces with the planes of its underside and its top. A roof is no prism, so it is not
+/// among the [`takers`].
+#[must_use]
+pub fn roof_slabs(snapshot: &Snapshot, id: ObjectId) -> Vec<crate::roof::Surface> {
+    winners(snapshot, id)
+        .into_iter()
+        .filter(|roof| spatial::type_of(snapshot, *roof).as_deref() == Some(ROOF))
+        .filter_map(|roof| spatial::get(snapshot, roof))
+        .filter_map(|roof| crate::roof::Derived::plain(snapshot, &roof).ok())
+        .map(|roof| roof.surface)
+        .collect()
 }
 
 /// The region of a plan outline.
@@ -810,12 +921,26 @@ fn touches(snapshot: &Snapshot, join: &Join) -> bool {
     } else {
         (&second, &first)
     };
-    takes_space(snapshot, winner)
+    takes_space_from(snapshot, winner, loser)
         && gives_way_to(snapshot, loser, winner)
         && together(snapshot, &first, &second)
-        && prisms(snapshot, &first)
-            .zip(prisms(snapshot, &second))
+        && around(snapshot, &first)
+            .zip(around(snapshot, &second))
             .is_some_and(|(a, b)| touch(&a, &b))
+}
+
+/// [`prisms`], and for a leaning column the prism around it.
+#[must_use]
+pub fn around(snapshot: &Snapshot, object: &Object) -> Option<Vec<Prism>> {
+    prisms(snapshot, object).or_else(|| {
+        let body = structural::plain_body(snapshot, object)?;
+        Some(
+            body.outlines
+                .into_iter()
+                .map(|outline| Prism { outline, z: body.z })
+                .collect(),
+        )
+    })
 }
 
 /// Whether `cut` has an effect: the cutter has a body and the target can give way.
@@ -824,7 +949,7 @@ pub fn cut_applies(snapshot: &Snapshot, cut: &Cut) -> bool {
     spatial::get(snapshot, cut.cutter)
         .zip(spatial::get(snapshot, cut.target))
         .is_some_and(|(cutter, target)| {
-            takes_space(snapshot, &cutter)
+            takes_space_from(snapshot, &cutter, &target)
                 && gives_way_to(snapshot, &target, &cutter)
                 && together(snapshot, &cutter, &target)
         })
@@ -926,6 +1051,51 @@ impl Taker {
     pub fn takes_from(&self, rank: u8) -> bool {
         self.cut || self.rank < rank || (self.rank == rank && self.through)
     }
+
+    /// The space as convex blocks: one where its plan is convex, else one for each triangle.
+    #[must_use]
+    pub fn blocks(&self) -> Vec<Block> {
+        let parts = crate::cleanup::flatten_parts(&self.region);
+        let convex = |outer: &[P]| {
+            let n = outer.len();
+            (0..n).all(|k| {
+                let (a, b, c) = (outer[k], outer[(k + 1) % n], outer[(k + 2) % n]);
+                (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) >= -1.0e-9
+            })
+        };
+        let rings: Vec<Vec<P>> = match parts.as_slice() {
+            [(outer, holes)] if holes.is_empty() && convex(outer) => vec![outer.clone()],
+            _ => arc_geom::triangulate_with(&self.region, &Tolerance::DEFAULT, &Limits::DEFAULT)
+                .map_or_else(
+                    |_| Vec::new(),
+                    |mesh| {
+                        let at = |i: u32| {
+                            let p = mesh.vertices().get(usize::try_from(i).ok()?)?;
+                            Some([p.x, p.y])
+                        };
+                        mesh.triangles()
+                            .iter()
+                            .filter_map(|t| t.iter().map(|i| at(*i)).collect())
+                            .collect()
+                    },
+                ),
+        };
+        let (low, high) = self.z;
+        rings
+            .into_iter()
+            .map(|ring| {
+                let up = arc_base::math::Vector3::z();
+                let at = |p: P, z: f64| arc_base::math::Point3::new(p[0], p[1], z);
+                let first = ring.first().copied().unwrap_or_default();
+                let mut planes = vec![(at(first, low), -up), (at(first, high), up)];
+                for (p, q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                    let normal = arc_base::math::Vector3::new(q[1] - p[1], p[0] - q[0], 0.0);
+                    planes.push((at(*p, low), normal));
+                }
+                Block { planes }
+            })
+            .collect()
+    }
 }
 
 /// What takes space from the element `id`: its cutters, and the bodies it is joined to and
@@ -942,6 +1112,12 @@ pub fn takers(snapshot: &Snapshot, id: ObjectId) -> Vec<Taker> {
         let Some(object) = spatial::get(snapshot, by) else {
             return;
         };
+        // A roof takes the space of its slab, not that of a prism around it: see `roof_slabs`.
+        if slanted(snapshot, &object).is_some()
+            || spatial::type_of(snapshot, by).as_deref() == Some(ROOF)
+        {
+            return;
+        }
         out.extend(spaces(snapshot, &object).into_iter().map(|space| Taker {
             by,
             region: space.region,

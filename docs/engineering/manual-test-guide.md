@@ -1470,6 +1470,57 @@ does not show the inner layers.
 5. Change prices in the file and import it again, then press **Use These Prices**. **Expect:** the list stays one, and the work items have the
    new prices. Undo brings the old ones back.
 
+### 5.71 Filters, single lines and trying a template
+
+1. Open a plan, then **Visibility** and **New filter**. Choose Walls, add the condition Thickness is more than 0.15, then a group with
+   two more conditions and choose **any**. Save it and give it a color. **Expect:** only those walls take the color.
+2. Press **Linework**, choose **Hide** and click a line of a roof. Choose **Thick** and click another. **Expect:** only that stretch changes;
+   the choice that takes a change back restores it.
+3. Open the 3D view, **Visibility**, and give Walls a transparency of 60 %. **Expect:** the rooms show through the walls.
+4. In a plan choose a template and press **Use for this view**. **Expect:** the view takes its look and a line says so; **End** brings the old
+   look back.
+
+### 5.72 Shadows, fading and outline in elevations
+
+1. Open an elevation, then **Visibility** and **Presentation**. Turn on **Shadows**. **Expect:** the eaves and balconies throw a shadow to
+   the lower right.
+2. Choose the sun of the project. **Expect:** the shadow follows the time of day and the north of the project.
+3. Give an outline weight and a fade. **Expect:** the building has a heavy edge, and what stands farther is lighter.
+4. Put the view on a sheet and publish it. **Expect:** the PDF looks the same.
+
+### 5.73 Permit drawings
+
+1. Draw a property line around a house with rooms. Press **Permit Drawings** on the tab with **Publish**, or type `permit`.
+2. Fill in town, map sheet, block and parcel and press **Save**, then **Make the sheets**. **Expect:** the steps are counted, then the browser
+   has the sheets: `A-000` with the ratios, the areas by storey and the sheet list, the site plan, the plans, sections and elevations.
+3. Press **Make the sheets** again. **Expect:** nothing is made twice. One undo takes the whole set back.
+4. Delete the property line and look at the window. **Expect:** it says that there will be no site plan.
+
+### 5.74 Building code check
+
+1. Draw a flat with a bedroom 2 m wide, a hall 1 m wide and a door of 80 cm. Name the rooms. Press **Building code check** beside
+   **Access check**. **Expect:** the issues name each one with the value found, the value asked for and the article.
+2. Make the bedroom wider, delete its issue and run the check again. **Expect:** that finding does not come back.
+3. Type `archbuilder.issue.from_code window=0.1`. **Expect:** rooms with little glass are listed as well.
+
+### 5.75 Corners of three walls, walls through roofs
+
+1. Draw three walls that meet in a point and step through the corner with the corner tool. **Expect:** besides the known ways, one wall runs
+   through and the others stop at it one after the other; nothing overlaps.
+2. Draw a wall across a house that is higher than its roof, select it and the roof and join them. **Expect:** the roof runs through the wall in
+   section, and the wall goes on above it.
+3. Run a duct through a wall on an arc and make the openings for runs. **Expect:** the opening follows the curve.
+
+### 5.76 Sloped beams, ends of members, setting out of columns
+
+1. Join a sloped beam with a wall or a column it runs through. **Expect:** the volume of the one that gives way falls by the shared part; **Swap**
+   turns it around.
+2. Select one beam and drag an end in plan, then one end in a section or in 3D. **Expect:** only that end moves. Drag the top of a column in
+   3D: it grows, and near a level it stops at it.
+3. Put grid lines, columns on two storeys and their reinforcement in the project. On a sheet choose **Setting out of columns**. **Expect:** a row
+   for each storey, columns that are alike in one field, the section to scale with bars and ties, and the distances of its faces to the grid
+   lines in centimeters. A width given to the item makes the table narrower and longer.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
@@ -1648,7 +1699,7 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
 - **Curved family forms** (blend, revolve, sweep) wait for `arc-brep`.
 - **Groups:** nested groups and group packages are not built; moving or copying an instance as a
   unit is not built; floors, stairs, shafts and family inserts are refused as members.
-- **Hosts other than walls**, callouts, view templates and view filters are specifications only.
+- **Hosts other than walls** for doors and windows are specifications only.
 - **Rafters** are not elements; only the rafter cut at the eave exists.
 - **IFC4 and IFC2X3 files are read through the IFC4X3 tables** in a build without their own
   (every build from git). The import says so (`ab.io.ifc.import_schema_fallback`) and lists each

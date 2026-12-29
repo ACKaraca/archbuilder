@@ -603,6 +603,8 @@ ab-prompt-corner-step-joined = Köşe { $index } / { $count }: seçim yapılmam�
 ab-prompt-corner-step-miter = Köşe { $index } / { $count }: gönye birleşim. Sonraki, önceki ya da uygula
 ab-prompt-corner-step-butt = Köşe { $index } / { $count }: "{ $wall }" diğer duvarda biter. Sonraki, önceki ya da uygula
 ab-prompt-corner-step-square = Köşe { $index } / { $count }: "{ $wall }" dik kesilerek biter. Sonraki, önceki ya da uygula
+ab-prompt-corner-step-first = Köşe { $index } / { $count }: "{ $wall }" sürer, ötekiler ona dayanır. Sonraki, önceki ya da uygula
+ab-prompt-corner-step-last = Köşe { $index } / { $count }: "{ $wall }" en son, dik kesilerek dayanır. Sonraki, önceki ya da uygula
 ab-prompt-corner-step-without = Köşe { $index } / { $count }: "{ $wall }" olmadan birleşik. Sonraki, önceki ya da uygula
 ab-prompt-corner-step-apart = Köşe { $index } / { $count }: birleşik değil. Sonraki, önceki ya da uygula
 ab-option-corner-next = Sonraki
@@ -618,6 +620,31 @@ ab-notice-body-nothing-there = Orada duvar, kolon, kiriş, döşeme ya da çatı
 ab-notice-corner-nothing-there = Orada iki duvar ucu buluşmuyor. Duvarların buluştuğu yere tıklayın.
 ab-notice-corner-keys = Sonraki düzenleme için sonraki (N), bir önceki için önceki (P), uygulamak için uygula (A) yazın.
 ab-notice-face-nothing-there = Orada duvar yok. Bir duvarın bir yüzüne tıklayın.
+ab-tool-lines = Çizgi düzenle
+ab-tool-lines-hint = Bu çizimin tek tek çizgilerini gizle ya da başka kalınlık, renk veya çizgi türü ver (çizgidüzenle)
+ab-prompt-line-pick = Bir çizgiye tıklayın: { $look ->
+    [hide] gizlenir
+    [thin] ince çizilir
+    [thick] kalın çizilir
+    [dashed] kesikli çizilir
+    [dotted] noktalı çizilir
+    [dash_dot] çizgi nokta çizilir
+   *[other] { $look } ile çizilir
+}. Başkası için mm olarak kalınlık ya da #cc0000 gibi bir renk yazın
+ab-prompt-line-from = Çizginin değişecek parçasının başladığı yere tıklayın
+ab-prompt-line-to = Bittiği yere tıklayın
+ab-prompt-line-restore = İşaretli çizgiler farklı çiziliyor. Eski hâline dönmesi için birine tıklayın
+ab-notice-line-nothing-there = Orada çizgi yok. Çizimdeki bir çizgiye tıklayın.
+ab-notice-line-no-drawing = Bir plan, kesit ya da görünüş açın: 3B görünümde tek tek çizgi yoktur.
+ab-notice-line-words = Bir seçenek seçin ya da 0,01 ile 5 mm arasında bir kalınlık veya #cc0000 gibi bir renk yazın.
+ab-option-line-hide = Gizle
+ab-option-line-thin = İnce
+ab-option-line-thick = Kalın
+ab-option-line-dashed = Kesikli
+ab-option-line-dotted = Noktalı
+ab-option-line-restore = Geri
+ab-option-line-part = Yalnız bir parça
+ab-option-line-whole = Çizginin tamamı
 ab-notice-face-nothing-painted = Duvarın o yüzünde boya yok.
 ab-notice-face-height = Bu bir yükseklik değil. Sıfırdan büyük bir uzunluk yazın ya da tüm yüz için Enter'a basın.
 ab-notice-face-material = Malzemenin adını yazın.
@@ -1453,6 +1480,47 @@ ab-graphics-filter-new = Yeni filtre
 ab-graphics-filter-name = Ad
 ab-graphics-filter-rule = Kural, örneğin name == "W1"
 ab-graphics-filter-create = Oluştur
+ab-graphics-clear = Saydamlık
+ab-graphics-template-try = Şablonu dene:
+ab-graphics-template-keep = Bu görünümde kullan
+ab-graphics-filter-up = Yukarı taşı: uyan ilk filtre geçerlidir
+ab-graphics-filter-edit = Filtreyi düzenle
+ab-graphics-filter-save = Kaydet
+ab-graphics-filter-cancel = Vazgeç
+ab-graphics-filter-by-rows = Koşullar
+ab-graphics-filter-by-formula = Formül
+ab-graphics-filter-all-of = Hepsi uymalı
+ab-graphics-filter-any-of = Biri uysa yeter
+ab-graphics-filter-add-row = Koşul ekle
+ab-graphics-filter-add-group = Grup ekle
+ab-graphics-filter-field = Alan seçin
+ab-graphics-filter-type = Tip adı
+ab-graphics-filter-yes = Evet
+ab-graphics-filter-no = Hayır
+ab-graphics-test-is = eşit
+ab-graphics-test-is-not = eşit değil
+ab-graphics-test-contains = içeriyor
+ab-graphics-test-lacks = içermiyor
+ab-graphics-test-begins = ile başlıyor
+ab-graphics-test-ends = ile bitiyor
+ab-graphics-test-more = büyük
+ab-graphics-test-at-least = büyük ya da eşit
+ab-graphics-test-less = küçük
+ab-graphics-test-at-most = küçük ya da eşit
+ab-graphics-test-filled = dolu
+ab-graphics-test-empty = boş
+ab-presentation = Sunum
+ab-presentation-outline = Yapının çevresinde kalın çizgi
+ab-presentation-shadows = Gölgeler
+ab-presentation-strength = Gölgenin koyuluğu
+ab-presentation-sun = Belli bir yer ve saatteki güneş
+ab-presentation-sun-hint = Kapalıyken ışık yapının her cephesine sol üstten 45 derece ile gelir
+ab-presentation-night = Bu saatte güneş batmış, bu yüzden her yer gölgede.
+ab-presentation-fade = Uzak çizgiler solsun
+ab-presentation-fade-start = Başladığı derinlik (%)
+ab-presentation-fade-end = Bittiği derinlik (%)
+ab-presentation-fade-strength = Solma (%)
+ab-presentation-locked = Sunumu görünüm şablonu belirliyor.
 ab-graphics-cat-wall = Duvarlar
 ab-graphics-cat-floor = Döşemeler
 ab-graphics-cat-roof = Çatılar
@@ -2132,6 +2200,7 @@ cmd-prompt-param =
         [link] Bağlantıyı girin.
         [material] Malzemeyi girin.
         [title_block] Anteti girin.
+        [member] Taşıyıcı öğeyi girin.
         [name] Adı girin.
         [number] Numarayı girin.
         [object] Nesneyi girin.
@@ -3412,3 +3481,27 @@ ab-prices-note = Fiyat listesi keşfin miktarlarını kullanır; saklanan keşfi
 ab-prices-open = Birim fiyat kitaplığı
 ab-price-file-title = Fiyat dosyası
 ab-price-file-filter = Çalışma kitapları ve metin tabloları
+ab-tool-permit = Ruhsat Çizimleri
+ab-tool-permit-hint = Vaziyet planını, planları, kesit ve görünüşleri, alan ve emsal tablolarını paftalara dizer
+ab-sheet-columns = Kolon aplikasyon çizelgesi
+ab-sheet-figures = Emsal ve alan tablosu
+ab-permit-title = Ruhsat çizimleri
+ab-permit-about = Eksik planları, kesitleri, görünüşleri, ölçüleri, listeleri ve paftaları çizer; en öne emsal hesabını, alanları ve pafta listesini taşıyan bir pafta koyar. Çizilmiş olanlar kalır.
+ab-permit-entry = Tapu bilgileri
+ab-permit-town = İlçe ve mahalle
+ab-permit-map = Pafta
+ab-permit-block = Ada
+ab-permit-parcel = Parsel
+ab-permit-keep = Kaydet
+ab-permit-no-line = Parsel sınırı olmadan vaziyet planı çizilmez. Parsel Sınırı aracıyla çizin.
+ab-permit-no-limits = İzin verilen TAKS ve KAKS henüz girilmedi; Emsal ve İhtiyaç Programı penceresinde girin.
+ab-permit-no-building = Henüz duvarı olan bir yapı yok.
+ab-permit-make = Paftaları hazırla
+ab-permit-done = Paftalar hazır: projede { $count } pafta var.
+ab-permit-nothing = Eksik bir şey yok.
+ab-permit-stop = Durdur
+ab-permit-working = Çiziliyor…
+ab-permit-steps = Adım { $done } / { $all }
+ab-tool-code-check = Yönetmelik denetimi
+ab-tool-code-check-hint = Mahal, yükseklik, hol, merdiven, kapı ve korkuluk ölçülerini Planlı Alanlar İmar Yönetmeliği ile karşılaştır
+ab-code-said = Yönetmelik denetimi: Konular listesine maddesiyle birlikte { $count } yeni bulgu eklendi. Belediye daha fazlasını isteyebilir; bu bir tasarım yardımıdır, uygunluk belgesi değildir.

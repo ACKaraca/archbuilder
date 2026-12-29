@@ -338,6 +338,10 @@ pub enum ItemKind {
     Keynotes,
     /// The symbols and systems of the service plans on the sheet.
     Legend,
+    /// The development ratios and the areas of the project.
+    Figures,
+    /// The setting out of the columns by storey.
+    Columns,
 }
 
 impl ItemKind {
@@ -351,6 +355,8 @@ impl ItemKind {
             Self::SingleLine => "single_line",
             Self::Keynotes => "keynotes",
             Self::Legend => "legend",
+            Self::Figures => "figures",
+            Self::Columns => "columns",
         }
     }
 
@@ -364,6 +370,8 @@ impl ItemKind {
             Self::SingleLine,
             Self::Keynotes,
             Self::Legend,
+            Self::Figures,
+            Self::Columns,
         ]
         .into_iter()
         .find(|k| k.name() == name)
@@ -464,7 +472,7 @@ pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error
     let item = Item::from_values(&object.values)?;
     let ok = match item.kind {
         ItemKind::Schedule => item.schedule.is_some(),
-        ItemKind::NorthArrow | ItemKind::SingleLine => true,
+        ItemKind::NorthArrow | ItemKind::SingleLine | ItemKind::Figures | ItemKind::Columns => true,
         ItemKind::ScaleBar | ItemKind::Legend | ItemKind::Keynotes => item
             .viewport
             .and_then(|v| spatial::get(snapshot, v))

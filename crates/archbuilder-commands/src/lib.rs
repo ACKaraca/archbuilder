@@ -76,6 +76,7 @@ pub mod in_place;
 pub mod insert;
 pub mod key_table;
 pub mod keynote;
+pub mod linework;
 pub mod loads;
 pub mod macros;
 pub mod mass;
@@ -292,6 +293,7 @@ pub fn registry() -> Result<Registry> {
     curtain::register(&mut registry)?;
     view::register(&mut registry)?;
     graphics::register(&mut registry)?;
+    linework::register(&mut registry)?;
     crop::register(&mut registry)?;
     detail::register(&mut registry)?;
     travel::register(&mut registry)?;

@@ -134,7 +134,7 @@ fn settle(ctx: &mut Context<'_>, winner: ObjectId, loser: ObjectId) -> Result<()
     let able = spatial::get(snapshot, loser)
         .zip(spatial::get(snapshot, winner))
         .is_some_and(|(l, w)| {
-            bodies::gives_way_to(snapshot, &l, &w) && bodies::takes_space(snapshot, &w)
+            bodies::gives_way_to(snapshot, &l, &w) && bodies::takes_space_from(snapshot, &w, &l)
         });
     if !able {
         return Err(named(codes::BODY_FIXED));
@@ -261,7 +261,7 @@ pub(crate) fn repoint_records(
 }
 
 fn touching(snapshot: &Snapshot, a: ObjectId, b: ObjectId) -> bool {
-    let parts = |id| spatial::get(snapshot, id).and_then(|o| bodies::prisms(snapshot, &o));
+    let parts = |id| spatial::get(snapshot, id).and_then(|o| bodies::around(snapshot, &o));
     parts(a)
         .zip(parts(b))
         .is_some_and(|(x, y)| bodies::touch(&x, &y))
@@ -307,7 +307,7 @@ pub fn refusal(
         let able = spatial::get(snapshot, loser)
             .zip(spatial::get(snapshot, winner))
             .is_some_and(|(l, w)| {
-                bodies::gives_way_to(snapshot, &l, &w) && bodies::takes_space(snapshot, &w)
+                bodies::gives_way_to(snapshot, &l, &w) && bodies::takes_space_from(snapshot, &w, &l)
             });
         (!able).then(|| named(codes::BODY_FIXED, loser, winner))
     };

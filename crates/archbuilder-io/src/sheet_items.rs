@@ -345,6 +345,83 @@ fn keynote_items(
     Ok(items)
 }
 
+/// The figures of the project with their top left corner at `item.x, item.y`.
+fn figure_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    source: ObjectId,
+    item: &sheet::Item,
+    language: &str,
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let drawn = archbuilder_model::figures::table(snapshot, item.size, language);
+    let mut items = Vec::new();
+    for [a, b] in drawn.lines {
+        let at = |p: [f64; 2]| (item.x + p[0], item.y + p[1]);
+        items.push(line(source, at(a), at(b), ink(0.0, 0.1))?);
+    }
+    for ([x, y], right, text, height) in drawn.texts {
+        let side = if right { HAlign::Right } else { HAlign::Left };
+        items.extend(text_block(
+            fonts,
+            source,
+            &cut(&text),
+            height,
+            (shift(item.x + x, item.y + y), side, VAlign::Middle),
+            ink(0.0, 0.1),
+            notes,
+        )?);
+    }
+    Ok(items)
+}
+
+/// The setting out of the columns with its top left corner at `item.x, item.y`.
+fn column_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    source: ObjectId,
+    item: &sheet::Item,
+    language: &str,
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    use archbuilder_model::column_details::{Side, table};
+    let drawn = table(snapshot, item.size, language);
+    let at = |p: [f64; 2]| (item.x + p[0], item.y + p[1]);
+    let mut items = Vec::new();
+    for (points, weight) in drawn.lines {
+        let points: Vec<_> = points.into_iter().map(at).collect();
+        items.push(Item {
+            source,
+            part: 0,
+            layer: None,
+            clip: None,
+            kind: ItemKind::Stroke {
+                curve: polyline(&points, false)?,
+                pieces: None,
+                pen: ink(0.0, weight),
+            },
+        });
+    }
+    for (p, side, text, height) in drawn.texts {
+        let (x, y) = at(p);
+        let side = match side {
+            Side::Left => HAlign::Left,
+            Side::Middle => HAlign::Center,
+            Side::Right => HAlign::Right,
+        };
+        items.extend(text_block(
+            fonts,
+            source,
+            &cut(&text),
+            height,
+            (shift(x, y), side, VAlign::Middle),
+            ink(0.0, 0.1),
+            notes,
+        )?);
+    }
+    Ok(items)
+}
+
 /// The legend with its top left corner at `item.x, item.y`.
 fn legend_items(
     snapshot: &Snapshot,
@@ -537,6 +614,8 @@ pub(crate) fn sheet_item_items(
             Kind::SingleLine => single_line_items(snapshot, fonts, object.id, &item, notes)?,
             Kind::Keynotes => keynote_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
             Kind::Legend => legend_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
+            Kind::Columns => column_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
+            Kind::Figures => figure_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
         });
     }
     Ok(out)
@@ -571,7 +650,7 @@ pub fn default_position(
             width - BORDER - 15.0,
             BORDER + BLOCK_HEIGHT + sheet::DEFAULT_ARROW_HEIGHT,
         ),
-        Kind::SingleLine => (BORDER + 5.0, height - BORDER - 5.0),
+        Kind::SingleLine | Kind::Figures | Kind::Columns => (BORDER + 5.0, height - BORDER - 5.0),
         Kind::Keynotes => (
             width - BORDER - 5.0 - archbuilder_model::keynote::DEFAULT_WIDTH,
             height - BORDER - 5.0,

@@ -1230,7 +1230,11 @@ fn under_key(
 ) -> Option<UnderKey> {
     let wall = Wall::of(snapshot, object)?;
     let (base, _) = wall_range(snapshot, object)?;
-    if Profile::of(&object.values).is_some() || insert::attached_roof(snapshot, object).is_some() {
+    if Profile::of(&object.values).is_some()
+        || insert::attached_roof(snapshot, object).is_some()
+        || !crate::bodies::roof_slabs(snapshot, object.id).is_empty()
+        || !crate::bodies::blocks(snapshot, object.id).is_empty()
+    {
         return None;
     }
     let mut takers = Vec::new();
@@ -1287,8 +1291,18 @@ fn make_pieces_under(
     if crate::bodies::gives_way(snapshot, object) {
         takers.extend(over.iter().cloned());
     }
+    let slabs = if crate::bodies::gives_way(snapshot, object) {
+        crate::bodies::roof_slabs(snapshot, object.id)
+    } else {
+        Vec::new()
+    };
     let roof = insert::attached_roof(snapshot, object).map(|(_, s)| s);
     let tolerance = Tolerance::DEFAULT;
+    let blocks = if crate::bodies::gives_way(snapshot, object) {
+        crate::bodies::blocks(snapshot, object.id)
+    } else {
+        Vec::new()
+    };
     let mut out = Vec::new();
     // The polygon of the part before, and the number of pieces made of it: the key counts them.
     let (mut before, mut count) = (None, 0);
@@ -1329,6 +1343,13 @@ fn make_pieces_under(
                 count += 1;
                 continue;
             }
+            if let Some(solids) = around_roofs(&region, (z0, z1), &slabs) {
+                for solid in solids {
+                    out.push(part.piece(solid, count));
+                    count += 1;
+                }
+                continue;
+            }
             let solid = if wall.leans() {
                 // A leaning layer is its polygon moved sideways by height.
                 flatten_region(&region).first().map_or_else(
@@ -1347,6 +1368,27 @@ fn make_pieces_under(
                 Err(e) => return Some(Err(e)),
             }
             count += 1;
+        }
+    }
+    for block in &blocks {
+        out = out
+            .into_iter()
+            .flat_map(|piece| {
+                let parts = block.cut_from(&piece.solid);
+                parts.into_iter().map(move |solid| Piece {
+                    solid,
+                    ..piece.clone()
+                })
+            })
+            .collect();
+    }
+    if !blocks.is_empty() {
+        // The first part of a piece keeps its key; the others get keys that no layer has.
+        let mut seen: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        for piece in &mut out {
+            let count = seen.entry(piece.key).or_default();
+            piece.key |= (*count).min(255) << 24;
+            *count += 1;
         }
     }
     Some(Ok(out))
@@ -1410,6 +1452,121 @@ fn roofed_solids(
         }
     }
     out
+}
+
+/// What the roof `slabs` leave of `region` between the elevations `z`: the part below each slab
+/// and the part above it. `None` when no slab comes between them, so the region is a prism.
+fn around_roofs(
+    region: &Region,
+    z: (f64, f64),
+    slabs: &[crate::roof::Surface],
+) -> Option<Vec<Polyhedron>> {
+    use crate::terrain::{Bottom, Piece as Cell, Plane, clip_convex, double_area, subtract_convex};
+    /// The least height of a part over its whole plan: a wedge that ends in an edge is cut here.
+    const LEAST: f64 = 1.0e-3;
+    let linear = Tolerance::DEFAULT.linear;
+    let level = |z: f64| Plane {
+        at: [0.0, 0.0],
+        z,
+        grad: [0.0, 0.0],
+    };
+    // The part of a cell where its plane `high` is above its plane `low`.
+    let above = |points: &[P], low: &Plane, high: &Plane| -> Vec<P> {
+        let gap = |p: P| high.z(p) - low.z(p) - LEAST;
+        let mut out = Vec::with_capacity(points.len() + 1);
+        for (k, a) in points.iter().enumerate() {
+            let b = points[(k + 1) % points.len()];
+            let (ga, gb) = (gap(*a), gap(b));
+            if ga >= 0.0 {
+                out.push(*a);
+            }
+            if (ga > 0.0 && gb < 0.0) || (ga < 0.0 && gb > 0.0) {
+                let t = ga / (ga - gb);
+                out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+        out
+    };
+    let mesh = arc_geom::triangulate_with(region, &Tolerance::DEFAULT, &Limits::DEFAULT).ok()?;
+    let points = mesh.vertices();
+    // The cells of the plan, each with its bottom and its top: one level of cells to begin with,
+    // and each slab divides every cell it meets into the part below and the part above it. The
+    // number tells the bodies apart: what is above a slab does not touch what is below.
+    let mut cells: Vec<(Vec<P>, Plane, Plane, usize)> = mesh
+        .triangles()
+        .iter()
+        .filter_map(|t| {
+            let at = |k: usize| {
+                points
+                    .get(usize::try_from(*t.get(k)?).ok()?)
+                    .map(|p| [p.x, p.y])
+            };
+            Some((vec![at(0)?, at(1)?, at(2)?], level(z.0), level(z.1), 0))
+        })
+        .collect();
+    let mut met = false;
+    for slab in slabs {
+        let pieces = slab.slab_pieces();
+        let mut next = Vec::new();
+        for (cell, low, high, body) in cells {
+            let mut outside = vec![cell.clone()];
+            for piece in &pieces {
+                let part = clip_convex(&cell, &piece.points);
+                if part.len() < 3 || double_area(&part) <= linear * linear {
+                    continue;
+                }
+                outside = subtract_convex(outside, &piece.points, linear);
+                let top = piece.upper.unwrap_or(piece.plane);
+                // Below: up to the underside where that is lower than the cell's own top.
+                let under = above(&part, &piece.plane, &high);
+                let free = above(&part, &high, &piece.plane);
+                met |= under.len() >= 3 && part.iter().any(|p| top.z(*p) > low.z(*p));
+                for (part, upper) in [(under, piece.plane), (free, high)] {
+                    next.push((above(&part, &low, &upper), low, upper, body * 2));
+                }
+                // Above: from the top of the slab, or the cell's own bottom where that is higher.
+                let over = above(&part, &low, &top);
+                let clear = above(&part, &top, &low);
+                for (part, lower) in [(over, top), (clear, low)] {
+                    next.push((above(&part, &lower, &high), lower, high, body * 2 + 1));
+                }
+            }
+            next.extend(outside.into_iter().map(|c| (c, low, high, body * 2)));
+        }
+        cells = next;
+        cells.retain(|(c, ..)| c.len() >= 3 && double_area(c) > linear * linear);
+    }
+    if !met {
+        return None;
+    }
+    let mut bodies: std::collections::BTreeMap<usize, Vec<Cell>> =
+        std::collections::BTreeMap::new();
+    for (points, plane, upper, body) in cells {
+        bodies.entry(body).or_default().push(Cell {
+            points,
+            plane,
+            upper: Some(upper),
+        });
+    }
+    let made = |cells: &[Cell]| {
+        crate::terrain::solid(cells, 0.0, Bottom::Pieces(0.0), &|_, _| {
+            arc_geom::FaceTag::Untagged
+        })
+        .ok()
+    };
+    let mut out = Vec::new();
+    for cells in bodies.into_values() {
+        // Parts that are not one region (both ends of a wall above a ridge) are made one by one.
+        match made(&cells) {
+            Some(solid) => out.push(solid),
+            None => out.extend(
+                cells
+                    .iter()
+                    .filter_map(|cell| made(std::slice::from_ref(cell))),
+            ),
+        }
+    }
+    Some(out)
 }
 
 /// The piece of a shaped solid.

@@ -224,6 +224,9 @@ const DATUM_COMMANDS: [&str; 3] = [
 const ESCAPE_SAID: Message = Message {
     message_id: "ab-escape-said",
 };
+const CODE_SAID: Message = Message {
+    message_id: "ab-code-said",
+};
 const ACCESS_SAID: Message = Message {
     message_id: "ab-access-said",
 };
@@ -5133,9 +5136,15 @@ impl WallInteraction {
     fn say_ways(&mut self, cx: &InteractionContext<'_>, command: &str, value: &serde_json::Value) {
         use arc_base::error::Value as Argument;
         let escape = command == archbuilder_commands::travel::TRAVEL_ESCAPE;
-        if !escape && command != archbuilder_io::issue::ISSUE_FROM_ACCESS {
+        let said = if escape {
+            &ESCAPE_SAID
+        } else if command == archbuilder_io::issue::ISSUE_FROM_ACCESS {
+            &ACCESS_SAID
+        } else if command == archbuilder_io::issue::ISSUE_FROM_CODE {
+            &CODE_SAID
+        } else {
             return;
-        }
+        };
         let list = |key: &str| {
             let list = value.get(key).and_then(serde_json::Value::as_array);
             list.map(Vec::as_slice).unwrap_or_default()
@@ -5144,12 +5153,12 @@ impl WallInteraction {
             return;
         };
         let count = |key: &str| Argument::Int(i64::try_from(list(key).len()).unwrap_or(0));
-        let said = if escape {
-            l.message(ESCAPE_SAID.message_id, &[("over", count("over"))])
+        let (key, list_of) = if escape {
+            ("over", "over")
         } else {
-            l.message(ACCESS_SAID.message_id, &[("count", count("issues"))])
+            ("count", "issues")
         };
-        let Some(text) = said else {
+        let Some(text) = l.message(said.message_id, &[(key, count(list_of))]) else {
             return;
         };
         let mut lines = vec![text];

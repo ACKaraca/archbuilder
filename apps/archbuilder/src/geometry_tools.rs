@@ -12,6 +12,7 @@
 //! - **Paint face** asks for a side of a wall (the side the pointer is on is marked), a height
 //!   and a material, and makes one region: a band from the base to that height, or the whole side.
 //!   Its option to clear takes the material of the region on top of the side a click names.
+//! - **Lines** draws single lines of a drawing another way ([`crate::line_tool`]).
 //!
 //! The tools take only what the open view shows ([`Scene`]): in a plan view the elements its
 //! drawing has under the pointer and the corners of its storey, in a model view what is not
@@ -34,6 +35,7 @@ use archbuilder_commands::bodies::{
 };
 use archbuilder_commands::corner::WALL_CORNER;
 use archbuilder_commands::face::{FACE_CLEAR, FACE_PAINT};
+use archbuilder_commands::linework::SET_LINES;
 use archbuilder_model::corner::Kind;
 use archbuilder_model::types::{STOREY, WALL};
 use archbuilder_model::wall::Wall;
@@ -41,6 +43,7 @@ use archbuilder_model::{bodies, face_region, names, pick, spatial};
 use serde_json::json;
 
 use crate::corner_tool::CornerTool;
+use crate::line_tool::{Drawn, LineTool};
 
 /// A message of the application, named by identifier.
 struct Msg {
@@ -115,6 +118,12 @@ const PROMPT_CORNER_MITER: Msg = Msg {
 };
 const PROMPT_CORNER_SQUARE: Msg = Msg {
     message_id: "ab-prompt-corner-step-square",
+};
+const PROMPT_CORNER_FIRST: Msg = Msg {
+    message_id: "ab-prompt-corner-step-first",
+};
+const PROMPT_CORNER_LAST: Msg = Msg {
+    message_id: "ab-prompt-corner-step-last",
 };
 const PROMPT_CORNER_WITHOUT: Msg = Msg {
     message_id: "ab-prompt-corner-step-without",
@@ -199,14 +208,14 @@ pub struct Reply {
 }
 
 impl Reply {
-    fn run(invocation: Invocation) -> Self {
+    pub(crate) fn run(invocation: Invocation) -> Self {
         Self {
             run: Some(invocation),
             ..Self::default()
         }
     }
 
-    fn say(notice: &'static str) -> Self {
+    pub(crate) fn say(notice: &'static str) -> Self {
         Self {
             notice: Some(notice),
             ..Self::default()
@@ -240,6 +249,8 @@ enum State {
         /// The next click takes paint away instead of choosing a side to paint.
         clear: bool,
     },
+    /// Single lines of a drawing.
+    Lines(LineTool),
 }
 
 /// The tools of joins, cuts, corners and face regions of one tab.
@@ -278,6 +289,7 @@ pub fn command_of(word: &str) -> Option<&'static str> {
         "uncut" | "kesmekaldir" | BODY_REMOVE_CUT => BODY_REMOVE_CUT,
         "corner" | "kose" | "köşe" | WALL_CORNER => WALL_CORNER,
         "paintface" | "yuzeyboya" | "yüzeyboya" | FACE_PAINT => FACE_PAINT,
+        "linework" | "cizgiduzenle" | "çizgidüzenle" | SET_LINES => SET_LINES,
         _ => return None,
     })
 }
@@ -449,6 +461,7 @@ impl GeometryTools {
                 *first = None;
                 name.clear();
             }
+            Some(State::Lines(tool)) if other_view => tool.back(),
             Some(State::Corner(tool)) => {
                 // Picked again where it was; no corner there any more ends the pick.
                 let kept = !other_view && tool.again(snapshot, scene.shown);
@@ -549,6 +562,7 @@ impl GeometryTools {
         self.stop();
         match command {
             WALL_CORNER => self.state = Some(State::Corner(CornerTool::new())),
+            SET_LINES => self.state = Some(State::Lines(LineTool::new())),
             FACE_PAINT => {
                 self.state = Some(State::Face {
                     side: None,
@@ -628,6 +642,8 @@ impl GeometryTools {
                         Kind::Miter => PROMPT_CORNER_MITER,
                         Kind::Butt => PROMPT_CORNER_BUTT,
                         Kind::Square => PROMPT_CORNER_SQUARE,
+                        Kind::First => PROMPT_CORNER_FIRST,
+                        Kind::Last => PROMPT_CORNER_LAST,
                         Kind::Without => PROMPT_CORNER_WITHOUT,
                         Kind::Apart => PROMPT_CORNER_APART,
                     }
@@ -648,6 +664,7 @@ impl GeometryTools {
                 .with_arg("count", shown.count.to_string())
                 .with_arg("wall", tool.wall_name().unwrap_or_default().to_owned()),
             },
+            State::Lines(tool) => tool.prompt(),
             State::Face {
                 side: None, clear, ..
             } => {
@@ -724,6 +741,37 @@ impl GeometryTools {
             }
             _ => {}
         }
+    }
+
+    /// Whether the tool of single lines runs, which works on the open drawing.
+    #[must_use]
+    pub fn on_lines(&self) -> bool {
+        matches!(self.state, Some(State::Lines(_)))
+    }
+
+    /// The pointer of the tool of single lines at `at` of the drawing `drawn`: a click, or a move
+    /// that shows what a click would take.
+    pub fn line_pointer(
+        &mut self,
+        drawn: Option<&Drawn>,
+        (at, aperture): ([f64; 2], f64),
+        shown: &dyn Fn(ObjectId) -> bool,
+        click: bool,
+    ) -> Reply {
+        let Some(State::Lines(tool)) = &mut self.state else {
+            return Reply::default();
+        };
+        let reply = if click {
+            tool.click(drawn, at, aperture, shown)
+        } else {
+            Reply::default()
+        };
+        self.overlays = if reply.run.is_some() {
+            Vec::new()
+        } else {
+            tool.hover(drawn, at, aperture, shown)
+        };
+        reply
     }
 
     fn corner_overlays(&mut self) {
@@ -832,6 +880,7 @@ impl GeometryTools {
         self.watch(snapshot, scene);
         let word = text.trim();
         match self.state.as_mut() {
+            Some(State::Lines(tool)) => tool.text(word),
             Some(State::Corner(tool)) if tool.running() => {
                 // The words of the options in the languages of the catalogs, compared as names
                 // are (see [`command_of`]).
@@ -922,6 +971,7 @@ impl GeometryTools {
         match self.state.as_mut() {
             Some(State::Pair { first, .. }) if first.is_some() => *first = None,
             Some(State::Corner(tool)) if tool.running() => tool.cancel(),
+            Some(State::Lines(tool)) if tool.in_parts() => tool.back(),
             Some(State::Face { height, .. }) if height.is_some() => *height = None,
             Some(State::Face { side, .. }) if side.is_some() => *side = None,
             Some(State::Face { clear, .. }) if *clear => *clear = false,

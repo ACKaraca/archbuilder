@@ -12,7 +12,7 @@ use archbuilder_model::graphics::{self, LineType, Override};
 use archbuilder_model::view::Category;
 use archbuilder_model::{spatial, types};
 
-fn say(localize: &dyn Localize, id: &str) -> String {
+pub(crate) fn say(localize: &dyn Localize, id: &str) -> String {
     localize.message(id, &[]).unwrap_or_else(|| id.to_owned())
 }
 
@@ -130,6 +130,27 @@ const EXTRA_LEVELS: Message = Message {
 const CONTROLLED: Message = Message {
     message_id: "ab-graphics-controlled",
 };
+const SHOWN: Message = Message {
+    message_id: "ab-graphics-shown",
+};
+const HALFTONE: Message = Message {
+    message_id: "ab-graphics-halftone",
+};
+const CLEAR: Message = Message {
+    message_id: "ab-graphics-clear",
+};
+const TRY: Message = Message {
+    message_id: "ab-graphics-template-try",
+};
+const TRY_KEEP: Message = Message {
+    message_id: "ab-graphics-template-keep",
+};
+const FILTER_UP: Message = Message {
+    message_id: "ab-graphics-filter-up",
+};
+const FILTER_EDIT: Message = Message {
+    message_id: "ab-graphics-filter-edit",
+};
 const HEADINGS: [Message; 7] = [
     Message {
         message_id: "ab-graphics-category",
@@ -199,6 +220,54 @@ fn line_cell(
         });
 }
 
+/// The field of a line weight; the new one when it changed, `None` inside for the usual one.
+fn weight_cell(ui: &mut Ui, current: Option<f64>, separator: char) -> Option<Option<f64>> {
+    let mut weight = current.unwrap_or(0.0);
+    let response = ui.add(
+        egui::DragValue::new(&mut weight)
+            .range(0.0..=graphics::WEIGHT_RANGE.1)
+            .speed(0.01)
+            .update_while_editing(false)
+            .custom_formatter(move |v, _| {
+                if v < graphics::WEIGHT_RANGE.0 {
+                    // The weight of the kind, not one of this view.
+                    return "\u{2013}".to_owned();
+                }
+                format!("{v:.2}").replace('.', &separator.to_string())
+            })
+            .custom_parser(|t| t.trim().replace(',', ".").parse().ok()),
+    );
+    let weight = (weight >= graphics::WEIGHT_RANGE.0).then_some(weight);
+    ((response.drag_stopped() || response.lost_focus()) && weight != current).then_some(weight)
+}
+
+/// How far one sees through the elements of `category` in the 3D view `view`.
+fn clear_cell(
+    ui: &mut Ui,
+    (snapshot, view): (&Snapshot, &Object),
+    category: Category,
+    actions: &mut Vec<Intent>,
+) {
+    let current = graphics::transparency(snapshot, view, category);
+    let mut percent = current;
+    let response = ui.add(
+        egui::DragValue::new(&mut percent)
+            .range(0..=100)
+            .suffix(" %")
+            .update_while_editing(false),
+    );
+    if (response.drag_stopped() || response.lost_focus()) && percent != current {
+        let set = Intent::new(archbuilder_commands::view::VIEW_SET_SETTING)
+            .with("view", view.id.to_string())
+            .with("key", graphics::transparency_setting(category));
+        actions.push(if percent == 0 {
+            set
+        } else {
+            set.with("value", percent.to_string())
+        });
+    }
+}
+
 const RESET: Message = Message {
     message_id: "ab-graphics-reset",
 };
@@ -213,15 +282,6 @@ const FILTER_REMOVE: Message = Message {
 };
 const FILTER_NEW: Message = Message {
     message_id: "ab-graphics-filter-new",
-};
-const FILTER_NAME: Message = Message {
-    message_id: "ab-graphics-filter-name",
-};
-const FILTER_RULE: Message = Message {
-    message_id: "ab-graphics-filter-rule",
-};
-const FILTER_CREATE: Message = Message {
-    message_id: "ab-graphics-filter-create",
 };
 
 const PARTS: Message = Message {
@@ -261,9 +321,8 @@ const INTERIOR: Message = Message {
 /// The panel.
 #[derive(Default)]
 pub struct GraphicsPanel {
-    name: String,
-    rule: String,
-    categories: Vec<Category>,
+    editor: crate::filter_editor::FilterEditor,
+    presentation: crate::presentation_panel::PresentationPanel,
 }
 
 /// The view shown in the tab: its plan view or model view record.
@@ -362,6 +421,60 @@ fn style_cell(
     });
 }
 
+/// The choice of a template the view tries, which leaves its own settings and template as they
+/// are, and the button that gives it to the view for good.
+fn try_template(
+    ui: &mut Ui,
+    localize: &dyn Localize,
+    snapshot: &Snapshot,
+    view: &Object,
+    actions: &mut Vec<Intent>,
+) {
+    let templates = named(snapshot, types::VIEW_TEMPLATE);
+    if templates.is_empty() {
+        return;
+    }
+    let key = spatial::type_of(snapshot, view.id).unwrap_or_default();
+    let tried = graphics::tried(snapshot, &key, &view.values);
+    let current = templates.iter().find(|(id, _)| Some(*id) == tried);
+    ui.horizontal_wrapped(|ui| {
+        let label = kit::muted(ui, say(localize, TRY.message_id));
+        let set = |id: Option<ObjectId>| {
+            let out = Intent::new(archbuilder_commands::view::VIEW_SET_SETTING)
+                .with("view", view.id.to_string())
+                .with("key", graphics::TRIED);
+            match id {
+                Some(id) => out.with("value", id.to_string()),
+                None => out,
+            }
+        };
+        let none = say(localize, NONE.message_id);
+        let combo = kit::combo("ab-graphics-try")
+            .selected_text(current.map_or(none.as_str(), |(_, n)| n.as_str()))
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(current.is_none(), &none).clicked() && tried.is_some() {
+                    actions.push(set(None));
+                }
+                for (id, name) in &templates {
+                    let on = Some(*id) == tried;
+                    if ui.selectable_label(on, name).clicked() && !on {
+                        actions.push(set(Some(*id)));
+                    }
+                }
+            });
+        let _ = combo.response.labelled_by(label.id);
+        if let Some((id, _)) = current
+            && ui.button(say(localize, TRY_KEEP.message_id)).clicked()
+        {
+            actions.push(
+                Intent::new(commands::TEMPLATE_APPLY)
+                    .with("views", vec![view.id.to_string()])
+                    .with("template", id.to_string()),
+            );
+        }
+    });
+}
+
 impl GraphicsPanel {
     fn template(
         ui: &mut Ui,
@@ -455,6 +568,8 @@ impl GraphicsPanel {
                     .is_none_or(|v| v.shows(category))
             }
         };
+        let in_3d = archbuilder_model::model_view::settings(snapshot, view.id)
+            .is_some_and(|v| !v.is_drawing());
         let own = graphics::of_view(snapshot, view).categories;
         let styles = graphics::object_styles(snapshot);
         let overrides_locked = graphics::controls(snapshot, view, "overrides");
@@ -463,25 +578,38 @@ impl GraphicsPanel {
             .spacing(egui::vec2(m.margin * 2.0, m.spacing * 0.5))
             .min_row_height(m.row_height)
             .show(ui, |ui| {
-                for heading in &HEADINGS {
+                for (k, heading) in HEADINGS.iter().enumerate() {
+                    if k == 4 && in_3d {
+                        kit::muted(ui, say(localize, CLEAR.message_id));
+                    }
                     kit::muted(ui, say(localize, heading.message_id));
                 }
                 ui.end_row();
-                for category in Category::ALL {
+                for category in Category::ALL.into_iter().chain(Category::STRUCTURAL) {
+                    let structural = Category::STRUCTURAL.contains(&category);
                     ui.label(say(localize, category_label(category)));
-                    let mut on = shown(category);
-                    let locked = graphics::controls(snapshot, view, category.field());
+                    let mut on = if structural {
+                        !category.hidden_by_setting(&key, &view.values)
+                    } else {
+                        shown(category)
+                    };
+                    let locked =
+                        !structural && graphics::controls(snapshot, view, category.field());
                     let response = ui.add_enabled(!locked, egui::Checkbox::without_text(&mut on));
                     if response
                         .on_disabled_hover_text(say(localize, CONTROLLED.message_id))
                         .changed()
                     {
-                        actions.push(
-                            Intent::new(archbuilder_commands::view::VIEW_SET)
-                                .with("view", view.id.to_string())
+                        let of_view = |id| Intent::new(id).with("view", view.id.to_string());
+                        actions.push(if structural {
+                            let set = of_view(archbuilder_commands::view::VIEW_SET_SETTING)
+                                .with("key", format!("hide.{}", category.key()));
+                            if on { set } else { set.with("value", "true") }
+                        } else {
+                            of_view(archbuilder_commands::view::VIEW_SET)
                                 .with("field", category.field())
-                                .with("value", on),
-                        );
+                                .with("value", on)
+                        });
                     }
                     let current = own
                         .iter()
@@ -498,31 +626,16 @@ impl GraphicsPanel {
                         }
                     });
                     ui.add_enabled_ui(!overrides_locked, |ui| {
-                        let mut weight = current.weight.unwrap_or(0.0);
-                        let response = ui.add(
-                            egui::DragValue::new(&mut weight)
-                                .range(0.0..=graphics::WEIGHT_RANGE.1)
-                                .speed(0.01)
-                                .update_while_editing(false)
-                                .custom_formatter(move |v, _| {
-                                    if v < graphics::WEIGHT_RANGE.0 {
-                                        // The weight of the kind, not one of this view.
-                                        return "\u{2013}".to_owned();
-                                    }
-                                    format!("{v:.2}").replace('.', &separator.to_string())
-                                })
-                                .custom_parser(|t| t.trim().replace(',', ".").parse().ok()),
-                        );
-                        if response.drag_stopped() || response.lost_focus() {
-                            let weight = (weight >= graphics::WEIGHT_RANGE.0).then_some(weight);
-                            if weight != current.weight {
-                                change = Some(Override {
-                                    weight,
-                                    ..current.clone()
-                                });
-                            }
+                        if let Some(weight) = weight_cell(ui, current.weight, separator) {
+                            change = Some(Override {
+                                weight,
+                                ..current.clone()
+                            });
                         }
                     });
+                    if in_3d {
+                        clear_cell(ui, (snapshot, view), category, actions);
+                    }
                     line_cell(ui, localize, (snapshot, view), category, actions);
                     ui.add_enabled_ui(!overrides_locked, |ui| {
                         let mut faint = current.halftone == Some(true);
@@ -560,41 +673,65 @@ impl GraphicsPanel {
         ui: &mut Ui,
         localize: &dyn Localize,
         snapshot: &Snapshot,
-        view: &Object,
+        (view, separator): (&Object, char),
         actions: &mut Vec<Intent>,
     ) {
         let all = named(snapshot, types::VIEW_FILTER);
         let used = graphics::of_view(snapshot, view).filters;
         let locked = graphics::controls(snapshot, view, "filters");
         ui.add_enabled_ui(!locked, |ui| {
-            for (id, current) in &used {
+            for (k, (id, current)) in used.iter().enumerate() {
                 let name = all
                     .iter()
                     .find(|(f, _)| f == id)
                     .map_or("", |(_, n)| n.as_str());
+                let mut change = None;
                 ui.horizontal(|ui| {
                     if let Some(color) = color_button(ui, current.color.as_deref()) {
-                        let o = Override {
+                        change = Some(Override {
                             color: Some(color),
                             ..current.clone()
-                        };
-                        actions.push(
-                            set(commands::SET_FILTER, view.id, &o).with("filter", id.to_string()),
-                        );
+                        });
+                    }
+                    if let Some(weight) = weight_cell(ui, current.weight, separator) {
+                        change = Some(Override {
+                            weight,
+                            ..current.clone()
+                        });
+                    }
+                    let mut faint = current.halftone == Some(true);
+                    if ui
+                        .checkbox(&mut faint, "")
+                        .on_hover_text(say(localize, HALFTONE.message_id))
+                        .changed()
+                    {
+                        change = Some(Override {
+                            halftone: faint.then_some(true),
+                            ..current.clone()
+                        });
                     }
                     let mut visible = current.visible != Some(false);
                     if ui
                         .checkbox(&mut visible, name)
-                        .on_hover_text(say(localize, HEADINGS[1].message_id))
+                        .on_hover_text(say(localize, SHOWN.message_id))
                         .changed()
                     {
-                        let o = Override {
+                        change = Some(Override {
                             visible: (!visible).then_some(false),
                             ..current.clone()
-                        };
+                        });
+                    }
+                    let label = say(localize, FILTER_UP.message_id);
+                    if kit::tool(ui, "chevron-up", &label, k > 0).clicked() {
                         actions.push(
-                            set(commands::SET_FILTER, view.id, &o).with("filter", id.to_string()),
+                            set(commands::SET_FILTER, view.id, current)
+                                .with("filter", id.to_string())
+                                .with("position", k - 1),
                         );
+                    }
+                    let label = say(localize, FILTER_EDIT.message_id);
+                    if kit::tool(ui, "edit", &label, true).clicked() {
+                        self.editor.open(snapshot, localize, *id, separator);
                     }
                     if kit::delete(ui, &say(localize, FILTER_REMOVE.message_id), true).clicked() {
                         actions.push(
@@ -605,6 +742,11 @@ impl GraphicsPanel {
                         );
                     }
                 });
+                if let Some(o) = change {
+                    actions.push(
+                        set(commands::SET_FILTER, view.id, &o).with("filter", id.to_string()),
+                    );
+                }
             }
             let add = kit::action(ui, "plus", &say(localize, FILTER_ADD.message_id), true);
             egui::Popup::menu(&add).show(|ui| {
@@ -622,42 +764,17 @@ impl GraphicsPanel {
             });
         });
         let title = say(localize, FILTER_NEW.message_id);
-        kit::fold(ui, "graphics-filter-new", &title, false, |ui| {
-            for (message, text) in [
-                (&FILTER_NAME, &mut self.name),
-                (&FILTER_RULE, &mut self.rule),
-            ] {
-                kit::field(ui, &say(localize, message.message_id), |ui, label| {
-                    let wide = ui.available_width();
-                    ui.add(kit::edit(text).desired_width(wide))
-                        .labelled_by(label);
-                });
-            }
-            ui.horizontal_wrapped(|ui| {
-                for category in Category::ALL {
-                    let mut on = self.categories.contains(&category);
-                    let label = say(localize, category_label(category));
-                    if ui.checkbox(&mut on, label).changed() {
-                        self.categories.retain(|c| *c != category);
-                        if on {
-                            self.categories.push(category);
-                        }
-                    }
-                }
+        if self.editor.of().is_some() {
+            // A filter that is changed keeps its editor open until it is kept or left.
+            let title = say(localize, FILTER_EDIT.message_id);
+            kit::section(ui, "graphics-filter-edit", &title, |ui| {
+                self.editor.show(ui, localize, snapshot, separator, actions);
             });
-            let ready = !self.name.trim().is_empty()
-                && !self.rule.trim().is_empty()
-                && !self.categories.is_empty();
-            if kit::primary(ui, &say(localize, FILTER_CREATE.message_id), ready).clicked() {
-                let keys: Vec<&str> = self.categories.iter().map(|c| c.key()).collect();
-                actions.push(
-                    Intent::new(commands::FILTER_CREATE)
-                        .with("name", self.name.trim())
-                        .with("categories", keys)
-                        .with("rule", self.rule.trim()),
-                );
-            }
-        });
+        } else {
+            kit::fold(ui, "graphics-filter-new", &title, false, |ui| {
+                self.editor.show(ui, localize, snapshot, separator, actions);
+            });
+        }
     }
 }
 
@@ -802,6 +919,9 @@ impl Panel for GraphicsPanel {
             .map(|v| v.selection().to_vec())
             .unwrap_or_default();
         Self::template(ui, localize, &snapshot, &view, &mut actions);
+        kit::padded(ui, |ui| {
+            try_template(ui, localize, &snapshot, &view, &mut actions)
+        });
         let separator = archbuilder_model::units::decimal_separator(cx.language);
         let plan = spatial::type_of(&snapshot, view.id).as_deref() == Some(types::PLAN_VIEW);
         egui::ScrollArea::vertical()
@@ -834,12 +954,16 @@ impl Panel for GraphicsPanel {
                             },
                         );
                     }
+                    if drawing && !plan {
+                        let panel = &mut self.presentation;
+                        panel.show(ui, localize, (&snapshot, &view), separator, &mut actions);
+                    }
                     kit::section(
                         ui,
                         "graphics-filters",
                         &say(localize, FILTERS.message_id),
                         |ui| {
-                            self.filters(ui, localize, &snapshot, &view, &mut actions);
+                            self.filters(ui, localize, &snapshot, (&view, separator), &mut actions);
                         },
                     );
                 });

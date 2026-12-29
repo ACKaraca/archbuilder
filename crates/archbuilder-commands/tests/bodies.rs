@@ -372,13 +372,18 @@ fn a_pair_has_one_relation_and_a_ring_of_takers_is_refused() {
 fn a_join_or_cut_that_would_have_no_effect_is_refused_with_the_reason() {
     let env = Env::new();
     let wall = wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
-    // A beam that is turned about its axis is no level prism and cannot give way: not to a
-    // cut, and not to a wall that runs through it.
+    // A turned beam on an arc cannot give way: not to a cut, and not to a wall that runs through it.
     let beam = id(&run(
         &env,
         "archbuilder.beam.create",
-        json!({"start": [2.5, -2.0], "end": [2.5, 2.0], "section": "30x50", "rotation": "30 deg"}),
+        json!({"start": [2.5, -2.0], "end": [2.5, 2.0], "section": "30x50",
+               "rotation": "30 deg"}),
     )["member"]);
+    run(
+        &env,
+        "archbuilder.beam.bend",
+        json!({"beams": [beam], "rise": 0.5}),
+    );
     let before = env.dump();
     assert_eq!(
         code_of(&env, "archbuilder.body.cut", pair(beam, wall)),
@@ -1274,6 +1279,96 @@ fn a_roof_gives_way_to_a_column_that_passes_through_it() {
     // Separated, the roof is whole again.
     run(&env, "archbuilder.body.separate", pair(roof, column));
     close(volume(&env), whole);
+}
+
+#[test]
+fn a_sloped_or_turned_beam_gives_and_takes_what_the_bodies_share() {
+    let env = Env::new();
+    let wall = wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    let whole = common::volume(&env, wall);
+    // A beam that rises 1 m over 4 m passes the wall: what they share is a leaning block.
+    let sloped = id(&run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [2.5, -2.0], "end": [2.5, 2.0], "section": "30x50",
+               "start_z": 1.0, "end_z": 2.0}),
+    )["member"]);
+    let long = member_volume(&env, sloped);
+    run(&env, "archbuilder.body.join", pair(sloped, wall));
+    // The width by the upright height of the section by the thickness of the wall.
+    let shared = 0.3 * (0.5 * 17.0_f64.sqrt() / 4.0) * 0.2;
+    close(common::volume(&env, wall), whole - shared);
+    close(member_volume(&env, sloped), long);
+    // Swapped, the beam gives it, and the two count the same union.
+    run(&env, "archbuilder.body.swap_priority", pair(sloped, wall));
+    close(common::volume(&env, wall), whole);
+    close(member_volume(&env, sloped), long - shared);
+    // A level beam turned about its axis gives way to a column.
+    let turned = id(&run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [0.0, 5.0], "end": [4.0, 5.0], "section": "30x50",
+               "rotation": "30 deg", "cut_back": false}),
+    )["member"]);
+    let column = column_at(&env, [2.0, 5.0]);
+    let before = member_volume(&env, turned) + member_volume(&env, column);
+    run(&env, "archbuilder.body.join", pair(turned, column));
+    let after = member_volume(&env, turned) + member_volume(&env, column);
+    assert!(after < before - 1.0e-3, "{before} {after}");
+}
+
+#[test]
+fn a_wall_that_rises_through_a_roof_gives_it_the_space_of_its_slab() {
+    let env = Env::new();
+    let c = [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]];
+    for k in 0..4 {
+        wall_of(&env, c[k], c[(k + 1) % 4], 0.2);
+    }
+    let roof = id(&run(
+        &env,
+        "archbuilder.roof.create",
+        json!({"picks": [[5.0, 3.0]], "slope": 30.0_f64.to_radians()}),
+    )["roof"]);
+    // A fire wall across the house that stands out above the ridge.
+    let fire = id(&run(
+        &env,
+        "archbuilder.wall.create",
+        json!({"start": [5.0, 0.5], "end": [5.0, 5.5], "thickness": 0.2, "height": 8.0}),
+    )["wall"]);
+    let whole = common::volume(&env, fire);
+    let joined = run(&env, "archbuilder.body.join", pair(fire, roof));
+    assert_eq!(joined["through"], json!(roof));
+    let left = common::volume(&env, fire);
+    // The slab over the plan of the wall: its height there, read every 5 cm.
+    let s = env.snapshot();
+    let surface = archbuilder_model::roof::Derived::of(&s, &spatial::get(&s, roof).unwrap())
+        .unwrap()
+        .surface;
+    let slab: f64 = (0..100)
+        .map(|k| {
+            let p = [5.0, 0.525 + 0.05 * f64::from(k)];
+            (surface.top_at(p).unwrap() - surface.underside(p).unwrap()) * 0.05 * 0.2
+        })
+        .sum();
+    assert!((whole - left - slab).abs() < 0.01, "{whole} {left} {slab}");
+    // The wall goes on above the roof.
+    let object = spatial::get(&s, fire).unwrap();
+    let pieces = archbuilder_model::cleanup::wall_pieces(&s, &object)
+        .unwrap()
+        .unwrap();
+    let ridge = surface.top();
+    assert!(
+        pieces
+            .iter()
+            .any(|p| p.solid.bounding_box().max().z > ridge + 0.5)
+    );
+    // The roof is cut by no wall, and a separated wall is whole again.
+    assert_eq!(
+        code_of(&env, "archbuilder.body.swap_priority", pair(fire, roof)),
+        "ab.cmd.body_fixed"
+    );
+    run(&env, "archbuilder.body.separate", pair(fire, roof));
+    close(common::volume(&env, fire), whole);
 }
 
 #[test]

@@ -243,6 +243,7 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("results" | "sonuclar" | "sonuçlar", []) => Intent::new(ui::RESULTS),
         ("performance" | "performans", []) => Intent::new(ui::PERFORMANCE),
         ("ratios" | "emsal", []) => Intent::new(ui::TARGETS),
+        ("permit" | "ruhsat", []) => Intent::new(ui::PERMIT),
         ("layers" | "katman", []) => Intent::new(archbuilder_commands::split_layers::SPLIT_LAYERS),
         ("cladding" | "kaplama", []) => {
             Intent::new(archbuilder_commands::skin::SKIN_SET).with("only", "walls")
@@ -1501,6 +1502,10 @@ impl WallInteraction {
             }
             ui::EGRESS => {
                 crate::egress_window::toggle();
+                Ok(())
+            }
+            ui::PERMIT => {
+                crate::permit_window::toggle();
                 Ok(())
             }
             ui::TARGETS => {

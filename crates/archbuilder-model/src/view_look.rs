@@ -315,6 +315,105 @@ pub fn of_view(snapshot: &Snapshot, view: &Object) -> Option<(VisualStyle, Look)
     )
 }
 
+/// How a section or an elevation is presented.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drawn {
+    /// The line weight around the building at 1:100, in millimeters; `None` draws no outline.
+    pub outline: Option<f64>,
+    /// Whether what stands before a face throws a shadow on it.
+    pub shadows: bool,
+    /// How dark the shadows are in percent, 0 to 100.
+    pub strength: u8,
+    /// How far lines fade; `None` is off.
+    pub fade: Option<Fade>,
+    /// Where and when the sun shines; `None` is the light of drawings, which falls from the upper
+    /// left at 45 degrees on every side of the building.
+    pub sun: Option<Setting>,
+}
+
+impl Default for Drawn {
+    fn default() -> Self {
+        Self {
+            outline: None,
+            shadows: false,
+            strength: Strengths::default().shadow,
+            fade: None,
+            sun: None,
+        }
+    }
+}
+
+impl Drawn {
+    /// Whether anything is drawn differently.
+    #[must_use]
+    pub const fn plain(&self) -> bool {
+        self.outline.is_none() && !self.shadows && self.fade.is_none()
+    }
+
+    /// What `look` says about drawings.
+    #[must_use]
+    pub fn of(look: &Look) -> Self {
+        Self {
+            outline: look.silhouettes,
+            shadows: look.shadows,
+            strength: look.strengths.shadow,
+            fade: look.fade,
+            sun: look.sunlight.then_some(look.sun),
+        }
+    }
+
+    /// The same as the look of a view template, which has the sun of the light where the drawing
+    /// has a sun.
+    #[must_use]
+    pub fn look(&self) -> Look {
+        let look = Look::default();
+        Look {
+            silhouettes: self.outline,
+            shadows: self.shadows,
+            fade: self.fade,
+            strengths: Strengths {
+                shadow: self.strength,
+                ..look.strengths
+            },
+            sunlight: self.sun.is_some(),
+            sun: self.sun.unwrap_or(look.sun),
+            ..look
+        }
+    }
+
+    /// Every key with the value a view stores: none for a default.
+    #[must_use]
+    pub fn changes(&self) -> impl Iterator<Item = (&'static str, Option<String>)> + use<> {
+        let sun = self.sun.map(|s| s.to_text());
+        self.look()
+            .changes()
+            .into_iter()
+            .filter(|(key, _)| [SILHOUETTES, SHADOWS, FADE, STRENGTHS].contains(key))
+            .chain([(SUN, sun)])
+    }
+}
+
+/// How the section or elevation `view` is presented: as its template says when the template sets
+/// the display, else as its own settings do. `None` for what is not a section or elevation.
+#[must_use]
+pub fn drawn(snapshot: &Snapshot, view: &Object) -> Option<Drawn> {
+    if spatial::type_of(snapshot, view.id).as_deref() != Some(MODEL_VIEW) {
+        return None;
+    }
+    model_view::ModelView::from_values(&view.values).filter(|v| v.is_drawing())?;
+    let of_template = graphics::template_of(snapshot, MODEL_VIEW, &view.values)
+        .and_then(|t| t.display())
+        .map(|(_, look)| Drawn::of(&look));
+    Some(of_template.unwrap_or_else(|| {
+        let at = crate::types::model_view::SETTINGS;
+        let sun = view_settings::get(&view.values, at, SUN).and_then(Setting::parse);
+        Drawn {
+            sun,
+            ..Drawn::of(&stored(&view.values))
+        }
+    }))
+}
+
 /// The view `id` as [`of_view`] displays it.
 #[must_use]
 pub fn of(snapshot: &Snapshot, id: ObjectId) -> Option<(VisualStyle, Look)> {

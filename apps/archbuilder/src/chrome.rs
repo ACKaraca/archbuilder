@@ -78,6 +78,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "results",
     "performance",
     "ratios",
+    "permit",
     "renumber",
     "keys",
     "details",
@@ -2246,6 +2247,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "view-graphics",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-lines",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-lines-hint",
+                            }),
+                            archbuilder_commands::linework::SET_LINES,
+                            "linework",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -3499,6 +3511,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-code-check",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-code-check-hint",
+                            }),
+                            archbuilder_io::issue::ISSUE_FROM_CODE,
+                            "code-check",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-check-ids",
                             },
                             None,
@@ -3569,6 +3592,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         message_id: "ab-group-publish",
                     },
                     vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-permit",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-permit-hint",
+                            }),
+                            "permit",
+                            "permit",
+                            ButtonSize::Large,
+                        ),
                         icon_button(
                             Message {
                                 message_id: "ab-tool-publish-pdf",
@@ -4169,6 +4203,7 @@ pub fn icons() -> Vec<(String, String)> {
         "zoom-extents",
         "view-3d-new",
         "view-graphics",
+        "linework",
         "legend",
         "reveal-hidden",
         "revision-new",
@@ -4228,10 +4263,12 @@ pub fn icons() -> Vec<(String, String)> {
         "performance",
         "electric",
         "ratios",
+        "permit",
         "renumber",
         "macros",
         "graphs",
         "check-rules",
+        "code-check",
         "circuit",
         "compare",
         "dimension-angle",

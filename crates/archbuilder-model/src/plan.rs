@@ -258,7 +258,7 @@ fn stretches(points: &[[f64; 2]], pattern: &[f64]) -> Vec<[[f64; 2]; 2]> {
     out
 }
 
-fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
+pub(crate) fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
     let mut vertices: Vec<PolylineVertex> = Vec::with_capacity(points.len());
     for p in points {
         if vertices
@@ -284,6 +284,7 @@ fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
 
 pub mod legend;
 pub mod pictorial;
+mod presentation;
 mod services;
 pub mod surface;
 pub mod symbols;
@@ -2214,6 +2215,9 @@ fn pass_result(
         for (crop, source) in sources {
             append(&mut whole, make(crop, source));
         }
+        if pass != Pass::Sheets {
+            crate::linework::apply(&mut whole, &crate::linework::of_view(snapshot, view));
+        }
         whole
     });
     if cancel.is_cancelled() {
@@ -2811,6 +2815,7 @@ pub fn build_vertical(
                     .collect()
             };
             let mut whole = ViewResult::default();
+            let look = crate::view_look::drawn(snapshot, view).filter(|l| !l.plain());
             let faced = Faced {
                 source: &source,
                 surfaces: (settings.detail != Detail::Coarse).then(|| source.surfaces()),
@@ -2832,7 +2837,16 @@ pub fn build_vertical(
                         phase_overrides(&mut def, &source.phased);
                         hide_structure(&mut def, MODEL_VIEW, view);
                         let seen = occluded::seen(&tinted, &def)?;
-                        build_view(&def, &seen, &Tolerance::DEFAULT, cancel)
+                        let mut drawn = build_view(&def, &seen, &Tolerance::DEFAULT, cancel)?;
+                        if let Some(look) = &look {
+                            let surfaces = presentation::Surfaces::of(seen.triangles(), &def);
+                            if let Some(surfaces) = surfaces {
+                                let sun = toward_sun(snapshot, look, &def);
+                                let paper = (view.id, settings.scale);
+                                presentation::apply(&mut drawn, &surfaces, look, paper, sun);
+                            }
+                        }
+                        Ok(drawn)
                     });
                 append(
                     &mut whole,
@@ -2842,6 +2856,7 @@ pub fn build_vertical(
             dash(&mut whole, &source.phased);
             without_seams(snapshot, &settings, &mut whole);
             surface::soften(&mut whole, settings.scale);
+            crate::linework::apply(&mut whole, &crate::linework::of_view(snapshot, view));
             whole
         },
     );
@@ -2850,6 +2865,24 @@ pub fn build_vertical(
         return None;
     }
     Some(stored)
+}
+
+/// The direction to the sun of a drawing in view coordinates.
+fn toward_sun(
+    snapshot: &Snapshot,
+    look: &crate::view_look::Drawn,
+    def: &ViewDef,
+) -> arc_base::math::Vector3 {
+    use arc_base::math::{Point3, Vector3};
+    match &look.sun {
+        Some(sun) => {
+            let north = crate::coordinates::Coordinates::of(snapshot).true_north;
+            let toward = Vector3::from(crate::sun::toward(north, sun));
+            let origin = Point3::origin();
+            def.direction.to_view(origin + toward) - def.direction.to_view(origin)
+        }
+        None => Vector3::new(-1.0, 1.0, 1.0).normalize(),
+    }
 }
 
 /// Adds what `part` draws, which lies beside what `whole` draws, to `whole`.

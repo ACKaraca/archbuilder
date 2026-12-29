@@ -9,6 +9,7 @@
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Snapshot, Value};
+use archbuilder_model::filter_rule::{Condition, Conditions, Group, Test};
 use archbuilder_model::graphics::{self, Override, Template, filter_field, style_field};
 use archbuilder_model::model_view::VisualStyle;
 use archbuilder_model::types::{
@@ -31,6 +32,8 @@ pub const OVERRIDE_ELEMENTS: &str = "archbuilder.view.override_elements";
 pub const SET_FILTER: &str = "archbuilder.view.set_filter";
 /// The identifier of the command that sets how a 3D view is displayed.
 pub const SET_DISPLAY: &str = "archbuilder.view.set_display";
+/// The identifier of the command that presents a section or an elevation.
+pub const SET_PRESENTATION: &str = "archbuilder.view.set_presentation";
 /// The identifier of the command that draws elements away from their place in a 3D view.
 pub const DISPLACE: &str = "archbuilder.view.displace";
 /// The identifier of the create-filter command.
@@ -83,6 +86,20 @@ pub enum CategoryParam {
     Ramp,
     /// Components.
     Component,
+    /// Ducts.
+    Duct,
+    /// Pipes.
+    Pipe,
+    /// Cable trays and conduits.
+    Electrical,
+    /// Columns.
+    Column,
+    /// Beams, braces and trusses.
+    Framing,
+    /// Foundations.
+    Foundation,
+    /// Reinforcement.
+    Rebar,
 }
 
 impl CategoryParam {
@@ -100,6 +117,13 @@ impl CategoryParam {
             Self::Railing => Category::Railing,
             Self::Ramp => Category::Ramp,
             Self::Component => Category::Component,
+            Self::Duct => Category::Duct,
+            Self::Pipe => Category::Pipe,
+            Self::Electrical => Category::Electrical,
+            Self::Column => Category::Column,
+            Self::Framing => Category::Framing,
+            Self::Foundation => Category::Foundation,
+            Self::Rebar => Category::Rebar,
         }
     }
 }
@@ -574,6 +598,113 @@ fn set_display(ctx: &mut Context<'_>, p: SetDisplay) -> Result<Written> {
     Ok(Written { view: IdParam(id) })
 }
 
+/// Parameters of `archbuilder.view.set_presentation`: how a section or an elevation is drawn to be
+/// shown; what is absent stays as it is.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetPresentation {
+    /// The section or elevation.
+    pub view: IdParam,
+    /// The line weight around the building at 1:100 in millimeters, 0.1 to 3; 0 draws none.
+    #[serde(default)]
+    #[schemars(range(min = 0.0, max = 3.0))]
+    pub outline: Option<f64>,
+    /// Whether what stands before a face throws a shadow on it.
+    #[serde(default)]
+    pub shadows: Option<bool>,
+    /// How dark the shadows are, in percent.
+    #[serde(default)]
+    #[schemars(range(max = 100))]
+    pub shadow_strength: Option<u8>,
+    /// How much far lines fade, in percent; 0 is off.
+    #[serde(default)]
+    #[schemars(range(max = 100))]
+    pub fade: Option<u8>,
+    /// The depth where fading starts, in percent from the nearest to the farthest surface.
+    #[serde(default)]
+    #[schemars(range(max = 100))]
+    pub fade_start: Option<u8>,
+    /// The depth where fading is strongest, in the same percent.
+    #[serde(default)]
+    #[schemars(range(max = 100))]
+    pub fade_end: Option<u8>,
+    /// Whether the shadows are those of the sun at the place, date and time; otherwise the light
+    /// falls from the upper left at 45 degrees on every side of the building.
+    #[serde(default)]
+    pub sun: Option<bool>,
+    /// Degrees north, where the sun shines.
+    #[serde(default)]
+    #[schemars(range(min = -90.0, max = 90.0))]
+    pub latitude: Option<f64>,
+    /// Degrees east.
+    #[serde(default)]
+    #[schemars(range(min = -180.0, max = 180.0))]
+    pub longitude: Option<f64>,
+    /// The date, `YYYY-MM-DD`.
+    #[serde(default)]
+    pub date: Option<String>,
+    /// The time of the clock, `HH:MM`.
+    #[serde(default)]
+    pub time: Option<String>,
+    /// Hours the clock is ahead of universal time.
+    #[serde(default)]
+    #[schemars(range(min = -12.0, max = 14.0))]
+    pub utc_offset: Option<f64>,
+}
+
+fn set_presentation(ctx: &mut Context<'_>, p: SetPresentation) -> Result<Written> {
+    let mismatch = || Error::new(codes::KIND_MISMATCH);
+    let id = p.view.0;
+    let object = spatial::get(ctx.snapshot(), id).ok_or_else(mismatch)?;
+    let old = view_look::drawn(ctx.snapshot(), &object).ok_or_else(mismatch)?;
+    if graphics::controls(ctx.snapshot(), &object, "style") {
+        return Err(Error::new(codes::VIEW_CONTROLLED).with_arg("field", "style".to_owned()));
+    }
+    let set: SetDisplay = SetDisplay {
+        view: p.view,
+        style: None,
+        edges: None,
+        smooth: None,
+        transparency: None,
+        silhouettes: p.outline,
+        shadows: p.shadows,
+        corners: None,
+        fade: p.fade,
+        fade_start: p.fade_start,
+        fade_end: p.fade_end,
+        sunlight: p.sun,
+        sun_strength: None,
+        sky_strength: None,
+        shadow_strength: p.shadow_strength,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        date: p.date,
+        time: p.time,
+        utc_offset: p.utc_offset,
+        white: None,
+        hand: None,
+        explode_storeys: None,
+        explode_tops: None,
+    };
+    let (_, look) = set.apply(VisualStyle::default(), old.look())?;
+    let new = view_look::Drawn::of(&look);
+    let at = archbuilder_model::types::model_view::SETTINGS;
+    let mut values = object.values.clone();
+    for (key, value) in new.changes() {
+        let new = view_settings::with(&values, at, key, value.as_deref());
+        if let Some(slot) = values.get_mut(at) {
+            *slot = new;
+        }
+    }
+    write(
+        ctx,
+        id,
+        view_settings::FIELD,
+        values.get(at).cloned().flatten(),
+    )?;
+    Ok(Written { view: IdParam(id) })
+}
+
 /// Parameters of `archbuilder.view.displace`: where a 3D view draws elements, away from their
 /// place. The model does not change.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -626,13 +757,131 @@ pub struct CreateFilter {
     #[schemars(length(min = 1, max = 256))]
     pub name: String,
     /// The categories the filter looks at.
-    #[schemars(length(min = 1, max = 12))]
+    #[schemars(length(min = 1, max = 19))]
     pub categories: Vec<CategoryParam>,
     /// The rule, a formula that is true for the elements picked: it reads `name`, `type`, the
-    /// fields of the element and of its type, and parameters by their identifiers.
+    /// fields of the element and of its type, and parameters by their identifiers. Either this or
+    /// `conditions`.
+    #[serde(default)]
     #[schemars(length(min = 1, max = 2048))]
-    pub rule: String,
+    pub rule: Option<String>,
+    /// The conditions the elements picked meet, in place of a rule.
+    #[serde(default)]
+    pub conditions: Option<ConditionsParam>,
 }
+
+/// A test of a condition.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TestParam {
+    /// Equal; texts without regard to capitals.
+    Is,
+    /// Not equal.
+    IsNot,
+    /// A text with the value in it.
+    Contains,
+    /// A text without the value in it.
+    Lacks,
+    /// A text that begins with the value.
+    Begins,
+    /// A text that ends with the value.
+    Ends,
+    /// A number above the value.
+    More,
+    /// A number of the value or above.
+    AtLeast,
+    /// A number below the value.
+    Less,
+    /// A number of the value or below.
+    AtMost,
+    /// The element has the field, and not empty.
+    Filled,
+    /// The element lacks the field, or it is empty.
+    Empty,
+}
+
+/// A condition on one field.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConditionParam {
+    /// `name`, `type`, a field of the element or its type, or the identifier of a parameter.
+    #[schemars(length(min = 1, max = 200))]
+    pub field: String,
+    /// The test.
+    pub test: TestParam,
+    /// A text, a number in SI units with a decimal point, or `true` or `false`.
+    #[serde(default)]
+    #[schemars(length(max = 200))]
+    pub value: String,
+}
+
+/// Conditions joined by all or any, which count as one.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupParam {
+    /// Whether one of them is enough.
+    #[serde(default)]
+    pub any: bool,
+    /// The conditions.
+    #[schemars(length(min = 1, max = 100))]
+    pub conditions: Vec<ConditionParam>,
+}
+
+/// The conditions of a filter.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConditionsParam {
+    /// Whether one of the conditions and groups is enough.
+    #[serde(default)]
+    pub any: bool,
+    /// The conditions outside the groups.
+    #[serde(default)]
+    #[schemars(length(max = 100))]
+    pub conditions: Vec<ConditionParam>,
+    /// Groups of conditions.
+    #[serde(default)]
+    #[schemars(length(max = 100))]
+    pub groups: Vec<GroupParam>,
+}
+
+impl ConditionsParam {
+    /// The text a filter keeps.
+    fn text(self) -> Result<String> {
+        let one = |c: ConditionParam| Condition {
+            field: c.field.trim().to_owned(),
+            test: match c.test {
+                TestParam::Is => Test::Is,
+                TestParam::IsNot => Test::IsNot,
+                TestParam::Contains => Test::Contains,
+                TestParam::Lacks => Test::Lacks,
+                TestParam::Begins => Test::Begins,
+                TestParam::Ends => Test::Ends,
+                TestParam::More => Test::More,
+                TestParam::AtLeast => Test::AtLeast,
+                TestParam::Less => Test::Less,
+                TestParam::AtMost => Test::AtMost,
+                TestParam::Filled => Test::Filled,
+                TestParam::Empty => Test::Empty,
+            },
+            value: c.value,
+        };
+        let all = |list: Vec<ConditionParam>| list.into_iter().map(one).collect();
+        let groups = self.groups.into_iter().map(|g| Group {
+            any: g.any,
+            conditions: all(g.conditions),
+        });
+        Conditions {
+            any: self.any,
+            groups: groups.collect(),
+            conditions: all(self.conditions),
+        }
+        .text()
+        .ok_or_else(|| Error::new(codes::VALUE_INVALID).with_arg("field", "conditions".to_owned()))
+    }
+}
+
+/// The rule of a filter that goes by its conditions.
+const BY_CONDITIONS: &str = "true";
 
 /// What `archbuilder.view_filter.create` returns.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -657,10 +906,16 @@ fn rule_text(rule: &str) -> Result<String> {
 
 fn create_filter(ctx: &mut Context<'_>, p: CreateFilter) -> Result<FilterMade> {
     let owner = project_of(ctx.snapshot());
+    let (rule, conditions) = match (p.rule, p.conditions) {
+        (Some(rule), None) => (rule_text(&rule)?, None),
+        (None, Some(rows)) => (BY_CONDITIONS.to_owned(), Some(Value::String(rows.text()?))),
+        _ => return Err(Error::new(codes::VALUE_INVALID).with_arg("field", "rule".to_owned())),
+    };
     let values = vec![
         Some(Value::String(p.name.trim().to_owned())),
         Some(Value::String(categories_text(&p.categories))),
-        Some(Value::String(rule_text(&p.rule)?)),
+        Some(Value::String(rule)),
+        conditions,
     ];
     let id = create(ctx, VIEW_FILTER, owner, values)?;
     ensure_valid(ctx)?;
@@ -682,18 +937,34 @@ pub struct ChangeFilter {
     pub name: Option<String>,
     /// New categories.
     #[serde(default)]
-    #[schemars(length(min = 1, max = 12))]
+    #[schemars(length(min = 1, max = 19))]
     pub categories: Option<Vec<CategoryParam>>,
-    /// A new rule.
+    /// A new rule, in place of the rule or the conditions it had.
     #[serde(default)]
     #[schemars(length(min = 1, max = 2048))]
     pub rule: Option<String>,
+    /// New conditions, in place of the rule or the conditions it had.
+    #[serde(default)]
+    pub conditions: Option<ConditionsParam>,
 }
 
 fn change_filter(ctx: &mut Context<'_>, p: ChangeFilter) -> Result<()> {
     let id = named(ctx.snapshot(), VIEW_FILTER, &p.filter)?;
     let object = expect(ctx.snapshot(), id, VIEW_FILTER)?;
-    let rule = p.rule.as_deref().map(rule_text).transpose()?;
+    let rows = p.conditions.map(ConditionsParam::text).transpose()?;
+    let rule = match (&rows, p.rule.as_deref()) {
+        (Some(_), Some(_)) => {
+            return Err(Error::new(codes::VALUE_INVALID).with_arg("field", "rule".to_owned()));
+        }
+        (Some(_), None) => Some(BY_CONDITIONS.to_owned()),
+        (None, rule) => rule.map(rule_text).transpose()?,
+    };
+    // A new rule takes the conditions away.
+    let old = archbuilder_model::types::text(&object.values, filter_field::CONDITIONS);
+    if rule.is_some() && old != rows.as_deref() {
+        let value = rows.map(Value::String);
+        ctx.txn()?.modify(id, FieldPath::new("conditions"), value)?;
+    }
     for (at, field, value) in [
         (
             filter_field::NAME,
@@ -822,7 +1093,11 @@ fn template_of_view(snapshot: &Snapshot, id: ObjectId) -> Result<Template> {
         settings: None,
     };
     // A drawing has no display to take: its template leaves that of 3D views alone.
-    template.set_display(view_look::of_view(snapshot, &object));
+    let display = view_look::of_view(snapshot, &object).or_else(|| {
+        let drawn = view_look::drawn(snapshot, &object).filter(|d| !d.plain())?;
+        Some((VisualStyle::default(), drawn.look()))
+    });
+    template.set_display(display);
     Ok(template)
 }
 
@@ -882,7 +1157,7 @@ pub struct ChangeTemplate {
     pub detail: Option<DetailParam>,
     /// The categories the template hides.
     #[serde(default)]
-    #[schemars(length(max = 12))]
+    #[schemars(length(max = 19))]
     pub hidden: Option<Vec<CategoryParam>>,
     /// What the template stops setting.
     #[serde(default)]
@@ -979,6 +1254,10 @@ fn apply_template(ctx: &mut Context<'_>, p: ApplyTemplate) -> Result<Applied> {
         if object.values.get(at).cloned().flatten() != value {
             ctx.txn()?.modify(id, FieldPath::new("template"), value)?;
             changed += 1;
+        }
+        // The template the view only tried gives way to the one it gets.
+        if graphics::tried(ctx.snapshot(), &key, &object.values).is_some() {
+            crate::view::set_setting(ctx, id, graphics::TRIED, None)?;
         }
     }
     ensure_valid(ctx)?;
@@ -1103,6 +1382,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-view-display-description",
         },
         set_display,
+    ))?;
+    registry.register(spec(
+        SET_PRESENTATION,
+        Msg {
+            message_id: "ab-cmd-view-presentation-label",
+        },
+        Msg {
+            message_id: "ab-cmd-view-presentation-description",
+        },
+        set_presentation,
     ))?;
     registry.register(spec(
         DISPLACE,

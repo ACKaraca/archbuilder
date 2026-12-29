@@ -233,3 +233,5 @@ ab-cmd-issue-from-requirements-description = Checks the IFC file of the model ag
 ab-io-price-file = The file holds no prices that can be read. It needs a column with codes and one with prices.
 ab-cmd-price-list-import-label = Import Prices…
 ab-cmd-price-list-import-description = Reads a list of unit prices from a workbook or text table into the price library, or brings a list up to date.
+ab-cmd-issue-from-code-label = Building code check
+ab-cmd-issue-from-code-description = Records an issue for each room, height, hall, stair, door, railing and elevator that is not as the zoning regulation of Türkiye asks. A help for the design, not a certificate of compliance.

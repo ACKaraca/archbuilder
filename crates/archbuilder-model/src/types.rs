@@ -1196,6 +1196,8 @@ pub mod plan_view {
     pub const DRAFTING: usize = 34;
     /// The graphics of single elements in this view; appended in schema 1.10.
     pub const ELEMENT_OVERRIDES: usize = 35;
+    /// The lines drawn another way ([`crate::linework`]), as text; a late field.
+    pub const LINEWORK: usize = 36;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -1337,6 +1339,8 @@ pub mod model_view {
     pub const SHOW_PIPES: usize = 46;
     /// Whether trays, conduits and circuits are drawn; appended in schema 1.4.
     pub const SHOW_ELECTRICAL: usize = 47;
+    /// The lines drawn another way ([`crate::linework`]), as text; a late field.
+    pub const LINEWORK: usize = 48;
 }
 
 /// Field positions of `archbuilder.section_type`.
@@ -5086,6 +5090,13 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 .in_aspect("geometry"),
             optional_length("length", crate::elevator::LENGTH_RANGE),
         ]],
+        PLAN_VIEW | MODEL_VIEW => vec![vec![
+            text_field(crate::linework::FIELD, crate::linework::MAX_BYTES).in_aspect("graphics"),
+        ]],
+        VIEW_FILTER => vec![vec![text_field(
+            "conditions",
+            crate::filter_rule::MAX_BYTES,
+        )]],
         FAMILY_TYPE => vec![vec![text_field("photometry", crate::photometry::MAX_BYTES)]],
         PROJECT => vec![
             vec![text_field("performance", 1024)],

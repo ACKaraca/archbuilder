@@ -445,3 +445,62 @@ fn every_kind_of_an_estate_is_drawn_and_a_plan_shows_its_own_block() {
     // The other blocks, their elevators and the site are not on the plan of one block.
     assert!(env.width_of(&ground) < env.width_of(&site) * 0.75);
 }
+
+#[test]
+fn a_permit_set_has_a_front_sheet_with_the_figures_and_is_made_once() {
+    use archbuilder_assist::agent::design::permit;
+    use archbuilder_assist::agent::{ApplyOptions, apply};
+    let env = Env::generate(BuildingType::House, |_| {});
+    env.command(
+        "archbuilder.project.set_targets",
+        json!({"coverage": 0.3, "ratio": 0.6, "plot": 500.0, "block": "12", "parcel": "7"}),
+    );
+    let ask = || {
+        let base = env.document.snapshot();
+        permit(&env.registry, &base, "tr", 5, &Cancel::new(), None).unwrap()
+    };
+    let options = ApplyOptions {
+        group: "permit",
+        only: None,
+        review_set: None,
+        cancel: Cancel::new(),
+    };
+    let proposal = ask().unwrap();
+    apply(
+        &env.registry,
+        &env.document,
+        &env.session,
+        &proposal,
+        &options,
+    )
+    .unwrap();
+    let snapshot = env.document.snapshot();
+    let front = sheet::sheets(&snapshot)
+        .into_iter()
+        .find(|s| types::text(&s.values, types::sheet::NUMBER) == Some("A-000"))
+        .unwrap();
+    let paper = sheet::Sheet::from_values(&front.values).unwrap();
+    let mut boxes = vec![sheet_layout::title_area(&snapshot, front.id, &paper)];
+    let items = sheet::items(&snapshot, front.id);
+    assert_eq!(
+        items.iter().map(|(_, i)| i.kind).collect::<Vec<_>>(),
+        [ItemKind::Figures, ItemKind::Schedule]
+    );
+    boxes.extend(
+        items
+            .iter()
+            .map(|(_, i)| sheet_layout::item_box(&snapshot, i)),
+    );
+    for (i, a) in boxes.iter().enumerate() {
+        assert!(a[0] >= 0.0 && a[1] >= 0.0 && a[2] <= paper.width && a[3] <= paper.height);
+        for b in &boxes[..i] {
+            let apart = a[0] >= b[2] || b[0] >= a[2] || a[1] >= b[3] || b[1] >= a[3];
+            assert!(apart, "{a:?} {b:?}");
+        }
+    }
+    let drawn = archbuilder_model::figures::table(&snapshot, 0.0, "tr");
+    let has = |text: &str| drawn.texts.iter().any(|t| t.2 == text);
+    assert!(has("Ada") && has("12") && has("0,30") && has("500,00 m²"));
+    // Nothing is made twice, and no sheet moves the front one.
+    assert!(ask().is_none(), "{:?}", ask().map(|p| p.items));
+}

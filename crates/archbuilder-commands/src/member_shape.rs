@@ -20,6 +20,9 @@ pub const COLUMN_LEAN: &str = "archbuilder.column.lean";
 /// The identifier of the command that bends beams.
 pub const BEAM_BEND: &str = "archbuilder.beam.bend";
 
+/// The identifier of the command that moves an end of a column or a beam.
+pub const MEMBER_MOVE_END: &str = "archbuilder.member.move_end";
+
 /// The most members one call shapes.
 const MAX_MEMBERS: usize = 2000;
 /// A shorter length straightens the member, in meters.
@@ -59,6 +62,22 @@ pub struct BendBeams {
     /// direction from start to end; 0 straightens. At most half the distance of the ends.
     #[serde(default)]
     pub rise: Option<QuantityParam>,
+}
+
+/// Parameters of `archbuilder.member.move_end`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveEnd {
+    /// The column or the straight beam.
+    pub member: IdParam,
+    /// The end: `start` or `end`. A column starts at its base.
+    pub end: String,
+    /// Where the end of a beam goes in plan, `[x, y]` in meters.
+    #[serde(default)]
+    pub to: Option<[f64; 2]>,
+    /// The elevation the end goes to. The other end stays where it is.
+    #[serde(default)]
+    pub z: Option<QuantityParam>,
 }
 
 fn invalid() -> Error {
@@ -144,6 +163,84 @@ fn bend(ctx: &mut Context<'_>, p: BendBeams) -> Result<MembersCreated> {
     write(ctx, ids, &[("bend", rise)], rise.abs() < STRAIGHT)
 }
 
+/// Moves one end; the other keeps its place. A column that reached a floor gets a height of its
+/// own when its top is moved; one that reaches a level keeps it, with another offset.
+fn move_end(ctx: &mut Context<'_>, p: MoveEnd) -> Result<MembersCreated> {
+    let IdParam(id) = p.member;
+    let at_end = match p.end.as_str() {
+        "start" => false,
+        "end" => true,
+        _ => return Err(invalid()),
+    };
+    let z = match &p.z {
+        Some(z) => Some(crate::length(ctx, z)?.value()).filter(|z| z.is_finite()),
+        None => None,
+    };
+    if !p.to.iter().flatten().all(|v| v.is_finite()) || (p.to.is_none() && z.is_none()) {
+        return Err(invalid());
+    }
+    let snapshot = ctx.snapshot().clone();
+    let object = spatial::get(&snapshot, id).ok_or_else(invalid)?;
+    let level = object
+        .header
+        .owner
+        .and_then(|s| spatial::get(&snapshot, s))
+        .map_or(0.0, |s| spatial::storey_elevation(&snapshot, &s));
+    let mut fields: Vec<(&str, Option<arc_doc::Value>)> = Vec::new();
+    match spatial::type_of(&snapshot, id).as_deref() {
+        Some(COLUMN) => {
+            let c = Column::from_values(&object.values).ok_or_else(invalid)?;
+            let (base, top) = c.span(&snapshot, level).ok_or_else(invalid)?;
+            let (Some(z), None) = (z, p.to) else {
+                return Err(invalid());
+            };
+            let named = c.top_level.is_some() && c.top_host.is_none();
+            if at_end {
+                if named {
+                    let offset = c.top_offset + z - top;
+                    fields.push(("top_offset", Some(types::length(offset))));
+                } else {
+                    fields.push(("top_host", None));
+                    fields.push(("top_level", None));
+                    fields.push(("height", Some(types::length(z - base))));
+                }
+            } else {
+                fields.push(("base_offset", Some(types::length(z - level))));
+                if !named && c.top_host.is_none() {
+                    fields.push(("height", Some(types::length(top - z))));
+                }
+            }
+        }
+        Some(BEAM) => {
+            let b = Beam::from_values(&object.values).ok_or_else(invalid)?;
+            let [x, y, height] = if at_end {
+                ["end_x", "end_y", "end_z"]
+            } else {
+                ["start_x", "start_y", "start_z"]
+            };
+            let other = if at_end { b.start } else { b.end };
+            if let Some(to) = p.to {
+                if (to[0] - other[0]).hypot(to[1] - other[1]) < structural::LENGTH_RANGE.0 {
+                    return Err(invalid());
+                }
+                fields.push((x, Some(types::length(to[0]))));
+                fields.push((y, Some(types::length(to[1]))));
+            }
+            if let Some(z) = z {
+                fields.push((height, Some(types::length(z - level))));
+            }
+        }
+        _ => return Err(invalid()),
+    }
+    for (field, value) in fields {
+        ctx.txn()?.modify(id, FieldPath::new(field), value)?;
+    }
+    ensure_valid(ctx)?;
+    Ok(MembersCreated {
+        members: vec![IdParam(id)],
+    })
+}
+
 fn point(key: &str, message: &Msg) -> PromptSequence {
     PromptSequence::new().step(PromptStep::new(
         key,
@@ -198,5 +295,17 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                 message_id: "ab-prompt-beam-bend-through",
             },
         )),
-    )
+    )?;
+    registry.register(CommandSpec::new(
+        MEMBER_MOVE_END,
+        Msg {
+            message_id: "ab-cmd-member-move-end-label",
+        }
+        .message_id,
+        Msg {
+            message_id: "ab-cmd-member-move-end-description",
+        }
+        .message_id,
+        |ctx: &mut Context<'_>, p: MoveEnd| move_end(ctx, p),
+    ))
 }
