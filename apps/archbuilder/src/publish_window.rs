@@ -8,13 +8,17 @@ use arc_app::shell::{Action, PanelContext};
 use arc_doc::Snapshot;
 use arc_ui::Intent;
 use arc_ui::egui::{self, Ui, Vec2};
+use archbuilder_io::cad_layers::CAD_LAYERS_SET;
 use archbuilder_io::package::{PUBLISH_PACKAGE, SETUP_DELETE, SETUP_SAVE};
 use archbuilder_io::pdf_lock::{MAX_PASSWORD, protect_next};
 use archbuilder_io::publish::{PublishOptions, publish_pdf};
+use archbuilder_model::cad_layers::{self, Layers};
 use archbuilder_model::publish_setup::{self, Pdf, Setup};
 use archbuilder_model::types::{self, SHEET_SET};
+use archbuilder_model::view::Category;
 use archbuilder_model::{names, sheet, spatial, units};
 
+use crate::graphics_panel::category_label;
 use crate::performance_window::{Message, Say};
 use crate::printer::{self, Fault, Job};
 use crate::properties::kit;
@@ -45,6 +49,18 @@ const DWG: Message = Message {
 };
 const DXF: Message = Message {
     message_id: "ab-publish-dxf",
+};
+const ONE_DRAWING: Message = Message {
+    message_id: "ab-publish-one-drawing",
+};
+const LAYERS: Message = Message {
+    message_id: "ab-publish-layers",
+};
+const LAYERS_NOTE: Message = Message {
+    message_id: "ab-publish-layers-note",
+};
+const LAYERS_USUAL: Message = Message {
+    message_id: "ab-publish-layers-usual",
 };
 const IFC: Message = Message {
     message_id: "ab-publish-ifc",
@@ -174,6 +190,8 @@ struct Window {
     fit: bool,
     sending: Option<Receiver<Printed>>,
     printed: Option<Printed>,
+    /// The layer whose name is being typed: its part and the text.
+    typed: Option<(&'static str, String)>,
 }
 
 thread_local! {
@@ -298,6 +316,9 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 kit::fold(ui, "publish-files", &say.text(&PUBLISH), true, |ui| {
                     files(ui, w, &setups, (&say, &mut started));
                 });
+                kit::fold(ui, "publish-layers", &say.text(&LAYERS), false, |ui| {
+                    layers(ui, w, &snapshot, (&say, &mut started));
+                });
                 kit::fold(ui, "publish-print", &say.text(&PRINT), true, |ui| {
                     print(ui, w, (&snapshot, language), &say);
                 });
@@ -419,6 +440,7 @@ fn save(setup: &Setup) -> Intent {
         .with("pdf", pdf)
         .with("dwg", setup.dwg)
         .with("dxf", setup.dxf)
+        .with("one_drawing", setup.one_drawing)
         .with("ifc", setup.ifc)
         .with("model", setup.model)
         .with("schedules", setup.schedules)
@@ -451,6 +473,9 @@ fn contents(ui: &mut Ui, setup: &mut Setup, say: &Say<'_>) {
             ui.checkbox(on, say.text(name));
         }
     });
+    if setup.draws() {
+        ui.checkbox(&mut setup.one_drawing, say.text(&ONE_DRAWING));
+    }
     if setup.by_sheet() {
         kit::field(ui, &say.text(&PATTERN), |ui, label| {
             ui.add(kit::edit(&mut setup.pattern).char_limit(200))
@@ -460,6 +485,113 @@ fn contents(ui: &mut Ui, setup: &mut Setup, say: &Say<'_>) {
         let example = setup.file_of("Villa", ("A-101", "Plan"), "2026-01-31");
         kit::muted(ui, example);
     }
+}
+
+/// The name of a part of the drawings.
+fn part_name(key: &str) -> &'static str {
+    let named = [
+        (
+            "connection",
+            Message {
+                message_id: "ab-publish-part-connection",
+            },
+        ),
+        (
+            "site",
+            Message {
+                message_id: "ab-publish-part-site",
+            },
+        ),
+        (
+            "grid",
+            Message {
+                message_id: "ab-publish-part-grid",
+            },
+        ),
+        (
+            cad_layers::ANNOTATION,
+            Message {
+                message_id: "ab-publish-part-annotation",
+            },
+        ),
+        (
+            cad_layers::SHEET,
+            Message {
+                message_id: "ab-publish-part-sheet",
+            },
+        ),
+    ];
+    let other = Message {
+        message_id: "ab-publish-part-other",
+    };
+    if let Some((_, message)) = named.iter().find(|(k, _)| *k == key) {
+        return message.message_id;
+    }
+    Category::ALL
+        .into_iter()
+        .chain(Category::STRUCTURAL)
+        .find(|c| c.key() == key)
+        .map_or(other.message_id, category_label)
+}
+
+/// The layer of each part of the drawings, with its color.
+fn layers(
+    ui: &mut Ui,
+    w: &mut Window,
+    snapshot: &Snapshot,
+    (say, started): (&Say<'_>, &mut Vec<Intent>),
+) {
+    let kept = Layers::of(snapshot);
+    let set = |key: &str, name: &str, color: i16| {
+        Intent::new(CAD_LAYERS_SET)
+            .with("part", key)
+            .with("layer", name)
+            .with("color", i64::from(color))
+    };
+    egui::Grid::new("publish-layers")
+        .num_columns(3)
+        .show(ui, |ui| {
+            for (key, ..) in cad_layers::USUAL {
+                let (name, color) = kept.get(key);
+                let label = ui.label((say.message)(part_name(key), &[]));
+                let typed = w.typed.as_ref().filter(|(k, _)| *k == key);
+                let mut text = typed.map_or_else(|| name.to_owned(), |(_, t)| t.clone());
+                let edit = ui
+                    .add(kit::edit(&mut text).char_limit(cad_layers::MAX_NAME))
+                    .labelled_by(label.id);
+                if edit.changed() {
+                    w.typed = Some((key, text.clone()));
+                }
+                if edit.lost_focus() {
+                    w.typed = None;
+                    if text.trim() != name && cad_layers::sound(text.trim(), color) {
+                        started.push(set(key, text.trim(), color));
+                    }
+                }
+                let mut picked = color;
+                ui.add(
+                    egui::DragValue::new(&mut picked)
+                        .range(1..=255)
+                        .speed(0.0)
+                        .update_while_editing(false),
+                )
+                .labelled_by(label.id);
+                if picked != color {
+                    started.push(set(key, name, picked));
+                }
+                ui.end_row();
+            }
+        });
+    if ui
+        .add_enabled(
+            kept != Layers::default(),
+            egui::Button::new(say.text(&LAYERS_USUAL)),
+        )
+        .clicked()
+    {
+        started.push(Intent::new(CAD_LAYERS_SET));
+    }
+    kit::note(ui, &say.text(&LAYERS_NOTE));
 }
 
 fn password(ui: &mut Ui, w: &mut Window, say: &Say<'_>) {

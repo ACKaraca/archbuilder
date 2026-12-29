@@ -70,6 +70,30 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-keynote-file",
     };
+    /// The file is not a weather file with every hour of a year.
+    pub const WEATHER_FILE: ErrorCode = ErrorCode {
+        code: "ab.io.weather_file",
+        category: Category::InvalidInput,
+        message_id: "ab-io-weather-file",
+    };
+    /// The file is not one that says how a lamp spreads its light.
+    pub const LIGHT_FILE: ErrorCode = ErrorCode {
+        code: "ab.io.light_file",
+        category: Category::InvalidInput,
+        message_id: "ab-io-light-file",
+    };
+    /// No lamp is named or selected.
+    pub const PICK_LAMP: ErrorCode = ErrorCode {
+        code: "ab.io.pick_lamp",
+        category: Category::InvalidInput,
+        message_id: "ab-io-pick-lamp",
+    };
+    /// The hourly figures need the weather of the place.
+    pub const NO_WEATHER: ErrorCode = ErrorCode {
+        code: "ab.io.no_weather",
+        category: Category::InvalidInput,
+        message_id: "ab-io-no-weather",
+    };
     /// The file is not a BCF file that can be read.
     pub const BCF_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.bcf_unreadable",
@@ -81,6 +105,18 @@ pub mod codes {
         code: "ab.io.ids_unreadable",
         category: Category::InvalidInput,
         message_id: "ab-io-ids-unreadable",
+    };
+    /// A file holds no prices that can be read.
+    pub const PRICE_FILE: ErrorCode = ErrorCode {
+        code: "ab.io.price_file",
+        category: Category::InvalidInput,
+        message_id: "ab-io-price-file",
+    };
+    /// The project has no rules for its IFC file.
+    pub const NO_REQUIREMENTS: ErrorCode = ErrorCode {
+        code: "ab.io.no_requirements",
+        category: Category::InvalidInput,
+        message_id: "ab-io-no-requirements",
     };
     /// The file to compare with cannot be read as a project.
     pub const COMPARE_UNREADABLE: ErrorCode = ErrorCode {

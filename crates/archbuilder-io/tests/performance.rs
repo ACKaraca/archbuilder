@@ -194,3 +194,190 @@ fn the_sun_on_a_wall_is_of_the_right_size() {
     assert!((700.0..1000.0).contains(&east), "{east}");
     assert!(s.sun_on_wall(0, std::f64::consts::PI) > 2.0 * s.sun_on_wall(0, 0.0));
 }
+
+/// A weather file for Istanbul: every hour has the temperature and the sun of `hour`, by the
+/// month and the hour of the day.
+fn weather(hour: impl Fn(u32, u32) -> (f64, f64, f64)) -> String {
+    let mut out = String::from("LOCATION,Istanbul,-,TUR,Test,170600,40.97,28.82,3.0,37.0\n");
+    for k in 0..7 {
+        out.push_str(&format!("HEADING {k}\n"));
+    }
+    for (month, days) in [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        .iter()
+        .enumerate()
+    {
+        let month = u32::try_from(month).unwrap() + 1;
+        for day in 1..=*days {
+            for clock in 0..24 {
+                let (t, sun, sky) = hour(month, clock);
+                out.push_str(&format!(
+                    "2005,{month},{day},{},0,?9,{t},5,60,101300,0,0,300,0,{sun},{sky},0,0,0,0\n",
+                    clock + 1
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Runs `command` with the path of a file that holds `text`, and `params`.
+fn read_file(env: &Env, command: &str, text: &str, mut params: Json) -> arc_base::Result<Json> {
+    let name = format!("ab-{command}-{}", std::process::id());
+    let folder = std::env::temp_dir().join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let path = folder.join("file.txt");
+    std::fs::write(&path, text).unwrap();
+    let mut session = Session::new(
+        Surface::Ui,
+        [Permission::Read, Permission::Edit, Permission::FileRead],
+    );
+    session.roots = arc_command::Roots::new([&folder], [&folder]).unwrap();
+    params["path"] = json!(path.to_str().unwrap());
+    let done = Invoker::new(&env.registry)
+        .invoke(&env.document, &session, Invocation::new(command, params))
+        .map(|o| o.value);
+    std::fs::remove_dir_all(&folder).unwrap();
+    done
+}
+
+/// Keeps the weather of the text of a file with the project.
+fn read_weather(env: &Env, text: &str) {
+    read_file(env, "archbuilder.weather.import", text, json!({})).unwrap();
+}
+
+#[test]
+fn hour_by_hour_a_steady_cold_costs_what_the_walls_lose_and_the_sun_warms() {
+    use archbuilder_model::weather::Weather;
+
+    let (env, walls) = Env::new();
+    let error = env.try_run("archbuilder.analysis.hourly", json!({}));
+    assert_eq!(error.unwrap_err().code(), "ab.io.no_weather");
+    env.run("archbuilder.analysis.settings", json!({"in_use": 0.0}));
+    read_weather(&env, &weather(|_, _| (0.0, 0.0, 0.0)));
+
+    // The sun stands in the south at noon by the sun, 73 degrees high on the longest day.
+    let kept = Weather::of(&env.document.snapshot()).unwrap();
+    assert_eq!(kept.place, "Istanbul, TUR");
+    // Noon by the sun is 13:05 by this clock: the hour from 12:30 to 13:30 is the nearest.
+    let (height, azimuth) = kept.sun_at(171 * 24 + 12);
+    assert!((height.to_degrees() - 72.4).abs() < 1.5, "{height}");
+    assert!((azimuth.to_degrees() - 180.0).abs() < 30.0, "{azimuth}");
+    let (morning, east) = kept.sun_at(171 * 24 + 7);
+    assert!(morning > 0.0 && east.to_degrees() < 100.0);
+
+    // No sun, no people: the heat is that of the steady loss, in every hour the same.
+    let report = env.run("archbuilder.analysis.hourly", json!({}));
+    let snapshot = env.document.snapshot();
+    let settings = Settings::of(&snapshot);
+    let design = archbuilder_model::loads::Design {
+        window: settings.window_u,
+        door: settings.door_u,
+        roof: settings.roof_u,
+        floor: settings.floor_u,
+        ..Default::default()
+    };
+    let load = &archbuilder_model::loads::of(&snapshot, &design)[0];
+    let edge = 2.0 * (5.0 + 4.0) * settings.bridge_edge;
+    let steady = (load.conductance + edge + load.air) * 20.0;
+    let peak = report["building"]["peak_heating"]["power"]
+        .as_f64()
+        .unwrap();
+    assert!((peak - steady).abs() < steady * 0.05, "{peak} {steady}");
+    let year = sum(&report["building"]["heating"]);
+    assert!((year - peak * 8.76).abs() < year * 0.01, "{year} {peak}");
+    assert!(sum(&report["building"]["cooling"]).abs() < 1.0e-9);
+    assert_eq!(report["csv"].as_str().unwrap().lines().count(), 8761);
+
+    // Blinds or a wall before the window keep the sun of summer days away.
+    env.run(
+        "archbuilder.window.place",
+        json!({"wall": walls[0], "distance": 2.6, "width": 3.0, "height": 1.5, "sill": 0.9}),
+    );
+    read_weather(
+        &env,
+        &weather(|month, clock| {
+            let day = (8..18).contains(&clock);
+            let warm = if (5..10).contains(&month) { 27.0 } else { 5.0 };
+            (
+                warm,
+                if day { 600.0 } else { 0.0 },
+                if day { 100.0 } else { 0.0 },
+            )
+        }),
+    );
+    let report = |env: &Env| {
+        let r = env.run("archbuilder.analysis.hourly", json!({}));
+        (
+            sum(&r["building"]["cooling"]),
+            r["rooms"][0]["shade"].as_f64().unwrap(),
+        )
+    };
+    let (open, free) = report(&env);
+    assert!(open > 100.0 && free < 0.05, "{open} {free}");
+    env.run("archbuilder.analysis.settings", json!({"blinds": 0.8}));
+    let (blinds, _) = report(&env);
+    assert!(blinds < open * 0.95, "{blinds} {open}");
+    env.run("archbuilder.analysis.settings", json!({"blinds": 0.0}));
+    env.wall([-5.0, -2.0], [10.0, -2.0], &json!({"height": 8.0}));
+    let (shaded, share) = report(&env);
+    assert!(share > 0.4 && shaded < open * 0.8, "{shaded} {share}");
+
+    env.run("archbuilder.weather.remove", json!({}));
+    assert!(
+        env.try_run("archbuilder.analysis.hourly", json!({}))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_lamp_shines_and_dazzles_by_the_file_of_its_maker() {
+    let (env, _) = Env::new();
+    let loaded = env.run(
+        "archbuilder.family.load_library",
+        json!({"families": ["luminaire"]}),
+    );
+    let lamp = env.run(
+        "archbuilder.component.place",
+        json!({"type": loaded["families"][0]["types"][0]["id"], "point": [2.6, 2.1], "offset": 2.6}),
+    )["component"]
+        .clone();
+    let light = |env: &Env| {
+        let r = env.run("archbuilder.light.report", json!({}))["rooms"][0].clone();
+        (r["average"].as_f64().unwrap(), r["glare"].as_f64())
+    };
+    let (own, _) = light(&env);
+    assert!(own > 10.0);
+
+    // 9000 lm, all of it within 60 degrees of straight down; the steps of the kept grid blur
+    // so sharp an edge by a few percent.
+    let file = "IESNA:LM-63-2002\n[LUMCAT] Deep\nTILT=NONE\n1 -1 1 4 1 1 2 0.6 0.6 0\n1 1 80\n\
+                0 60 61 90\n0\n2864.8 2864.8 0 0\n";
+    let read = |text: &str| {
+        let params = json!({"objects": [lamp]});
+        read_file(&env, "archbuilder.light.read_file", text, params)
+    };
+    assert_eq!(read("nothing").unwrap_err().code(), "ab.io.light_file");
+    let kept = read(file).unwrap();
+    assert_eq!(kept["name"], "Deep");
+    assert!(
+        (kept["flux"].as_f64().unwrap() - 9000.0).abs() < 400.0,
+        "{kept}"
+    );
+    let (deep, _) = light(&env);
+    assert!(deep > own * 1.5, "{deep} {own}");
+    read(&file.replace("0 60 61 90", "0 20 21 90")).unwrap();
+    let (_, calm) = light(&env);
+
+    // The same light spread to the sides dazzles far more.
+    let wide = file.replace("0 60 61 90", "0 80 85 90");
+    read(&wide).unwrap();
+    let (_, bright) = light(&env);
+    assert!(
+        bright.unwrap() > calm.unwrap_or(0.0) + 1.0,
+        "{bright:?} {calm:?}"
+    );
+
+    env.run("archbuilder.light.clear_file", json!({"objects": [lamp]}));
+    assert!((light(&env).0 - own).abs() < 1.0e-9);
+}

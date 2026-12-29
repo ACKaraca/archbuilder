@@ -56,6 +56,7 @@ pub mod detail_picker;
 mod detail_window;
 pub mod direct;
 mod display_dialog;
+mod egress_window;
 mod electric_window;
 pub mod extract_ceiling;
 pub mod extract_circulation;
@@ -84,6 +85,7 @@ pub mod floor_tool;
 pub mod geometry_tools;
 mod graph_window;
 pub mod graphics_panel;
+mod ifc_data_window;
 pub mod insert_tool;
 pub mod interaction;
 pub mod issue_panel;
@@ -104,6 +106,8 @@ pub mod phase_panel;
 mod photo;
 pub mod picker;
 pub mod plan_state;
+mod pressure_window;
+mod price_window;
 mod printer;
 pub mod properties;
 mod publish_window;
@@ -630,8 +634,67 @@ fn keynote_dialog(mode: PathMode) -> PathDialog {
     }
 }
 
-/// The dialogs of the schedules and the keynotes.
-fn table_dialogs() -> [(&'static str, PathDialog); 4] {
+fn light_dialog() -> PathDialog {
+    PathDialog {
+        title: Message {
+            message_id: "ab-light-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-light-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["ies".into(), "ldt".into()],
+        }],
+        ..weather_dialog()
+    }
+}
+
+fn weather_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Open,
+        title: Message {
+            message_id: "ab-weather-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-weather-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["epw".into()],
+        }],
+        default_name: None,
+    }
+}
+
+fn price_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Open,
+        title: Message {
+            message_id: "ab-price-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-price-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["xlsx".into(), "csv".into(), "txt".into()],
+        }],
+        default_name: None,
+    }
+}
+
+/// The dialogs of the schedules, the keynotes, the prices, the weather and the lamps.
+fn table_dialogs() -> [(&'static str, PathDialog); 7] {
     use archbuilder_io::keynote::{KEYNOTE_EXPORT, KEYNOTE_IMPORT};
     use archbuilder_io::xlsx::{SCHEDULE_EXPORT_XLSX, SCHEDULE_IMPORT_XLSX};
     [
@@ -639,6 +702,12 @@ fn table_dialogs() -> [(&'static str, PathDialog); 4] {
         (SCHEDULE_IMPORT_XLSX, xlsx_dialog(PathMode::Open)),
         (KEYNOTE_EXPORT, keynote_dialog(PathMode::Save)),
         (KEYNOTE_IMPORT, keynote_dialog(PathMode::Open)),
+        (
+            archbuilder_io::price_list::PRICE_LIST_IMPORT,
+            price_dialog(),
+        ),
+        (archbuilder_io::weather::WEATHER_IMPORT, weather_dialog()),
+        (archbuilder_io::light::LIGHT_READ_FILE, light_dialog()),
     ]
 }
 
@@ -660,6 +729,7 @@ fn logo_dialog() -> PathDialog {
 /// the bare command name opens the dialog; without one, or when it is cancelled, the history says
 /// how to type the path.
 #[must_use]
+#[allow(clippy::too_many_lines, reason = "one entry per command")]
 pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     let mut out = Vec::new();
     let mut add = |command, dialog| out.push((command, dialog));
@@ -679,6 +749,19 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(archbuilder_io::picture::SAVE_IMAGE, save_picture_dialog());
     add(archbuilder_io::picture::SAVE_VIDEO, save_video_dialog());
     add(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
+    add(
+        archbuilder_io::ids::EXPORT_IDS,
+        PathDialog {
+            mode: PathMode::Save,
+            title: Message {
+                message_id: "ab-ids-save-title",
+            }
+            .message_id
+            .into(),
+            default_name: Some("{document}.ids".into()),
+            ..ids_dialog()
+        },
+    );
     add(archbuilder_io::compare::COMPARE, compare_dialog());
     add(archbuilder_io::issue::ISSUE_FROM_COMPARE, compare_dialog());
     add(archbuilder_io::cobie::EXPORT_COBIE, cobie_dialog());

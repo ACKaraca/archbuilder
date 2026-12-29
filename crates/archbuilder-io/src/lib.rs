@@ -5,6 +5,7 @@
 //!
 //! No function in this crate panics.
 
+pub mod cad_layers;
 pub mod clash;
 pub mod cloud;
 pub mod cobie;
@@ -19,6 +20,7 @@ pub mod ifc;
 pub mod import;
 pub mod issue;
 pub mod keynote;
+pub mod light;
 pub mod link;
 pub mod material;
 pub mod mesh;
@@ -27,8 +29,10 @@ pub mod pdf_lock;
 pub mod pdf_page;
 pub mod photo;
 pub mod picture;
+pub mod price_list;
 pub mod publish;
 pub mod publish_dxf;
+mod publish_dxf_pictures;
 pub mod scan_terrain;
 pub mod sheet_items;
 pub mod standards;
@@ -37,6 +41,7 @@ pub mod underlay;
 pub use archbuilder_model::time;
 mod validate;
 mod view_picture;
+pub mod weather;
 pub mod xlsx;
 
 pub use command::register;

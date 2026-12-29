@@ -158,12 +158,22 @@ impl Mapper<'_> {
         let Some(parts) = connection::parts(self.snapshot, object) else {
             return self.lose(reasons::NOT_EXPORTED, "IFCPLATE", object);
         };
+        // Several plates are one assembly, as they come from the shop.
+        let assembly = parts.plates.len() > 1;
+        if assembly {
+            self.elements.push(Element::new(
+                object.id.as_u128(),
+                ElementKind::ElementAssembly,
+                &name_of(object),
+                storey.as_u128(),
+            ));
+        }
         for (k, plate) in (0_u32..).zip(&parts.plates) {
             let Some(solid) = brep(&plate.solids, &WORLD, level) else {
                 return self.lose(reasons::BODY_NOT_EXPORTED, "IFCPLATE", object);
             };
             let id = object.id.as_u128();
-            let (id, name) = if k == 0 {
+            let (id, name) = if !assembly {
                 (id, name_of(object))
             } else {
                 (
@@ -173,6 +183,7 @@ impl Mapper<'_> {
             };
             let mut element = Element::new(id, ElementKind::Plate, &name, storey.as_u128());
             element.body = Some(solid);
+            element.host = assembly.then_some(object.id.as_u128());
             self.elements.push(element);
             self.exported += 1;
         }

@@ -542,3 +542,32 @@ fn the_level_plane_follows_the_walls_so_a_view_that_frames_the_scene_frames_the_
     );
     assert!(lo[0] < -0.1 && hi[0] > 10.1 && lo[1] < -0.1 && hi[1] > 6.1);
 }
+
+#[test]
+fn the_surface_of_a_road_is_drawn_where_the_road_lies() {
+    use archbuilder_model::types::SITE_REGION;
+    let rig = Rig::new();
+    rig.invoke(
+        "archbuilder.terrain.create",
+        json!({"points": [[20, 20, 0], [80, 20, 0], [80, 80, 0], [20, 80, 0]]}),
+    );
+    rig.invoke(
+        "archbuilder.road.create",
+        json!({"points": [[30, 50], [70, 50]], "width": 6}),
+    );
+    let snapshot = rig.document.snapshot();
+    let road = spatial::objects(&snapshot, SITE_REGION)[0].clone();
+    let drawn =
+        archbuilder::extract_topo::extract_region(&snapshot, &road, &Cancel::default()).unwrap();
+    // The positions of a geometry are those of the model; the scene takes its origin off them.
+    for (mesh, origin) in &drawn.geometries {
+        assert_eq!(mesh.positions()[0], *origin);
+        for p in mesh.positions() {
+            assert!(
+                (29.9..70.1).contains(&p.x) && (46.9..53.1).contains(&p.y),
+                "{p:?}"
+            );
+        }
+    }
+    assert!(!drawn.geometries.is_empty());
+}

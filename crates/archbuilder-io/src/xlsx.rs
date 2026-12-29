@@ -319,7 +319,7 @@ fn unreadable() -> Error {
 }
 
 /// The cells of the first sheet of a workbook.
-fn first_sheet(bytes: &[u8], options: &ReadOptions) -> Result<Vec<Vec<String>>> {
+pub(crate) fn first_sheet(bytes: &[u8], options: &ReadOptions) -> Result<Vec<Vec<String>>> {
     let mut archive = ZipArchive::open(bytes, options)?;
     let names: Vec<String> = archive.entries().iter().map(|e| e.name.clone()).collect();
     let mut part = |name: &str| -> Result<Option<Vec<u8>>> {

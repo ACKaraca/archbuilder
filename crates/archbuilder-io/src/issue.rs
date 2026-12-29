@@ -35,6 +35,8 @@ pub const ISSUE_FROM_CLASHES: &str = "archbuilder.issue.from_clashes";
 pub const ISSUE_FROM_ACCESS: &str = "archbuilder.issue.from_access";
 /// Records an issue for each information requirement the model fails.
 pub const ISSUE_FROM_IDS: &str = "archbuilder.issue.from_ids";
+/// Records an issue for each rule of the project its IFC file does not meet.
+pub const ISSUE_FROM_REQUIREMENTS: &str = "archbuilder.issue.from_requirements";
 /// Records what differs from another saved model as issues, one each for added, changed and
 /// removed objects.
 pub const ISSUE_FROM_COMPARE: &str = "archbuilder.issue.from_compare";
@@ -535,6 +537,18 @@ fn from_access(ctx: &mut Context<'_>, p: AccessParams) -> Result<Issued> {
 fn from_ids(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
     ctx.checkpoint()?;
     let failed = crate::ids::failures(ctx, p.path)?;
+    record_failed(ctx, failed)
+}
+
+/// Parameters of `archbuilder.issue.from_requirements`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FromRequirements {}
+
+fn record_failed(
+    ctx: &mut Context<'_>,
+    failed: Vec<(String, String, Vec<ObjectId>)>,
+) -> Result<Issued> {
     let known: BTreeSet<String> = spatial::objects(ctx.snapshot(), ISSUE)
         .iter()
         .filter(|o| types::text(&o.values, field::STATUS) == Some("open"))
@@ -981,6 +995,22 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         )
         .with_permissions([Permission::Read, Permission::Edit, Permission::FileRead]),
     )?;
+    registry.register(CommandSpec::new(
+        ISSUE_FROM_REQUIREMENTS,
+        Msg {
+            message_id: "ab-cmd-issue-from-requirements-label",
+        }
+        .message_id,
+        Msg {
+            message_id: "ab-cmd-issue-from-requirements-description",
+        }
+        .message_id,
+        |ctx: &mut Context<'_>, _: FromRequirements| {
+            ctx.checkpoint()?;
+            let failed = crate::ids::own_failures(ctx)?;
+            record_failed(ctx, failed)
+        },
+    ))?;
     registry.register(
         CommandSpec::new(
             ISSUE_FROM_COMPARE,

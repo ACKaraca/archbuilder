@@ -3,18 +3,19 @@
 //!
 //! The drawing is the one the PDF publication draws ([`crate::publish`]): the same sheet layout,
 //! the same view drawings and annotations. Only the output differs. Each line, fill and point is
-//! an entity on the layer of the element category that produced it ([`LAYER_TABLE`]); texts are
+//! an entity on the layer the project gives to its element category ([`cad_layers`]); texts are
 //! `TEXT` or `MTEXT` entities in the style named after the bundled font, not outlines; the
 //! dimensions of plan annotations are the lines and texts the view draws for them. The function is
 //! pure like [`crate::publish::publish_pdf`]: a snapshot in, file bytes and a loss report out.
 //!
 //! A sheet is in millimeters (`$INSUNITS` 4) and its entities are in paper space; a plan view is in
-//! meters (`$INSUNITS` 6) in model space, with the line weights of a sheet.
+//! meters (`$INSUNITS` 6) in model space, with the line weights of a sheet. Several sheets go into
+//! one file as its layouts. Pictures are PNG files beside the drawing, which names them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use arc_base::{Cancel, Error, ObjectId, Result};
+use arc_base::{Cancel, Color, Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry};
 use arc_doc::{Header, Snapshot};
 use arc_draft::clip::Piece;
@@ -32,43 +33,18 @@ use arc_io_dxf::model::{
 use arc_io_dxf::{
     Drawing, Entity, EntityKind, Group, Handle, Object, ObjectKind, Version, WriteOptions, write,
 };
+use archbuilder_model::cad_layers::{self, Layers};
 use archbuilder_model::drawing::view_drawing;
 use archbuilder_model::sheet::{self, Sheet};
-use archbuilder_model::spatial;
-use archbuilder_model::types::{self, DOOR, FLOOR, GRID, ROOF, ROOM, STAIR, WALL, WINDOW};
+use archbuilder_model::types;
+use archbuilder_model::{names, spatial};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{codes, reasons};
-use crate::publish::{Note, labels, sheet_stream, view_items};
+use crate::publish::{Labels, Note, labels, sheet_stream, view_items};
+use crate::publish_dxf_pictures::{Pictures, picture_objects};
 use crate::time::iso8601;
-
-/// The layer of an element category and its color (an index of the format's color table): the
-/// default layer mapping. A source that is no row of the table is on [`OTHER_LAYER`]; the sheet's
-/// border, title block and viewport titles (the `sheet` and `sheet_viewport` rows) share one layer.
-pub const LAYER_TABLE: [(&str, &str, i16); 18] = [
-    (WALL, "A-WALL", 7),
-    (DOOR, "A-DOOR", 3),
-    (WINDOW, "A-WINDOW", 4),
-    (FLOOR, "A-FLOOR", 8),
-    (ROOF, "A-ROOF", 30),
-    (STAIR, "A-STAIR", 6),
-    (ROOM, "A-ROOM", 2),
-    (types::COLUMN, "S-COLS", 1),
-    (types::BEAM, "S-BEAM", 3),
-    (types::FOUNDATION, "S-FNDN", 4),
-    (types::BEAM_SYSTEM, "S-BEAM", 3),
-    (types::TRUSS, "S-BEAM", 3),
-    (types::REBAR, "S-RBAR", 1),
-    (types::CONNECTION, "S-CONN", 6),
-    (GRID, "A-GRID", 5),
-    (types::ANNOTATION, "A-ANNO", 1),
-    (types::SHEET, "A-TITLE", 7),
-    (types::SHEET_VIEWPORT, "A-TITLE", 7),
-];
-
-/// The layer of every other element category.
-pub const OTHER_LAYER: &str = "A-OTHER";
 
 /// The name of the text style: the bundled font's family.
 pub const TEXT_STYLE: &str = BUNDLED_OUTLINE_FAMILY;
@@ -83,11 +59,13 @@ const LINEWEIGHTS: [i16; 24] = [
 const MILLIMETERS: i64 = 4;
 const METERS: i64 = 6;
 
-/// What to publish: one sheet or one plan view.
-#[derive(Debug, Clone, Copy)]
+/// What to publish: sheets or one plan view.
+#[derive(Debug, Clone)]
 pub enum Target {
     /// A sheet, in paper space in millimeters.
     Sheet(ObjectId),
+    /// Several sheets, each a layout in paper space in millimeters.
+    Sheets(Vec<ObjectId>),
     /// A plan view, in model space in meters.
     Plan(ObjectId),
 }
@@ -106,6 +84,8 @@ pub struct DxfOptions {
     pub target: Target,
     /// The language of the title block labels: `tr` for Turkish, anything else English.
     pub language: String,
+    /// What the names of the picture files begin with; without it pictures are left out.
+    pub pictures: Option<String>,
 }
 
 /// A DXF or DWG publication.
@@ -115,7 +95,9 @@ pub struct PublishedDxf {
     pub bytes: Vec<u8>,
     /// The document revision the drawing was made from.
     pub revision: u64,
-    /// The number of the sheet published; empty for a plan view.
+    /// The picture files the drawing names, to be written beside it.
+    pub pictures: Vec<(String, Vec<u8>)>,
+    /// The numbers of the sheets published; empty for a plan view.
     pub sheets: Vec<String>,
     /// The BLAKE3 checksum of the file in hexadecimal.
     pub checksum: String,
@@ -141,20 +123,16 @@ struct Counts {
 struct Sink<'a> {
     snapshot: &'a Snapshot,
     paper: bool,
-    owner: Handle,
     /// The chord tolerance of a flattened curve, in the units of the file.
     chord: f64,
     entities: Vec<Entity>,
-    layers: BTreeSet<&'static str>,
-    kinds: BTreeMap<ObjectId, &'static str>,
+    layers: &'a Layers,
+    /// The layers in use, with their colors.
+    used: BTreeMap<String, i16>,
+    parts: BTreeMap<ObjectId, &'static str>,
+    pictures: Pictures,
     elements: BTreeSet<ObjectId>,
     counts: Counts,
-}
-
-/// The layer of an object type.
-fn layer_of_type(kind: Option<&str>) -> &'static str {
-    kind.and_then(|k| LAYER_TABLE.iter().find(|(t, _, _)| *t == k))
-        .map_or(OTHER_LAYER, |(_, layer, _)| layer)
 }
 
 /// The nearest lineweight code of a width in millimeters.
@@ -174,10 +152,16 @@ fn lineweight(width: f64) -> i16 {
         .unwrap_or(0)
 }
 
-/// A gray level in 0..=1 as a color byte.
-#[expect(clippy::cast_possible_truncation, reason = "a value in 0..=255")]
-fn gray_byte(gray: f32) -> i32 {
-    (gray.clamp(0.0, 1.0) * 255.0).round() as i32
+/// A color as the 24 bits of the format.
+#[expect(clippy::cast_possible_truncation, reason = "values in 0..=255")]
+fn true_color(color: Color) -> i32 {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as i32;
+    (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b)
+}
+
+/// Whether the color has a hue of its own, which a layer cannot give.
+fn has_hue(color: Color) -> bool {
+    color.r.max(color.g).max(color.b) - color.r.min(color.g).min(color.b) > 0.05
 }
 
 fn degrees(radians: f64) -> f64 {
@@ -185,32 +169,32 @@ fn degrees(radians: f64) -> f64 {
 }
 
 impl Sink<'_> {
-    fn layer_of(&mut self, source: ObjectId) -> &'static str {
+    fn push(&mut self, source: ObjectId, kind: EntityKind, pen: Option<&Pen>) -> &mut Entity {
         let snapshot = self.snapshot;
-        let layer = *self
-            .kinds
+        let part = *self
+            .parts
             .entry(source)
-            .or_insert_with(|| layer_of_type(spatial::type_of(snapshot, source).as_deref()));
-        if layer != "A-TITLE" && layer != "A-ANNO" {
+            .or_insert_with(|| cad_layers::part_of(snapshot, source));
+        if part != cad_layers::SHEET && part != cad_layers::ANNOTATION {
             self.elements.insert(source);
         }
-        layer
-    }
-
-    fn push(&mut self, source: ObjectId, kind: EntityKind, width: f64) -> &mut Entity {
-        let layer = self.layer_of(source);
-        self.layers.insert(layer);
+        let (layer, color) = self.layers.get(part);
+        if !self.used.contains_key(layer) {
+            self.used.insert(layer.to_owned(), color);
+        }
         let mut entity = Entity::new(kind);
         entity.props.layer = layer.to_owned();
-        entity.props.lineweight = Some(lineweight(width));
+        entity.props.lineweight = Some(lineweight(pen.map_or(0.0, |p| p.width)));
         entity.props.paper_space = self.paper;
-        entity.head.owner = Some(self.owner);
+        if let Some(pen) = pen.filter(|p| has_hue(p.color)) {
+            entity.props.true_color = Some(true_color(pen.color));
+        }
         self.entities.push(entity);
         let last = self.entities.len() - 1;
         &mut self.entities[last]
     }
 
-    fn curve(&mut self, source: ObjectId, curve: &Curve2, width: f64) {
+    fn curve(&mut self, source: ObjectId, curve: &Curve2, pen: &Pen) {
         let z = |p: arc_base::math::Point2| [p.x, p.y, 0.0];
         match curve {
             Curve2::Segment(s) => {
@@ -218,14 +202,14 @@ impl Sink<'_> {
                     start: z(s.start()),
                     end: z(s.end()),
                 });
-                self.push(source, kind, width);
+                self.push(source, kind, Some(pen));
             }
             Curve2::Circle(c) => {
                 let kind = EntityKind::Circle(Circle {
                     center: z(c.center()),
                     radius: c.radius(),
                 });
-                self.push(source, kind, width);
+                self.push(source, kind, Some(pen));
             }
             Curve2::Arc(a) => {
                 let (from, to) = if a.sweep() >= 0.0 {
@@ -239,9 +223,9 @@ impl Sink<'_> {
                     start_angle: degrees(from),
                     end_angle: degrees(to),
                 });
-                self.push(source, kind, width);
+                self.push(source, kind, Some(pen));
             }
-            Curve2::Polyline(p) => self.polyline(source, p, width),
+            Curve2::Polyline(p) => self.polyline(source, p, pen),
             Curve2::Ray(_) | Curve2::Line(_) => self.counts.unbounded += 1,
             Curve2::Ellipse(_) | Curve2::EllipticalArc(_) | Curve2::Nurbs(_) => {
                 match curve.flatten(self.chord, 0.2, 4096) {
@@ -259,7 +243,7 @@ impl Sink<'_> {
                             vertices,
                             ..LwPolyline::default()
                         });
-                        self.push(source, kind, width);
+                        self.push(source, kind, Some(pen));
                     }
                     Err(_) => self.counts.unbounded += 1,
                 }
@@ -267,7 +251,7 @@ impl Sink<'_> {
         }
     }
 
-    fn polyline(&mut self, source: ObjectId, p: &Polyline2, width: f64) {
+    fn polyline(&mut self, source: ObjectId, p: &Polyline2, pen: &Pen) {
         let vertices = p
             .vertices()
             .iter()
@@ -282,7 +266,7 @@ impl Sink<'_> {
             vertices,
             ..LwPolyline::default()
         });
-        self.push(source, kind, width);
+        self.push(source, kind, Some(pen));
     }
 
     /// The vertices of a loop: curves other than segments are flattened.
@@ -315,9 +299,18 @@ impl Sink<'_> {
             loops,
             ..Hatch::default()
         });
-        let gray = gray_byte(pen.color.r);
-        let entity = self.push(source, kind, 0.0);
-        entity.props.true_color = Some((gray << 16) | (gray << 8) | gray);
+        self.push(source, kind, None).props.true_color = Some(true_color(pen.color));
+    }
+
+    /// The entities of `items` and `notes`.
+    fn collect(&mut self, items: &[Item], notes: &[Note]) -> Vec<Entity> {
+        for item in items {
+            self.item(item);
+        }
+        for note in notes {
+            self.note(note);
+        }
+        std::mem::take(&mut self.entities)
     }
 
     fn item(&mut self, item: &Item) {
@@ -327,25 +320,25 @@ impl Sink<'_> {
                     location: [at.x, at.y, 0.0],
                     ..Point::default()
                 });
-                self.push(item.source, kind, pen.width);
+                self.push(item.source, kind, Some(pen));
             }
             ItemKind::Stroke { curve, pieces, pen } => {
-                if pen.color.r > 0.05 {
+                if pen.color.r > 0.05 && !has_hue(pen.color) {
                     self.counts.colored += 1;
                 }
                 match pieces {
-                    None => self.curve(item.source, curve, pen.width),
+                    None => self.curve(item.source, curve, pen),
                     Some(pieces) => {
                         self.counts.dashes += 1;
                         for piece in pieces {
                             match piece {
-                                Piece::Curve(c) => self.curve(item.source, c, pen.width),
+                                Piece::Curve(c) => self.curve(item.source, c, pen),
                                 Piece::Point(at) => {
                                     let kind = EntityKind::Point(Point {
                                         location: [at.x, at.y, 0.0],
                                         ..Point::default()
                                     });
-                                    self.push(item.source, kind, pen.width);
+                                    self.push(item.source, kind, Some(pen));
                                 }
                             }
                         }
@@ -395,7 +388,21 @@ impl Sink<'_> {
             }
             // The outlines of text are replaced by the text entities of the notes.
             ItemKind::Mask { .. } | ItemKind::Glyphs { .. } => {}
-            ItemKind::Image { .. } => self.counts.pictures += 1,
+            ItemKind::Image {
+                image,
+                opacity,
+                pixels,
+            } => {
+                let made = pixels
+                    .as_ref()
+                    .and_then(|p| self.pictures.place(image, *opacity, p));
+                match made {
+                    Some(made) => {
+                        self.push(item.source, EntityKind::Image(made), None);
+                    }
+                    None => self.counts.pictures += 1,
+                }
+            }
         }
     }
 
@@ -461,18 +468,24 @@ impl Sink<'_> {
                 ..Text::default()
             })
         };
-        self.push(note.source, kind, 0.0);
+        self.push(note.source, kind, None);
     }
 }
 
 /// The handles of the structure of a drawing.
-struct Handles(u64);
+pub(crate) struct Handles(u64);
 
 impl Handles {
-    fn next(&mut self) -> Handle {
+    pub(crate) fn next(&mut self) -> Handle {
         self.0 += 1;
         Handle(self.0)
     }
+}
+
+/// A layout of the drawing: its name and what is on it.
+struct Page {
+    name: String,
+    entities: Vec<Entity>,
 }
 
 fn head(h: &mut Handles, owner: Handle) -> Head {
@@ -507,28 +520,19 @@ fn owner_of<T>(t: &Table<T>) -> Handle {
     t.head.handle.unwrap_or_default()
 }
 
-/// The drawing around `entities`: tables, the two spaces, the layouts and the header.
-fn drawing(
-    entities: Vec<Entity>,
-    layers: &BTreeSet<&'static str>,
-    paper: bool,
-    extents: Option<([f64; 2], [f64; 2])>,
-) -> Drawing {
-    let mut h = Handles(0x0F);
-    let root = h.next();
-    let model = h.next();
-    let paper_record = h.next();
+/// The tables of a drawing but its blocks: applications, viewports, styles, line types and layers.
+fn tables(h: &mut Handles, layers: &BTreeMap<String, i16>) -> Tables {
     let mut tables = Tables::default();
-    let mut appids: Table<AppId> = table(&mut h);
+    let mut appids: Table<AppId> = table(h);
     let owner = owner_of(&appids);
     appids
         .entries
-        .push(entry(&mut h, owner, "ACAD", AppId::default()));
+        .push(entry(h, owner, "ACAD", AppId::default()));
     tables.appids = Some(appids);
-    let mut vports: Table<VPort> = table(&mut h);
+    let mut vports: Table<VPort> = table(h);
     let owner = owner_of(&vports);
     vports.entries.push(entry(
-        &mut h,
+        h,
         owner,
         "*Active",
         VPort {
@@ -541,11 +545,11 @@ fn drawing(
         },
     ));
     tables.vports = Some(vports);
-    let mut styles: Table<TextStyle> = table(&mut h);
+    let mut styles: Table<TextStyle> = table(h);
     let owner = owner_of(&styles);
     for (name, font) in [("Standard", "txt"), (TEXT_STYLE, FONT_FILE)] {
         styles.entries.push(entry(
-            &mut h,
+            h,
             owner,
             name,
             TextStyle {
@@ -556,11 +560,11 @@ fn drawing(
         ));
     }
     tables.styles = Some(styles);
-    let mut linetypes: Table<Linetype> = table(&mut h);
+    let mut linetypes: Table<Linetype> = table(h);
     let owner = owner_of(&linetypes);
     for name in ["ByBlock", "ByLayer", "Continuous"] {
         linetypes.entries.push(entry(
-            &mut h,
+            h,
             owner,
             name,
             Linetype {
@@ -575,21 +579,73 @@ fn drawing(
         ));
     }
     tables.linetypes = Some(linetypes);
-    let layer_table = layer_table(&mut h, layers);
-    tables.layers = Some(layer_table);
-    let mut dimstyles: Table<DimStyle> = table(&mut h);
+    tables.layers = Some(layer_table(h, layers));
+    let mut dimstyles: Table<DimStyle> = table(h);
     let owner = owner_of(&dimstyles);
     dimstyles
         .entries
-        .push(entry(&mut h, owner, "Standard", DimStyle::default()));
+        .push(entry(h, owner, "Standard", DimStyle::default()));
     tables.dimstyles = Some(dimstyles);
-    let (records, blocks) = spaces(&mut h, (model, paper_record));
-    tables.block_records = Some(records);
-    let objects = layout_objects(&mut h, (root, model, paper_record));
-    let mut entities = entities;
-    for e in &mut entities {
-        e.head.owner = Some(if paper { paper_record } else { model });
+    tables
+}
+
+/// The drawing around `pages`: tables, the spaces, the layouts and the header. The one page of a
+/// drawing that is not on paper is the model space.
+fn drawing(
+    mut pages: Vec<Page>,
+    layers: &BTreeMap<String, i16>,
+    paper: bool,
+    pictures: &Pictures,
+) -> Drawing {
+    let extents = pages.first().and_then(|p| extents_of(&p.entities));
+    let mut h = Handles(0x0F);
+    let root = h.next();
+    let model = h.next();
+    let mut model_entities = Vec::new();
+    if !paper {
+        model_entities = pages.drain(..).flat_map(|p| p.entities).collect();
+        // A drawing always has a layout.
+        pages.push(Page {
+            name: "Layout1".to_owned(),
+            entities: Vec::new(),
+        });
     }
+    let papers: Vec<Handle> = pages.iter().map(|_| h.next()).collect();
+    let mut tables = tables(&mut h, layers);
+    let mut spaces_of = vec![("*Model_Space".to_owned(), model)];
+    for (k, record) in papers.iter().enumerate() {
+        let name = match k {
+            0 => "*Paper_Space".to_owned(),
+            k => format!("*Paper_Space{}", k - 1),
+        };
+        spaces_of.push((name, *record));
+    }
+    let (records, mut blocks) = spaces(&mut h, &spaces_of);
+    tables.block_records = Some(records);
+    let names: Vec<&str> = pages.iter().map(|p| p.name.as_str()).collect();
+    let mut objects = layout_objects(&mut h, (root, model), &names, &papers);
+    let owned = |entities: Vec<Entity>, owner: Handle| {
+        entities.into_iter().map(move |mut e| {
+            e.head.owner = Some(owner);
+            e
+        })
+    };
+    // The entities section holds the model and the first layout; the others are in their blocks.
+    let mut entities: Vec<Entity> = owned(model_entities, model).collect();
+    for (k, (page, record)) in pages.into_iter().zip(&papers).enumerate() {
+        let on_page = owned(page.entities, *record);
+        match blocks.get_mut(k + 1).filter(|_| k > 0) {
+            Some(block) => block.entities.extend(on_page),
+            None => entities.extend(on_page),
+        }
+    }
+    let members = blocks.iter_mut().flat_map(|b| &mut b.entities);
+    let classes = picture_objects(
+        &mut h,
+        pictures,
+        entities.iter_mut().chain(members),
+        &mut objects,
+    );
     let header = header(paper, extents);
     Drawing {
         version: Version::R2018,
@@ -598,24 +654,17 @@ fn drawing(
         blocks,
         entities,
         objects,
+        classes,
         ..Drawing::default()
     }
 }
 
-/// The layer table: layer `0` and the layers in use, each with its color from [`LAYER_TABLE`].
-fn layer_table(h: &mut Handles, layers: &BTreeSet<&'static str>) -> Table<Layer> {
+/// The layer table: layer `0` and the layers in use, each with its color.
+fn layer_table(h: &mut Handles, layers: &BTreeMap<String, i16>) -> Table<Layer> {
     let mut layer_table: Table<Layer> = table(h);
     let owner = owner_of(&layer_table);
-    let mut names = BTreeMap::new();
-    names.insert("0", 7);
-    for name in layers {
-        let color = LAYER_TABLE
-            .iter()
-            .find(|(_, l, _)| l == name)
-            .map_or(7, |(_, _, c)| *c);
-        names.insert(*name, color);
-    }
-    for (name, color) in names {
+    let used = layers.iter().map(|(name, color)| (name.as_str(), *color));
+    for (name, color) in std::iter::once(("0", 7)).chain(used) {
         layer_table.entries.push(entry(
             h,
             owner,
@@ -631,15 +680,13 @@ fn layer_table(h: &mut Handles, layers: &BTreeSet<&'static str>) -> Table<Layer>
     layer_table
 }
 
-/// The block records and the empty blocks of model space and paper space.
-fn spaces(
-    h: &mut Handles,
-    (model, paper_record): (Handle, Handle),
-) -> (Table<BlockRecord>, Vec<Block>) {
+/// The block records and the empty blocks of the spaces.
+fn spaces(h: &mut Handles, spaces: &[(String, Handle)]) -> (Table<BlockRecord>, Vec<Block>) {
     let mut records: Table<BlockRecord> = table(h);
     let owner = owner_of(&records);
     let mut blocks = Vec::new();
-    for (name, record) in [("*Model_Space", model), ("*Paper_Space", paper_record)] {
+    for (name, record) in spaces {
+        let record = *record;
         let mut e = entry(h, owner, name, BlockRecord::default());
         e.head.handle = Some(record);
         records.entries.push(e);
@@ -661,13 +708,15 @@ fn spaces(
     (records, blocks)
 }
 
-/// The dictionaries and layouts of the two spaces.
+/// The dictionaries and layouts of the spaces.
 fn layout_objects(
     h: &mut Handles,
-    (root, model, paper_record): (Handle, Handle, Handle),
+    (root, model): (Handle, Handle),
+    names: &[&str],
+    papers: &[Handle],
 ) -> Vec<Object> {
     let layouts = h.next();
-    let (model_layout, paper_layout) = (h.next(), h.next());
+    let model_layout = h.next();
     let object = |handle: Handle, owner: Handle, kind: ObjectKind| {
         let mut o = Object::new(kind);
         o.head.handle = Some(handle);
@@ -688,7 +737,15 @@ fn layout_objects(
             ..Layout::default()
         })
     };
-    vec![
+    let mut listed = Vec::new();
+    let mut made = Vec::new();
+    for (order, (name, record)) in (1..).zip(names.iter().zip(papers)) {
+        let handle = h.next();
+        listed.push(owned(name, handle));
+        made.push(object(handle, layouts, layout(name, order, *record)));
+    }
+    listed.push(owned("Model", model_layout));
+    let mut out = vec![
         object(
             root,
             Handle(0),
@@ -703,13 +760,14 @@ fn layout_objects(
             root,
             ObjectKind::Dictionary(Dictionary {
                 cloning: Some(1),
-                entries: vec![owned("Layout1", paper_layout), owned("Model", model_layout)],
+                entries: listed,
                 ..Dictionary::default()
             }),
         ),
         object(model_layout, layouts, layout("Model", 0, model)),
-        object(paper_layout, layouts, layout("Layout1", 1, paper_record)),
-    ]
+    ];
+    out.extend(made);
+    out
 }
 
 /// The header: the unit, the measurement system and the extents of the drawing.
@@ -853,72 +911,120 @@ pub fn publish_dwg(snapshot: &Snapshot, options: &DxfOptions) -> Result<Publishe
     publish_as(snapshot, options, Format::Dwg)
 }
 
+/// The name of the layout of a sheet: what a layout can be called, and no other is.
+fn layout_name(sheet: &Sheet, taken: &[Page]) -> String {
+    let text = format!("{} {}", sheet.number, sheet.name);
+    let clean: String = text
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>/\\\":;?*|,=`".contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .take(200)
+        .collect();
+    let clean = clean.trim();
+    let free = |n: &String| {
+        !n.is_empty() && !names::same(n, "Model") && !taken.iter().any(|p| names::same(&p.name, n))
+    };
+    std::iter::once(clean.to_owned())
+        .chain((2..=taken.len() + 3).map(|k| format!("{clean} ({k})")))
+        .find(free)
+        .unwrap_or_else(|| "Layout1".to_owned())
+}
+
+/// The sheets of a publication as they are drawn, one after the other.
+fn sheet_pages(
+    sink: &mut Sink<'_>,
+    ids: &[ObjectId],
+    (fonts, l): (&Fonts, &Labels),
+    (viewports, skipped): (&mut usize, &mut usize),
+) -> Result<(Vec<Page>, Vec<String>)> {
+    let snapshot = sink.snapshot;
+    let (mut pages, mut numbers) = (Vec::new(), Vec::new());
+    for id in ids {
+        let object = spatial::get(snapshot, *id)
+            .filter(|o| spatial::type_of(snapshot, o.id).as_deref() == Some(types::SHEET))
+            .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?;
+        let sheet =
+            Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::PUBLISH_FAILED))?;
+        *viewports += sheet::viewports(snapshot, *id).len();
+        let built = sheet_stream(snapshot, fonts, *id, &sheet, l, &Cancel::new(), skipped)?;
+        let name = layout_name(&sheet, &pages);
+        numbers.push(sheet.number);
+        let entities = sink.collect(&built.stream.items, &built.notes);
+        pages.push(Page { name, entities });
+    }
+    Ok((pages, numbers))
+}
+
+/// The plan, section or elevation `id` in the model space.
+fn view_page(sink: &mut Sink<'_>, id: ObjectId, (fonts, l): (&Fonts, &Labels)) -> Result<Page> {
+    let snapshot = sink.snapshot;
+    let unknown = || Error::new(codes::PUBLISH_VIEW_UNKNOWN);
+    let view = spatial::get(snapshot, id)
+        .filter(|o| is_exportable(snapshot, o.id))
+        .ok_or_else(unknown)?;
+    let drawn = view_drawing(snapshot, &view, &Cancel::new())
+        .filter(|d| d.bounds().is_some())
+        .ok_or_else(unknown)?;
+    let (mut notes, mut failed) = (Vec::new(), Vec::new());
+    let identity = arc_base::math::Transform2::identity();
+    let items = view_items(
+        snapshot,
+        fonts,
+        l,
+        (&view, &drawn),
+        (&identity, 1.0),
+        (&mut notes, &mut failed),
+    )?;
+    Ok(Page {
+        name: String::new(),
+        entities: sink.collect(&items, &notes),
+    })
+}
+
 fn publish_as(snapshot: &Snapshot, options: &DxfOptions, format: Format) -> Result<PublishedDxf> {
     let fonts = Fonts::default();
-    let cancel = Cancel::new();
     let l = labels(&options.language);
-    let mut skipped = 0;
-    let mut viewports = 0;
-    let (paper, sheets, items, notes, chord) = match options.target {
-        Target::Sheet(id) => {
-            let object = spatial::get(snapshot, id)
-                .filter(|o| spatial::type_of(snapshot, o.id).as_deref() == Some(types::SHEET))
-                .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?;
-            let sheet = Sheet::from_values(&object.values)
-                .ok_or_else(|| Error::new(codes::PUBLISH_FAILED))?;
-            viewports = sheet::viewports(snapshot, id).len();
-            let built = sheet_stream(snapshot, &fonts, id, &sheet, &l, &cancel, &mut skipped)?;
-            (
-                true,
-                vec![sheet.number],
-                built.stream.items,
-                built.notes,
-                0.01,
-            )
-        }
-        Target::Plan(id) => {
-            let unknown = || Error::new(codes::PUBLISH_VIEW_UNKNOWN);
-            let view = spatial::get(snapshot, id)
-                .filter(|o| is_exportable(snapshot, o.id))
-                .ok_or_else(unknown)?;
-            let drawn = view_drawing(snapshot, &view, &cancel)
-                .filter(|d| d.bounds().is_some())
-                .ok_or_else(unknown)?;
-            let (mut notes, mut failed) = (Vec::new(), Vec::new());
-            let identity = arc_base::math::Transform2::identity();
-            let items = view_items(
-                snapshot,
-                &fonts,
-                &l,
-                (&view, &drawn),
-                (&identity, 1.0),
-                (&mut notes, &mut failed),
-            )?;
-            (false, Vec::new(), items, notes, 0.00001)
-        }
-    };
+    let (mut viewports, mut skipped) = (0, 0);
+    let paper = !matches!(options.target, Target::Plan(_));
+    let layers = Layers::of(snapshot);
     let mut sink = Sink {
         snapshot,
         paper,
-        owner: Handle(0),
-        chord,
+        chord: if paper { 0.01 } else { 0.00001 },
         entities: Vec::new(),
-        layers: BTreeSet::new(),
-        kinds: BTreeMap::new(),
+        layers: &layers,
+        used: BTreeMap::new(),
+        parts: BTreeMap::new(),
+        pictures: Pictures::new(options.pictures.clone()),
         elements: BTreeSet::new(),
         counts: Counts::default(),
     };
-    for item in &items {
-        sink.item(item);
-    }
-    for note in &notes {
-        sink.note(note);
-    }
-    let extents = extents_of(&sink.entities);
-    let (counts, elements, layers, entities) =
-        (sink.counts, sink.elements.len(), sink.layers, sink.entities);
-    let count = entities.len();
-    let built = drawing(entities, &layers, paper, extents);
+    let one;
+    let (pages, sheets) = match &options.target {
+        Target::Plan(id) => (vec![view_page(&mut sink, *id, (&fonts, &l))?], Vec::new()),
+        Target::Sheet(_) | Target::Sheets(_) => {
+            let ids = match &options.target {
+                Target::Sheets(ids) => ids.as_slice(),
+                Target::Sheet(id) => {
+                    one = [*id];
+                    &one
+                }
+                Target::Plan(_) => &[],
+            };
+            if ids.is_empty() {
+                return Err(Error::new(codes::PUBLISH_NO_SHEETS));
+            }
+            let counted = (&mut viewports, &mut skipped);
+            sheet_pages(&mut sink, ids, (&fonts, &l), counted)?
+        }
+    };
+    let count = pages.iter().map(|p| p.entities.len()).sum();
+    let built = drawing(pages, &sink.used, paper, &sink.pictures);
     let (bytes, mut report) = match format {
         Format::Dxf => {
             let written = write(&built, &mut WriteOptions::for_version(Version::R2018))?;
@@ -929,11 +1035,16 @@ fn publish_as(snapshot: &Snapshot, options: &DxfOptions, format: Format) -> Resu
             (written.bytes, written.report)
         }
     };
-    add_losses(&mut report, (&counts, elements), (viewports, skipped));
+    add_losses(
+        &mut report,
+        (&sink.counts, sink.elements.len()),
+        (viewports, skipped),
+    );
     let checksum = blake3::hash(&bytes).to_hex().to_string();
     Ok(PublishedDxf {
         bytes,
         revision: snapshot.revision(),
+        pictures: sink.pictures.files()?,
         sheets,
         checksum,
         skipped,
@@ -959,6 +1070,11 @@ pub struct PublishDxfParams {
     /// this or `view`, or neither for the plan view the application shows.
     #[serde(default)]
     pub sheet: Option<String>,
+    /// The sheet set to publish into one file, each sheet a layout; an empty text stands for every
+    /// sheet of the project. Give this instead of `sheet` and `view`.
+    #[serde(default)]
+    #[schemars(length(max = 200))]
+    pub set: Option<String>,
     /// The plan view, section or elevation to publish in model space in meters; give this or
     /// `sheet`.
     #[serde(default)]
@@ -978,7 +1094,9 @@ pub struct PublishedDxfResult {
     pub bytes: u64,
     /// The document revision the drawing was made from, recorded in the publication.
     pub revision: u64,
-    /// The number of the sheet published; empty for a plan view.
+    /// The names of the picture files written beside it.
+    pub pictures: Vec<String>,
+    /// The numbers of the sheets published; empty for a plan view.
     pub sheets: Vec<String>,
     /// The BLAKE3 checksum of the file.
     pub checksum: String,
@@ -998,25 +1116,36 @@ fn is_exportable(snapshot: &Snapshot, id: ObjectId) -> bool {
         || archbuilder_model::model_view::settings(snapshot, id).is_some_and(|s| s.is_drawing())
 }
 
+/// The sheets of the set `name`, or every sheet for an empty name.
+fn sheets_of(snapshot: &Snapshot, name: &str) -> Result<Vec<ObjectId>> {
+    if name.trim().is_empty() {
+        return Ok(sheet::sheets(snapshot).iter().map(|s| s.id).collect());
+    }
+    sheet::set_of(snapshot, name.trim())
+        .map(|(_, sheets)| sheets)
+        .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))
+}
+
 fn publish_command(
     ctx: &mut Context<'_>,
     p: PublishDxfParams,
     format: Format,
 ) -> Result<PublishedDxfResult> {
     ctx.checkpoint()?;
-    let target = match (p.sheet, p.view) {
-        (Some(reference), None) => sheet::find(ctx.snapshot(), &reference)
+    let target = match (p.sheet, p.view, p.set) {
+        (None, None, Some(set)) => Target::Sheets(sheets_of(ctx.snapshot(), &set)?),
+        (Some(reference), None, None) => sheet::find(ctx.snapshot(), &reference)
             .map(Target::Sheet)
             .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?,
-        (None, Some(IdParam(id))) => Target::Plan(id),
+        (None, Some(IdParam(id)), None) => Target::Plan(id),
         // Neither: the plan view the application shows, as File > Export > DXF has no choice to make.
-        (None, None) => ctx
+        (None, None, None) => ctx
             .setting(archbuilder_commands::annotation::VIEW_SETTING)
             .and_then(|v| v.as_str().and_then(|s| s.parse().ok()))
             .filter(|id| is_exportable(ctx.snapshot(), *id))
             .map(Target::Plan)
             .ok_or_else(|| Error::new(codes::PUBLISH_DXF_TARGET))?,
-        (Some(_), Some(_)) => return Err(Error::new(codes::PUBLISH_DXF_TARGET)),
+        _ => return Err(Error::new(codes::PUBLISH_DXF_TARGET)),
     };
     let path = Path::new(&p.path);
     let file = path
@@ -1025,7 +1154,13 @@ fn publish_command(
         .unwrap_or_default()
         .to_owned();
     let language = crate::publish::sheet_language(ctx, p.language);
-    let mut published = publish_as(ctx.snapshot(), &DxfOptions { target, language }, format)?;
+    let stem = path.file_stem().and_then(|n| n.to_str());
+    let options = DxfOptions {
+        target,
+        language,
+        pictures: stem.map(str::to_owned),
+    };
+    let mut published = publish_as(ctx.snapshot(), &options, format)?;
     // The command's own snapshot is a candidate one revision above the document it started from;
     // the publication froze the document's revision.
     published.revision = ctx.txn()?.base().revision();
@@ -1046,10 +1181,14 @@ fn publish_command(
     ctx.txn()?
         .create(types::PUBLICATION, id, header, record.values())?;
     archbuilder_commands::export_file::write(ctx, path, &published.bytes)?;
+    for (name, bytes) in &published.pictures {
+        archbuilder_commands::export_file::write(ctx, &path.with_file_name(name), bytes)?;
+    }
     Ok(PublishedDxfResult {
         file,
         bytes: u64::try_from(published.bytes.len()).unwrap_or(u64::MAX),
         revision: published.revision,
+        pictures: published.pictures.into_iter().map(|p| p.0).collect(),
         sheets: published.sheets,
         checksum: published.checksum,
         entities: published.entities,

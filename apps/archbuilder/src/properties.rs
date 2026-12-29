@@ -165,6 +165,48 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "bench_height",
+        Message {
+            message_id: "ab-prop-pit-bench-height",
+        },
+    ),
+    (
+        "bench_width",
+        Message {
+            message_id: "ab-prop-pit-bench-width",
+        },
+    ),
+    (
+        "ramp_width",
+        Message {
+            message_id: "ab-prop-pit-ramp-width",
+        },
+    ),
+    (
+        "ramp_grade",
+        Message {
+            message_id: "ab-prop-pit-ramp-grade",
+        },
+    ),
+    (
+        "ramp_side",
+        Message {
+            message_id: "ab-prop-pit-ramp-side",
+        },
+    ),
+    (
+        "cross_slope",
+        Message {
+            message_id: "ab-prop-cross-slope",
+        },
+    ),
+    (
+        "one_sided",
+        Message {
+            message_id: "ab-prop-one-sided",
+        },
+    ),
+    (
         "road_length",
         Message {
             message_id: "ab-prop-road-length",
@@ -1584,6 +1626,18 @@ const LABELS: &[(&str, Message)] = &[
         "department",
         Message {
             message_id: "ab-prop-department",
+        },
+    ),
+    (
+        "fire_zone",
+        Message {
+            message_id: "ab-prop-fire-zone",
+        },
+    ),
+    (
+        "fire_rating",
+        Message {
+            message_id: "ab-prop-fire-rating",
         },
     ),
     (
@@ -4204,6 +4258,7 @@ const KEPT: &[(&str, &str)] = &[
     (types::LINK, "followed"),
     (types::FAMILY, "family"),
     (types::FAMILY, "checksum"),
+    (types::FAMILY_TYPE, "photometry"),
     (types::GROUP, "levels"),
     (types::GROUP, "member_levels"),
     (types::GROUP, "origin_x"),
@@ -4220,6 +4275,11 @@ const KEPT: &[(&str, &str)] = &[
     (types::PROJECT, "electric"),
     (types::PROJECT, "key_tables"),
     (types::PROJECT, "keynotes"),
+    (types::PROJECT, "weather"),
+    (types::PROJECT, "cad_layers"),
+    (types::PROJECT, "classification"),
+    (types::PROJECT, "requirements"),
+    (types::PROJECT, "price_lists"),
     (types::PROJECT, "performance"),
     (types::PROJECT, "publishing"),
     (types::PROJECT, "targets"),
@@ -5395,6 +5455,8 @@ fn shown(
                                 "road_radius",
                                 "road_grade",
                                 "batter",
+                                "cross_slope",
+                                "one_sided",
                             ]);
                         }
                         if r.stalls.is_none() {

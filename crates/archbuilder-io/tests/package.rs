@@ -99,8 +99,83 @@ fn a_set_writes_every_file_beside_the_others_and_locks_its_pdf_files() {
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].1.sheets, ["A-101", "A-102"]);
 
+    // One drawing for all sheets needs no names for single sheets.
+    run(
+        SETUP_SAVE,
+        json!({"name": "Tek", "pdf": "none", "dxf": true, "one_drawing": true, "pattern": "x"}),
+    )
+    .unwrap();
+    let path = dir.join("Hepsi.pdf").display().to_string();
+    let done = run(PUBLISH_PACKAGE, json!({"path": path, "setup": "tek"})).unwrap();
+    assert_eq!(done["files"], json!(["Hepsi.dxf"]));
+    assert_eq!(done["sheets"], json!(["A-101", "A-102"]));
+    run(SETUP_DELETE, json!({"name": "Tek"})).unwrap();
+
     run(SETUP_DELETE, json!({"name": "Ruhsat"})).unwrap();
     assert!(publish_setup::setups(&env.document.snapshot()).is_empty());
     assert_eq!(send().unwrap_err().code(), "ab.io.publish_setup_unknown");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_price_file_in_turkish_letters_is_read_and_brought_up_to_date() {
+    let env = Env::new();
+    let dir = std::env::temp_dir().join(format!("abprice-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::new(
+        Surface::Ui,
+        [Permission::Read, Permission::Edit, Permission::FileRead],
+    );
+    session.roots = Roots::new([&dir], [&dir]).unwrap();
+    let mut registry = archbuilder_commands::registry().unwrap();
+    archbuilder_io::register(&mut registry).unwrap();
+    let run = |command: &str, params: Json| {
+        Invoker::new(&registry)
+            .invoke(&env.document, &session, Invocation::new(command, params))
+            .map(|done| done.value)
+    };
+    let path = dir.join("Fiyatlar 2027.csv");
+    // "Sıva işi" and "Çatı" in the Turkish code page.
+    let write = |rows: &[&[u8]]| std::fs::write(&path, rows.concat()).unwrap();
+    write(&[
+        b"Poz No;Tan\xFDm;Birim;Birim Fiyat\n",
+        b"15.1;S\xFDva i\xFEi;m2;1.250,50\n",
+        b"15.2;\"\xC7at\xFD; kiremit\";m2;980,00\n",
+    ]);
+    let file = json!({"path": path.display().to_string()});
+    let read = run("archbuilder.price_list.import", file.clone()).unwrap();
+    assert_eq!(read["list"], json!("Fiyatlar 2027"));
+    let list = archbuilder_model::price_list::all(&env.document.snapshot()).remove(0);
+    let told: Vec<_> = list
+        .prices
+        .iter()
+        .map(|p| (p.text.as_str(), p.unit.as_str(), p.price))
+        .collect();
+    assert_eq!(
+        told,
+        [("Sıva işi", "m2", 1250.5), ("Çatı; kiremit", "m2", 980.0)]
+    );
+    env.run(
+        "archbuilder.work_item.save",
+        json!({"code": "15.1", "description": "", "unit": "m2", "price": 1, "quantity": 2}),
+    );
+    write(&[
+        b"Poz No;Tan\xFDm;Birim;Birim Fiyat\n",
+        b"15.1;S\xFDva i\xFEi;m2;1.300,00\n15.3;Boya;m2;90,00\n",
+    ]);
+    let mut again = file.clone();
+    again["apply"] = json!(true);
+    let read = run("archbuilder.price_list.import", again).unwrap();
+    for (key, count) in [
+        ("prices", 2),
+        ("new", 1),
+        ("changed", 1),
+        ("gone", 1),
+        ("items", 1),
+    ] {
+        assert_eq!(read[key], json!(count), "{key}");
+    }
+    write(&[b"nothing here"]);
+    assert!(run("archbuilder.price_list.import", file).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }

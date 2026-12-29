@@ -111,7 +111,7 @@ impl Block {
 }
 
 /// Whether one walks through the item: a door, or an opening from the floor up.
-fn passes(item: &Insert) -> bool {
+pub(crate) fn passes(item: &Insert) -> bool {
     match item.kind {
         Kind::Door => true,
         Kind::Opening => item.sill < 0.3 && item.height > HEAD,
@@ -169,7 +169,7 @@ fn furniture(snapshot: &Snapshot, storey: ObjectId, out: &mut Vec<Block>) {
 }
 
 /// The stairs that start on or arrive at the storey, with whether they arrive.
-fn stairs(snapshot: &Snapshot, storey: ObjectId) -> Vec<(Placed, bool)> {
+pub(crate) fn stairs(snapshot: &Snapshot, storey: ObjectId) -> Vec<(Placed, bool)> {
     let level = spatial::get(snapshot, storey)
         .and_then(|s| spatial::level_of(snapshot, &s))
         .map(|l| l.id);
@@ -381,7 +381,7 @@ impl Ground {
     }
 
     /// The free cell nearest to `p` within a meter.
-    fn near(&self, p: P) -> Option<usize> {
+    pub(crate) fn near(&self, p: P) -> Option<usize> {
         if let Some(i) = self.index(self.place(p)).filter(|i| self.is_free(*i)) {
             return Some(i);
         }
@@ -411,24 +411,38 @@ impl Ground {
 
     /// The way from every cell to the nearest of `targets`.
     fn field(&self, targets: &[P]) -> Field {
+        let targets: Vec<(P, f64)> = targets.iter().map(|p| (*p, 0.0)).collect();
+        self.field_from(&targets)
+    }
+
+    /// The way from every cell to the nearest of `targets`, each with the way that is left there.
+    pub(crate) fn field_from(&self, targets: &[(P, f64)]) -> Field {
         let mut field = Field {
             far: vec![f32::INFINITY; self.free.len()],
             next: vec![usize::MAX; self.free.len()],
+            target: vec![u16::MAX; self.free.len()],
         };
         // Distances as whole tenths of a millimeter, which order without surprises.
         let mut heap: BinaryHeap<Reverse<(u64, usize)>> = BinaryHeap::new();
-        for i in targets.iter().filter_map(|p| self.near(*p)) {
-            if let Some(far) = field.far.get_mut(i) {
-                *far = 0.0;
-                heap.push(Reverse((0, i)));
-            }
-        }
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "the way across a building"
         )]
         let key = |d: f32| (f64::from(d) * 10_000.0) as u64;
+        for (target, (p, left)) in (0_u16..).zip(targets) {
+            let Some(i) = self.near(*p) else {
+                continue;
+            };
+            #[expect(clippy::cast_possible_truncation, reason = "a way through a building")]
+            let left = *left as f32;
+            if let (Some(far), Some(to)) = (field.far.get_mut(i), field.target.get_mut(i))
+                && left < *far
+            {
+                (*far, *to) = (left, target);
+                heap.push(Reverse((key(left), i)));
+            }
+        }
         #[expect(clippy::cast_possible_truncation, reason = "a grid step in meters")]
         let (straight, skew) = (
             self.cell as f32,
@@ -461,10 +475,14 @@ impl Ground {
                     continue;
                 };
                 let to = far + if dx == 0 || dy == 0 { straight } else { skew };
-                if let (Some(old), Some(next)) = (field.far.get_mut(j), field.next.get_mut(j))
-                    && to < *old - 1.0e-6
+                let target = field.target.get(i).copied().unwrap_or(u16::MAX);
+                if let (Some(old), Some(next), Some(end)) = (
+                    field.far.get_mut(j),
+                    field.next.get_mut(j),
+                    field.target.get_mut(j),
+                ) && to < *old - 1.0e-6
                 {
-                    (*old, *next) = (to, i);
+                    (*old, *next, *end) = (to, i, target);
                     heap.push(Reverse((key(to), j)));
                 }
             }
@@ -521,7 +539,7 @@ impl Ground {
     }
 
     /// The free cells inside `boundary`.
-    fn inside<'a>(&'a self, boundary: &'a Boundary) -> impl Iterator<Item = usize> + 'a {
+    pub(crate) fn inside<'a>(&'a self, boundary: &'a Boundary) -> impl Iterator<Item = usize> + 'a {
         boundary
             .loops
             .first()
@@ -533,10 +551,21 @@ impl Ground {
     }
 }
 
-/// The way to the nearest target from every cell: how far, and the next cell on it.
-struct Field {
+/// The way to the nearest target from every cell: how far, the next cell on it, and which target.
+pub(crate) struct Field {
     far: Vec<f32>,
     next: Vec<usize>,
+    target: Vec<u16>,
+}
+
+impl Field {
+    /// How far it is from the cell, and to which target; `None` without a way.
+    pub(crate) fn at(&self, cell: usize) -> Option<(f64, usize)> {
+        let far = *self.far.get(cell)?;
+        let target = *self.target.get(cell)?;
+        far.is_finite()
+            .then(|| (f64::from(far), usize::from(target)))
+    }
 }
 
 /// A path to walk.
@@ -580,7 +609,7 @@ pub fn path(snapshot: &Snapshot, storey: ObjectId, a: P, b: P, width: f64) -> Op
 }
 
 /// The rooms of a storey that are enclosed.
-fn rooms(snapshot: &Snapshot, storey: ObjectId) -> Vec<room::Entry> {
+pub(crate) fn rooms(snapshot: &Snapshot, storey: ObjectId) -> Vec<room::Entry> {
     room::of_storey(snapshot, storey)
         .into_iter()
         .filter(|e| e.state() == room::State::Enclosed)
@@ -589,7 +618,7 @@ fn rooms(snapshot: &Snapshot, storey: ObjectId) -> Vec<room::Entry> {
 
 /// Whether one leaves the building from `storey` by a door: its lowest storey that is not deep
 /// under the ground.
-fn opens_out(snapshot: &Snapshot, storey: ObjectId) -> bool {
+pub(crate) fn opens_out(snapshot: &Snapshot, storey: ObjectId) -> bool {
     let building = spatial::get(snapshot, storey).and_then(|s| s.header.owner);
     building.is_some_and(|b| {
         spatial::storeys(snapshot, b)
@@ -603,6 +632,33 @@ fn opens_out(snapshot: &Snapshot, storey: ObjectId) -> bool {
 /// its stairs begin or arrive.
 #[must_use]
 pub fn exits(snapshot: &Snapshot, storey: ObjectId) -> Vec<P> {
+    let mut out: Vec<P> = doors_out(snapshot, storey)
+        .into_iter()
+        .map(|(_, _, at)| at)
+        .collect();
+    if out.is_empty() {
+        for (placed, arrives) in stairs(snapshot, storey) {
+            if let Ok(layout) = &placed.layout {
+                out.push(stair_end(layout, arrives));
+            }
+        }
+    }
+    out
+}
+
+/// Where one steps on the stair at its top, or at its foot.
+pub(crate) fn stair_end(layout: &crate::stair::Layout, top: bool) -> P {
+    let ((at, d), by) = if top {
+        (layout.arrival(), 0.4)
+    } else {
+        (layout.foot(), -0.4)
+    };
+    [at[0] + d[0] * by, at[1] + d[1] * by]
+}
+
+/// The doors and openings to the outside of the ground storey, each with its width and place;
+/// empty for another storey.
+pub(crate) fn doors_out(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, f64, P)> {
     let mut out = Vec::new();
     if opens_out(snapshot, storey) {
         let rooms: Vec<Boundary> = rooms(snapshot, storey)
@@ -613,7 +669,7 @@ pub fn exits(snapshot: &Snapshot, storey: ObjectId) -> Vec<P> {
             let Some(wall) = Wall::of(snapshot, &object) else {
                 continue;
             };
-            for (_, item) in insert::hosted(snapshot, object.id) {
+            for (id, item) in insert::hosted(snapshot, object.id) {
                 if !passes(&item) {
                     continue;
                 }
@@ -630,22 +686,9 @@ pub fn exits(snapshot: &Snapshot, storey: ObjectId) -> Vec<P> {
                     rooms.iter().any(|r| r.contains(p))
                 });
                 if inside[0] != inside[1] {
-                    out.push(at);
+                    out.push((id.id, item.width, at));
                 }
             }
-        }
-    }
-    if out.is_empty() {
-        for (placed, arrives) in stairs(snapshot, storey) {
-            let Ok(layout) = &placed.layout else {
-                continue;
-            };
-            let ((at, d), by) = if arrives {
-                (layout.arrival(), 0.4)
-            } else {
-                (layout.foot(), -0.4)
-            };
-            out.push([at[0] + d[0] * by, at[1] + d[1] * by]);
         }
     }
     out

@@ -9,7 +9,7 @@ use arc_command::{CommandSpec, Context, IdParam, Registry};
 use archbuilder_model::ground_map::{self, By, GroundMap};
 use archbuilder_model::road::{self, Road};
 use archbuilder_model::site_region::Region;
-use archbuilder_model::topo::{self, Earthwork, Pad};
+use archbuilder_model::topo::{self, Earthwork, Pad, PitRamp};
 use archbuilder_model::types::{PAD, SITE_REGION, TERRAIN};
 use archbuilder_model::{defaults, grading, phase, spatial};
 use schemars::JsonSchema;
@@ -58,6 +58,21 @@ pub struct Excavate {
     /// it was and the pit counts only in the earthwork; it is when absent.
     #[serde(default)]
     pub filled: Option<bool>,
+    /// The height of each step of a stepped bank in meters, at least 0.3; no steps when absent.
+    #[serde(default)]
+    pub bench_height: Option<f64>,
+    /// The width of the level part of each step in meters; 1 when absent.
+    #[serde(default)]
+    pub bench_width: Option<f64>,
+    /// The width of a ramp down to the bottom of the largest pit in meters; no ramp when absent.
+    #[serde(default)]
+    pub ramp_width: Option<f64>,
+    /// The slope of the ramp in percent; 15 when absent.
+    #[serde(default)]
+    pub ramp_grade: Option<f64>,
+    /// The number of the side of the pit the ramp comes down at, from 1; the longest when absent.
+    #[serde(default)]
+    pub ramp_side: Option<usize>,
     /// The name; numbered when several pits are made.
     #[serde(default)]
     pub name: Option<String>,
@@ -101,6 +116,12 @@ pub struct CreateRoad {
     /// The run of the banks beside the road per meter of height; 1.5 when absent.
     #[serde(default)]
     pub batter: Option<f64>,
+    /// The fall across the road in percent, from the axis to both sides; level when absent.
+    #[serde(default)]
+    pub cross_slope: Option<f64>,
+    /// Whether it falls to the right side of the axis only.
+    #[serde(default)]
+    pub one_sided: Option<bool>,
     /// The material's name.
     #[serde(default)]
     pub material: Option<String>,
@@ -184,6 +205,26 @@ fn excavate(ctx: &mut Context<'_>, p: Excavate) -> Result<Excavated> {
     in_range(space, grading::SPACE_RANGE)?;
     in_range(batter, grading::BATTER_RANGE)?;
     in_range(under, UNDER_RANGE)?;
+    let bench = match p.bench_height.filter(|h| *h > 0.0) {
+        Some(height) => [height, p.bench_width.unwrap_or(1.0)],
+        None => [0.0; 2],
+    };
+    if bench[0] > 0.0 {
+        in_range(
+            bench[0],
+            (grading::LEAST_BENCH, grading::BENCH_HEIGHT_RANGE.1),
+        )?;
+        in_range(bench[1], grading::BENCH_WIDTH_RANGE)?;
+    }
+    let ramp = p.ramp_width.filter(|w| *w > 0.0).map(|width| PitRamp {
+        width,
+        grade: p.ramp_grade.map_or(topo::RAMP_GRADE, |g| g / 100.0),
+        side: p.ramp_side.unwrap_or(0),
+    });
+    if let Some(ramp) = &ramp {
+        in_range(ramp.width, grading::RAMP_WIDTH_RANGE)?;
+        in_range(ramp.grade, grading::RAMP_GRADE_RANGE)?;
+    }
     let snapshot = ctx.snapshot();
     let dug = |id: &ObjectId| {
         spatial::type_of(snapshot, *id).is_some_and(|k| grading::DUG.contains(&k.as_str()))
@@ -213,15 +254,21 @@ fn excavate(ctx: &mut Context<'_>, p: Excavate) -> Result<Excavated> {
         .name
         .map(|n| n.trim().to_owned())
         .filter(|n| !n.is_empty());
+    let size = |points: &[[f64; 2]]| topo::area(points).abs();
+    let largest = pits.iter().map(|p| size(&p.0)).fold(0.0, f64::max);
+    let mut ramp = ramp;
     let mut made = Vec::new();
     for (k, (boundary, elevation)) in pits.into_iter().enumerate() {
         checked_corners(&boundary, 3)?;
+        let deep = size(&boundary) >= largest;
         let pad = Pad {
             boundary,
             elevation,
             space,
             batter,
             filled: p.filled.unwrap_or(true),
+            bench,
+            ramp: if deep { ramp.take() } else { None },
         };
         let name = match &first {
             Some(name) if k == 0 => name.clone(),
@@ -250,6 +297,8 @@ fn create_road(ctx: &mut Context<'_>, p: CreateRoad) -> Result<RoadCreated> {
         radius: p.radius.unwrap_or(default.radius),
         grade: p.grade.map_or(default.grade, |g| g / 100.0),
         batter: p.batter.unwrap_or(default.batter),
+        cross: p.cross_slope.map_or(default.cross, |c| c / 100.0),
+        one_sided: p.one_sided.unwrap_or(default.one_sided),
     };
     road.is_valid().then_some(()).ok_or_else(invalid)?;
     let length = topo::measure(&road.axis(&p.points)).length;
@@ -391,6 +440,8 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                 "radius",
                 "grade",
                 "batter",
+                "cross_slope",
+                "one_sided",
                 "material",
             ],
             shapes: false,

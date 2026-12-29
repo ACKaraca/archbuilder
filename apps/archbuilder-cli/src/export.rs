@@ -402,9 +402,17 @@ fn publish_dxf_file(args: &PublishArgs<'_>, product: &Product) -> Result<serde_j
         &DxfOptions {
             target,
             language: sheet_language(args, &snapshot),
+            pictures: args
+                .out
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .map(str::to_owned),
         },
     )?;
     export_file::write_path(args.out, &published.bytes)?;
+    for (name, bytes) in &published.pictures {
+        export_file::write_path(&args.out.with_file_name(name), bytes)?;
+    }
     Ok(json!({
         "file": args.out.display().to_string(),
         "bytes": published.bytes.len(),

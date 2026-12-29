@@ -65,6 +65,8 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::results_window::show(ui, cx, shown.as_ref());
     crate::performance_window::show(ui, cx);
     crate::electric_window::show(ui, cx);
+    crate::pressure_window::show(ui, cx);
+    crate::egress_window::show(ui, cx);
     crate::publish_window::show(ui, cx);
     crate::macro_window::show(ui, cx);
     crate::targets_window::show(ui, cx);
@@ -72,6 +74,8 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::key_table_window::show(ui, cx);
     crate::detail_window::show(ui, cx);
     crate::keynote_window::show(ui, cx);
+    crate::ifc_data_window::show(ui, cx);
+    crate::price_window::show(ui, cx);
     crate::graph_window::show(ui, cx);
     let Some(shown) = shown else {
         return;

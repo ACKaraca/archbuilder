@@ -8,7 +8,7 @@ use std::path::Path;
 
 use arc_base::{Error, Limits, ObjectId, Result};
 use arc_command::{CommandSpec, Context, Permission, Registry};
-use arc_doc::{FieldPath, Header, Value};
+use arc_doc::{FieldPath, Header, Snapshot, Value};
 use archbuilder_commands::export_file;
 use archbuilder_commands::structure::ensure_valid;
 use archbuilder_model::publish_setup::{self, PATTERN, Pdf, Setup, clean};
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::{ExportMeshParams, ExportParams, MeshFormatParam};
 use crate::error::codes;
 use crate::publish::{PublishOptions, iso_date, publish_pdf, sheet_language};
-use crate::publish_dxf::{DxfOptions, Target, publish_dwg, publish_dxf};
+use crate::publish_dxf::{DxfOptions, PublishedDxf, Target, publish_dwg, publish_dxf};
 use crate::xlsx::ExportXlsx;
 
 /// The identifier of the command that keeps a set of files.
@@ -61,6 +61,9 @@ pub struct SaveSetup {
     /// Each sheet as DXF.
     #[serde(default)]
     pub dxf: bool,
+    /// All sheets in one DWG or DXF file, each a layout, instead of a file for each.
+    #[serde(default)]
+    pub one_drawing: bool,
     /// The model as IFC.
     #[serde(default)]
     pub ifc: bool,
@@ -131,6 +134,7 @@ fn save(ctx: &mut Context<'_>, p: SaveSetup) -> Result<SetupsKept> {
         },
         dwg: p.dwg,
         dxf: p.dxf,
+        one_drawing: p.one_drawing,
         ifc: p.ifc,
         model: p.model,
         schedules: p.schedules,
@@ -228,6 +232,39 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// The DWG and the DXF file of `target` as the set asks for them, with their pictures.
+    fn drawings(
+        &mut self,
+        ctx: &mut Context<'_>,
+        setup: &Setup,
+        stem: &str,
+        (target, language): (Target, &str),
+    ) -> Result<()> {
+        type Make = fn(&Snapshot, &DxfOptions) -> Result<PublishedDxf>;
+        let kinds: [(bool, &str, Make); 2] = [
+            (setup.dwg, "dwg", publish_dwg),
+            (setup.dxf, "dxf", publish_dxf),
+        ];
+        for (_, ending, make) in kinds.into_iter().filter(|k| k.0) {
+            // The pictures of the two files have names of their own.
+            let name = self.name(stem, ending);
+            let own = name.strip_suffix(&format!(".{ending}")).unwrap_or(stem);
+            let options = DxfOptions {
+                target: target.clone(),
+                language: language.to_owned(),
+                pictures: Some(format!("{own}-{ending}")),
+            };
+            let made = make(ctx.snapshot(), &options)?;
+            self.out.losses += made.report.items.len() as u64;
+            self.write(ctx, stem, ending, &made.bytes)?;
+            for (name, bytes) in &made.pictures {
+                let stem = name.strip_suffix(".png").unwrap_or(name);
+                self.write(ctx, stem, "png", bytes)?;
+            }
+        }
+        Ok(())
+    }
+
     fn wrote(&mut self, name: String, bytes: usize) {
         self.out.files.push(name);
         self.out.bytes += bytes as u64;
@@ -277,7 +314,7 @@ fn publish(ctx: &mut Context<'_>, p: PublishPackage) -> Result<PublishedPackage>
     );
     let language = sheet_language(ctx, p.language);
     let date = iso_date(ctx.now_unix_millis());
-    let drawn = setup.by_sheet() || setup.pdf == Pdf::One;
+    let drawn = setup.draws() || setup.pdf != Pdf::None;
     let sheets = if drawn {
         sheets_of(ctx, &setup)?
     } else {
@@ -303,25 +340,18 @@ fn publish(ctx: &mut Context<'_>, p: PublishPackage) -> Result<PublishedPackage>
         let bytes = pdf.make(ctx, sheets.iter().map(|s| s.0).collect())?;
         w.write(ctx, &stem, "pdf", &bytes)?;
     }
+    if setup.one_drawing {
+        let ids = sheets.iter().map(|s| s.0).collect();
+        w.drawings(ctx, &setup, &stem, (Target::Sheets(ids), &language))?;
+    }
     for (id, number, name) in &sheets {
         let file = setup.file_of(&stem, (number, name), &date);
         if setup.pdf == Pdf::Each {
             let bytes = pdf.make(ctx, vec![*id])?;
             w.write(ctx, &file, "pdf", &bytes)?;
         }
-        let options = DxfOptions {
-            target: Target::Sheet(*id),
-            language: language.clone(),
-        };
-        if setup.dwg {
-            let made = publish_dwg(ctx.snapshot(), &options)?;
-            w.out.losses += made.report.items.len() as u64;
-            w.write(ctx, &file, "dwg", &made.bytes)?;
-        }
-        if setup.dxf {
-            let made = publish_dxf(ctx.snapshot(), &options)?;
-            w.out.losses += made.report.items.len() as u64;
-            w.write(ctx, &file, "dxf", &made.bytes)?;
+        if !setup.one_drawing {
+            w.drawings(ctx, &setup, &file, (Target::Sheet(*id), &language))?;
         }
     }
     w.out.sheets = sheets.into_iter().map(|s| s.1).collect();

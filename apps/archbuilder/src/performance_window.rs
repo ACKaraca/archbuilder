@@ -15,7 +15,10 @@ use arc_doc::Snapshot;
 use arc_ui::egui::{self, Color32, Sense, Ui, Vec2};
 use arc_ui::{Intent, OverlayColor, ProductOverlay};
 use archbuilder_commands::performance::ANALYSIS_SETTINGS;
+use archbuilder_io::weather::{WEATHER_IMPORT, WEATHER_REMOVE};
+use archbuilder_model::hourly::Building;
 use archbuilder_model::performance::{self, Daylight, Footprint, Settings, Year};
+use archbuilder_model::weather::{Weather, date_of};
 use archbuilder_model::{types, units};
 
 use crate::properties::kit;
@@ -112,6 +115,27 @@ const SETTINGS_TITLE: Message = Message {
 const KEEP: Message = Message {
     message_id: "ab-performance-keep",
 };
+const LIMITS_HOURLY: Message = Message {
+    message_id: "ab-performance-limits-hourly",
+};
+const WEATHER: Message = Message {
+    message_id: "ab-performance-weather",
+};
+const WEATHER_READ: Message = Message {
+    message_id: "ab-performance-weather-read",
+};
+const WEATHER_REMOVED: Message = Message {
+    message_id: "ab-performance-weather-remove",
+};
+const PEAK_HEATING: Message = Message {
+    message_id: "ab-performance-peak-heating",
+};
+const PEAK_COOLING: Message = Message {
+    message_id: "ab-performance-peak-cooling",
+};
+const COPY_HOURS: Message = Message {
+    message_id: "ab-performance-copy-hours",
+};
 const LIMITS_ENERGY: Message = Message {
     message_id: "ab-performance-limits-energy",
 };
@@ -138,7 +162,7 @@ struct Setting {
     of: fn(&mut Settings) -> &mut f64,
 }
 
-const SETTINGS: [Setting; 17] = [
+const SETTINGS: [Setting; 21] = [
     Setting {
         key: "latitude",
         name: Message {
@@ -309,6 +333,46 @@ const SETTINGS: [Setting; 17] = [
         unit: " m",
         of: |s| &mut s.desk,
     },
+    Setting {
+        key: "bridge_window",
+        name: Message {
+            message_id: "ab-performance-bridge-window",
+        },
+        range: (0.0, 2.0),
+        step: 0.01,
+        unit: " W/mK",
+        of: |s| &mut s.bridge_window,
+    },
+    Setting {
+        key: "bridge_edge",
+        name: Message {
+            message_id: "ab-performance-bridge-edge",
+        },
+        range: (0.0, 2.0),
+        step: 0.01,
+        unit: " W/mK",
+        of: |s| &mut s.bridge_edge,
+    },
+    Setting {
+        key: "night",
+        name: Message {
+            message_id: "ab-performance-night",
+        },
+        range: (0.0, 15.0),
+        step: 0.1,
+        unit: " K",
+        of: |s| &mut s.night,
+    },
+    Setting {
+        key: "blinds",
+        name: Message {
+            message_id: "ab-performance-blinds",
+        },
+        range: (0.0, 1.0),
+        step: 0.01,
+        unit: "",
+        of: |s| &mut s.blinds,
+    },
 ];
 
 /// The years the energy counts against the carbon of the materials.
@@ -340,6 +404,8 @@ impl Tab {
 /// What was worked out.
 enum Figures {
     Energy(Year, Vec<Year>),
+    /// The place of the weather and the year hour by hour.
+    Hourly(String, Box<Building>),
     Carbon(Year, Vec<Footprint>),
     Daylight(Vec<Daylight>),
     Failed,
@@ -512,6 +578,13 @@ fn figures(of: &Snapshot, tab: Tab, stop: &AtomicBool) -> Figures {
     let settings = Settings::of(of);
     match tab {
         Tab::Energy => {
+            if let Some(weather) = Weather::of(of) {
+                let go_on = || !stop.load(Ordering::Relaxed);
+                return match archbuilder_io::weather::building(of, &settings, &go_on) {
+                    Ok(Some(found)) => Figures::Hourly(weather.place, Box::new(found)),
+                    _ => Figures::Failed,
+                };
+            }
             let (all, rooms) = performance::energy(of, &settings);
             Figures::Energy(all, rooms)
         }
@@ -651,6 +724,13 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 w.follow(&snapshot, ui.ctx());
                 let settings = Settings::of(&snapshot);
                 body(ui, w, &settings, &say);
+                let by_hours = matches!(
+                    w.outcome.as_ref().map(|o| &o.figures),
+                    Some(Figures::Hourly(..))
+                );
+                if w.tab == Tab::Energy {
+                    weather(ui, by_hours, &say, &mut started);
+                }
                 kit::fold(
                     ui,
                     "performance-settings",
@@ -661,6 +741,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 kit::note(
                     ui,
                     &say.text(match w.tab {
+                        Tab::Energy if by_hours => &LIMITS_HOURLY,
                         Tab::Energy => &LIMITS_ENERGY,
                         Tab::Carbon => &LIMITS_CARBON,
                         Tab::Daylight => &LIMITS_DAYLIGHT,
@@ -693,7 +774,12 @@ fn body(ui: &mut Ui, w: &Window, settings: &Settings, say: &Say<'_>) {
             kit::note(ui, &say.text(&EMPTY));
             return;
         }
+        Some(Figures::Hourly(_, found)) if found.rooms.is_empty() => {
+            kit::note(ui, &say.text(&EMPTY));
+            return;
+        }
         Some(Figures::Energy(all, rooms)) => energy(ui, all, rooms, settings, say),
+        Some(Figures::Hourly(place, found)) => hourly(ui, place, found, settings, say),
         Some(Figures::Carbon(all, materials)) => carbon(ui, all, materials, settings, say),
         Some(Figures::Daylight(rooms)) => daylight(ui, rooms, say),
     };
@@ -820,6 +906,56 @@ fn energy(
             ]
         })
         .collect()
+}
+
+/// The figures of the weather of `place`: those of the year, the peaks, and the hours to copy.
+fn hourly(
+    ui: &mut Ui,
+    place: &str,
+    found: &Building,
+    settings: &Settings,
+    say: &Say<'_>,
+) -> Vec<Vec<String>> {
+    kit::muted(ui, say.with(&WEATHER, &[("place", place.to_owned())]));
+    for (name, peak) in [
+        (&PEAK_HEATING, found.all.heating),
+        (&PEAK_COOLING, found.all.cooling),
+    ] {
+        let (day, month) = date_of(peak.hour);
+        let words = [
+            ("power", say.number(peak.power / 1000.0, 1)),
+            ("day", day.to_string()),
+            ("month", month.to_string()),
+            ("hour", (peak.hour % 24).to_string()),
+        ];
+        kit::line(ui, say.with(name, &words));
+    }
+    let rooms: Vec<Year> = found.rooms.iter().map(|r| r.year.clone()).collect();
+    let mut rows = energy(ui, &found.all.year, &rooms, settings, say);
+    for (row, room) in rows.iter_mut().zip(&found.rooms) {
+        row.extend([
+            plain(room.heating.power, 0, say),
+            plain(room.cooling.power, 0, say),
+            plain(room.shade * 100.0, 0, say),
+        ]);
+    }
+    if ui.button(say.text(&COPY_HOURS)).clicked() {
+        ui.ctx()
+            .copy_text(archbuilder_io::weather::hours_csv(found).replace(',', "\t"));
+    }
+    rows
+}
+
+/// The buttons that read the weather of the place and take it out again.
+fn weather(ui: &mut Ui, kept: bool, say: &Say<'_>, started: &mut Vec<Intent>) {
+    ui.horizontal(|ui| {
+        if ui.button(say.text(&WEATHER_READ)).clicked() {
+            started.push(Intent::new(WEATHER_IMPORT));
+        }
+        if kept && ui.button(say.text(&WEATHER_REMOVED)).clicked() {
+            started.push(Intent::new(WEATHER_REMOVE));
+        }
+    });
 }
 
 /// A number a spreadsheet reads: without spaces between the thousands.

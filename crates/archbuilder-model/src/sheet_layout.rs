@@ -49,7 +49,7 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 89] = [
+const HEADERS: [(&str, &str, &str); 90] = [
     ("code", "Item no.", "Poz no"),
     ("unit", "Unit", "Birim"),
     ("quantity", "Quantity", "Miktar"),
@@ -81,6 +81,7 @@ const HEADERS: [(&str, &str, &str); 89] = [
     ("ceiling_finish", "Ceiling finish", "Tavan kaplaması"),
     ("count", "Count", "Adet"),
     ("department", "Department", "Birim"),
+    ("fire_zone", "Fire zone", "Yangın bölgesi"),
     ("floor_finish", "Floor finish", "Zemin kaplaması"),
     ("gross_area", "Gross area", "Brüt alan"),
     ("gross_volume", "Gross volume", "Brüt hacim"),

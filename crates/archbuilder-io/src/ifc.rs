@@ -11,9 +11,9 @@ use arc_base::{Cancel, Error, Limits, ObjectId, Result};
 use arc_doc::{Object, Snapshot};
 use arc_io_common::loss::{Argument, LossItem, LossReport, Reason};
 use arc_io_ifc::write::{
-    Body, Element, ElementKind, ElementType, Georeference, Group, LayerDirection, LayerSetUsage,
-    MaterialLayer, Measure, Placement, Property, PropertySet, PropertyValue, Quantity, QuantitySet,
-    QuantityValue, Spatial, Storey, derived_id, role,
+    Body, Classification, Element, ElementKind, ElementType, Georeference, Group, LayerDirection,
+    LayerSetUsage, MaterialLayer, Measure, Placement, Property, PropertySet, PropertyValue,
+    Quantity, QuantitySet, QuantityValue, Spatial, Storey, derived_id, role,
 };
 use arc_io_ifc::{WriteModel, WriteOptions, write};
 use archbuilder_model::element_type::{
@@ -279,11 +279,13 @@ impl Mapper<'_> {
         for (key, entity) in [
             (archbuilder_model::types::SEPARATION, "IFCVIRTUALELEMENT"),
             (archbuilder_model::types::AREA, "IFCSPATIALZONE"),
-            (archbuilder_model::types::MASS, "IFCBUILDINGELEMENTPROXY"),
         ] {
             for object in spatial::children(self.snapshot, key, storey) {
                 self.lose(reasons::NOT_SUPPORTED, entity, &object);
             }
+        }
+        for mass in spatial::children(self.snapshot, archbuilder_model::types::MASS, storey) {
+            self.mass(&mass, storey, level);
         }
         // Family instances: the entity of the category or of the family's own assignment; an
         // entity the writer cannot write is named in the loss report, never a silent proxy.
@@ -294,6 +296,50 @@ impl Mapper<'_> {
             self.component(&component, storey);
         }
         Ok(())
+    }
+
+    /// A mass of the first sketches as a proxy of the object type `MASS`, which IFC4 has for what is
+    /// no element of a building yet, with its floor area and volume.
+    fn mass(&mut self, object: &Object, storey: ObjectId, level: f64) {
+        if archbuilder_model::mass::Mass::from_values(&object.values).is_some_and(|m| m.void) {
+            // What it takes out is missing in the bodies of the others.
+            return;
+        }
+        let Some((mesh, failed)) = archbuilder_model::mass::body(self.snapshot, object) else {
+            return self.lose(
+                reasons::BODY_NOT_EXPORTED,
+                "IFCBUILDINGELEMENTPROXY",
+                object,
+            );
+        };
+        if failed {
+            self.lose(
+                reasons::BODY_RELATION_NOT_WRITTEN,
+                "IFCRELVOIDSELEMENT",
+                object,
+            );
+        }
+        if mesh.triangle_count() == 0 {
+            return;
+        }
+        let mut element = Element::new(
+            object.id.as_u128(),
+            ElementKind::BuildingElementProxy,
+            &name_of(object),
+            storey.as_u128(),
+        );
+        element.predefined_type = Some("MASS".to_owned());
+        element.body = Some(mesh_body(&mesh, level));
+        let area = archbuilder_model::mass::gross_area(self.snapshot, object);
+        let mut quantities = vec![Quantity::new("GrossFloorArea", QuantityValue::Area(area))];
+        if let Some(volume) = archbuilder_model::mass::volume(self.snapshot, object) {
+            quantities.push(Quantity::new("GrossVolume", QuantityValue::Volume(volume)));
+        }
+        element
+            .quantity_sets
+            .push(QuantitySet::new("ArchBuilder_MassQuantities", quantities));
+        self.elements.push(element);
+        self.exported += 1;
     }
 
     /// The selection sets as `IfcGroup`s of the elements they name that are in the file; the
@@ -554,16 +600,15 @@ impl Mapper<'_> {
             let (_, high) = wall.extent();
             element.layer_usage = Some(LayerSetUsage::new(LayerDirection::Axis2, false, high));
             if let Some(t) = WallType::from_values(&found.values) {
-                element.property_sets.push(PropertySet::new(
+                psets::attach(
+                    &mut element,
                     "Pset_WallCommon",
                     vec![
-                        Property::new(
-                            "IsExternal",
-                            PropertyValue::Boolean(t.exposure == Exposure::Exterior),
-                        ),
-                        Property::new("LoadBearing", PropertyValue::Boolean(t.load_bearing)),
+                        psets::flag("IsExternal", t.exposure == Exposure::Exterior),
+                        psets::flag("LoadBearing", t.load_bearing),
+                        psets::fire_rating(object, archbuilder_model::types::wall::FIRE_RATING),
                     ],
-                ));
+                );
             }
         }
         // A stacked wall lists its segments from the base: the body shows their layers, the type
@@ -861,7 +906,10 @@ impl Mapper<'_> {
             } else {
                 "Pset_WindowCommon"
             },
-            vec![exterior.and_then(|e| psets::flag("IsExternal", e))],
+            vec![
+                exterior.and_then(|e| psets::flag("IsExternal", e)),
+                psets::fire_rating(object, archbuilder_model::types::insert::FIRE_RATING),
+            ],
         );
         let rule = quantity::opening(item);
         element.quantity_sets.push(QuantitySet::new(
@@ -1738,6 +1786,19 @@ fn element_types(snapshot: &Snapshot) -> Vec<ElementType> {
     out
 }
 
+/// A closed mesh as a faceted B-rep over the height `z0`.
+fn mesh_body(mesh: &arc_mesh::TriMesh, z0: f64) -> Body {
+    let moved = |p: &Point3| Point3::new(p.x, p.y, p.z - z0);
+    Body::Brep {
+        vertices: mesh.positions().iter().map(moved).collect(),
+        faces: mesh
+            .triangles()
+            .iter()
+            .map(|t| t.iter().map(|&i| i as usize).collect())
+            .collect(),
+    }
+}
+
 /// The solids of an insert as one faceted B-rep in the insert's frame; `z0` is the elevation of
 /// the frame's origin. `None` when a face has holes, which a B-rep of loops cannot hold.
 fn brep<'a>(
@@ -2055,6 +2116,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     project::Info::of(&project, &building).apply(&mut model, project.id.as_u128());
     hooks.augment(&mut model);
     psets::phase_status(snapshot, &mut model.elements);
+    classify(snapshot, &mut model.elements);
     model.types = element_types(snapshot);
     model.types.append(&mut mapper.types);
     mapper.groups(&mut model);
@@ -2127,6 +2189,24 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         valid: checked.valid,
         conformance: checked.conformance,
     })
+}
+
+/// Gives the elements the codes the project has for them, beside those an import kept.
+fn classify(snapshot: &Snapshot, elements: &mut [Element]) {
+    let codes = archbuilder_model::classification::all(snapshot);
+    if codes.is_empty() {
+        return;
+    }
+    for element in elements {
+        let Some(object) = spatial::get(snapshot, ObjectId::from_u128(element.id)) else {
+            continue;
+        };
+        for code in archbuilder_model::classification::of_object(&codes, snapshot, &object) {
+            let mut new = Classification::new(&code.system, &code.code);
+            new.name = Some(code.name.clone()).filter(|n| !n.is_empty());
+            element.classifications.push(new);
+        }
+    }
 }
 
 /// Adds the mapper's losses to the writer's report, ordered like the report's own items.

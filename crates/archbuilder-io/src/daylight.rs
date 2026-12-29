@@ -7,12 +7,34 @@ use arc_doc::Snapshot;
 use arc_mesh::{MeshBvh, Ray};
 use archbuilder_commands::loads::quoted;
 use archbuilder_commands::performance::ReportParams;
-use archbuilder_model::performance::{self, Daylight, Settings};
+use archbuilder_model::performance::{self, Daylight, Hidden, Settings};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 /// The identifier of the daylight report.
 pub const ANALYSIS_DAYLIGHT: &str = "archbuilder.analysis.daylight";
+
+/// Runs `work` with what says whether anything of the model stands in the way from a point in a
+/// direction.
+///
+/// # Errors
+/// The limits of the mesh of the model.
+pub(crate) fn among<T>(snapshot: &Snapshot, work: impl FnOnce(Hidden<'_>) -> T) -> Result<T> {
+    let limits = Limits::DEFAULT;
+    let mesh = crate::mesh::model_mesh(snapshot, &limits)?;
+    let tree = if mesh.triangle_count() > 0 {
+        Some(MeshBvh::build(&mesh, &limits)?)
+    } else {
+        None
+    };
+    Ok(work(&|from, way| {
+        tree.as_ref().is_some_and(|t| {
+            Ray::new(from.into(), way.into())
+                .and_then(|ray| t.first_hit(&ray))
+                .is_ok_and(|hit| hit.is_some())
+        })
+    }))
+}
 
 /// The daylight of every enclosed room of `snapshot`, with everything that has a shape in its
 /// way. `go_on` is asked between rooms and ends the work when it says no.
@@ -24,21 +46,9 @@ pub fn daylight(
     settings: &Settings,
     go_on: &dyn Fn() -> bool,
 ) -> Result<Vec<Daylight>> {
-    let limits = Limits::DEFAULT;
-    let mesh = crate::mesh::model_mesh(snapshot, &limits)?;
-    let tree = if mesh.triangle_count() > 0 {
-        Some(MeshBvh::build(&mesh, &limits)?)
-    } else {
-        None
-    };
-    let hidden = |from: [f64; 3], way: [f64; 3]| {
-        tree.as_ref().is_some_and(|t| {
-            Ray::new(from.into(), way.into())
-                .and_then(|ray| t.first_hit(&ray))
-                .is_ok_and(|hit| hit.is_some())
-        })
-    };
-    Ok(performance::daylight(snapshot, settings, &hidden, go_on))
+    among(snapshot, |hidden| {
+        performance::daylight(snapshot, settings, hidden, go_on)
+    })
 }
 
 /// The daylight of one room.

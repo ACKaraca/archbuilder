@@ -5,6 +5,7 @@
 mod common;
 
 use archbuilder_model::schedule::{self as sched, Cell};
+use archbuilder_model::spatial;
 use common::Env;
 use serde_json::json;
 
@@ -122,4 +123,62 @@ fn a_field_spread_over_columns_sums_under_each_value() {
     // Two lengths: one wall and two walls.
     let counts: Vec<f64> = t.rows[0].cells[1..].iter().map(number).collect();
     assert_eq!(counts, [1.0, 2.0, 3.0]);
+}
+
+#[test]
+fn a_bill_takes_prices_from_a_list_and_is_set_beside_the_kept_one() {
+    use archbuilder_model::price_list::{Price, PriceList, all};
+    let env = Env::new();
+    let item = json!({"code": "15.1", "description": "Painting", "unit": "m²", "price": 2.5,
+                      "quantity": 10});
+    env.run("archbuilder.work_item.save", item).unwrap();
+    env.run("archbuilder.bill.keep", json!({"name": "Offer"}))
+        .unwrap();
+    // A list with another price, and a work the bill does not have.
+    let mut lists = all(&env.snapshot());
+    let price = |code: &str, price: f64| Price {
+        code: code.into(),
+        text: "Work".into(),
+        unit: "m²".into(),
+        price,
+        quantity: None,
+    };
+    lists.push(PriceList {
+        name: "2027".into(),
+        date: String::new(),
+        prices: vec![price("15.1", 4.0), price("15.2", 7.0)],
+    });
+    let project = spatial::project(&env.snapshot()).unwrap().id;
+    let text = serde_json::to_string(&lists).unwrap();
+    env.run(
+        "archbuilder.property.set",
+        json!({"objects": [project], "field": "price_lists", "value": text}),
+    )
+    .unwrap();
+    let used = env.run("archbuilder.price_list.use", json!({"list": "2027"}));
+    assert_eq!(used.unwrap().value["changed"], json!(1));
+    let taken = json!({"list": "2027", "codes": ["15.1", "15.2", "15.3"]});
+    let taken = env.run("archbuilder.price_list.take", taken).unwrap().value;
+    assert_eq!(
+        (&taken["changed"], &taken["missing"]),
+        (&json!(1), &json!(["15.3"]))
+    );
+    let compared = env.run("archbuilder.bill.compare", json!({})).unwrap();
+    let compared = compared.value;
+    assert_eq!(compared["total"], json!(40.0));
+    assert_eq!(
+        compared["lists"][0],
+        json!({"list": "Offer", "total": 25.0, "missing": 1})
+    );
+    assert_eq!(
+        compared["lists"][1],
+        json!({"list": "2027", "total": 40.0, "missing": 0})
+    );
+    env.run("archbuilder.price_list.delete", json!({"list": "Offer"}))
+        .unwrap();
+    assert_eq!(all(&env.snapshot()).len(), 1);
+    assert!(
+        env.run("archbuilder.price_list.use", json!({"list": "Offer"}))
+            .is_err()
+    );
 }

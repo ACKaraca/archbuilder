@@ -192,6 +192,18 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         "archbuilder.connection.base_plate",
         json!({"hosts": [steel]}),
     );
+    r(
+        "archbuilder.connection.stiffener",
+        json!({"hosts": [steel], "reach": 1.5}),
+    );
+    r(
+        "archbuilder.pipe.create",
+        json!({"points": [[60.0, 40.0], [66.0, 40.0]], "elevation": 2.0, "hanger_spacing": 2.0}),
+    );
+    r(
+        "archbuilder.mass.create",
+        json!({"points": [[60.0, 44.0], [66.0, 44.0], [66.0, 50.0], [60.0, 50.0]], "height": 6.0}),
+    );
     r("archbuilder.pile_cap.create", json!({"at": [36.0, 3.0]}));
     r(
         "archbuilder.truss.create",
@@ -635,11 +647,15 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     assert!(text.contains("IFCRECTANGLEPROFILEDEF("));
     assert_eq!(count("IFCFOOTING"), 1);
     assert_eq!(count("IFCPILE"), 4);
-    assert_eq!(count("IFCELEMENTASSEMBLY"), 1);
+    // The truss, the stiffeners on both sides of the column and a joint of two plates.
+    assert_eq!(count("IFCELEMENTASSEMBLY"), 3);
+    // Masses and the hangers of a pipe say what they are; a family asked to be a proxy.
+    assert_eq!(count("IFCBUILDINGELEMENTPROXY"), 3);
+    assert!(text.contains("'MASS'") && text.contains("'HANGER'"));
     assert!(count("IFCPLATE") >= 1);
     assert!(count("IFCREINFORCINGBAR") > 8);
-    // The gutter and the pipe run.
-    assert_eq!(count("IFCPIPESEGMENT"), 2);
+    // The gutter and the two pipe runs.
+    assert_eq!(count("IFCPIPESEGMENT"), 3);
     assert!(text.contains(".GUTTER."));
     assert_eq!(count("IFCDUCTSEGMENT"), 1);
     assert_eq!(count("IFCCABLECARRIERSEGMENT"), 2);

@@ -85,7 +85,7 @@ const fn category_label_of(category: Category) -> Message {
     }
 }
 
-fn category_label(category: Category) -> &'static str {
+pub(crate) fn category_label(category: Category) -> &'static str {
     category_label_of(category).message_id
 }
 

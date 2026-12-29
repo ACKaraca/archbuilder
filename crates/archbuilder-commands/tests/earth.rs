@@ -64,6 +64,86 @@ fn a_pit_has_working_space_and_banks_and_is_filled_up_again() {
 }
 
 #[test]
+fn a_deep_pit_goes_down_in_steps_and_has_a_ramp() {
+    let env = Env::new();
+    terrain(&env, 0.0, 0.0);
+    let pad = env
+        .run(
+            "archbuilder.pad.create",
+            json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8]], "elevation": -3.0}),
+        )
+        .unwrap()
+        .value["element"]
+        .clone();
+    let set = |field: &str, value: Json| {
+        let params = json!({"objects": [pad], "field": field, "value": value});
+        env.run("archbuilder.property.set", params).unwrap();
+    };
+    let cut = || {
+        let report = env.run("archbuilder.site.earthwork", json!({})).unwrap();
+        number(&report.value, "cut")
+    };
+    // Upright steps of 1.5 m with a level meter between them; the corners are facets.
+    set("bench_height", json!(1.5));
+    set("bench_width", json!(1.0));
+    let ring = 36.0 + std::f64::consts::PI;
+    let wanted = 3.0 * 80.0 + 1.5 * ring;
+    assert!((cut() - wanted).abs() < 0.5, "{} {wanted}", cut());
+    // Without steps, a ramp 4 m wide at 20 percent is 15 m long.
+    set("bench_height", json!(0.0));
+    set("ramp_width", json!(4.0));
+    set("ramp_grade", json!(0.2));
+    assert!((cut() - 240.0 - 90.0).abs() < 1.0e-6, "{}", cut());
+    // It comes down at the side that is asked for.
+    set("ramp_side", json!(2));
+    let s = env.snapshot();
+    let at =
+        |p| archbuilder_model::site_region::height(&archbuilder_model::site_region::ground(&s), p);
+    assert!((at([17.51, 4.01]) + 1.5).abs() < 0.01);
+    assert!(at([5.01, -7.51]).abs() < 1.0e-9);
+}
+
+#[test]
+fn plants_stand_on_the_ground_and_keep_off_the_road() {
+    let env = Env::new();
+    // 5 % along x.
+    terrain(&env, 0.0, 3.0);
+    let plant = |params: Json| env.run("archbuilder.site.plant", params);
+    let row = plant(json!({"points": [[-10, 0], [30, 0]]})).unwrap().value;
+    let row = row["elements"].as_array().unwrap().clone();
+    assert_eq!(row.len(), 9);
+    let s = env.snapshot();
+    let last = spatial::get(&s, id(&row[8])).unwrap();
+    let last = archbuilder_model::family::loaded::Component::of(&last).unwrap();
+    // The middle of the plant is at the point, not a corner of its box.
+    let o = archbuilder_model::family::loaded::outline(&s, &last);
+    let middle = [0, 1].map(|k| f64::midpoint(o[0][k], o[2][k]));
+    assert!((middle[0] - 30.0).hypot(middle[1]) < 0.02, "{middle:?}");
+    assert!((last.offset - 2.5).abs() < 1.0e-6, "{}", last.offset);
+    // An area is filled evenly: a plant for each 4 x 3.46 m.
+    let area = json!({"points": [[-10, 10], [30, 10], [30, 30], [-10, 30]], "closed": true,
+                      "spacing": 4});
+    let count = |params: &Json| {
+        let made = plant(params.clone()).unwrap().value["elements"].clone();
+        env.document.undo().wait().unwrap();
+        made.as_array().unwrap().len()
+    };
+    let all = count(&area);
+    assert!((55..=62).contains(&all), "{all}");
+    env.run(
+        "archbuilder.road.create",
+        json!({"points": [[10, 5], [10, 35]], "width": 8}),
+    )
+    .unwrap();
+    let beside = count(&area);
+    assert!(
+        (beside as f64 - all as f64 * 0.8).abs() < 4.0,
+        "{beside} {all}"
+    );
+    assert!(plant(json!({"points": [[0, 0], [30, 0]], "spacing": 0.01})).is_err());
+}
+
+#[test]
 fn the_pit_of_a_basement_goes_around_its_walls() {
     let env = Env::new();
     let ground = terrain(&env, 0.0, 0.0);

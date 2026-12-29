@@ -291,3 +291,58 @@ fn a_check_keeps_up_the_issues_it_made() {
     assert_eq!(groups[1], (None, vec![a]));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn the_rules_of_the_project_become_a_file_and_find_what_is_missing() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-rules-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = Env::new(&dir);
+    env.wall([0.0, 0.0], [6.0, 0.0]);
+    env.wall([0.0, 3.0], [6.0, 3.0]);
+    let check = || env.run("archbuilder.issue.from_requirements", json!({}));
+    let file = dir.join("own.ids");
+    let path = json!({"path": file.to_str().unwrap()});
+    // There is nothing to check or write before the first rule.
+    assert!(check().is_err());
+    assert!(
+        env.run("archbuilder.file.export_ids", path.clone())
+            .is_err()
+    );
+    for rule in [
+        json!({"category": "wall", "kind": "classification", "set": "Our Codes", "value": "21.1|21.2"}),
+        json!({"category": "wall", "kind": "attribute", "name": "Name"}),
+        json!({"category": "wall", "set": "Pset_WallCommon", "name": "IsExternal"}),
+    ] {
+        env.run("archbuilder.requirement.set", rule).unwrap();
+    }
+    let written = env
+        .run("archbuilder.file.export_ids", path.clone())
+        .unwrap();
+    assert_eq!(written["specifications"], json!(3));
+    // Only the codes are missing.
+    check().unwrap();
+    assert_eq!(env.issues(), 1);
+    let walls = spatial::objects(&env.document.snapshot(), types::WALL);
+    let give = |holder: &str, code: &str| {
+        let params = json!({"holders": [holder], "system": "Our Codes", "code": code});
+        env.run("archbuilder.classification.set", params).unwrap()
+    };
+    // The code of a wall goes before that of all walls, and it is one that is not allowed.
+    give("wall", "21.1");
+    give(&walls[0].id.to_string(), "99");
+    let failed = env
+        .run("archbuilder.model.check_ids", path.clone())
+        .unwrap();
+    let missing: Vec<_> = failed["specifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["failures"].as_array().unwrap())
+        .map(|f| f["element"].clone())
+        .collect();
+    assert_eq!(missing, [json!(walls[0].id.to_string())], "{failed}");
+    give(&walls[0].id.to_string(), "21.2");
+    let passed = env.run("archbuilder.model.check_ids", path).unwrap();
+    assert_eq!(passed["passed"], json!(true), "{passed}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

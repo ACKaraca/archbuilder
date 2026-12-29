@@ -496,6 +496,8 @@ fn create_pad(ctx: &mut Context<'_>, p: CreatePad) -> Result<SiteCreated> {
         space: p.space,
         batter: p.batter,
         filled: false,
+        bench: [0.0; 2],
+        ramp: None,
     };
     in_range(pad.space, grading::SPACE_RANGE)?;
     in_range(pad.batter, grading::BATTER_RANGE)?;

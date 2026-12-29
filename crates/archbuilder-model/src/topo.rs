@@ -37,6 +37,8 @@ pub const DEFAULT_DEPTH: f64 = 3.0;
 /// The contour interval of a new terrain.
 pub const DEFAULT_INTERVAL: f64 = 1.0;
 /// The most pieces a graded surface is split into.
+/// The slope of a ramp into a pit when none is given.
+pub const RAMP_GRADE: f64 = 0.15;
 pub(crate) const MAX_PIECES: usize = 40_000;
 /// Areas below this, in square meters, are slivers of clipping.
 pub(crate) const SLIVER: f64 = 1e-8;
@@ -70,6 +72,22 @@ pub struct Pad {
     /// Whether the ground outside the boundary is filled up again: the working space and the
     /// banks then count in the earthwork and do not show.
     pub filled: bool,
+    /// The height of each step of the banks and the width of its level part; no steps at 0.
+    pub bench: [f64; 2],
+    /// The ramp that leads down to the surface.
+    pub ramp: Option<PitRamp>,
+}
+
+/// A ramp from the ground down to a pit, beside the banks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PitRamp {
+    /// The width.
+    pub width: f64,
+    /// The slope, as rise over run.
+    pub grade: f64,
+    /// The number of the side of the boundary it comes down at, from 1; the longest side when it
+    /// has no such side.
+    pub side: usize,
 }
 
 /// A list of records of lengths as rows of numbers.
@@ -208,12 +226,15 @@ impl Pad {
             space: 0.0,
             batter: 0.0,
             filled: false,
+            bench: [0.0; 2],
+            ramp: None,
         }
     }
 
     /// The pad of a record's values.
     #[must_use]
     pub fn from_values(values: &[Option<Value>]) -> Option<Self> {
+        let size = |at| types::meters(values, at).unwrap_or(0.0);
         Some(Self {
             boundary: rows::<2>(values, pad::BOUNDARY, MAX_CORNERS)?,
             elevation: types::meters(values, pad::ELEVATION)?,
@@ -223,6 +244,20 @@ impl Pad {
                 _ => 0.0,
             },
             filled: matches!(values.get(pad::FILLED), Some(Some(Value::Bool(true)))),
+            bench: [size(pad::BENCH_HEIGHT), size(pad::BENCH_WIDTH)],
+            ramp: Some(size(pad::RAMP_WIDTH))
+                .filter(|w| *w > 0.0)
+                .map(|width| PitRamp {
+                    width,
+                    grade: match values.get(pad::RAMP_GRADE) {
+                        Some(Some(Value::F64(v))) => *v,
+                        _ => RAMP_GRADE,
+                    },
+                    side: match values.get(pad::RAMP_SIDE) {
+                        Some(Some(Value::I64(v))) => usize::try_from(*v).unwrap_or(0),
+                        _ => 0,
+                    },
+                }),
         })
     }
 
@@ -238,6 +273,16 @@ impl Pad {
             out[pad::SPACE] = Some(types::length(self.space));
             out[pad::BATTER] = Some(Value::F64(self.batter));
             out[pad::FILLED] = Some(Value::Bool(self.filled));
+        }
+        if self.bench[0] > 0.0 || self.ramp.is_some() {
+            out.resize(pad::RAMP_SIDE + 1, None);
+            out[pad::BENCH_HEIGHT] = Some(types::length(self.bench[0]));
+            out[pad::BENCH_WIDTH] = Some(types::length(self.bench[1]));
+        }
+        if let Some(ramp) = self.ramp {
+            out[pad::RAMP_WIDTH] = Some(types::length(ramp.width));
+            out[pad::RAMP_GRADE] = Some(Value::F64(ramp.grade));
+            out[pad::RAMP_SIDE] = i64::try_from(ramp.side).ok().map(Value::I64);
         }
         out
     }
@@ -267,6 +312,83 @@ impl Pad {
             faces: self.triangles()?.into_iter().map(|t| (t, level)).collect(),
             space: if whole { self.space } else { 0.0 },
             batter: if whole { self.batter } else { 0.0 },
+            bench: (whole && self.bench[0] > 0.0).then_some(self.bench),
+        })
+    }
+
+    /// Lays the pad with its working space, banks and ramp into the ground.
+    fn dig(&self, rest: &mut Vec<Piece>, done: &mut Vec<Piece>) -> Result<Earthwork> {
+        let ramp = self.ramp.and_then(|r| self.ramp_shape(r, &[rest, done]));
+        let mut work = self.shape(true)?.lay(rest, done)?;
+        if let Some(ramp) = ramp {
+            let more = ramp.lay(rest, done)?;
+            work.cut += more.cut;
+            work.fill += more.fill;
+        }
+        Ok(work)
+    }
+
+    /// The ramp from the working space at the middle of its side out to where it meets the
+    /// ground; `None` when the ground lies no higher there.
+    fn ramp_shape(&self, ramp: PitRamp, ground: &[&[Piece]]) -> Option<Shape> {
+        const STEP: f64 = 0.25;
+        const MOST: u32 = 1200;
+        let n = self.boundary.len();
+        let side = |k: usize| Some((*self.boundary.get(k)?, *self.boundary.get((k + 1) % n)?));
+        let length = |(a, b): ([f64; 2], [f64; 2])| (b[0] - a[0]).hypot(b[1] - a[1]);
+        let chosen = ramp.side.checked_sub(1).and_then(side).or_else(|| {
+            (0..n)
+                .filter_map(side)
+                .max_by(|a, b| length(*a).total_cmp(&length(*b)))
+        })?;
+        let l = length(chosen);
+        if l < 1.0e-6 || ramp.grade <= 0.0 {
+            return None;
+        }
+        let (a, b) = chosen;
+        let along = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+        let sign = area(&self.boundary).signum();
+        let out = [along[1] * sign, -along[0] * sign];
+        let middle = [f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1])];
+        let at = |d: f64, s: f64| {
+            [
+                middle[0] + out[0] * d + along[0] * s,
+                middle[1] + out[1] * d + along[1] * s,
+            ]
+        };
+        let rise = |d: f64| self.elevation + (d - self.space) * ramp.grade;
+        let line: Vec<f64> = (0..=MOST)
+            .map(|k| self.space + STEP * f64::from(k))
+            .collect();
+        let points: Vec<[f64; 2]> = line.iter().map(|d| at(*d, 0.0)).collect();
+        let heights = crate::grading::heights(ground, &points)?;
+        let (end, _) = line
+            .iter()
+            .zip(heights)
+            .find(|(d, z)| *z <= rise(**d))
+            .filter(|(d, _)| **d > self.space)?;
+        let half = ramp.width / 2.0;
+        let corner = |d: f64, s: f64| {
+            let p = at(d, s);
+            [p[0], p[1], rise(d)]
+        };
+        let mut ring = vec![
+            corner(self.space, half * sign),
+            corner(self.space, -half * sign),
+            corner(*end, -half * sign),
+            corner(*end, half * sign),
+        ];
+        let plan = |ring: &[[f64; 3]]| ring.iter().map(|p| [p[0], p[1]]).collect::<Vec<_>>();
+        if area(&plan(&ring)) < 0.0 {
+            ring.reverse();
+        }
+        let plane = through(*ring.first()?, *ring.get(1)?, *ring.get(2)?);
+        Some(Shape {
+            faces: vec![(plan(&ring), plane)],
+            ring,
+            space: 0.0,
+            batter: self.batter,
+            bench: None,
         })
     }
 
@@ -530,11 +652,15 @@ pub fn grade(
         // The ground of a pit that is filled up again shows only where the building stands in it.
         let pit = if pad.filled {
             let (mut rest, mut graded) = (rest.clone(), Vec::new());
-            Some(pad.shape(true)?.lay(&mut rest, &mut graded)?)
+            Some(pad.dig(&mut rest, &mut graded)?)
         } else {
             None
         };
-        let mut work = pad.shape(pit.is_none())?.lay(&mut rest, &mut graded)?;
+        let mut work = if pit.is_none() {
+            pad.dig(&mut rest, &mut graded)?
+        } else {
+            pad.shape(false)?.lay(&mut rest, &mut graded)?
+        };
         if let Some(pit) = pit {
             work = Earthwork {
                 back: (pit.cut - work.cut).max(0.0),
@@ -543,13 +669,29 @@ pub fn grade(
         }
         earthwork.push((*id, work));
     }
-    for (id, region) in roads {
-        let shape = region
+    let layouts = crate::road::layouts(roads);
+    let mut beds: Vec<crate::road::Bed> = Vec::new();
+    for ((id, region), layout) in roads.iter().zip(&layouts) {
+        let bed = region
             .road
-            .and_then(|r| r.shape(&region.points, &[&rest, &graded]));
-        if let Some(shape) = shape {
-            earthwork.push((*id, shape.lay(&mut rest, &mut graded)?));
+            .and_then(|r| r.bed(&region.points, &[&rest, &graded], &beds));
+        let Some(bed) = bed else {
+            continue;
+        };
+        let mut work = Earthwork::default();
+        let shape = bed.shape(&beds);
+        beds.push(bed);
+        let corners = layout
+            .corners
+            .iter()
+            .filter_map(|c| crate::road::corner_shape(c, &beds));
+        for shape in shape.into_iter().chain(corners) {
+            let more = shape.lay(&mut rest, &mut graded)?;
+            work.cut += more.cut;
+            work.fill += more.fill;
+            work.area += more.area;
         }
+        earthwork.push((*id, work));
     }
     rest.extend(graded);
     Ok(Graded {

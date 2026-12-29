@@ -3,6 +3,8 @@
 //! - `archbuilder.system.size_preview`: the flow of every sized run, its size and the size it
 //!   asks for, also as CSV.
 //! - `archbuilder.system.size`: the same, and gives the runs those sizes.
+//! - `archbuilder.system.pressure`: what is lost on the way to every terminal, the fan or pump
+//!   that makes up for it and what each easier way has to throttle.
 //! - `archbuilder.circuit.size`: the standard breaker and copper cross section of a circuit.
 
 use arc_base::{Error, Result};
@@ -11,7 +13,7 @@ use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::circuit::{self, Circuit};
 use archbuilder_model::sizing::{self, Method};
 use archbuilder_model::types::{CIRCUIT, SYSTEM, length};
-use archbuilder_model::{mep_calc, spatial};
+use archbuilder_model::{mep_calc, pressure, spatial};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +24,8 @@ use crate::structure::ensure_valid;
 pub const SYSTEM_SIZE_PREVIEW: &str = "archbuilder.system.size_preview";
 /// The identifier of the sizing command.
 pub const SYSTEM_SIZE: &str = "archbuilder.system.size";
+/// The identifier of the pressure loss report.
+pub const SYSTEM_PRESSURE: &str = "archbuilder.system.pressure";
 /// The identifier of the circuit sizing command.
 pub const CIRCUIT_SIZE: &str = "archbuilder.circuit.size";
 
@@ -40,7 +44,8 @@ fn invalid() -> Error {
 #[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MethodParam {
-    /// By a friction loss per meter: 1 Pa/m for ducts, 200 Pa/m for pipes.
+    /// By a friction loss per meter: 1 Pa/m for ducts, 200 Pa/m for pipes; a gas pipe loses one
+    /// millibar at most up to the last appliance and never carries more than 6 m/s.
     #[default]
     EqualFriction,
     /// By a velocity: 5 m/s for ducts, 1.5 m/s for pipes.
@@ -114,15 +119,13 @@ fn rows(snapshot: &Snapshot, p: &SizeSystem) -> Result<Vec<sizing::Row>> {
 fn report(rows: Vec<sizing::Row>) -> SizeResult {
     let mut csv = String::from("run,flow_l_s,size_m,new_size_m,velocity_m_s\n");
     for r in &rows {
-        let name = r.name.replace('"', "\"\"");
-        let safe = if name.starts_with(['=', '+', '-', '@']) {
-            "'"
-        } else {
-            ""
-        };
         csv.push_str(&format!(
-            "\"{safe}{name}\",{:.3},{:.3},{:.3},{:.2}\n",
-            r.flow, r.size, r.new_size, r.velocity
+            "{},{:.3},{:.3},{:.3},{:.2}\n",
+            cell(&r.name),
+            r.flow,
+            r.size,
+            r.new_size,
+            r.velocity
         ));
     }
     let changed = rows
@@ -153,6 +156,173 @@ fn apply(ctx: &mut Context<'_>, p: &SizeSystem) -> Result<SizeResult> {
     }
     ensure_valid(ctx)?;
     Ok(report(found))
+}
+
+/// The pressures a terminal can need, in pascals.
+const TERMINAL_RANGE: (f64, f64) = (0.0, 2.0e6);
+/// The margins, in percent.
+const MARGIN_RANGE: (f64, f64) = (0.0, 100.0);
+/// The efficiencies of a fan or pump, in percent.
+const EFFICIENCY_RANGE: (f64, f64) = (5.0, 95.0);
+
+/// Parameters of `archbuilder.system.pressure`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPressure {
+    /// The system, by identifier or name; every system without it.
+    #[serde(default)]
+    pub system: Option<String>,
+    /// The pressure in pascals that a terminal without a `pressure_drop` of its own needs; else
+    /// 30 for air, 10000 for heating and cooling and 100000 for tap and fire water.
+    #[serde(default)]
+    pub terminal: Option<f64>,
+    /// What is added to the pressure of the fan or pump, in percent; 10.
+    #[serde(default)]
+    pub margin: Option<f64>,
+    /// The efficiency of the fan or pump, in percent; 60.
+    #[serde(default)]
+    pub efficiency: Option<f64>,
+}
+
+/// The way to one terminal, pressures in pascals.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PressureWay {
+    /// The terminal.
+    pub terminal: IdParam,
+    /// Its name.
+    pub name: String,
+    /// Its flow in litres per second.
+    pub flow: f64,
+    /// The length of the way in meters, there and back in a closed system.
+    pub length: f64,
+    /// Lost to friction.
+    pub friction: f64,
+    /// Lost in bends, branches and parts.
+    pub fittings: f64,
+    /// Needed by the terminal.
+    pub needed: f64,
+    /// The height the water rises, as pressure.
+    pub lift: f64,
+    /// All of them.
+    pub total: f64,
+    /// What a damper or valve has to take away.
+    pub throttle: f64,
+}
+
+/// What one fan or pump moves.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PressureCircuit {
+    /// The machine, or the run with the free end the medium comes from.
+    pub source: IdParam,
+    /// Its name.
+    pub name: String,
+    /// The class of the system.
+    pub class: Option<String>,
+    /// The flow in litres per second.
+    pub flow: f64,
+    /// The pressure in pascals, with the margin.
+    pub pressure: f64,
+    /// The power at the shaft in watts; 0 for gas.
+    pub power: f64,
+    /// The next standard motor in watts.
+    pub motor: f64,
+    /// The ways, the worst first.
+    pub ways: Vec<PressureWay>,
+}
+
+/// What `archbuilder.system.pressure` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PressureReport {
+    /// The circuits.
+    pub circuits: Vec<PressureCircuit>,
+    /// The report.
+    pub csv: String,
+}
+
+/// `name` as a quoted cell that no spreadsheet takes for a formula.
+fn cell(name: &str) -> String {
+    let name = name.replace('"', "\"\"");
+    let safe = if name.starts_with(['=', '+', '-', '@']) {
+        "'"
+    } else {
+        ""
+    };
+    format!("\"{safe}{name}\"")
+}
+
+fn pressures(snapshot: &Snapshot, p: &SystemPressure) -> Result<PressureReport> {
+    let within =
+        |v: Option<f64>, (low, high): (f64, f64)| v.is_none_or(|v| (low..=high).contains(&v));
+    if !within(p.terminal, TERMINAL_RANGE)
+        || !within(p.margin, MARGIN_RANGE)
+        || !within(p.efficiency, EFFICIENCY_RANGE)
+    {
+        return Err(invalid());
+    }
+    let system = p
+        .system
+        .as_deref()
+        .map(|s| named(snapshot, SYSTEM, s))
+        .transpose()?;
+    let usual = pressure::Options::default();
+    let options = pressure::Options {
+        terminal: p.terminal,
+        margin: p.margin.map_or(usual.margin, |v| v / 100.0),
+        efficiency: p.efficiency.map_or(usual.efficiency, |v| v / 100.0),
+    };
+    let mut csv = String::from(
+        "source,terminal,flow_l_s,length_m,friction_pa,fittings_pa,needed_pa,lift_pa,total_pa,throttle_pa\n",
+    );
+    let circuits = pressure::circuits(snapshot, system, &options)
+        .into_iter()
+        .map(|c| {
+            for w in &c.ways {
+                csv.push_str(&format!(
+                    "{},{},{:.3},{:.2},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0}\n",
+                    cell(&c.name),
+                    cell(&w.name),
+                    w.flow,
+                    w.length,
+                    w.friction,
+                    w.fittings,
+                    w.needed,
+                    w.lift,
+                    w.total,
+                    w.excess
+                ));
+            }
+            circuit_of(c)
+        })
+        .collect();
+    Ok(PressureReport { circuits, csv })
+}
+
+fn circuit_of(c: pressure::Circuit) -> PressureCircuit {
+    PressureCircuit {
+        source: IdParam(c.source),
+        name: c.name,
+        class: c.class.map(|c| c.name().to_owned()),
+        flow: c.flow,
+        pressure: c.pressure,
+        power: c.power,
+        motor: c.motor,
+        ways: c
+            .ways
+            .into_iter()
+            .map(|w| PressureWay {
+                terminal: IdParam(w.terminal),
+                name: w.name,
+                flow: w.flow,
+                length: w.length,
+                friction: w.friction,
+                fittings: w.fittings,
+                needed: w.needed,
+                lift: w.lift,
+                total: w.total,
+                throttle: w.excess,
+            })
+            .collect(),
+    }
 }
 
 /// Parameters of `archbuilder.circuit.size`.
@@ -246,6 +416,22 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         .message_id,
         |ctx: &mut Context<'_>, p: SizeSystem| apply(ctx, &p),
     ))?;
+    registry.register(
+        CommandSpec::new(
+            SYSTEM_PRESSURE,
+            Msg {
+                message_id: "ab-cmd-system-pressure-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-system-pressure-description",
+            }
+            .message_id,
+            |ctx: &mut Context<'_>, p: SystemPressure| pressures(ctx.snapshot(), &p),
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read]),
+    )?;
     registry.register(CommandSpec::new(
         CIRCUIT_SIZE,
         Msg {

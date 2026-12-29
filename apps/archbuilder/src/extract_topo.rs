@@ -12,7 +12,7 @@ use arc_gpu::{
 };
 use arc_mesh::TriMesh;
 use archbuilder_model::material::{Library, element_material};
-use archbuilder_model::road::{CURB, Road};
+use archbuilder_model::road::{self, CURB};
 use archbuilder_model::site_region::{self, Region};
 use archbuilder_model::spatial;
 use archbuilder_model::terrain::Piece;
@@ -183,28 +183,22 @@ fn cover_ground(ground: &[Piece], outline: &[[f64; 2]], lift: f64, (points, tria
     }
 }
 
-/// Adds the upright faces beside the raised sidewalks of a road.
-fn curbs(ground: &[Piece], road: &Road, axis: &[[f64; 2]], (points, triangles): Mesh<'_>) {
-    if road.walk <= 0.0 {
-        return;
-    }
-    let edges = [road.width / 2.0, road.half()];
-    for d in edges.into_iter().flat_map(|d| [d, -d]) {
-        let line = road.beside(axis, d);
-        let z: Vec<f64> = line
-            .iter()
-            .map(|p| site_region::height(ground, *p))
-            .collect();
-        for (w, z) in line.windows(2).zip(z.windows(2)) {
-            let Ok(first) = u32::try_from(points.len()) else {
-                return;
-            };
-            for (p, z) in w.iter().zip(z) {
-                points.push(Point3::new(p[0], p[1], *z));
-                points.push(Point3::new(p[0], p[1], z + LIFT + CURB));
-            }
-            triangles.extend([[first, first + 2, first + 3], [first, first + 3, first + 1]]);
+/// Adds the upright faces around a raised sidewalk.
+fn curbs(ground: &[Piece], walk: &[[f64; 2]], (points, triangles): Mesh<'_>) {
+    let z: Vec<f64> = walk
+        .iter()
+        .map(|p| site_region::height(ground, *p))
+        .collect();
+    let next = walk.iter().zip(&z).cycle().skip(1);
+    for (a, b) in walk.iter().zip(&z).zip(next) {
+        let Ok(first) = u32::try_from(points.len()) else {
+            return;
+        };
+        for (p, z) in [a, b] {
+            points.push(Point3::new(p[0], p[1], *z));
+            points.push(Point3::new(p[0], p[1], z + LIFT + CURB));
         }
+        triangles.extend([[first, first + 2, first + 3], [first, first + 3, first + 1]]);
     }
 }
 
@@ -224,16 +218,27 @@ pub fn extract_region(
     };
     let ground = site_region::ground(snapshot);
     let (mut points, mut triangles) = (Vec::new(), Vec::new());
+    let mut dashes = Vec::new();
     if let Some(road) = &region.road {
-        for (outline, lift) in road.surfaces(&region.points) {
-            cover_ground(
-                &ground,
-                &outline,
-                LIFT + lift,
-                (&mut points, &mut triangles),
-            );
+        let (own, others) = road::layout(snapshot, object.id);
+        for outline in &own.lane {
+            cover_ground(&ground, outline, LIFT, (&mut points, &mut triangles));
         }
-        curbs(&ground, road, &region.points, (&mut points, &mut triangles));
+        for walk in &own.walks {
+            cover_ground(&ground, walk, LIFT + CURB, (&mut points, &mut triangles));
+            curbs(&ground, walk, (&mut points, &mut triangles));
+        }
+        // The dashes of the road that ends at another one, or crosses it later, stop there.
+        let lanes: Vec<&[[f64; 2]]> = others
+            .iter()
+            .flat_map(|o| &o.lane)
+            .map(Vec::as_slice)
+            .collect();
+        dashes = road
+            .center_dashes(&region.points)
+            .into_iter()
+            .flat_map(|dash| road::outside(dash, &lanes))
+            .collect();
     } else {
         cover_ground(
             &ground,
@@ -245,9 +250,6 @@ pub fn extract_region(
     let Some(&origin) = points.first() else {
         return Ok(extraction);
     };
-    for p in &mut points {
-        *p = Point3::new(p.x - origin.x, p.y - origin.y, p.z - origin.z);
-    }
     let mesh = TriMesh::new(points, triangles, &Limits::DEFAULT)?;
     crate::material_panel::cover(
         &mut extraction,
@@ -258,9 +260,7 @@ pub fn extract_region(
         (mesh, origin),
     )?;
     let mut paint = region.paint();
-    if let Some(road) = &region.road {
-        paint.extend(road.center_dashes(&region.points));
-    }
+    paint.extend(dashes);
     if !paint.is_empty() {
         #[expect(clippy::cast_possible_truncation, reason = "display precision")]
         let paths = paint

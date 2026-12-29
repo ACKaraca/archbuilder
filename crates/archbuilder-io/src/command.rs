@@ -317,6 +317,9 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     crate::picture::register(registry)?;
     crate::clash::register(registry)?;
     crate::daylight::register(registry)?;
+    crate::weather::register(registry)?;
+    crate::price_list::register(registry)?;
+    crate::light::register(registry)?;
     crate::issue::register(registry)?;
     crate::xlsx::register(registry)?;
     crate::keynote::register(registry)?;
@@ -341,6 +344,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     )?;
     crate::publish::register(registry)?;
     crate::publish_dxf::register(registry)?;
+    crate::cad_layers::register(registry)?;
     crate::package::register(registry)?;
     register_shortcuts(registry)?;
     crate::import::register(registry)?;

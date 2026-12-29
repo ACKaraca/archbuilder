@@ -521,7 +521,15 @@ pub(super) fn ratings(key: &str) -> &'static [Rating] {
         "ev_charger" => load!(7400.0, 230.0, 1.0),
         "water_heater" => load!(2000.0, 230.0, 1.0),
         "split_outdoor" => load!(1500.0, 230.0, 1.0),
-        "fire_hose_cabinet" => &[("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 1.6)],
+        "fire_hose_cabinet" => &[
+            ("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 1.6),
+            (
+                "pressure_drop",
+                "Pressure needed (Pa)",
+                "Gereken basınç (Pa)",
+                400_000.0,
+            ),
+        ],
         _ => &[],
     }
 }

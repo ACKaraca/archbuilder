@@ -1258,7 +1258,7 @@ fn instance_values(
     Ok(out)
 }
 
-fn place(ctx: &mut Context<'_>, p: PlaceComponent) -> Result<ComponentPlaced> {
+pub(crate) fn place(ctx: &mut Context<'_>, p: PlaceComponent) -> Result<ComponentPlaced> {
     let storey = crate::wall::storey_for(ctx, p.storey)?;
     let ty = resolve_type(ctx.snapshot(), &p.family_type)?;
     let fam = spatial::get(ctx.snapshot(), ty.family)

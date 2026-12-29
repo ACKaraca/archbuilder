@@ -116,7 +116,7 @@ const PROMPTED: [&str; 23] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 35] = [
+const REPEATED: [&str; 36] = [
     archbuilder_commands::in_place::FAMILY_DRAW,
     archbuilder_commands::in_place::FAMILY_TURN,
     archbuilder_commands::in_place::FAMILY_SWEEP,
@@ -152,6 +152,7 @@ const REPEATED: [&str; 35] = [
     archbuilder_commands::site::REGION_CREATE,
     archbuilder_commands::site::PARKING_CREATE,
     archbuilder_commands::earth::ROAD_CREATE,
+    archbuilder_commands::planting::PLANT,
 ];
 
 /// The commands that read the file of a record again, each with the kind of the record.

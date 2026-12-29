@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use arc_base::bitmap::Bitmap;
 use arc_base::{Error, Result};
 use arc_mesh::TriMesh;
+use archbuilder_model::photometry::Spread;
 
 use crate::error::codes;
 use tree::Tree;
@@ -70,7 +71,7 @@ pub struct Skin {
 }
 
 /// A lamp.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Lamp {
     /// Where its light comes from.
     pub at: V,
@@ -80,6 +81,9 @@ pub struct Lamp {
     pub kelvin: f64,
     /// The full angle of a beam that points down, in radians; `None` shines to all sides.
     pub beam: Option<f64>,
+    /// How it spreads its light by the file of its maker, instead of the beam, and the angle of
+    /// the plane C0 of the file in the plan.
+    pub spread: Option<(Arc<Spread>, f64)>,
 }
 
 /// What a picture shows.
@@ -792,6 +796,10 @@ fn falls(lamp: &Lamp, at: V, n: V) -> f64 {
     let way = sub(lamp.at, at);
     let square = dot(way, way).max(0.01);
     let d = mul(way, 1.0 / square.sqrt());
+    if let Some((spread, turn)) = &lamp.spread {
+        let candela = spread.strength(d[2].clamp(-1.0, 1.0).acos(), (-d[1]).atan2(-d[0]) - turn);
+        return candela / 1000.0 * dot(n, d).max(0.0) / square;
+    }
     let candela = lamp.flux
         / 1000.0
         / match lamp.beam {
@@ -1245,8 +1253,9 @@ mod tests {
             flux: 3000.0,
             kelvin: 4000.0,
             beam: Some(2.0),
+            spread: None,
         };
-        let lit = picture(&room(vec![lamp], [0.0, 0.0, -1.0]));
+        let lit = picture(&room(vec![lamp.clone()], [0.0, 0.0, -1.0]));
         // The floor under the lamp is brighter than the ceiling, which the beam does not reach.
         let (floor, ceiling) = (at(&lit, 20, 32), at(&lit, 20, 8));
         assert!(floor[1] > ceiling[1] + 20, "{floor:?} {ceiling:?}");

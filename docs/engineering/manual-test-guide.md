@@ -1394,6 +1394,82 @@ does not show the inner layers.
 3. Give a retaining wall a mesh: four sets appear, two in its stem.
 4. Type `archbuilder.annotation.tag_all category=rebar` in a plan: tags with position numbers like those of the bending schedule.
 
+### 5.63 Pressure losses, fan and pump, gas pipes
+
+1. Draw a supply duct from an air handling unit with two diffusers at different distances. Press **Pressure** on the Services tab: one
+   circuit appears with flow, pressure, shaft power and motor. The farther diffuser is the hardest way, the nearer one names the
+   pressure a damper takes away.
+2. Change Margin and Efficiency: pressure and power change. **Copy table** puts the ways on the clipboard.
+3. Connect a boiler and a radiator with a supply and a return: the way counts both, and no lift.
+4. Give a gas pipe from the boiler to the meter end the class gas and press **Size**: it takes the smallest pipe that loses at most
+   100 Pa over the whole way.
+
+### 5.64 Fire safety
+
+1. Open a project of two storeys with rooms, a stair and an outside door. Press **Fire safety** beside **Escape routes**.
+   Expected: **Ways out** lists every room with the length of its way, the longest first. A click selects the room.
+2. Go to **Exits**. Expected: every storey with its people and exits, and every exit door and stair with its width and the width needed.
+3. Raise **Door width per person**. Expected: doors that are too narrow get a warning sign.
+4. Go to **Fire zones**, select two rooms, type `A`, press **Selected rooms into zone**; put the other rooms into `B`.
+   Expected: both zones with area and people, and below them the walls and doors between them without a fire resistance.
+5. Select such a wall and type `90` for **Fire resistance (min)** in the properties. Expected: it leaves the list.
+
+### 5.65 Energy hour by hour
+
+1. Open a house with rooms and windows, press **Performance** on the Services tab and note heating and cooling.
+2. Press **Weather file…** and choose an EPW file of the place. Expected: its name appears, and two lines tell the highest heating
+   and cooling with their day and hour.
+3. Draw a tall wall close to the south windows. Expected: the cooling falls. Undo.
+4. Open the settings, raise **Sun kept out by blinds** to 0.7 and **Colder at night by** to 3. Expected: less cooling, less heating.
+5. Press **Copy hours** and paste into a spreadsheet: 8,760 rows. Press **Without weather file**: the monthly figures come back.
+
+### 5.66 Lamp files and glare
+
+1. Open a room with a lamp and the electric window, page of the light. Click the room. Expected: a line tells the glare and its limit.
+2. Select the lamp and press **Lamp file…**, choose an IES or LDT file. Expected: the light of the room changes.
+3. Make a photorealistic picture of the room at night. Expected: the light falls on the walls as the file says.
+4. Press **Without file**. Expected: the light of before.
+
+### 5.67 Layers, layouts and pictures of DWG and DXF files
+
+1. Open **Publish** and unfold **Layers of DWG and DXF Files**. Give the walls the layer `Duvar` and the color 1.
+2. Choose DWG and **All sheets in one DWG or DXF file**, keep the setup and publish it. Expected: one DWG file, and a
+   PNG file for each picture of the sheets.
+3. Open the DWG in a CAD program. Expected: a layout for each sheet with its number and name, the walls red on the layer
+   `Duvar`, and the logo of the title block in its place.
+4. Press **Usual Layers**. Expected: the walls are on `A-WALL` again.
+
+### 5.68 Codes and requirements of the IFC file
+
+1. Press **IFC Data** on the ribbon (or type `ifcdata`). On **Classification** type the system `Our Codes`, the code `21.1` and
+   a title, choose **Walls** for **For** and press **Give Code**. Select one wall, choose **Selected elements** and give it `99`.
+2. On **Requirements** choose walls, **A classification code**, the system `Our Codes` and the allowed values `21.1|21.2`, and press
+   **Add Requirement**. Press **Check the Model**. Expected: an issue that names the wall with the code `99`.
+3. Press **Save as IDS…**. Expected: the IDS file opens in another IDS checker with the same requirement.
+4. Export the project as IFC. Expected: the walls carry the codes; masses, hangers and connections with several plates are in the file.
+
+### 5.69 Pits, crossings and plants
+
+1. Draw a terrain and a floor 3 m under it, press **Excavate**, select the pit and clear **Filled up around the building**. Give it a
+   **Step height** of 1.5 and a **Step width** of 1. Expected: the banks go down in steps. Give it a **Ramp width** of 4: a ramp
+   leads down at the longest side; **Side of the ramp** moves it.
+2. Draw a **Road** with a **Walk width** of 1.5 across the site and a second one that ends on it. Expected: the crossing is one
+   surface, its corners are round, the sidewalks go around them and the plan shows no line across the mouth.
+3. Give a road a **Slope across** of 0.02. Expected: it falls from its middle to both sides, or to the right only.
+4. Press **Planting** and click along the road, then Enter. Expected: a row of trees on the ground. Select a shrub, press
+   **Planting** and close an outline: shrubs fill it and leave the road free.
+
+### 5.70 Prices from a file and bills compared
+
+1. Make a bill of quantities in the schedules and press **Price library** beside it, or type `prices`.
+2. Press **Import Prices…** and take a `.csv`, `.txt` or `.xlsx` file with a heading such as code, description, unit and price.
+   **Expect:** the list is named after the file and tells how many works it has.
+3. Find a work, select it and press **Add to Bill**. **Expect:** it is a work item with the price of the list.
+4. Type a name, press **Keep This Bill**, then change a price or add a wall. Open **Comparison**.
+   **Expect:** the bill as it is, beside the kept one and the list, with totals and the difference in percent.
+5. Change prices in the file and import it again, then press **Use These Prices**. **Expect:** the list stays one, and the work items have the
+   new prices. Undo brings the old ones back.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

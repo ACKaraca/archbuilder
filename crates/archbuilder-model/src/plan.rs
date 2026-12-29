@@ -1699,18 +1699,26 @@ impl PlanSource<'_> {
             PAD => line(&mut out, &corners, true, 0.7, 0.25),
             SITE_REGION => {
                 let region = crate::site_region::Region::from_values(&object.values)?;
-                if region.stalls.is_none() {
+                if region.stalls.is_none() && region.road.is_none() {
                     line(&mut out, &corners, true, 0.6, 0.18);
                 }
                 if let Some(road) = &region.road {
-                    if road.walk > 0.0 {
-                        for d in [road.width / 2.0, -road.width / 2.0] {
-                            line(&mut out, &road.beside(&region.points, d), false, 0.6, 0.18);
-                        }
+                    let (own, others) = crate::road::layout(self.snapshot, object.id);
+                    for edge in crate::road::plan_lines(&own, &others) {
+                        line(&mut out, &edge, false, 0.6, 0.18);
                     }
                     let mm = self.scale / 1000.0;
                     let axis = road.axis(&region.points);
-                    for piece in stretches(&axis, &[6.0 * mm, 1.5 * mm, mm, 1.5 * mm]) {
+                    // The axis ends at the road it joins on.
+                    let lanes: Vec<&[[f64; 2]]> = others
+                        .iter()
+                        .flat_map(|o| &o.lane)
+                        .map(Vec::as_slice)
+                        .collect();
+                    for piece in stretches(&axis, &[6.0 * mm, 1.5 * mm, mm, 1.5 * mm])
+                        .into_iter()
+                        .flat_map(|piece| crate::road::outside(piece, &lanes))
+                    {
                         line(&mut out, &piece, false, 0.5, 0.13);
                     }
                 }

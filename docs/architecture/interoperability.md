@@ -14,7 +14,7 @@ properties, relationships) and **edit** (native, parametric editing after import
 | IFC 4.3 | Write | Data | Reference and design transfer exports | AB-IO-003, AB-IO-005 |
 | IFC 4.3, IFC 4, IFC 2x3 | Read | Edit for supported entities, data for the rest | Conversion to native elements or reference links | AB-IO-007, AB-LINK-004 |
 | IFC 4, IFC 2x3 | Write | Data | For older consumers, with reported losses | AB-IO-004 |
-| IDS | Read | Data | Validation specifications | AB-IO-009 |
+| IDS | Read, write | Data | Validation specifications; the rules the project keeps are written as one specification each | AB-IO-009 |
 | BCF 3.0 (file and API) | Read, write | Data | Issues with viewpoints | AB-LINK-013 |
 | COBie (spreadsheet) | Write | Data | Handover | AB-IO-010 |
 | DWG, DXF | Read | Edit (drafting) | Drafting views and links | AB-IO-011, AB-LINK-005 |
@@ -171,19 +171,32 @@ so the two never disagree.
 | Target | Space and unit | Content |
 |---|---|---|
 | A sheet (`sheet`) | Paper space, millimeters (`$INSUNITS` 4), true scale: a 10 m wall of a 1:100 viewport is 100 mm | Border, title block, viewport titles and the view drawings with their annotations, bound into the sheet as entities |
+| Several sheets (`set`: the name of a sheet set, or an empty text for every sheet) | Paper space, millimeters, a layout for each sheet named after its number and name | As one sheet |
 | A plan view (`view`, or the plan view the window shows when neither is given) | Model space, meters (`$INSUNITS` 6), 1:1: a 10 m wall is 10 000 mm | The view drawing with its annotations |
 
 Entities are on the layer of the element category that produced them, with the line weight of the
-sheet (nearest weight the format allows) and color by layer. The default table:
+sheet (nearest weight the format allows) and color by layer; a line or fill with a hue of its own, such as
+the color of a system, keeps it as its own color. `archbuilder.cad_layers.set` puts a part on a layer of another
+name and color for the whole project (text field `project.cad_layers`, only what differs). The usual layers:
 
-| Category | Layer | Category | Layer |
+| Part | Layer | Part | Layer |
 |---|---|---|---|
-| wall | `A-WALL` | room | `A-ROOM` |
-| door | `A-DOOR` | grid | `A-GRID` |
-| window | `A-WINDOW` | annotation (dimensions, notes, tags) | `A-ANNO` |
-| floor | `A-FLOOR` | sheet border, title block, viewport titles | `A-TITLE` |
-| roof | `A-ROOF` | every other category | `A-OTHER` |
-| stair | `A-STAIR` | | |
+| `wall` | `A-WALL` | `framing` (beams, trusses) | `S-BEAM` |
+| `floor` | `A-FLOOR` | `connection` | `S-CONN` |
+| `roof` | `A-ROOF` | `foundation` | `S-FNDN` |
+| `ceiling` | `A-CLNG` | `rebar` | `S-RBAR` |
+| `door` | `A-DOOR` | `duct` | `M-DUCT` |
+| `window` | `A-WINDOW` | `pipe` | `P-PIPE` |
+| `stair` | `A-STAIR` | `electrical` (trays, conduits, circuits) | `E-ELEC` |
+| `ramp` | `A-RAMP` | `site` (terrain, pads, property lines) | `C-SITE` |
+| `railing` | `A-RAIL` | `grid` | `A-GRID` |
+| `opening` | `A-OPEN` | `annotation` (dimensions, notes, tags) | `A-ANNO` |
+| `room` | `A-ROOM` | `sheet` (border, title block, viewport titles) | `A-TITLE` |
+| `component` | `A-COMP` | `other` | `A-OTHER` |
+| `column` | `S-COLS` | | |
+
+Pictures (the logo of a title block, a picture under a plan, the colors of a 3D view) are `IMAGE` entities that
+name PNG files written beside the drawing as `<file>-1.png` and so on; the drawing has to travel with them.
 
 Only the layers in use are written, with layer `0`. Lines, arcs, circles and polylines are `LINE`,
 `ARC`, `CIRCLE` and `LWPOLYLINE`; a filled region is a solid `HATCH` in its tone; a dashed line is

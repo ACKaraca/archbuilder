@@ -51,6 +51,12 @@ pub const WATER: Fluid = Fluid {
     viscosity: 1.31e-6,
 };
 
+/// Natural gas at 15 °C.
+pub const GAS: Fluid = Fluid {
+    density: 0.75,
+    viscosity: 1.47e-5,
+};
+
 /// The Darcy friction factor: `64/Re` in laminar flow, else Colebrook.
 #[must_use]
 pub fn friction_factor(reynolds: f64, relative_roughness: f64) -> f64 {
