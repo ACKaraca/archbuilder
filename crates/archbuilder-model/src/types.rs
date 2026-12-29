@@ -5251,7 +5251,10 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             ]
         }
         PROPERTY_LINE => vec![vec![text_field("setback", 256).in_aspect("geometry")]],
-        MATERIAL => vec![crate::material::texture_fields()],
+        MATERIAL => vec![
+            crate::material::texture_fields(),
+            vec![crate::material::vapor_field()],
+        ],
         SCHEDULE => vec![
             crate::schedule::rule_fields(),
             crate::schedule::set_fields(),

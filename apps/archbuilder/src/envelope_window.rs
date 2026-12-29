@@ -508,7 +508,7 @@ fn rules(
         *typed = Some((kept, kept));
     }
     let Some((now, _)) = typed else { return };
-    kit::section(ui, "envelope-rules", &say.text(&RULES), |ui| {
+    kit::fold(ui, "envelope-rules", &say.text(&RULES), false, |ui| {
         for (label, _, (low, high), unit, place) in &FIELDS {
             kit::field(ui, &say.text(label), |ui, label| {
                 let value = place(now);

@@ -779,14 +779,18 @@ pub(crate) fn texture_fields() -> Vec<FieldDecl> {
         )
         .optional()
         .in_aspect("data"),
-        FieldDecl::new("vapor_resistance", ValueType::F64)
-            .optional()
-            .with_bound(Bound::Real {
-                min: VAPOR_RANGE.0,
-                max: VAPOR_RANGE.1,
-            })
-            .in_aspect("data"),
     ]
+}
+
+/// The field of what holds vapor back, later still.
+pub(crate) fn vapor_field() -> FieldDecl {
+    FieldDecl::new("vapor_resistance", ValueType::F64)
+        .optional()
+        .with_bound(Bound::Real {
+            min: VAPOR_RANGE.0,
+            max: VAPOR_RANGE.1,
+        })
+        .in_aspect("data")
 }
 
 #[cfg(test)]

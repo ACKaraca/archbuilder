@@ -420,7 +420,7 @@ fn rules(
         *typed = Some((kept, kept));
     }
     let Some((now, _)) = typed else { return };
-    kit::section(ui, "drainage-rules", &say.text(&RULES), |ui| {
+    kit::fold(ui, "drainage-rules", &say.text(&RULES), false, |ui| {
         for (label, value, (low, high), unit, decimals) in [
             (&INTENSITY, &mut now.intensity, INTENSITY_RANGE, 1.0, 0),
             (&PIPE, &mut now.pipe, PIPE_RANGE, 1000.0, 0),

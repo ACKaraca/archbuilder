@@ -405,7 +405,7 @@ enum What {
     Lift {
         objects: Vec<ObjectId>,
         /// Whether they go along the view too.
-        along: bool,
+        along: Along,
         /// The elevation of the press.
         from: f64,
         /// How high the first one stands: what is put on whole steps.
@@ -679,13 +679,36 @@ fn movable(snapshot: &Snapshot, ids: &[ObjectId]) -> Vec<ObjectId> {
         .collect()
 }
 
+/// Whether elements dragged in a section or elevation go along the view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Along {
+    /// Up and down only.
+    Never,
+    /// Along the view or up and down, whichever the drag is more of: a slab is not pushed aside
+    /// while it is raised.
+    Either,
+    /// Both in one drag.
+    Both,
+}
+
+/// The level of a storey, which its line in a section is drawn at; every other object itself.
+fn leveled(snapshot: &Snapshot, id: ObjectId) -> ObjectId {
+    spatial::get(snapshot, id)
+        .filter(|_| kind_of(snapshot, id).as_deref() == Some(types::STOREY))
+        .and_then(|storey| spatial::level_of(snapshot, &storey))
+        .map_or(id, |level| level.id)
+}
+
 /// What a drag in a section or elevation raises of the selection: everything, when every element
 /// of it can go up and down there and none is a wall or column, which go along the view.
 fn lift(snapshot: &Snapshot, ids: &[ObjectId], from: f64) -> Option<What> {
-    let mut along = true;
-    for id in ids {
+    let ids: Vec<ObjectId> = ids.iter().map(|id| leveled(snapshot, *id)).collect();
+    let mut along = Along::Both;
+    for id in &ids {
         match kind_of(snapshot, *id)?.as_str() {
-            types::LEVEL | FLOOR | CEILING | ROOF => along = false,
+            types::LEVEL => along = Along::Never,
+            FLOOR | CEILING | ROOF if along == Along::Both => along = Along::Either,
+            FLOOR | CEILING | ROOF => {}
             WALL | types::COLUMN => return None,
             k if archbuilder_commands::modify::heights(k).is_empty() => return None,
             _ => {}
@@ -697,7 +720,7 @@ fn lift(snapshot: &Snapshot, ids: &[ObjectId], from: f64) -> Option<What> {
     let fields = &snapshot.registry().get(&key)?.schema.fields;
     let at = fields.iter().position(|f| f.name == *field)?;
     Some(What::Lift {
-        objects: ids.to_vec(),
+        objects: ids,
         along,
         from,
         stands: types::meters(&first.values, at).unwrap_or(0.0),
@@ -1521,15 +1544,17 @@ fn lift_drag(
     i: &Input<'_>,
     start: V2,
     (at, z): (V2, f64),
-    (objects, along, from, stands): (&[ObjectId], bool, f64, f64),
+    (objects, along, from, stands): (&[ObjectId], Along, f64, f64),
     out: &mut Out,
 ) {
     let step = if i.shift { 0.001 } else { HEIGHT_STEP };
     let (mut far, mut up) = ([at[0] - start[0], at[1] - start[1]], z - from);
     let level = far[0].hypot(far[1]);
-    if !along || level < 0.25 * up.abs() {
+    // How much more of the one way than of the other leaves the other out.
+    let share = if along == Along::Both { 0.25 } else { 1.0 };
+    if along == Along::Never || level < share * up.abs() {
         far = [0.0, 0.0];
-    } else if up.abs() < 0.25 * level {
+    } else if up.abs() <= share * level {
         up = 0.0;
     }
     if up != 0.0 {
@@ -2477,8 +2502,9 @@ impl Direct {
             }
             let reach = HIT_PIXELS * i.frame.px([at[0], at[1], z]);
             let level = i.selection.iter().copied().find(|id| {
-                kind_of(i.snapshot, *id).as_deref() == Some(types::LEVEL)
-                    && spatial::get(i.snapshot, *id)
+                let id = leveled(i.snapshot, *id);
+                kind_of(i.snapshot, id).as_deref() == Some(types::LEVEL)
+                    && spatial::get(i.snapshot, id)
                         .and_then(|o| types::meters(&o.values, types::level::ELEVATION))
                         .is_some_and(|e| (e - z).abs() <= reach)
             });

@@ -3728,7 +3728,7 @@ ab-typical-replace-yes = Değiştir
 ab-typical-replace-no = Vazgeç
 ab-typical-more = Aynı kattan ekle
 ab-typical-pattern = Kat
-ab-typical-count = Üstüne eklenecek kat
+ab-typical-count = Üste kat
 ab-typical-add = Kat ekle
 ab-tool-tiling = Karolaj
 ab-tool-tiling-hint = Mahallerin zemin ve duvar karoları, tavan ızgaraları
@@ -3933,7 +3933,7 @@ ab-solar-large = Büyük panel (580 W)
 ab-solar-margin = Kenar boşluğu (m)
 ab-solar-tilt = Düz çatıda eğim (°)
 ab-solar-least = Yüzeyin en az güneşi (%)
-ab-solar-most = En çok güç (kW), 0: sınırsız
+ab-solar-most = Sınır, 0 = yok (kW)
 ab-solar-losses = Kayıplar (%)
 ab-solar-remove = Kaldır
 ab-solar-copy = Tablo olarak kopyala

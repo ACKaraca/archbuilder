@@ -1,0 +1,349 @@
+archbuilder.annotation 0 kind anchors style rotation offset text wrap x y leader
+archbuilder.annotation 1 shape hold held
+archbuilder.area 0 name scheme x y usage pinned
+archbuilder.area_scheme 0 name rule
+archbuilder.beam 0 name start_x start_y end_x end_y start_z end_z rotation justify_z justify_y start_extension end_extension usage section cut_back pinned
+archbuilder.beam 1 parameters
+archbuilder.beam 2 phase_created
+archbuilder.beam 3 phase_demolished
+archbuilder.beam 4 option
+archbuilder.beam 5 bend
+archbuilder.beam 6 holes
+archbuilder.beam 7 material
+archbuilder.beam 8 kinks
+archbuilder.beam_system 0 name boundary direction rule spacing count z section pinned
+archbuilder.beam_system 1 parameters
+archbuilder.beam_system 2 phase_created
+archbuilder.beam_system 3 phase_demolished
+archbuilder.beam_system 4 option
+archbuilder.beam_system 5 both_ways
+archbuilder.beam_system 6 host frame second_section third_section
+archbuilder.body_cut 0 target cutter
+archbuilder.body_join 0 first second state through
+archbuilder.building 0 name elevation address
+archbuilder.ceiling 0 name thickness height_offset vertices ceiling_type pinned arcs grid_x grid_y grid_rotation slope_x slope_y slope_direction slope_length slope end_height
+archbuilder.ceiling 1 work_plane
+archbuilder.ceiling 2 parameters
+archbuilder.ceiling 3 phase_created
+archbuilder.ceiling 4 phase_demolished
+archbuilder.ceiling 5 option
+archbuilder.ceiling_type 0 name layers core_start core_end height_offset grid_x grid_y grid_angle
+archbuilder.ceiling_type 1 parameters
+archbuilder.circuit 0 name panel slot breaker wire_size loads
+archbuilder.circuit 1 curve residual
+archbuilder.column 0 name x y rotation base_offset top_level top_offset height section justification usage top_host pinned
+archbuilder.column 1 parameters
+archbuilder.column 2 phase_created
+archbuilder.column 3 phase_demolished
+archbuilder.column 4 option
+archbuilder.column 5 lean_x lean_y
+archbuilder.column 6 capital_size capital_depth drop_size drop_depth
+archbuilder.column 7 material
+archbuilder.component 0 name family_type offset x y rotation mirror values
+archbuilder.component 1 parameters
+archbuilder.component 2 phase_created
+archbuilder.component 3 phase_demolished
+archbuilder.component 4 option
+archbuilder.component 5 material
+archbuilder.component 6 part_materials
+archbuilder.connection 0 name host kind at_end thickness width height bolt_diameter rows columns pinned
+archbuilder.connection 1 parameters
+archbuilder.connection 2 phase_created
+archbuilder.connection 3 phase_demolished
+archbuilder.connection 4 option
+archbuilder.connection 5 reach weld
+archbuilder.design_option 0 name set primary editing
+archbuilder.door 0 name distance width height sill frame_width frame_depth operation hand facing
+archbuilder.door 1 insert_type
+archbuilder.door 2 pinned
+archbuilder.door 3 parameters
+archbuilder.door 4 phase_created
+archbuilder.door 5 phase_demolished
+archbuilder.door 6 option
+archbuilder.door 7 fire_rating
+archbuilder.door_type 0 name width height frame_width frame_depth operation sill
+archbuilder.door_type 1 parameters
+archbuilder.dormer 0 name x y direction width depth pitch style wall_height thickness pinned
+archbuilder.dormer 1 parameters
+archbuilder.dormer 2 phase_created
+archbuilder.dormer 3 phase_demolished
+archbuilder.dormer 4 option
+archbuilder.elevator 0 name x y direction car_width car_depth clearance door_width pit overrun top_level stops pinned
+archbuilder.elevator 1 parameters
+archbuilder.elevator 2 phase_created
+archbuilder.elevator 3 phase_demolished
+archbuilder.elevator 4 option
+archbuilder.elevator 5 incline length
+archbuilder.face_region 0 host face outline material order
+archbuilder.fam.definition 0 family version name category checksum text
+archbuilder.fam.manifest 0 name version description license source author min_product dependencies
+archbuilder.family 0 name family version category hosting checksum ifc_entity ifc_type source license text
+archbuilder.family_insert 0 name family_type distance offset hand facing values
+archbuilder.family_insert 1 parameters
+archbuilder.family_insert 2 phase_created
+archbuilder.family_insert 3 phase_demolished
+archbuilder.family_insert 4 option
+archbuilder.family_type 0 name family values
+archbuilder.family_type 1 photometry
+archbuilder.floor 0 name thickness top_offset vertices
+archbuilder.floor 1 floor_type
+archbuilder.floor 2 pinned
+archbuilder.floor 3 arcs
+archbuilder.floor 4 slope_x slope_y slope_direction slope_length slope end_height
+archbuilder.floor 5 work_plane
+archbuilder.floor 6 parameters
+archbuilder.floor 7 phase_created
+archbuilder.floor 8 phase_demolished
+archbuilder.floor 9 option
+archbuilder.floor_edge 0 name profile edges pinned
+archbuilder.floor_edge 1 parameters
+archbuilder.floor_edge 2 phase_created
+archbuilder.floor_edge 3 phase_demolished
+archbuilder.floor_edge 4 option
+archbuilder.floor_type 0 name layers core_start core_end
+archbuilder.floor_type 1 parameters
+archbuilder.foreign_element 0 name ifc_class predefined_type object_type tag mesh source_schema
+archbuilder.foundation 0 name kind x y rotation width length thickness top_offset path under_column under_wall piles_x piles_y pile_spacing pile_diameter pile_length pinned
+archbuilder.foundation 1 parameters
+archbuilder.foundation 2 phase_created
+archbuilder.foundation 3 phase_demolished
+archbuilder.foundation 4 option
+archbuilder.foundation 5 stem_top stem_bottom toe
+archbuilder.foundation 6 material
+archbuilder.grid 0 name start_x start_y end_x end_y bulge head_start head_end bottom_level top_level pinned
+archbuilder.grid 1 path
+archbuilder.group 0 name origin_x origin_y levels member_levels revision
+archbuilder.group_instance 0 name definition origin_x origin_y rotation mirror level_map exclusions text_exceptions offset_exceptions checks
+archbuilder.issue 0 name note status elements x y z guid
+archbuilder.issue 1 source
+archbuilder.level 0 name elevation elevation_base storey
+archbuilder.link 0 name path kind hash x y z rotation mesh pinned
+archbuilder.link 1 parameters
+archbuilder.link 2 phase_created
+archbuilder.link 3 phase_demolished
+archbuilder.link 4 option
+archbuilder.link 5 followed
+archbuilder.load 0 name case host kind fx fy fz position
+archbuilder.load_case 0 name category self_weight
+archbuilder.load_combination 0 name dead live snow wind seismic
+archbuilder.mass 0 name points height offset pinned
+archbuilder.mass 1 top_size top_turn top_x top_y belly void frame
+archbuilder.material 0 name class color transparency cut_pattern cut_color roughness density conductivity heat_capacity carbon_factor unit_cost description keynote
+archbuilder.material 1 texture texture_size texture_angle picture
+archbuilder.material 2 vapor_resistance
+archbuilder.model_view 0 name kind scale detail style hidden show_walls show_floors show_roofs show_ceilings show_doors show_windows show_stairs show_rooms show_openings show_railings show_ramps perspective eye_x eye_y eye_z target_x target_y target_z fov section_box box_min_x box_min_y box_min_z box_max_x box_max_y box_max_z start_x start_y end_x end_y depth crop bottom top
+archbuilder.model_view 1 show_components
+archbuilder.model_view 2 settings
+archbuilder.model_view 3 template overrides filters
+archbuilder.model_view 4 show_ducts show_pipes show_electrical
+archbuilder.model_view 5 linework
+archbuilder.node_graph 0 name text made
+archbuilder.object_style 0 category color weight
+archbuilder.option_set 0 name shown
+archbuilder.pad 0 name boundary elevation pinned
+archbuilder.pad 1 parameters
+archbuilder.pad 2 phase_created
+archbuilder.pad 3 phase_demolished
+archbuilder.pad 4 option
+archbuilder.pad 5 space batter filled bench_height bench_width ramp_width ramp_grade ramp_side
+archbuilder.parameter 0 name identifier data_type scope categories group order default rule
+archbuilder.phase 0 name sequence current
+archbuilder.plan_view 0 name cut top overhead scale detail underlay show_walls show_floors show_roofs show_ceilings show_doors show_windows show_stairs show_rooms show_openings hidden bottom depth
+archbuilder.plan_view 1 datum_views
+archbuilder.plan_view 2 north
+archbuilder.plan_view 3 show_railings show_ramps
+archbuilder.plan_view 4 show_components
+archbuilder.plan_view 5 settings
+archbuilder.plan_view 6 template overrides filters
+archbuilder.plan_view 7 show_ducts show_pipes show_electrical
+archbuilder.plan_view 8 crop_box parent dependent
+archbuilder.plan_view 9 drafting
+archbuilder.plan_view 10 element_overrides
+archbuilder.plan_view 11 linework
+archbuilder.project 0 name number client address length_unit template
+archbuilder.project 1 slope_unit
+archbuilder.project 2 base_x base_y base_z survey_x survey_y survey_z true_north map_scale crs eastings northings survey_height precision_distance
+archbuilder.project 3 area_unit volume_unit angle_unit length_precision area_precision volume_precision angle_precision slope_precision length_rounding area_rounding volume_rounding angle_rounding slope_rounding
+archbuilder.project 4 status issue_date author organization description long_name occupancy_type year_of_construction construction_method template_source
+archbuilder.project 5 performance
+archbuilder.project 6 targets
+archbuilder.project 7 key_tables
+archbuilder.project 8 electric publishing
+archbuilder.project 9 keynotes
+archbuilder.project 10 detail_parts
+archbuilder.project 11 weather cad_layers classification requirements price_lists payments contacts
+archbuilder.project 12 programme
+archbuilder.project 13 drainage
+archbuilder.project 14 envelope
+archbuilder.project 15 lateral
+archbuilder.property_line 0 name points pinned
+archbuilder.property_line 1 parameters
+archbuilder.property_line 2 phase_created
+archbuilder.property_line 3 phase_demolished
+archbuilder.property_line 4 option
+archbuilder.property_line 5 setback
+archbuilder.publication 0 file revision date sheets checksum
+archbuilder.railing 0 name path railing_type host side start_extension end_extension extension_length continues_to pinned
+archbuilder.railing 1 host_edge
+archbuilder.railing 2 work_plane
+archbuilder.railing 3 parameters
+archbuilder.railing 4 phase_created
+archbuilder.railing 5 phase_demolished
+archbuilder.railing 6 option
+archbuilder.railing_type 0 name height rail_profile rail_width rail_depth handrail_height baluster_profile baluster_size baluster_spacing post_size corner fillet_radius
+archbuilder.ramp 0 name x y direction width length landing_start landing_end thickness form rise top_level ramp_type pinned
+archbuilder.ramp 1 slope runs boundary
+archbuilder.ramp 2 parameters
+archbuilder.ramp 3 phase_created
+archbuilder.ramp 4 phase_demolished
+archbuilder.ramp 5 option
+archbuilder.ramp 6 material
+archbuilder.ramp_type 0 name max_slope thickness
+archbuilder.rebar 0 name host layout diameter cover spacing end_spacing end_length count_x count_y grade face pinned
+archbuilder.rebar 1 parameters
+archbuilder.rebar 2 phase_created
+archbuilder.rebar 3 phase_demolished
+archbuilder.rebar 4 option
+archbuilder.rebar 5 start_hook end_hook hook_length extension spiral stock_length lap_length
+archbuilder.reference_plane 0 name start_x start_y end_x end_y strength bounded pinned
+archbuilder.revision 0 number date description issued
+archbuilder.roof 0 name thickness base_offset edges overhang roof_type pinned
+archbuilder.roof 1 work_plane
+archbuilder.roof 2 parameters
+archbuilder.roof 3 phase_created
+archbuilder.roof 4 phase_demolished
+archbuilder.roof 5 option
+archbuilder.roof 6 skin
+archbuilder.roof_edge 0 name role profile edges pinned
+archbuilder.roof_edge 1 parameters
+archbuilder.roof_edge 2 phase_created
+archbuilder.roof_edge 3 phase_demolished
+archbuilder.roof_edge 4 option
+archbuilder.roof_extrusion 0 name thickness start end direction roof_type pinned x y profile
+archbuilder.roof_extrusion 1 work_plane
+archbuilder.roof_extrusion 2 parameters
+archbuilder.roof_extrusion 3 phase_created
+archbuilder.roof_extrusion 4 phase_demolished
+archbuilder.roof_extrusion 5 option
+archbuilder.roof_extrusion 6 revolved
+archbuilder.roof_extrusion 7 skin
+archbuilder.roof_type 0 name layers core_start core_end
+archbuilder.roof_type 1 rafter_cut fascia_depth
+archbuilder.roof_type 2 parameters
+archbuilder.room 0 name number x y department floor_finish wall_finish ceiling_finish base_finish upper_level upper_offset base_offset
+archbuilder.room 1 pinned
+archbuilder.room 2 parameters
+archbuilder.room 3 phase_created
+archbuilder.room 4 phase_demolished
+archbuilder.room 5 option
+archbuilder.room 6 label_x label_y
+archbuilder.room 7 fire_zone
+archbuilder.room 8 tiling
+archbuilder.run 0 name domain shape path width height diameter insulation lining system run_type hanger_spacing pinned
+archbuilder.run 1 parameters
+archbuilder.run 2 phase_created
+archbuilder.run 3 phase_demolished
+archbuilder.run 4 option
+archbuilder.run 5 hanger_group
+archbuilder.run_type 0 name domain material roughness elbow_factor
+archbuilder.schedule 0 name category fields filter sort group itemized
+archbuilder.schedule 1 rules
+archbuilder.schedule 2 set
+archbuilder.schedule 3 across across_sum
+archbuilder.section_type 0 name shape depth width web flange radius material class
+archbuilder.selection_set 0 name members
+archbuilder.separation 0 name start_x start_y end_x end_y pinned
+archbuilder.shaft 0 name base_offset top_offset vertices arcs pinned base_level top_level
+archbuilder.shaft 1 work_plane
+archbuilder.shaft 2 parameters
+archbuilder.shaft 3 phase_created
+archbuilder.shaft 4 phase_demolished
+archbuilder.shaft 5 option
+archbuilder.sheet 0 number name paper width height date
+archbuilder.sheet 1 title_block
+archbuilder.sheet_item 0 kind x y schedule viewport size order
+archbuilder.sheet_set 0 name members
+archbuilder.sheet_viewport 0 view x y title order
+archbuilder.sheet_viewport 1 rotation colored
+archbuilder.site 0 name
+archbuilder.site_region 0 name points material stall_width stall_depth stall_angle accessible pinned
+archbuilder.site_region 1 parameters
+archbuilder.site_region 2 phase_created
+archbuilder.site_region 3 phase_demolished
+archbuilder.site_region 4 option
+archbuilder.site_region 5 road_width walk_width road_radius road_grade batter cross_slope one_sided
+archbuilder.site_region 6 curve_radius road_heights
+archbuilder.space 0 room zone people lighting equipment heating cooling air_changes
+archbuilder.stair 0 name shape turn x y direction width tread max_riser waist railing_left railing_right top_level
+archbuilder.stair 1 pinned
+archbuilder.stair 2 runs headroom
+archbuilder.stair 3 parameters
+archbuilder.stair 4 phase_created
+archbuilder.stair 5 phase_demolished
+archbuilder.stair 6 option
+archbuilder.stair 7 inner_radius
+archbuilder.stair 8 material
+archbuilder.storey 0 name level
+archbuilder.storey 1 typical_of
+archbuilder.system 0 name class
+archbuilder.terrain 0 name points depth interval material pinned
+archbuilder.terrain 1 parameters
+archbuilder.terrain 2 phase_created
+archbuilder.terrain 3 phase_demolished
+archbuilder.terrain 4 option
+archbuilder.title_block 0 name place rows logo
+archbuilder.truss 0 name start_x start_y end_x end_y z height panels kind section web_section pinned
+archbuilder.truss 1 parameters
+archbuilder.truss 2 phase_created
+archbuilder.truss 3 phase_demolished
+archbuilder.truss 4 option
+archbuilder.underlay 0 name path kind hash x y rotation scale hidden_layers drawing storey page pinned
+archbuilder.variable 0 name identifier data_type value
+archbuilder.vertical_opening 0 name vertices arcs pinned
+archbuilder.vertical_opening 1 work_plane
+archbuilder.vertical_opening 2 parameters
+archbuilder.vertical_opening 3 phase_created
+archbuilder.vertical_opening 4 phase_demolished
+archbuilder.vertical_opening 5 option
+archbuilder.view_filter 0 name categories rule
+archbuilder.view_filter 1 conditions
+archbuilder.view_template 0 name scale detail hidden_categories overrides filters
+archbuilder.view_template 1 settings
+archbuilder.wall 0 name start_x start_y end_x end_y thickness height base_offset location_line top_level
+archbuilder.wall 1 start_join end_join
+archbuilder.wall 2 wall_type core_exterior core_interior
+archbuilder.wall 3 pinned
+archbuilder.wall 4 top_offset top_attach
+archbuilder.wall 5 grid_edits cell_overrides
+archbuilder.wall 6 bulge lean_exterior lean_interior profile bands
+archbuilder.wall 7 parameters
+archbuilder.wall 8 phase_created
+archbuilder.wall 9 phase_demolished
+archbuilder.wall 10 option
+archbuilder.wall 11 skin skin_gap
+archbuilder.wall 12 fire_rating
+archbuilder.wall_opening 0 name distance width height sill rise pinned
+archbuilder.wall_opening 1 profile
+archbuilder.wall_opening 2 parameters
+archbuilder.wall_opening 3 phase_created
+archbuilder.wall_opening 4 phase_demolished
+archbuilder.wall_opening 5 option
+archbuilder.wall_type 0 name layers core_start core_end exposure load_bearing room_bounding
+archbuilder.wall_type 1 wrap_ends wrap_inserts
+archbuilder.wall_type 2 curtain vertical_rule vertical_value vertical_justify vertical_offset horizontal_rule horizontal_value horizontal_justify horizontal_offset panel panel_thickness panel_material interior_profile interior_width interior_depth border_profile border_width border_depth corner_profile corner_width corner_depth priority
+archbuilder.wall_type 3 vertical_angle horizontal_angle
+archbuilder.wall_type 6 stack
+archbuilder.wall_type 7 parameters
+archbuilder.window 0 name distance width height sill frame_width frame_depth operation hand facing
+archbuilder.window 1 insert_type
+archbuilder.window 2 pinned
+archbuilder.window 3 parameters
+archbuilder.window 4 phase_created
+archbuilder.window 5 phase_demolished
+archbuilder.window 6 option
+archbuilder.window 7 fire_rating
+archbuilder.window_type 0 name width height frame_width frame_depth operation sill
+archbuilder.window_type 1 parameters
+archbuilder.work_item 0 name description unit price chapter source measure filter factor quantity analysis
+archbuilder.work_plane 0 name source target p1_x p1_y p1_z p2_x p2_y p2_z p3_x p3_y p3_z active shown
+archbuilder.work_plane 1 face_element face
