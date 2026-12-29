@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use arc_base::{Error, Result};
+use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use arc_io_common::zip::{Method, write_archive};
 use archbuilder_commands::export_file;
@@ -69,16 +69,21 @@ fn drawing(piece: &Piece) -> Option<String> {
 }
 
 /// The plan of each storey by its name, with the panels and their marks.
-fn plans(ctx: &Context<'_>, pieces: &[Piece]) -> BTreeMap<String, Drawing> {
-    let mut out: BTreeMap<String, Drawing> = BTreeMap::new();
+fn plans(ctx: &Context<'_>, pieces: &[Piece]) -> Vec<(String, Drawing)> {
+    let mut out: BTreeMap<Option<ObjectId>, (f64, String, Drawing)> = BTreeMap::new();
     for piece in pieces {
         for panel in &piece.panels {
-            let name = panel
-                .storey
-                .and_then(|s| spatial::get(ctx.snapshot(), s))
-                .and_then(|s| types::text(&s.values, 0).map(str::to_owned))
-                .unwrap_or_default();
-            let drawing = out.entry(name).or_insert_with(Drawing::new);
+            let (_, _, drawing) = out.entry(panel.storey).or_insert_with(|| {
+                let storey = panel.storey.and_then(|s| spatial::get(ctx.snapshot(), s));
+                let height = |s: &_| spatial::storey_elevation(ctx.snapshot(), s);
+                (
+                    storey.as_deref().map_or(0.0, height),
+                    storey
+                        .and_then(|s| types::text(&s.values, 0).map(str::to_owned))
+                        .unwrap_or_default(),
+                    Drawing::new(),
+                )
+            });
             let layer = if panel.wall { "WALLS" } else { "FLOORS" };
             drawing.ring(layer, &panel.plan);
             #[allow(clippy::cast_precision_loss, reason = "a count of corners")]
@@ -90,7 +95,11 @@ fn plans(ctx: &Context<'_>, pieces: &[Piece]) -> BTreeMap<String, Drawing> {
             drawing.text("MARKS", [sum[0] / count, sum[1] / count], 0.2, &piece.mark);
         }
     }
-    out
+    let mut out: Vec<_> = out.into_values().collect();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out.into_iter()
+        .map(|(_, name, drawing)| (name, drawing))
+        .collect()
 }
 
 fn list(pieces: &[Piece], turkish: bool) -> String {
