@@ -804,7 +804,13 @@ pub(crate) fn paste_content(
         }
         let decode_all = |json: Option<&Json>| -> Vec<Option<Value>> {
             json.and_then(Json::as_array)
-                .map(|v| v.iter().map(decode).collect())
+                .map(|v| {
+                    let mut values: Vec<_> = v.iter().map(decode).collect();
+                    for value in values.iter_mut().flatten() {
+                        renamed(value, &brought);
+                    }
+                    values
+                })
                 .unwrap_or_default()
         };
         let sections: Vec<_> = item

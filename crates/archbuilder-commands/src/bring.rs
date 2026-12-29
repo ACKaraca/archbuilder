@@ -140,12 +140,13 @@ fn same_name(object: &Object, values: &[Option<Value>]) -> bool {
 /// The errors of the transaction; `cmd.params_invalid` for kinds that do not come along.
 pub fn bring(ctx: &mut Context<'_>, things: Vec<Brought>) -> Result<BTreeMap<ObjectId, ObjectId>> {
     let mut map: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+    let before = ctx.txn()?.snapshot().clone();
     for (key, id, values) in things {
         if !is_brought(&key) || values.is_empty() {
             return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
         }
         let now = ctx.txn()?.snapshot().clone();
-        if spatial::type_of(&now, id).as_deref() == Some(key.as_str()) {
+        if spatial::type_of(&before, id).as_deref() == Some(key.as_str()) {
             map.insert(id, id);
             continue;
         }
