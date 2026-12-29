@@ -49,13 +49,20 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 96] = [
+const HEADERS: [(&str, &str, &str); 103] = [
     ("code", "Item no.", "Poz no"),
     ("unit", "Unit", "Birim"),
     ("quantity", "Quantity", "Miktar"),
     ("unit_price", "Unit price", "Birim fiyat"),
     ("amount", "Amount", "Tutar"),
     ("chapter", "Chapter", "Bölüm"),
+    ("work", "Work", "İş kalemi"),
+    ("payment", "Payment", "Hakediş no"),
+    ("done_before", "Done before", "Önceki miktar"),
+    ("done_now", "Done now", "Bu dönem"),
+    ("done", "Done in all", "Toplam yapılan"),
+    ("done_share", "Done (%)", "Gerçekleşme (%)"),
+    ("amount_now", "Amount now", "Bu hakediş tutarı"),
     ("source", "Measured from", "Metraj kaynağı"),
     ("measure", "Measured", "Ölçülen"),
     ("filter", "Filter", "Süzgeç"),
@@ -667,6 +674,7 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
                     ItemKind::Schedule
                         | ItemKind::SingleLine
                         | ItemKind::Figures
+                        | ItemKind::Payment
                         | ItemKind::Columns
                         | ItemKind::Road
                 )
@@ -776,8 +784,13 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             let width = crate::keynote::list_width(item.size);
             [item.x, item.y - en.max(tr), item.x + width, item.y]
         }
-        ItemKind::Figures => {
-            let [en, tr] = ["en", "tr"].map(|l| crate::figures::table(snapshot, item.size, l));
+        ItemKind::Figures | ItemKind::Payment => {
+            let table = if item.kind == ItemKind::Payment {
+                crate::payment::table
+            } else {
+                crate::figures::table
+            };
+            let [en, tr] = ["en", "tr"].map(|l| table(snapshot, item.size, l));
             let height = en.height.max(tr.height);
             [item.x, item.y - height, item.x + en.width, item.y]
         }

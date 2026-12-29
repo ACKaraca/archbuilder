@@ -33,8 +33,13 @@ pub struct Drawn {
 }
 
 impl Drawn {
+    /// Takes the space after the last part away.
+    pub(crate) fn close(&mut self) {
+        self.height = (self.height - ROW).max(0.0);
+    }
+
     /// Adds a part: its title, the names of its columns and its rows.
-    fn part(&mut self, title: &str, columns: [&str; 4], rows: &[[String; 4]]) {
+    pub(crate) fn part(&mut self, title: &str, columns: [&str; 4], rows: &[[String; 4]]) {
         let w = self.width;
         let mut y = -self.height;
         self.texts
@@ -196,6 +201,6 @@ pub fn table(snapshot: &Snapshot, size: f64, language: &str) -> Drawn {
         ];
         out.part(t("Units", "Bağımsız bölümler"), heads, &units);
     }
-    out.height -= ROW;
+    out.close();
     out
 }

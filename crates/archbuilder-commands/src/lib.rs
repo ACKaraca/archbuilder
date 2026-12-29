@@ -91,6 +91,7 @@ pub mod opening;
 pub mod options;
 pub mod outline;
 pub mod parameter;
+pub mod payment;
 pub mod performance;
 pub mod phase;
 pub mod planting;
@@ -304,6 +305,7 @@ pub fn registry() -> Result<Registry> {
     egress::register(&mut registry)?;
     work_item::register(&mut registry)?;
     price_list::register(&mut registry)?;
+    payment::register(&mut registry)?;
     graph::register(&mut registry)?;
     revision::register(&mut registry)?;
     phase::register(&mut registry)?;

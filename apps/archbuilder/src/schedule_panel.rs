@@ -53,7 +53,25 @@ const ITEM_DELETE: Message = Message {
 const ADD: Message = Message {
     message_id: "ab-schedules-add",
 };
-const NEW: [(Category, Message); 31] = [
+const NEW: [(Category, Message); 34] = [
+    (
+        Category::PriceAnalysis,
+        Message {
+            message_id: "ab-schedules-new-price-analysis",
+        },
+    ),
+    (
+        Category::Resources,
+        Message {
+            message_id: "ab-schedules-new-resources",
+        },
+    ),
+    (
+        Category::Payments,
+        Message {
+            message_id: "ab-schedules-new-payments",
+        },
+    ),
     (
         Category::Hangers,
         Message {
@@ -254,7 +272,49 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 98] = [
+const COLUMNS: [(&str, Message); 105] = [
+    (
+        "work",
+        Message {
+            message_id: "ab-schedule-col-bill-work",
+        },
+    ),
+    (
+        "payment",
+        Message {
+            message_id: "ab-schedule-col-bill-payment",
+        },
+    ),
+    (
+        "done_before",
+        Message {
+            message_id: "ab-schedule-col-done-before",
+        },
+    ),
+    (
+        "done_now",
+        Message {
+            message_id: "ab-schedule-col-done-now",
+        },
+    ),
+    (
+        "done",
+        Message {
+            message_id: "ab-schedule-col-done",
+        },
+    ),
+    (
+        "done_share",
+        Message {
+            message_id: "ab-schedule-col-done-share",
+        },
+    ),
+    (
+        "amount_now",
+        Message {
+            message_id: "ab-schedule-col-amount-now",
+        },
+    ),
     (
         "rooms",
         Message {

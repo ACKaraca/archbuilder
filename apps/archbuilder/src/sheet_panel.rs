@@ -92,6 +92,9 @@ const SHEET_ROAD: Message = Message {
 const SHEET_FIGURES: Message = Message {
     message_id: "ab-sheet-figures",
 };
+const SHEET_PAYMENT: Message = Message {
+    message_id: "ab-sheet-payment",
+};
 const SHEET_LEGEND: Message = Message {
     message_id: "ab-sheet-add-legend",
 };
@@ -670,10 +673,14 @@ impl SheetsBranch {
                         (&SHEET_KEYNOTES, ItemKind::Keynotes),
                         (&SHEET_FIGURES, ItemKind::Figures),
                         (&SHEET_COLUMNS, ItemKind::Columns),
+                        (&SHEET_PAYMENT, ItemKind::Payment),
                     ] {
                         let of_views = !matches!(
                             kind,
-                            ItemKind::SingleLine | ItemKind::Figures | ItemKind::Columns
+                            ItemKind::SingleLine
+                                | ItemKind::Figures
+                                | ItemKind::Columns
+                                | ItemKind::Payment
                         );
                         if (first.is_some() || !of_views)
                             && ui.button(say(cx.localize, label)).clicked()
@@ -773,6 +780,7 @@ impl SheetsBranch {
                         ItemKind::Figures => say(cx.localize, &SHEET_FIGURES),
                         ItemKind::Columns => say(cx.localize, &SHEET_COLUMNS),
                         ItemKind::Road => say(cx.localize, &SHEET_ROAD),
+                        ItemKind::Payment => say(cx.localize, &SHEET_PAYMENT),
                     };
                     let icon = match item.kind {
                         ItemKind::Schedule => "schedule",
@@ -781,7 +789,7 @@ impl SheetsBranch {
                         ItemKind::SingleLine => "circuit",
                         ItemKind::Keynotes => "tag",
                         ItemKind::Legend => "legend",
-                        ItemKind::Figures | ItemKind::Columns => "schedule",
+                        ItemKind::Figures | ItemKind::Columns | ItemKind::Payment => "schedule",
                         ItemKind::Road => "road",
                     };
                     let row = kit::row(ui, &part(&name, icon), |_| {});

@@ -1527,3 +1527,12 @@ ab-cmd-panel-protection-label = Sigorta Denetimi
 ab-cmd-panel-protection-description = Her panoda ve hatta kısa devre akımını hesaplar, sigortaları ve iletkenleri onunla denetler.
 ab-cmd-panel-protect-label = Hatları Koru
 ab-cmd-panel-protect-description = Hatlara, sigorta denetiminin istediği kaçak akım korumalarını ve iletken kesitlerini verir.
+
+ab-cmd-work-item-analyze-label = Birim Fiyatı Analiz Et
+ab-cmd-work-item-analyze-description = Bir pozun bir birimi için gereken işçilik, malzeme ve makineyi genel gider ve kârla saklar, poza bunlardan çıkan fiyatı verir.
+ab-cmd-reprice-label = Analizlerde Fiyat Değiştir
+ab-cmd-reprice-description = İşçilik, malzeme ya da makine fiyatını bütün birim fiyat analizlerinde değiştirir; fiyat yazılır ya da bir listeden alınır.
+ab-cmd-payment-save-label = Hakedişi Kaydet
+ab-cmd-payment-save-description = Bir öncekinin kaldığı yerden yeni bir hakediş yapar ya da bir hakedişin yapılan miktarlarını, KDV'sini ve kesintilerini değiştirir.
+ab-cmd-payment-delete-label = Son Hakedişi Sil
+ab-cmd-payment-delete-description = Son hakedişi siler.

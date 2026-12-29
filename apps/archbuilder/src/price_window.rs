@@ -16,6 +16,7 @@ use archbuilder_model::names::fold;
 use archbuilder_model::price_list::{self, Compared, PriceList};
 use archbuilder_model::units;
 
+use crate::payment_window::{self, Pages};
 use crate::performance_window::{Message, Say};
 use crate::properties::kit;
 
@@ -27,6 +28,12 @@ const PRICES: Message = Message {
 };
 const COMPARE: Message = Message {
     message_id: "ab-prices-compare",
+};
+const ANALYSIS: Message = Message {
+    message_id: "ab-analysis-tab",
+};
+const PAYMENTS: Message = Message {
+    message_id: "ab-payment-tab",
 };
 const NONE: Message = Message {
     message_id: "ab-prices-none",
@@ -99,11 +106,21 @@ struct Read {
     compared: Option<(Vec<usize>, Vec<Compared>)>,
 }
 
+/// What the window shows.
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Page {
+    #[default]
+    Prices,
+    Compared,
+    Analysis,
+    Payments,
+}
+
 #[derive(Default)]
 struct Window {
     open: bool,
-    /// Whether the comparison is shown.
-    comparing: bool,
+    page: Page,
+    pages: Pages,
     /// The place of the list whose works are shown.
     list: usize,
     /// The names of the lists that are left out of the comparison.
@@ -165,13 +182,27 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut w.comparing, false, say.text(&PRICES));
-                    ui.selectable_value(&mut w.comparing, true, say.text(&COMPARE));
+                    for (page, name) in [
+                        (Page::Prices, &PRICES),
+                        (Page::Compared, &COMPARE),
+                        (Page::Analysis, &ANALYSIS),
+                        (Page::Payments, &PAYMENTS),
+                    ] {
+                        ui.selectable_value(&mut w.page, page, say.text(name));
+                    }
                 });
-                if w.comparing {
-                    comparison(ui, w, &mut read, &say);
-                } else {
-                    library(ui, w, &read, (&say, &mut started));
+                let out = (&say, &mut started);
+                match w.page {
+                    Page::Prices => library(ui, w, &read, out),
+                    Page::Compared => comparison(ui, w, &mut read, &say),
+                    Page::Analysis => {
+                        let list = read.lists.get(w.list).map(|l| l.name.as_str());
+                        let of = (&read.of, list);
+                        payment_window::analysis(ui, &mut w.pages, of, cx.language, out);
+                    }
+                    Page::Payments => {
+                        payment_window::payments(ui, &mut w.pages, &read.of, out);
+                    }
                 }
             });
         w.open = stays;

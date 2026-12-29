@@ -103,6 +103,7 @@ mod numbering_window;
 pub mod opening_view;
 pub mod outliner;
 pub mod overlap_view;
+mod payment_window;
 mod performance_window;
 mod permit_window;
 pub mod phase_panel;

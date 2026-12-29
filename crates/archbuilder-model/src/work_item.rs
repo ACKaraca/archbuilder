@@ -10,6 +10,7 @@ use arc_doc::{Bound, FieldDecl, Object, Snapshot, Value, ValueType};
 
 use crate::error::codes;
 use crate::expr::{DataType, Evaluated, Formula};
+use crate::price_analysis::Analysis;
 use crate::schedule::{self, Category, Cell, Measure};
 use crate::types::{self, WORK_ITEM, work_item as at};
 use crate::{sheet_layout, spatial};
@@ -65,6 +66,8 @@ pub struct WorkItem {
     pub factor: f64,
     /// The quantity typed by hand, which takes the place of the measured one.
     pub quantity: Option<f64>,
+    /// What its price is made of ([`crate::price_analysis`]).
+    pub analysis: Option<Analysis>,
 }
 
 impl Default for WorkItem {
@@ -80,6 +83,7 @@ impl Default for WorkItem {
             filter: None,
             factor: 1.0,
             quantity: None,
+            analysis: None,
         }
     }
 }
@@ -110,6 +114,7 @@ pub fn fields() -> Vec<FieldDecl> {
         text("filter", schedule::MAX_FORMULA),
         number("factor"),
         number("quantity"),
+        text("analysis", crate::price_analysis::MAX_BYTES),
     ]
 }
 
@@ -140,6 +145,7 @@ impl WorkItem {
             filter: Some(text(at::FILTER)).filter(|t| !t.is_empty()),
             factor: number(at::FACTOR).unwrap_or(1.0),
             quantity: number(at::QUANTITY),
+            analysis: types::text(values, at::ANALYSIS).and_then(Analysis::read),
         }
     }
 
@@ -158,6 +164,10 @@ impl WorkItem {
             self.filter.clone().map(Value::String),
             Some(Value::F64(self.factor)),
             self.quantity.map(Value::F64),
+            self.analysis
+                .as_ref()
+                .and_then(Analysis::write)
+                .map(Value::String),
         ]
     }
 

@@ -23,7 +23,7 @@ pub const WORK_ITEM_SAVE: &str = "archbuilder.work_item.save";
 pub const WORK_ITEM_DELETE: &str = "archbuilder.work_item.delete";
 
 /// The names of the record's fields, in the order of their positions.
-const FIELDS: [&str; 10] = [
+const FIELDS: [&str; 11] = [
     "name",
     "description",
     "unit",
@@ -34,6 +34,7 @@ const FIELDS: [&str; 10] = [
     "filter",
     "factor",
     "quantity",
+    "analysis",
 ];
 
 /// Parameters of `archbuilder.bill.create`.
@@ -238,6 +239,18 @@ fn take(item: &mut WorkItem, p: SaveItem) -> Result<()> {
     Ok(())
 }
 
+/// Writes what differs of `item` into the record `id`.
+pub(crate) fn store(ctx: &mut Context<'_>, id: ObjectId, item: &WorkItem) -> Result<()> {
+    let old = expect(ctx.snapshot(), id, WORK_ITEM)?;
+    let txn = ctx.txn()?;
+    for ((name, value), k) in FIELDS.into_iter().zip(item.values()).zip(0..) {
+        if old.values.get(k).unwrap_or(&None) != &value {
+            txn.modify(id, FieldPath::new(name), value)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn save(ctx: &mut Context<'_>, p: SaveItem) -> Result<ItemSaved> {
     let known = codes_of(ctx.snapshot());
     let id = match (&p.item, &p.code) {
@@ -267,19 +280,12 @@ pub(crate) fn save(ctx: &mut Context<'_>, p: SaveItem) -> Result<ItemSaved> {
     if taken(&item.code) {
         return Err(invalid());
     }
-    let values = item.values();
     let id = if let Some(id) = id {
-        let old = expect(ctx.snapshot(), id, WORK_ITEM)?;
-        let txn = ctx.txn()?;
-        for ((name, value), k) in FIELDS.into_iter().zip(values).zip(0..) {
-            if old.values.get(k) != Some(&value) {
-                txn.modify(id, FieldPath::new(name), value)?;
-            }
-        }
+        store(ctx, id, &item)?;
         id
     } else {
         let owner = project(ctx)?;
-        create(ctx, WORK_ITEM, Some(owner), values)?
+        create(ctx, WORK_ITEM, Some(owner), item.values())?
     };
     ensure_valid(ctx)?;
     Ok(ItemSaved { item: IdParam(id) })
