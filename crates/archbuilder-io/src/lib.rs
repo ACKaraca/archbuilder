@@ -34,6 +34,7 @@ pub mod pdf_page;
 pub mod photo;
 pub mod picture;
 pub mod precast_file;
+pub mod presentation;
 pub mod price_list;
 pub mod publish;
 pub mod publish_dxf;

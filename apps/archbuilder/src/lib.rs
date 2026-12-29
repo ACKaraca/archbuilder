@@ -428,6 +428,27 @@ fn save_picture_dialog() -> PathDialog {
     }
 }
 
+/// The save dialog of the page for the browser.
+fn save_presentation_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-film-page-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-film-page-filter",
+            }
+            .message_id
+            .into(),
+            extensions: ["html"].map(Into::into).into(),
+        }],
+        default_name: Some("{document}.html".into()),
+    }
+}
+
 /// The save dialog of video.
 fn save_video_dialog() -> PathDialog {
     PathDialog {
@@ -932,6 +953,10 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     );
     add(archbuilder_io::picture::SAVE_IMAGE, save_picture_dialog());
     add(archbuilder_io::picture::SAVE_VIDEO, save_video_dialog());
+    add(
+        archbuilder_io::picture::SAVE_PRESENTATION,
+        save_presentation_dialog(),
+    );
     add(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
     add(
         archbuilder_io::ids::EXPORT_IDS,

@@ -8,7 +8,7 @@ use arc_app::shell::{Action, PanelContext};
 use arc_ui::Intent;
 use arc_ui::egui::{self, Ui, Vec2};
 use archbuilder_commands::walk::VIEW_SET_WALK;
-use archbuilder_io::picture::{SAVE_IMAGE, SAVE_VIDEO};
+use archbuilder_io::picture::{SAVE_IMAGE, SAVE_PRESENTATION, SAVE_VIDEO};
 use archbuilder_model::walk::SECONDS_RANGE;
 
 use crate::display_dialog::Shown;
@@ -32,6 +32,21 @@ const HINT: Message = Message {
 };
 const SAVE_PICTURE: Message = Message {
     message_id: "ab-film-save-picture",
+};
+const AROUND: Message = Message {
+    message_id: "ab-film-around",
+};
+const AROUND_HINT: Message = Message {
+    message_id: "ab-film-around-hint",
+};
+const PAGE: Message = Message {
+    message_id: "ab-film-page",
+};
+const PAGE_HINT: Message = Message {
+    message_id: "ab-film-page-note",
+};
+const SAVE_PAGE: Message = Message {
+    message_id: "ab-film-save-page",
 };
 const WALK: Message = Message {
     message_id: "ab-film-walk",
@@ -125,13 +140,15 @@ struct Choice {
     size: usize,
     background: usize,
     rendering: usize,
+    /// Whether the picture shows everything around the eye.
+    around: bool,
     /// The time being typed or dragged, until it is written.
     seconds: Option<f64>,
 }
 
 thread_local! {
     static CHOICE: RefCell<Choice> = const {
-        RefCell::new(Choice { open: false, size: 1, background: 0, rendering: 0, seconds: None })
+        RefCell::new(Choice { open: false, size: 1, background: 0, rendering: 0, around: false, seconds: None })
     };
 }
 
@@ -188,6 +205,13 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>, shown: Option<&Shown>) {
                 kit::section(ui, "film-walk", &say(&WALK, &[]), |ui| {
                     let view = shown.view.map(|v| v.to_string());
                     walked(ui, choice, (walk.as_ref(), view), &say, &mut started);
+                });
+                kit::section(ui, "film-page", &say(&PAGE, &[]), |ui| {
+                    kit::note(ui, &say(&PAGE_HINT, &[]));
+                    if kit::primary(ui, &say(&SAVE_PAGE, &[]), true).clicked() {
+                        let background = BACKGROUNDS.get(choice.background).map_or("sky", |b| b.0);
+                        started.push(Intent::new(SAVE_PRESENTATION).with("background", background));
+                    }
                 });
             });
         choice.open = stays;
@@ -249,7 +273,10 @@ fn picture(ui: &mut Ui, choice: &mut Choice, say: Say<'_>, started: &mut Vec<Int
         &RENDERINGS,
         &mut choice.rendering,
     );
-    let hint = if choice.rendering == 0 {
+    ui.checkbox(&mut choice.around, say(&AROUND, &[]));
+    let hint = if choice.around {
+        &AROUND_HINT
+    } else if choice.rendering == 0 {
         &HINT
     } else {
         &PHOTO_HINT
@@ -257,7 +284,11 @@ fn picture(ui: &mut Ui, choice: &mut Choice, say: Say<'_>, started: &mut Vec<Int
     kit::note(ui, &say(hint, &[]));
     if kit::primary(ui, &say(&SAVE_PICTURE, &[]), true).clicked() {
         let rendering = RENDERINGS.get(choice.rendering).map_or("view", |r| r.0);
-        started.push(sized(SAVE_IMAGE, *choice).with("rendering", rendering));
+        started.push(
+            sized(SAVE_IMAGE, *choice)
+                .with("rendering", rendering)
+                .with("around", choice.around),
+        );
     }
 }
 

@@ -1643,6 +1643,7 @@ impl WallInteraction {
             }
             archbuilder_io::picture::SAVE_IMAGE => self.save_image(cx, intent),
             archbuilder_io::picture::SAVE_VIDEO => self.save_video(cx, intent),
+            archbuilder_io::picture::SAVE_PRESENTATION => self.save_presentation(cx, intent),
             ui::SECTION_BOX => self.toggle_section_box(cx),
             ui::HIDE_IN_VIEW => self.hide_in_view(cx),
             ui::SHOW_IN_VIEW => self.show_in_view(cx),

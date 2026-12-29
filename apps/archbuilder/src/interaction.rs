@@ -1031,6 +1031,7 @@ fn picture_line(text: &str) -> Option<Intent> {
         [
             archbuilder_io::picture::SAVE_IMAGE,
             archbuilder_io::picture::SAVE_VIDEO,
+            archbuilder_io::picture::SAVE_PRESENTATION,
         ]
         .contains(c)
     })?;
@@ -1038,9 +1039,10 @@ fn picture_line(text: &str) -> Option<Intent> {
     let mut intent = Intent::new(command).with("path", path);
     for word in words {
         let (key, value) = word.split_once('=')?;
-        intent = match value.parse::<u32>() {
-            Ok(number) => intent.with(key, number),
-            Err(_) => intent.with(key, value),
+        intent = match (value, value.parse::<u32>()) {
+            (_, Ok(number)) => intent.with(key, number),
+            ("true" | "false", _) => intent.with(key, value == "true"),
+            _ => intent.with(key, value),
         };
     }
     (!path.is_empty()).then_some(intent)
@@ -4603,6 +4605,7 @@ impl WallInteraction {
         let of_window = [
             archbuilder_io::picture::SAVE_IMAGE,
             archbuilder_io::picture::SAVE_VIDEO,
+            archbuilder_io::picture::SAVE_PRESENTATION,
         ];
         if intent.params.is_empty() && !of_window.contains(&intent.command.as_str()) {
             let command = intent.command.clone();
