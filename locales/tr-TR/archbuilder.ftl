@@ -2294,6 +2294,7 @@ cmd-prompt-param =
         [title] Başlığı girin.
         [to] Hedef konumu girin.
         [type] Tipi girin.
+        [variants] Kütleleri girin.
         [value] Değeri girin.
         [variable] Değişkeni girin.
         [version] Sürümü girin.
@@ -4278,7 +4279,7 @@ ab-compare-energy = Enerji, kWh/m² yıl
 ab-compare-carbon = Malzeme, t CO₂
 ab-compare-yearly = Kullanım, t CO₂ yıl
 ab-compare-note = ✔ takımının en iyisidir. Her seçenek, diğer takımlar göründüğü haliyle hesaplanır. Maliyet, fiyatı olan iş kalemlerinin toplamıdır; çizgi, hesaplanacak veri olmadığını gösterir.
-ab-compare-of-masses = Modelde duvar olmayan yerde alanlar kütlelerin alanıdır.
+ab-compare-of-masses = Seçeneğin kütleleri alanlara katılır; modelde duvar yoksa bütün kütleler.
 ab-compare-copy = Tabloyu kopyala
 ab-compare-show = Bu seçeneği modelde göster
 ab-compare-no-site = Önce kapalı bir parsel sınırı çizin: kütleler onun içinde denenir.
@@ -4309,3 +4310,5 @@ ab-compare-set = Kütleler
 ab-compare-place-one = Bu kütleyi oluştur
 ab-compare-place = { $count } kütleyi tasarım seçeneği olarak oluştur
 ab-compare-place-hint = Kütleyi görünümde görmek için satırın üzerine gelin. Eksik katlar eklenir.
+ab-compare-again = Sınırları değiştir
+ab-compare-model = Model

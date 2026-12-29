@@ -15,7 +15,7 @@ use archbuilder_model::lateral::ground::Verdict;
 use archbuilder_model::lateral::{self, Check, Finding, Level, Rules};
 use archbuilder_model::units;
 
-use crate::performance_window::{Message, Say};
+use crate::performance_window::{Message, Say, tall};
 use crate::properties::kit;
 
 const TITLE: Message = Message {
@@ -416,24 +416,26 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_width(row * 16.0)
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
-                w.follow(&snapshot, ui.ctx());
-                let Some(outcome) = &w.outcome else {
-                    kit::note(ui, &say.text(&RUNNING));
-                    return;
-                };
-                let Some(read) = &outcome.read else {
-                    kit::note(ui, &say.text(&FAILED));
-                    return;
-                };
-                match &read.check {
-                    None => {
-                        kit::note(ui, &say.text(&NONE));
+                tall(ui, |ui| {
+                    w.follow(&snapshot, ui.ctx());
+                    let Some(outcome) = &w.outcome else {
+                        kit::note(ui, &say.text(&RUNNING));
+                        return;
+                    };
+                    let Some(read) = &outcome.read else {
+                        kit::note(ui, &say.text(&FAILED));
+                        return;
+                    };
+                    match &read.check {
+                        None => {
+                            kit::note(ui, &say.text(&NONE));
+                        }
+                        Some(check) => results(ui, check, &mut w.shown, &say, &mut started),
                     }
-                    Some(check) => results(ui, check, &mut w.shown, &say, &mut started),
-                }
-                ui.separator();
-                rules(ui, &mut w.typed, read.rules, &say, &mut started);
-                kit::note(ui, &say.text(&LIMITS));
+                    ui.separator();
+                    rules(ui, &mut w.typed, read.rules, &say, &mut started);
+                    kit::note(ui, &say.text(&LIMITS));
+                })
             });
         if !stays {
             *w = Window::default();

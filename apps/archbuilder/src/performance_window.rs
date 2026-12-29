@@ -958,6 +958,14 @@ fn weather(ui: &mut Ui, kept: bool, say: &Say<'_>, started: &mut Vec<Intent>) {
     });
 }
 
+/// Draws `content` so that a window longer than the screen scrolls.
+pub(crate) fn tall(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    let height = (ui.ctx().content_rect().height() * 0.8).max(160.0);
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .show(ui, content);
+}
+
 /// A number a spreadsheet reads: without spaces between the thousands.
 pub(crate) fn plain(value: f64, decimals: usize, say: &Say<'_>) -> String {
     say.number(value, decimals).replace('\u{202f}', "")

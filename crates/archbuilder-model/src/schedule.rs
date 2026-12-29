@@ -548,6 +548,16 @@ impl Source<'_> {
     }
 
     fn type_name(&self) -> Cell {
+        // The type of a component is often only a size: its family says what it is.
+        if let Some(Some(arc_doc::Value::Reference(id))) = self
+            .object
+            .values
+            .get(types::component::FAMILY_TYPE)
+            .filter(|_| self.is(types::COMPONENT))
+        {
+            return crate::maintenance::full_type(self.snapshot, *id)
+                .map_or(Cell::Empty, Cell::Text);
+        }
         et::type_of_object(self.snapshot, self.object)
             .map(|(_, t)| et::name(&t).to_owned())
             .filter(|n| !n.is_empty())

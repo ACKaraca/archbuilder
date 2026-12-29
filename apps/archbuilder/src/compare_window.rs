@@ -1,5 +1,5 @@
 //! The window that holds designs against each other: the design options side by side with their
-//! area, cost, energy and carbon, and the search that tries thousands of volumes on the site and
+//! area, cost, energy and carbon, and the search that tries many volumes on the site and
 //! shows the best. Nothing is stored; the volumes chosen become design options.
 
 use std::cell::RefCell;
@@ -21,7 +21,7 @@ use archbuilder_model::massing::{self, Form, Rules, Site, Variant, Weights};
 use archbuilder_model::targets::Targets;
 use archbuilder_model::{spatial, units};
 
-use crate::performance_window::{Message, Say};
+use crate::performance_window::{Message, Say, tall};
 use crate::properties::kit;
 
 const TITLE: Message = Message {
@@ -122,6 +122,12 @@ const BY_COMPACT: Message = Message {
 };
 const BY_SUN: Message = Message {
     message_id: "ab-compare-by-sun",
+};
+const AGAIN: Message = Message {
+    message_id: "ab-compare-again",
+};
+const MODEL: Message = Message {
+    message_id: "ab-compare-model",
 };
 const FIND: Message = Message {
     message_id: "ab-compare-find",
@@ -371,16 +377,18 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_width(row * 20.0)
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut w.volumes, false, say.text(&OPTIONS));
-                    ui.selectable_value(&mut w.volumes, true, say.text(&VOLUMES));
-                });
-                w.follow(&snapshot, ui.ctx());
-                run = if w.volumes {
-                    volumes(ui, w, &snapshot, &say)
-                } else {
-                    options(ui, w, &say)
-                };
+                tall(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut w.volumes, false, say.text(&OPTIONS));
+                        ui.selectable_value(&mut w.volumes, true, say.text(&VOLUMES));
+                    });
+                    w.follow(&snapshot, ui.ctx());
+                    run = if w.volumes {
+                        volumes(ui, w, &snapshot, &say)
+                    } else {
+                        options(ui, w, &say)
+                    };
+                })
             });
         if !stays {
             *w = Window::default();
@@ -394,6 +402,16 @@ fn waiting(ui: &mut Ui, say: &Say<'_>) {
         ui.spinner();
         ui.label(say.text(&RUNNING));
     });
+}
+
+/// Whether no option of its set has a better figure than `r`, and one has a worse one.
+fn best(rows: &[Row], r: &Row, of: fn(&Row) -> Option<f64>, least: bool) -> bool {
+    let set = rows.iter().filter(|o| o.names.0 == r.names.0);
+    let others: Vec<f64> = set.filter_map(of).collect();
+    of(r).is_some_and(|v| {
+        others.iter().all(|o| if least { v <= *o } else { v >= *o })
+            && others.iter().any(|o| (v - o).abs() > 1.0e-6)
+    })
 }
 
 /// The table of the options; the intent that shows the one that is clicked.
@@ -444,43 +462,44 @@ fn options(ui: &mut Ui, w: &Window, say: &Say<'_>) -> Option<Intent> {
         .id_salt("compare-options")
         .max_height(arc_ui::theme::tokens(ui).metrics.row_height * 14.0)
         .show(ui, |ui| {
+            // A figure in each line, an option in each column.
             egui::Grid::new("compare-table")
                 .striped(true)
-                .num_columns(columns.len() + 1)
+                .num_columns(rows.len() + 1)
                 .show(ui, |ui| {
-                    ui.strong(say.text(&NAME));
-                    for (head, ..) in &columns {
-                        ui.strong(say.text(head));
-                    }
-                    ui.end_row();
-                    let mut set = None;
-                    for r in rows {
-                        if r.option.is_some() && set != Some(&r.names.0) {
+                    if rows.iter().any(|r| r.option.is_some()) {
+                        ui.label("");
+                        let mut set = None;
+                        for r in rows {
+                            let head = if set == Some(&r.names.0) {
+                                ""
+                            } else {
+                                &r.names.0
+                            };
                             set = Some(&r.names.0);
-                            ui.weak(&r.names.0);
-                            ui.end_row();
+                            ui.weak(head);
                         }
+                        ui.end_row();
+                    }
+                    ui.strong(say.text(&NAME));
+                    for r in rows {
+                        let Some(id) = r.option else {
+                            ui.strong(say.text(&MODEL));
+                            continue;
+                        };
                         let button = ui.selectable_label(r.shown, &r.names.1);
-                        if let Some(id) = r.option
-                            && button.on_hover_text(say.text(&SHOW)).clicked()
-                        {
+                        if button.on_hover_text(say.text(&SHOW)).clicked() {
                             chosen = Some(id);
                         }
-                        for (k, (_, decimals, least, of)) in columns.iter().enumerate() {
+                    }
+                    ui.end_row();
+                    for (k, (head, decimals, least, of)) in columns.iter().enumerate() {
+                        ui.label(say.text(head));
+                        for r in rows {
                             let value = of(r);
                             let text = tons(k, value)
                                 .map_or_else(|| "–".to_owned(), |v| say.number(v, *decimals));
-                            let others: Vec<f64> = rows
-                                .iter()
-                                .filter(|o| o.names.0 == r.names.0)
-                                .filter_map(of)
-                                .collect();
-                            let best = least.zip(value).is_some_and(|(least, v)| {
-                                others.len() > 1
-                                    && others.iter().all(|o| if least { v <= *o } else { v >= *o })
-                                    && others.iter().any(|o| (v - o).abs() > 1.0e-6)
-                            });
-                            if best {
+                            if least.is_some_and(|least| best(rows, r, *of, least)) {
                                 ui.strong(format!("✔ {text}"));
                             } else {
                                 ui.label(text);
@@ -519,6 +538,14 @@ fn volumes(ui: &mut Ui, w: &mut Window, snapshot: &Snapshot, say: &Say<'_>) -> O
     if !has_site {
         kit::note(ui, &say.text(&NO_SITE));
         return None;
+    }
+    if let Some(found) = w.found.as_mut().filter(|f| !f.variants.is_empty()) {
+        let again = ui.button(say.text(&AGAIN)).clicked();
+        let made = list(ui, found, &mut w.seen, say);
+        if again {
+            w.found = None;
+        }
+        return made;
     }
     kit::note(ui, &say.text(&HINT));
     let limits = w.limits.get_or_insert_with(|| {
@@ -577,12 +604,10 @@ fn volumes(ui: &mut Ui, w: &mut Window, snapshot: &Snapshot, say: &Say<'_>) -> O
     if w.failed {
         kit::note(ui, &say.text(&FAILED));
     }
-    let found = w.found.as_mut()?;
-    if found.variants.is_empty() {
+    if w.found.is_some() {
         kit::note(ui, &say.text(&NOTHING));
-        return None;
     }
-    list(ui, found, &mut w.seen, say)
+    None
 }
 
 fn list(ui: &mut Ui, found: &mut Found, seen: &mut usize, say: &Say<'_>) -> Option<Intent> {

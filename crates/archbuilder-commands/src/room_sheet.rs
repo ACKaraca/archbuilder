@@ -9,7 +9,7 @@ use archbuilder_model::model_view::ModelView;
 use archbuilder_model::schedule::{Category as Listed, Field, Schedule};
 use archbuilder_model::sheet_layout::{BLOCK_HEIGHT, BORDER};
 use archbuilder_model::types::{self, COMPONENT, GRID, MODEL_VIEW, PLAN_VIEW, ROOM, SCHEDULE};
-use archbuilder_model::view::PlanView;
+use archbuilder_model::view::{Category, PlanView};
 use archbuilder_model::{defaults, maintenance, room, selection, sheet, spatial, targets};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -152,6 +152,7 @@ fn one(ctx: &mut Context<'_>, id: ObjectId) -> Result<ObjectId> {
         let object = expect(ctx.snapshot(), view, MODEL_VIEW)?;
         if let Some(mut settings) = ModelView::from_values(&object.values) {
             settings.scale = scale;
+            settings.hidden = grids(ctx);
             replace(ctx, view, &settings)?;
         }
         let x = BORDER + left + half * if k % 2 == 0 { 0.5 } else { 1.5 };
@@ -186,6 +187,12 @@ fn one(ctx: &mut Context<'_>, id: ObjectId) -> Result<ObjectId> {
     Ok(sheet)
 }
 
+/// The grids: their lines would run through a drawing of one room.
+fn grids(ctx: &Context<'_>) -> Vec<ObjectId> {
+    let grids = spatial::objects(ctx.snapshot(), GRID);
+    grids.iter().map(|g| g.id).collect()
+}
+
 /// The plan of the storey around the room.
 fn plan_of(
     ctx: &mut Context<'_>,
@@ -201,11 +208,15 @@ fn plan_of(
     });
     let mut view = PlanView::new(&title);
     view.scale = scale;
-    // The lines of the grids would run through a drawing of one room.
-    view.hidden = spatial::objects(ctx.snapshot(), GRID)
-        .iter()
-        .map(|g| g.id)
-        .collect();
+    view.hidden = grids(ctx);
+    // The services and what hangs above the room would cover its furniture.
+    view.overhead = false;
+    for (shown, category) in view.shown.iter_mut().zip(Category::ALL) {
+        *shown &= !matches!(
+            category,
+            Category::Duct | Category::Pipe | Category::Electrical
+        );
+    }
     let mut values = view.values();
     values.resize(values.len().max(types::plan_view::CROP + 1), None);
     if let Some(slot) = values.get_mut(types::plan_view::CROP) {

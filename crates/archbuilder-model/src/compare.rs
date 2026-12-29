@@ -6,7 +6,7 @@ use arc_doc::Snapshot;
 use crate::performance::{self, Settings};
 use crate::targets::{self, Targets};
 use crate::types::MASS;
-use crate::{mass, spatial, work_item};
+use crate::{design_option, mass, spatial, work_item};
 
 /// The figures of a model; areas in square meters.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -15,11 +15,11 @@ pub struct Figures {
     pub storeys: usize,
     /// What the buildings stand on.
     pub footprint: f64,
-    /// The area of all storeys, of the masses where there are no walls.
+    /// The area of all storeys, with the masses of an option or, without walls, of all masses.
     pub area: f64,
     /// The area of the rooms.
     pub net: f64,
-    /// Whether the areas are those of masses.
+    /// Whether masses are in the areas.
     pub of_masses: bool,
     /// The priced items of the bill together; `None` without one.
     pub cost: Option<f64>,
@@ -43,22 +43,24 @@ pub fn figures(snapshot: &Snapshot) -> Figures {
         net: ratios.storeys.iter().map(|s| s.net).sum(),
         ..Figures::default()
     };
-    if out.area <= 0.0 {
-        let masses: Vec<_> = spatial::objects(snapshot, MASS)
-            .iter()
-            .filter(|o| mass::Mass::from_values(&o.values).is_some_and(|m| !m.void))
-            .cloned()
-            .collect();
-        let masses: Vec<&arc_doc::Object> = masses.iter().map(AsRef::as_ref).collect();
-        let plans: Vec<f64> = mass::plans(snapshot, &masses)
-            .iter()
-            .map(|(_, _, region)| crate::bodies::area(region))
-            .collect();
-        out.of_masses = !plans.is_empty();
-        out.storeys = plans.len();
-        out.footprint = plans.first().copied().unwrap_or(0.0);
-        out.area = plans.iter().sum();
-    }
+    // Masses count where they are all there is, and where they are what an option proposes; others
+    // beside walls are the buildings around.
+    let alone = out.area <= 0.0;
+    let masses: Vec<_> = spatial::objects(snapshot, MASS)
+        .iter()
+        .filter(|o| mass::Mass::from_values(&o.values).is_some_and(|m| !m.void))
+        .filter(|o| alone || design_option::own(snapshot, o).is_some())
+        .cloned()
+        .collect();
+    let masses: Vec<&arc_doc::Object> = masses.iter().map(AsRef::as_ref).collect();
+    let plans: Vec<f64> = mass::plans(snapshot, &masses)
+        .iter()
+        .map(|(_, _, region)| crate::bodies::area(region))
+        .collect();
+    out.of_masses = !plans.is_empty();
+    out.storeys = out.storeys.max(plans.len());
+    out.footprint += plans.first().copied().unwrap_or(0.0);
+    out.area += plans.iter().sum::<f64>();
     let amounts: Vec<f64> = work_item::lines(snapshot)
         .iter()
         .filter(|l| l.item.price > 0.0)

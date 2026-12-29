@@ -1,7 +1,7 @@
 //! Holding designs against each other.
 //!
 //! - `archbuilder.design_option.compare`: the figures of every design option, also as CSV.
-//! - `archbuilder.mass.explore`: the best volumes for the site among thousands that are tried.
+//! - `archbuilder.mass.explore`: the best volumes for the site among many that are tried.
 //! - `archbuilder.mass.add_variants`: makes such volumes, several as options of one set.
 
 use std::sync::Arc;

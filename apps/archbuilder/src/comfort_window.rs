@@ -25,7 +25,7 @@ use archbuilder_model::sunshine::{self, Spot, Sunny};
 use archbuilder_model::units;
 use archbuilder_model::weather::{Weather, date_of};
 
-use crate::performance_window::{Message, Say, blend, list, plain};
+use crate::performance_window::{Message, Say, blend, list, plain, tall};
 use crate::properties::kit;
 
 const TITLE: Message = Message {
@@ -523,49 +523,51 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_width(row * 15.0)
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
-                ui.horizontal(|ui| {
-                    for (tab, name) in [
-                        (Tab::Summer, SUMMER),
-                        (Tab::Feel, FEEL),
-                        (Tab::Wind, WIND),
-                        (Tab::Sun, SUN),
-                    ] {
-                        ui.selectable_value(&mut w.tab, tab, say.text(&name));
-                    }
-                });
-                match w.tab {
-                    Tab::Sun => {
-                        ui.horizontal(|ui| {
-                            for (month, name) in &DAYS {
-                                ui.selectable_value(&mut w.month, *month, say.text(name));
-                            }
-                        });
-                    }
-                    Tab::Wind => {
-                        ui.horizontal(|ui| {
-                            for (k, name) in SEASONS.iter().enumerate() {
-                                ui.selectable_value(&mut w.season, k, say.text(name));
-                            }
-                        });
-                    }
-                    _ => {}
-                }
-                w.follow(&snapshot, ui.ctx());
-                body(ui, w, &snapshot, &say, &mut started);
-                if matches!(w.tab, Tab::Summer | Tab::Feel) {
-                    kit::fold(ui, "comfort-values", &say.text(&VALUES), false, |ui| {
-                        edit(ui, w, Settings::of(&snapshot), &say, &mut started);
+                tall(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (tab, name) in [
+                            (Tab::Summer, SUMMER),
+                            (Tab::Feel, FEEL),
+                            (Tab::Wind, WIND),
+                            (Tab::Sun, SUN),
+                        ] {
+                            ui.selectable_value(&mut w.tab, tab, say.text(&name));
+                        }
                     });
-                }
-                kit::note(
-                    ui,
-                    &say.text(match w.tab {
-                        Tab::Summer => &LIMITS_SUMMER,
-                        Tab::Feel => &LIMITS_FEEL,
-                        Tab::Wind => &LIMITS_WIND,
-                        Tab::Sun => &LIMITS_SUN,
-                    }),
-                );
+                    match w.tab {
+                        Tab::Sun => {
+                            ui.horizontal(|ui| {
+                                for (month, name) in &DAYS {
+                                    ui.selectable_value(&mut w.month, *month, say.text(name));
+                                }
+                            });
+                        }
+                        Tab::Wind => {
+                            ui.horizontal(|ui| {
+                                for (k, name) in SEASONS.iter().enumerate() {
+                                    ui.selectable_value(&mut w.season, k, say.text(name));
+                                }
+                            });
+                        }
+                        _ => {}
+                    }
+                    w.follow(&snapshot, ui.ctx());
+                    body(ui, w, &snapshot, &say, &mut started);
+                    if matches!(w.tab, Tab::Summer | Tab::Feel) {
+                        kit::fold(ui, "comfort-values", &say.text(&VALUES), false, |ui| {
+                            edit(ui, w, Settings::of(&snapshot), &say, &mut started);
+                        });
+                    }
+                    kit::note(
+                        ui,
+                        &say.text(match w.tab {
+                            Tab::Summer => &LIMITS_SUMMER,
+                            Tab::Feel => &LIMITS_FEEL,
+                            Tab::Wind => &LIMITS_WIND,
+                            Tab::Sun => &LIMITS_SUN,
+                        }),
+                    );
+                })
             });
         if !stays {
             w.close();

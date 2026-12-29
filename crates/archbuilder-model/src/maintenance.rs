@@ -109,6 +109,22 @@ pub struct Served {
     pub upkeep: Upkeep,
 }
 
+/// The names of a family type and of its family, as `Desk 1600x0800`.
+pub(crate) fn full_type(snapshot: &Snapshot, id: ObjectId) -> Option<String> {
+    let of_type = spatial::get(snapshot, id)?;
+    let name = types::text(&of_type.values, types::family_type::NAME)?;
+    let family = match of_type.values.get(types::family_type::FAMILY) {
+        Some(Some(arc_doc::Value::Reference(family))) => spatial::get(snapshot, *family),
+        _ => None,
+    };
+    let family =
+        family.and_then(|f| types::text(&f.values, types::family::NAME).map(str::to_owned));
+    Some(match family {
+        Some(family) if family != name => format!("{family} {name}"),
+        _ => name.to_owned(),
+    })
+}
+
 /// The components of `only`, or all whose upkeep is known; those with the next service first.
 #[must_use]
 pub fn served(snapshot: &Snapshot, only: Option<&[ObjectId]>) -> Vec<Served> {
@@ -136,8 +152,7 @@ pub fn served(snapshot: &Snapshot, only: Option<&[ObjectId]>) -> Vec<Served> {
                     .unwrap_or_default()
                     .to_owned(),
                 kind: match o.values.get(component::FAMILY_TYPE) {
-                    Some(Some(arc_doc::Value::Reference(id))) => spatial::get(snapshot, *id)
-                        .and_then(|t| types::text(&t.values, 0).map(str::to_owned)),
+                    Some(Some(arc_doc::Value::Reference(id))) => full_type(snapshot, *id),
                     _ => None,
                 }
                 .unwrap_or_default(),

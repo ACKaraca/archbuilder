@@ -55,8 +55,8 @@ const STYLE: &str = "\
 main{display:grid;grid-template-columns:repeat(3,62mm);gap:2mm}\
 article{box-sizing:border-box;height:34mm;border:.2mm solid #999;padding:2mm;display:flex;gap:2mm;\
 break-inside:avoid;overflow:hidden}\
-svg{width:28mm;height:28mm;flex:none}b{display:block;font-size:11pt}span{display:block;\
-overflow-wrap:anywhere}";
+svg{width:28mm;height:28mm;flex:none}div{min-width:0}\
+b,span{display:block;overflow-wrap:anywhere}b{font-size:11pt}";
 
 /// The lines of a label.
 fn lines(part: &Served) -> Vec<&str> {

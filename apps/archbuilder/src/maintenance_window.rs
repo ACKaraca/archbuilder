@@ -17,7 +17,7 @@ use archbuilder_model::programme::day_of;
 use archbuilder_model::types::{COMPONENT, ROOM};
 use archbuilder_model::{spatial, units};
 
-use crate::performance_window::{Message, Say};
+use crate::performance_window::{Message, Say, tall};
 use crate::properties::kit;
 use crate::worked::Worked;
 
@@ -169,19 +169,21 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_width(row * 18.0)
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
-                if w.selected.is_empty() {
-                    kit::note(ui, &say.text(&SELECT));
-                } else {
-                    made = form(ui, w, &say);
-                }
-                ui.separator();
-                match w.worked.follow(&snapshot, ui.ctx(), |s| served(s, None)) {
-                    Some(Some(found)) => services(ui, found, &w.selected, &say, &mut started),
-                    Some(None) => {}
-                    None => drop(kit::note(ui, &say.text(&RUNNING))),
-                }
-                ui.separator();
-                papers(ui, w, &rooms, &say, &mut started);
+                tall(ui, |ui| {
+                    if w.selected.is_empty() {
+                        kit::note(ui, &say.text(&SELECT));
+                    } else {
+                        made = form(ui, w, &say);
+                    }
+                    ui.separator();
+                    match w.worked.follow(&snapshot, ui.ctx(), |s| served(s, None)) {
+                        Some(Some(found)) => services(ui, found, &w.selected, &say, &mut started),
+                        Some(None) => {}
+                        None => drop(kit::note(ui, &say.text(&RUNNING))),
+                    }
+                    ui.separator();
+                    papers(ui, w, &rooms, &say, &mut started);
+                })
             });
         if !stays {
             *w = Window::new();

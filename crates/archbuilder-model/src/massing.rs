@@ -1,4 +1,4 @@
-//! Building volumes for a site, tried by the thousand: bars, blocks, angles, horseshoes and rings
+//! Building volumes for a site, tried in great number: bars, blocks, angles, horseshoes and rings
 //! in many sizes and directions, held against what may be built, and valued by the floor area, the
 //! daylight, the compactness and the winter sun on their facades. Nothing here is stored.
 

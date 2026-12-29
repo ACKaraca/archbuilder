@@ -5,8 +5,8 @@
 mod common;
 
 use archbuilder_model::schedule;
-use archbuilder_model::types::{ROOM, SHEET_VIEWPORT};
-use archbuilder_model::{sheet, spatial};
+use archbuilder_model::types::{PLAN_VIEW, ROOM, SHEET_VIEWPORT};
+use archbuilder_model::{model_view, sheet, spatial};
 use common::Env;
 use serde_json::{Value as Json, json};
 
@@ -97,6 +97,21 @@ fn a_room_gets_a_sheet_with_its_drawings_and_lists() {
         .collect();
     assert_eq!(lists.len(), 3);
     assert!(lists.iter().all(|t| t.rows.len() == 1), "{lists:?}");
+    // The plan marks the four sides, unless it is cut above the room.
+    let plan = spatial::objects(&snapshot, PLAN_VIEW)
+        .iter()
+        .map(|v| v.id)
+        .find(|v| sheet::viewport_of_view(&snapshot, *v).is_some())
+        .unwrap();
+    let building = spatial::buildings(&snapshot)[0].id;
+    let marks = |env: &Env| model_view::markers(&env.snapshot(), building, Some(plan)).len();
+    assert_eq!(marks(&env), 4);
+    env.run(
+        "archbuilder.view.set",
+        json!({"view": plan.to_string(), "field": "cut", "value": 9.0}),
+    )
+    .unwrap();
+    assert_eq!(marks(&env), 0);
 
     // Again: the sides stay on the first sheet.
     let again = env

@@ -1634,6 +1634,6 @@ ab-cmd-scan-build-description = Bir taramada bulunan duvar, kolon ve döşemeler
 ab-cmd-option-compare-label = Tasarım seçeneklerini karşılaştır
 ab-cmd-option-compare-description = Modelin alan, maliyet, enerji ve karbon değerlerini her tasarım seçeneğiyle sırayla hesaplar.
 ab-cmd-mass-explore-label = Arsaya kütle bul
-ab-cmd-mass-explore-description = Parsel sınırı ve çekme mesafeleri içinde binlerce kütle dener; kat alanı, gün ışığı, derli topluluk ve kış güneşine göre en iyilerini verir.
+ab-cmd-mass-explore-description = Parsel sınırı ve çekme mesafeleri içinde çok sayıda kütle dener; kat alanı, gün ışığı, derli topluluk ve kış güneşine göre en iyilerini verir.
 ab-cmd-mass-add-variants-label = Kütleleri oluştur
 ab-cmd-mass-add-variants-description = Verilen kütleleri, birden çoksa yeni bir takımın seçenekleri olarak oluşturur ve gereken katları ekler.

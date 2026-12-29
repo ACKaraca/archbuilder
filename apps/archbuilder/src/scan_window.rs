@@ -18,7 +18,7 @@ use archbuilder_io::scan_build::to_build;
 use archbuilder_model::scan_build::{Found, find};
 use archbuilder_model::{link, spatial, types, units};
 
-use crate::performance_window::{Message, Say};
+use crate::performance_window::{Message, Say, tall};
 use crate::properties::kit;
 
 const TITLE: Message = Message {
@@ -320,26 +320,28 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .default_width(row * 17.0)
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
-                if !any {
-                    kit::note(ui, &say.text(&NO_SCAN));
-                    return;
-                }
-                kit::note(ui, &say.text(&HINT));
-                if w.running.is_some() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(say.text(&RUNNING));
-                    });
-                    return;
-                }
-                if ui.button(say.text(&FIND)).clicked() {
-                    w.start(&snapshot, ui.ctx());
-                    return;
-                }
-                if w.failed {
-                    kit::note(ui, &say.text(&FAILED));
-                }
-                made = results(ui, w, &say);
+                tall(ui, |ui| {
+                    if !any {
+                        kit::note(ui, &say.text(&NO_SCAN));
+                        return;
+                    }
+                    kit::note(ui, &say.text(&HINT));
+                    if w.running.is_some() {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(say.text(&RUNNING));
+                        });
+                        return;
+                    }
+                    if ui.button(say.text(&FIND)).clicked() {
+                        w.start(&snapshot, ui.ctx());
+                        return;
+                    }
+                    if w.failed {
+                        kit::note(ui, &say.text(&FAILED));
+                    }
+                    made = results(ui, w, &say);
+                })
             });
         if !stays || made.is_some() {
             *w = Window {

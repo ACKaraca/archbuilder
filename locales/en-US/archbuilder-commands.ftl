@@ -1635,6 +1635,6 @@ ab-cmd-scan-build-description = Makes walls, columns and floors found in a scan 
 ab-cmd-option-compare-label = Compare the design options
 ab-cmd-option-compare-description = Works out area, cost, energy and carbon of the model with each design option in turn.
 ab-cmd-mass-explore-label = Find volumes for the site
-ab-cmd-mass-explore-description = Tries thousands of volumes inside the property line and its setbacks and gives the best by floor area, daylight, compactness and winter sun.
+ab-cmd-mass-explore-description = Tries many volumes inside the property line and its setbacks and gives the best by floor area, daylight, compactness and winter sun.
 ab-cmd-mass-add-variants-label = Make volumes
 ab-cmd-mass-add-variants-description = Makes the given volumes as masses, several as the options of a new set, and adds the storeys they need.
