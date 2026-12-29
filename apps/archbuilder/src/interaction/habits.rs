@@ -905,7 +905,7 @@ impl WallInteraction {
     }
 
     /// The shortcut table of the setting, made again only when the setting changed.
-    fn table(&mut self, cx: &InteractionContext<'_>) -> &Table {
+    pub(super) fn table(&mut self, cx: &InteractionContext<'_>) -> &Table {
         let setting = match cx.setting(shortcuts::SETTING) {
             Some(SettingValue::Text(t)) => t,
             _ => String::new(),
@@ -2123,7 +2123,12 @@ fn plan_framing(snapshot: &arc_doc::Snapshot, view: ObjectId) -> ViewRequest {
         return ViewRequest::Extents;
     };
     let turn = archbuilder_model::coordinates::plan_rotation(snapshot, view);
-    let (a, b) = plan_content(snapshot, view, storey).map_or(EMPTY_PLAN, padded);
+    // A storey without elements shows the place of the building on it.
+    let building =
+        || selection::element_box(snapshot).map(|(lo, hi)| ([lo[0], lo[1]], [hi[0], hi[1]]));
+    let (a, b) = plan_content(snapshot, view, storey)
+        .or_else(building)
+        .map_or(EMPTY_PLAN, padded);
     if turn.abs() < 1e-9 {
         ViewRequest::Plan { a, b, z: level }
     } else {

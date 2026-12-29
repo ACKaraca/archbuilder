@@ -92,3 +92,20 @@ fn typed_path_commands_work_in_the_folder_of_their_file() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_word_of_another_tool_starts_it_and_the_zoom_keeps_the_tool() {
+    let mut ui = Ui::new("tool-words");
+    ui.line("wall");
+    ui.line("0,0");
+    ui.line("ZE");
+    assert!(ui.prompt().contains("next point"), "{}", ui.prompt());
+    ui.line("floor");
+    assert!(ui.prompt().starts_with("Floor"), "{}", ui.prompt());
+    ui.line("stair");
+    assert!(ui.prompt().starts_with("Stair"), "{}", ui.prompt());
+    ui.line("wall");
+    assert!(ui.prompt().starts_with("Wall"), "{}", ui.prompt());
+    ui.line("nothing");
+    assert!(ui.prompt().starts_with("Wall"), "{}", ui.prompt());
+}

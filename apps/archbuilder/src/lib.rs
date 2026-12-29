@@ -35,7 +35,9 @@ use archbuilder_commands::modify::{
 use archbuilder_commands::roof::{ROOF_CREATE, WALL_ATTACH_TOP, WALL_DETACH_TOP};
 use archbuilder_commands::room::{ROOM_PLACE, ROOM_PLACE_ALL};
 use archbuilder_commands::stair::STAIR_CREATE;
-use archbuilder_commands::structure::{OBJECT_SELECT, PROJECT_NEW, STOREY_ADD, STOREY_DELETE};
+use archbuilder_commands::structure::{
+    OBJECT_SELECT, PROJECT_NEW, STOREY_ADD, STOREY_ADD_BASEMENT, STOREY_DELETE,
+};
 use archbuilder_commands::wall::{OBJECT_DELETE, WALL_CREATE};
 use archbuilder_model::types::{DOOR, FLOOR, LEVEL, ROOF, STAIR, WALL, WINDOW};
 
@@ -1689,6 +1691,7 @@ fn menu() -> Result<Menu> {
         label: MENU_STRUCTURE.message_id.into(),
         items: [
             STOREY_ADD,
+            STOREY_ADD_BASEMENT,
             STOREY_DELETE,
             WALL_CREATE,
             DOOR_PLACE,

@@ -491,6 +491,21 @@ impl FloorTool {
                 })
     }
 
+    /// The storey whose walls are picked for an element on `storey`: a roof on a level without
+    /// walls lies on the walls under it.
+    #[must_use]
+    pub fn walls_storey(&self, snapshot: &arc_doc::Snapshot, storey: ObjectId) -> ObjectId {
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|s| s.command == ROOF_CREATE)
+        {
+            floor::roof_storey(snapshot, storey).0
+        } else {
+            storey
+        }
+    }
+
     /// A click at `at` (project coordinates, on the storey's level plane). In the walls mode it
     /// picks the wall under it, or the loop of walls around it when nothing is picked yet; in the
     /// sketch mode it is the next point.
@@ -539,7 +554,7 @@ impl FloorTool {
         {
             floor::room_walls(&snapshot, storey)
         } else {
-            floor::storey_walls(&snapshot, storey)
+            floor::storey_walls(&snapshot, self.walls_storey(&snapshot, storey))
         };
         if floor::wall_at(&walls, at).is_some() {
             return self.answer(env, run, point);

@@ -217,6 +217,33 @@ fn deleting_an_outer_wall_leaves_an_unenclosed_room_with_a_warning() {
 }
 
 #[test]
+fn rooms_go_to_the_storey_of_the_plan_that_is_shown() {
+    let env = Env::new();
+    let snapshot = env.document.snapshot();
+    let view = spatial::objects(&snapshot, archbuilder_model::types::PLAN_VIEW)
+        .into_iter()
+        .find(|v| {
+            let storey = spatial::get(&snapshot, v.header.owner.unwrap()).unwrap();
+            (spatial::storey_elevation(&snapshot, &storey) - 3.0).abs() < 1e-9
+        })
+        .unwrap();
+    env.session
+        .set_setting(
+            archbuilder_commands::annotation::VIEW_SETTING,
+            json!(view.id.to_string()),
+        )
+        .unwrap();
+    env.house();
+    env.run("archbuilder.room.place_all", json!({})).unwrap();
+    assert!(env.rooms().is_empty());
+    let snapshot = env.document.snapshot();
+    assert_eq!(
+        room::of_storey(&snapshot, view.header.owner.unwrap()).len(),
+        1
+    );
+}
+
+#[test]
 fn place_all_places_exactly_the_missing_rooms_and_a_duplicate_number_is_a_warning() {
     let env = Env::new();
     env.house();

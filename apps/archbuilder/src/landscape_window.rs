@@ -585,7 +585,7 @@ fn plants(snapshot: &Snapshot, say: &Say<'_>) -> Intent {
     Intent::new(SCHEDULE_CREATE)
         .with("name", say.text(&PLANTS))
         .with("category", "components")
-        .with("fields", json!([{"key": "type"}, {"key": "count"}]))
+        .with("fields", json!(["type", "count"]))
         .with("filter", format!("outdoor == \"{word}\""))
         .with("itemized", false)
 }

@@ -2688,6 +2688,21 @@ impl Interaction for WallInteraction {
         }
         let stepped = matches!(&action, LineAction::Invoke(i)
             if i.command == crate::shortcuts::ui::NEXT_SNAP);
+        // The name of another tool, typed while this one asks for a point.
+        let other = match &action {
+            LineAction::Submit(text) if self.names_tool(text) => Some(text.clone()),
+            _ => None,
+        };
+        let mut switch = false;
+        // The whole drawing is shown without leaving the tool.
+        if other.is_none()
+            && let LineAction::Submit(text) = &action
+            && !annotating
+            && self.line_active()
+            && self.table(cx).command(text.trim()) == Some(crate::shortcuts::ui::ZOOM_EXTENTS)
+        {
+            return self.intent(cx, &Intent::new(crate::shortcuts::ui::ZOOM_EXTENTS));
+        }
         let result = match action {
             LineAction::ClearInput => Ok(()),
             // Escape at the match prompt ends it; the shell says `*Cancel*` for the prompt.
@@ -2906,7 +2921,11 @@ impl Interaction for WallInteraction {
                 let text = self.typed(cx, &text);
                 let r = self.with_datums(cx, |tool, env, run| tool.text(env, run, &text));
                 if let Some(error) = self.datums.take_error() {
-                    self.notice_error(cx, &error);
+                    if other.is_some() && unreadable(&error) {
+                        switch = true;
+                    } else {
+                        self.notice_error(cx, &error);
+                    }
                 }
                 r
             }
@@ -2918,7 +2937,11 @@ impl Interaction for WallInteraction {
                 let r = self.with_stairs(cx, |tool, env, run| tool.text(env, run, &text));
                 // A refused answer is said here; the prompt stays.
                 if let Some(error) = self.stairs.take_error() {
-                    self.notice_error(cx, &error);
+                    if other.is_some() && unreadable(&error) {
+                        switch = true;
+                    } else {
+                        self.notice_error(cx, &error);
+                    }
                 }
                 r
             }
@@ -3031,6 +3054,12 @@ impl Interaction for WallInteraction {
             .or_else(|| self.stairs.take_error())
             .or_else(|| self.datums.take_error())
             .or_else(|| self.modify.take_error());
+        if let Some(text) = other
+            && (switch || fresh.as_ref().is_some_and(unreadable))
+        {
+            self.stop_all();
+            return self.line(cx, LineAction::Submit(text));
+        }
         if started {
             // A command that finished at once (pin, zoom extents) waits at no prompt: the key is
             // empty, and the Enter that confirms its shortcut is dropped all the same.
@@ -4573,6 +4602,30 @@ impl WallInteraction {
         };
         self.refresh_direct(cx);
         taken
+    }
+
+    /// Whether a tool that asks for something runs and `text` is the word of a drawing tool: when
+    /// the prompt cannot read it, the word ends this tool and starts the other.
+    fn names_tool(&self, text: &str) -> bool {
+        (self.tool.active()
+            || self.inserts.running()
+            || self.floors.running()
+            || self.rooms.running()
+            || self.stairs.running()
+            || self.datums.running()
+            || self.modify.running())
+            && (crate::wall_tool::is_wall_word(text)
+                || kind_named(text).is_some()
+                || is_floor_word(text)
+                || is_roof_word(text)
+                || is_room_word(text)
+                || is_stair_word(text)
+                || boundary_command(text).is_some()
+                || command_named(text).is_some()
+                || self.habit_word(text).is_some_and(|i| {
+                    i.command == archbuilder_commands::circulation::RAILING_CREATE
+                        || i.command == archbuilder_commands::circulation::RAMP_CREATE
+                }))
     }
 
     /// Whether `text` is the identifier of a command of the product.
@@ -6571,6 +6624,11 @@ fn is_stair_word(text: &str) -> bool {
         .any(|w| t.eq_ignore_ascii_case(w) || t.to_lowercase() == *w)
 }
 
+/// Whether a prompt could not read its answer at all.
+fn unreadable(error: &Error) -> bool {
+    error.code() == arc_command::error::codes::PROMPT_UNREADABLE.code
+}
+
 /// Whether `text` asks for the roof tool.
 fn is_roof_word(text: &str) -> bool {
     let t = text.trim();
@@ -7462,7 +7520,11 @@ impl WallInteraction {
         let (sketch, points) = self.floors.progress();
         let walls = cx
             .document()
-            .map(|d| archbuilder_model::floor::storey_walls(&d.snapshot(), state.storey))
+            .map(|d| {
+                let snapshot = d.snapshot();
+                let storey = self.floors.walls_storey(&snapshot, state.storey);
+                archbuilder_model::floor::storey_walls(&snapshot, storey)
+            })
             .unwrap_or_default();
         let at = if sketch {
             let mut scene = cx

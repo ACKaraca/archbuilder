@@ -63,9 +63,7 @@ impl Crane {
 
 /// The library family of the component `c`, when it is one of the building site.
 fn of_site(snapshot: &Snapshot, c: &Component) -> Option<&'static str> {
-    let kind = spatial::get(snapshot, c.family_type)?;
-    let family = loaded::FamilyType::of(&kind)?.family;
-    let family = loaded::Loaded::of(&*spatial::get(snapshot, family)?)?.family;
+    let family = loaded::family_of(snapshot, c.family_type)?;
     (library::FAMILIES.iter())
         .find(|f| f.1 == "building_site" && library::family_id(f.0) == family)
         .map(|f| f.0)

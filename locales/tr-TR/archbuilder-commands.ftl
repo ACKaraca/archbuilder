@@ -30,6 +30,8 @@ ab-cmd-element-identical = "{ $name }" aynı sınır, tip ve yükseklikle zaten 
 
 ab-cmd-project-new-label = Yeni proje
 ab-cmd-project-new-description = Bir arsa, bir bina ve seviyeleriyle birlikte üç kat içeren proje oluşturur.
+ab-cmd-storey-add-basement-label = Bodrum Ekle
+ab-cmd-storey-add-basement-description = En alt katın altına, seviyesi ve plan görünümüyle bir kat ekler.
 ab-cmd-storey-add-label = Kat ekle
 ab-cmd-storey-add-description = Binaya bir kat ve seviyesi ekler; kot verilmezse en yüksek seviyenin üzerine koyar.
 ab-cmd-storey-rename-label = Katı yeniden adlandır
@@ -156,8 +158,14 @@ ab-cmd-insert-flip-hand-label = Kanat Yönünü Çevir
 ab-cmd-insert-flip-hand-description = Kapı ve pencerelerin kanat yönünü çevirir: menteşe karşı tarafa geçer.
 ab-cmd-insert-flip-facing-label = Açılış Yönünü Çevir
 ab-cmd-insert-flip-facing-description = Kapı ve pencerelerin açılış yönünü çevirir: kanat duvarın öbür yanına açılır.
-ab-prompt-door-place = Kapı ({ $wall }): duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
-ab-prompt-window-place = Pencere ({ $wall }): duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
+ab-prompt-door-place = { $host ->
+    [none] Kapı
+   *[some] Kapı ({ $wall })
+}: duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
+ab-prompt-window-place = { $host ->
+    [none] Pencere
+   *[some] Pencere ({ $wall })
+}: duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
 ab-prompt-insert-width = Genişlik (şimdi { $width })
 ab-prompt-insert-height = Yükseklik (şimdi { $height })
 ab-prompt-insert-sill = Denizlik yüksekliği (şimdi { $sill })

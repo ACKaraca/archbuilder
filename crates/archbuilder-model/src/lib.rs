@@ -1162,6 +1162,18 @@ pub mod defaults {
             format!("Floor {n}")
         }
     }
+
+    /// The name of the `n`th storey under the ground in `language`: `Basement`, `Basement 2`,
+    /// `Bodrum Kat`, `2. Bodrum Kat`.
+    #[must_use]
+    pub fn basement(language: &str, n: usize) -> String {
+        match (turkish(language), n) {
+            (true, 1) => "Bodrum Kat".to_owned(),
+            (true, _) => format!("{n}. Bodrum Kat"),
+            (false, 1) => "Basement".to_owned(),
+            (false, _) => format!("Basement {n}"),
+        }
+    }
 }
 
 /// Registers the object types of the model in `registry`.

@@ -28,7 +28,7 @@ use archbuilder_commands::modify::{MODIFY_COPY, MODIFY_MIRROR, MODIFY_MOVE, MODI
 use archbuilder_commands::roof::{WALL_ATTACH_TOP, WALL_DETACH_TOP};
 use archbuilder_commands::room::{ROOM_PLACE, ROOM_PLACE_ALL};
 use archbuilder_commands::stair::STAIR_CREATE;
-use archbuilder_commands::structure::{STOREY_ADD, STOREY_DELETE};
+use archbuilder_commands::structure::{STOREY_ADD, STOREY_ADD_BASEMENT, STOREY_DELETE};
 use archbuilder_commands::wall::{OBJECT_DELETE, WALL_CREATE};
 
 /// A message of the application.
@@ -3445,6 +3445,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-add-basement",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-add-basement-hint",
+                            }),
+                            STOREY_ADD_BASEMENT,
+                            "storey-basement",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-delete-storey",
                             },
                             Some(Message {
@@ -4725,6 +4736,7 @@ pub fn icons() -> Vec<(String, String)> {
         "room",
         "room-all",
         "storey-add",
+        "storey-basement",
         "storey-delete",
         "select",
         "clip-copy",

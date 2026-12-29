@@ -641,7 +641,8 @@ pub fn problems_of(snapshot: &Snapshot, object: &Object, item: Insert) -> Vec<Er
     }
     if let Some((low, high)) = clear_span_of(snapshot, &wall_object) {
         let (from, to) = item.extent();
-        if from < low + SIDE_CLEARANCE || to > high - SIDE_CLEARANCE {
+        // An opening placed exactly at the limit is inside, whatever the last digit rounds to.
+        if from < low + SIDE_CLEARANCE - 1e-9 || to > high - SIDE_CLEARANCE + 1e-9 {
             out.push(
                 Error::new(codes::INSERT_OUTSIDE)
                     .with_arg("name", name.clone())

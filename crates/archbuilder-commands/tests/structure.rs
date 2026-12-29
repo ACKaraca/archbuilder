@@ -175,6 +175,18 @@ fn add_storey_puts_a_level_above_the_highest_and_selects_the_storey() {
 }
 
 #[test]
+fn a_basement_goes_under_the_lowest_storey_and_the_floors_keep_their_numbers() {
+    let env = started();
+    env.ok("archbuilder.storey.add_basement", json!({}));
+    env.ok("archbuilder.storey.add_basement", json!({}));
+    env.ok("archbuilder.storey.add", json!({}));
+    let storeys = env.storeys();
+    assert_eq!(storeys[0], ("Basement 2".to_owned(), -6.0));
+    assert_eq!(storeys[1], ("Basement".to_owned(), -3.0));
+    assert_eq!(storeys.last().unwrap(), &("Floor 3".to_owned(), 9.0));
+}
+
+#[test]
 fn add_building_makes_a_second_building_with_its_own_storey() {
     let env = started();
     let added = env.ok("archbuilder.building.add", json!({"name": "Tower"}));

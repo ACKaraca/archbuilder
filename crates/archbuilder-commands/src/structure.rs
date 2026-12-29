@@ -29,6 +29,8 @@ use crate::error::codes;
 pub const PROJECT_NEW: &str = "archbuilder.project.new";
 /// The identifier of the add-storey command.
 pub const STOREY_ADD: &str = "archbuilder.storey.add";
+/// Adds a storey below the lowest one.
+pub const STOREY_ADD_BASEMENT: &str = "archbuilder.storey.add_basement";
 /// The identifier of the rename-storey command.
 pub const STOREY_RENAME: &str = "archbuilder.storey.rename";
 /// The identifier of the delete-storey command.
@@ -147,6 +149,15 @@ pub struct AddStorey {
     /// `"3.2 m"`; else the highest level plus the default storey height.
     #[serde(default)]
     pub elevation: Option<QuantityParam>,
+}
+
+/// Parameters of `archbuilder.storey.add_basement`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddBasement {
+    /// The building; else the building of the selection, else the first building.
+    #[serde(default)]
+    pub building: Option<IdParam>,
 }
 
 /// What `archbuilder.storey.add` returns.
@@ -591,7 +602,12 @@ pub(crate) fn next_free_name(used: &[StoreyLevel], language: &str) -> String {
             types::text(&s.storey.values, storey::NAME).is_some_and(|n| names::same(n, name))
         })
     };
-    (used.len()..)
+    // The storeys above the lowest one that is not under the ground.
+    let first = used
+        .iter()
+        .filter(|s| s.elevation() > -STOREY_APART)
+        .count();
+    (first.max(1)..)
         .map(|n| defaults::floor(language, n))
         .find(|name| !taken(name))
         .unwrap_or_default()
@@ -624,6 +640,33 @@ pub(crate) fn elevation_free(
         )),
         None => Ok(()),
     }
+}
+
+/// Adds a storey under the lowest one: `Basement`, `Basement 2`, …
+fn add_basement(ctx: &mut Context<'_>, p: AddBasement) -> Result<StoreyAdded> {
+    let building = building_for(ctx, p.building)?;
+    let used = spatial::storeys(ctx.snapshot(), building);
+    let language = language(ctx);
+    let name = (1..)
+        .map(|n| defaults::basement(&language, n))
+        .find(|name| {
+            !used.iter().any(|s| {
+                types::text(&s.storey.values, storey::NAME).is_some_and(|n| names::same(n, name))
+            })
+        });
+    let lowest = used
+        .iter()
+        .map(StoreyLevel::elevation)
+        .min_by(f64::total_cmp)
+        .unwrap_or(0.0);
+    add_storey(
+        ctx,
+        AddStorey {
+            building: Some(IdParam(building)),
+            name,
+            elevation: Some(QuantityParam::Si(lowest - defaults::STOREY_HEIGHT)),
+        },
+    )
 }
 
 fn add_storey(ctx: &mut Context<'_>, p: AddStorey) -> Result<StoreyAdded> {
@@ -1415,6 +1458,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                 message_id: "ab-cmd-storey-add-description",
             },
             add_storey,
+        ),
+        spec(
+            STOREY_ADD_BASEMENT,
+            Message {
+                message_id: "ab-cmd-storey-add-basement-label",
+            },
+            Message {
+                message_id: "ab-cmd-storey-add-basement-description",
+            },
+            add_basement,
         ),
         spec(
             BUILDING_ADD,

@@ -2020,13 +2020,11 @@ fn of(key: &str) -> Option<Spec> {
                     p.push(bx(x, front, (l(0.15), h(1.0, -0.15))).of(DOORS));
                 }
             }
-            let mut out = spec(
+            spec(
                 SpecialtyEquipment,
                 both(s(6.06, 2.0, 12.2), s(2.44, 2.0, 3.0), s(2.59, 2.3, 3.0)),
                 p,
-            );
-            out.types = &[[2.99, 2.44, 2.59], [12.19, 2.44, 2.59]];
-            out
+            )
         }
         "bollard" => spec(
             SpecialtyEquipment,

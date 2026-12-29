@@ -40,6 +40,32 @@ fn a_fence_leaves_its_gates_open_and_goes_back_to_its_start() {
 }
 
 #[test]
+fn the_plant_list_holds_the_plants_alone() {
+    let env = Env::new();
+    let run = |command: &str, params| env.run(command, params).unwrap().value;
+    let loaded = run(
+        "archbuilder.family.load_library",
+        json!({"families": ["shrub", "bollard"]}),
+    );
+    for (family, x) in [(0, 0.0), (0, 3.0), (1, 6.0)] {
+        let kind = loaded["families"][family]["types"][0]["id"].clone();
+        run(
+            "archbuilder.component.place",
+            json!({"type": kind, "point": [x, 0.0]}),
+        );
+    }
+    run(
+        "archbuilder.schedule.create",
+        json!({"name": "Plants", "category": "components", "fields": ["type", "count"],
+               "filter": "outdoor == \"Plant\"", "itemized": false}),
+    );
+    let snapshot = env.snapshot();
+    let schedule = &archbuilder_model::schedule::all(&snapshot)[0];
+    let table = archbuilder_model::schedule::table(&snapshot, schedule).unwrap();
+    assert_eq!(table.rows.len(), 1, "{table:?}");
+}
+
+#[test]
 fn a_region_keeps_its_works_and_a_roof_is_made_green_once() {
     let env = Env::new();
     let run = |command: &str, params| env.run(command, params).unwrap().value;

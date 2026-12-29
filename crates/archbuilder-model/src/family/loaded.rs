@@ -611,6 +611,14 @@ pub fn place(snapshot: &Snapshot, component: &Component) -> Result<Placed> {
     })
 }
 
+/// The identifier of the family itself, the same in every document, of the family type `kind`.
+#[must_use]
+pub fn family_of(snapshot: &Snapshot, kind: ObjectId) -> Option<ObjectId> {
+    let record = FamilyType::of(&*spatial::get(snapshot, kind)?)?.family;
+    let values = &spatial::get(snapshot, record)?.values;
+    types::text(values, family::ID)?.parse().ok()
+}
+
 /// The components that use a type of `family`.
 #[must_use]
 pub fn components_of(snapshot: &Snapshot, family: ObjectId) -> Vec<Component> {

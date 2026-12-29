@@ -31,6 +31,8 @@ ab-cmd-element-identical = "{ $name }" is already there with the same outline, t
 
 ab-cmd-project-new-label = New Project
 ab-cmd-project-new-description = Creates a project with a site, a building and three storeys with their levels.
+ab-cmd-storey-add-basement-label = Add Basement
+ab-cmd-storey-add-basement-description = Adds a storey with its level and plan view under the lowest storey.
 ab-cmd-storey-add-label = Add Storey
 ab-cmd-storey-add-description = Adds a storey and its level to a building, above the highest level unless an elevation is given.
 ab-cmd-storey-rename-label = Rename Storey
@@ -157,8 +159,14 @@ ab-cmd-insert-flip-hand-label = Flip Hand
 ab-cmd-insert-flip-hand-description = Flips the hand of doors and windows: the hinge moves to the other side.
 ab-cmd-insert-flip-facing-label = Flip Facing
 ab-cmd-insert-flip-facing-description = Flips the facing of doors and windows: the leaf swings to the other side of the wall.
-ab-prompt-door-place = Door on { $wall }: click a wall or type a distance ({ $width } x { $height })
-ab-prompt-window-place = Window on { $wall }: click a wall or type a distance ({ $width } x { $height })
+ab-prompt-door-place = { $host ->
+    [none] Door
+   *[some] Door on { $wall }
+}: click a wall or type a distance ({ $width } x { $height })
+ab-prompt-window-place = { $host ->
+    [none] Window
+   *[some] Window on { $wall }
+}: click a wall or type a distance ({ $width } x { $height })
 ab-prompt-insert-width = Width (now { $width })
 ab-prompt-insert-height = Height (now { $height })
 ab-prompt-insert-sill = Sill height (now { $sill })

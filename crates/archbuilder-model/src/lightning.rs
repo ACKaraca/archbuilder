@@ -317,6 +317,13 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Whether the ring is large enough, or the rods make up for what it lacks: a rod for each
+    /// conductor that goes down is half as long as the mean radius is short.
+    #[must_use]
+    pub fn reaches(&self) -> bool {
+        self.radius + 2.0 * ROD >= self.reach
+    }
+
     /// The length of the conductors for `part`, in meters.
     #[must_use]
     pub fn length(&self, part: Part) -> f64 {

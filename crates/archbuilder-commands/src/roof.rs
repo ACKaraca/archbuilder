@@ -278,7 +278,7 @@ fn picked(
     walls: Option<&[IdParam]>,
     picks: Option<&[[f64; 2]]>,
 ) -> Result<Option<Vec<(ObjectId, archbuilder_model::wall::Wall)>>> {
-    let all = floor::storey_walls(ctx.snapshot(), storey);
+    let all = floor::storey_walls(ctx.snapshot(), floor::roof_storey(ctx.snapshot(), storey).0);
     let no_loop = || Error::new(codes::FLOOR_NO_LOOP);
     let by_id = |id: ObjectId| {
         all.iter()
@@ -390,11 +390,12 @@ pub(crate) fn create_roof(ctx: &mut Context<'_>, p: CreateRoof) -> Result<RoofCr
             .as_ref()
             .and_then(|w| {
                 let snapshot = ctx.snapshot();
+                let down = floor::roof_storey(snapshot, storey).1;
                 w.iter()
                     .filter_map(|(id, _)| {
                         let object = spatial::get(snapshot, *id)?;
                         archbuilder_model::wall::Wall::of(snapshot, &object)
-                            .map(|w| w.base_offset + w.height)
+                            .map(|w| w.base_offset + w.height - down)
                     })
                     .reduce(f64::max)
             })

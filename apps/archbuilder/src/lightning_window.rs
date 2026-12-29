@@ -371,7 +371,7 @@ fn layout(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
         ));
         for (message, value, limit, holds) in [
             (&RESISTANCE, laid.resistance, OHMS, laid.resistance <= OHMS),
-            (&RADIUS, laid.radius, laid.reach, laid.radius >= laid.reach),
+            (&RADIUS, laid.radius, laid.reach, laid.reaches()),
         ] {
             let words = [
                 ("value", say.number(value, 1)),

@@ -572,22 +572,22 @@ impl Source<'_> {
             .map_or(Cell::Empty, Cell::Text)
     }
 
-    /// A text of the upkeep of a component.
-    /// Whether a component is a plant, a vehicle or for parking, in the language of the project.
+    /// Whether a component is a plant, a vehicle, for parking or for the building site, in the
+    /// language of the project.
     fn outdoor(&self) -> Cell {
         let Some(Some(arc_doc::Value::Reference(id))) =
             (self.object.values).get(types::component::FAMILY_TYPE)
         else {
             return Cell::Empty;
         };
-        crate::spatial::get(self.snapshot, *id)
-            .and_then(|t| t.header.owner)
+        crate::family::loaded::family_of(self.snapshot, *id)
             .and_then(crate::family::library::outdoor_group)
             .map_or(Cell::Empty, |g| {
                 Cell::Text(crate::family::library::outdoor_word(self.snapshot, g).to_owned())
             })
     }
 
+    /// A text of the upkeep of a component.
     fn upkeep(&self, of: impl FnOnce(crate::maintenance::Upkeep) -> Option<String>) -> Cell {
         of(crate::maintenance::Upkeep::of(self.object)).map_or(Cell::Empty, Cell::Text)
     }

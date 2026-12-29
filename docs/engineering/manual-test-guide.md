@@ -1807,6 +1807,16 @@ level. **Expect:** the old conductors are replaced.
 Open **Measured Room**, **Floor Heating**, **Elevator Traffic**, **Vehicles**, **In a Photograph**, **Masonry Check** and **Room Acoustics**.
 **Expect:** each opens a window that names what it needs when the project does not have it, and gives results when it does.
 
+### 5.120 An apartment block by hand
+
+1. In a new project press **Add Basement** on the Manage tab. **Expect:** a storey named "Basement" under the ground floor. Open its plan and
+   draw walls, a floor and a stair.
+2. Type `wall`, give one point, and type `floor`. **Expect:** the floor tool starts. Type `ZE`. **Expect:** the whole drawing, and the tool goes on.
+3. Open the empty plan above. **Expect:** the walls of the basement show through. Draw the walls and press **All rooms**. **Expect:** the rooms
+   are on this storey, each name in the middle of its room.
+4. On the top level without walls start **Roof** and click inside the building. **Expect:** a roof on the walls of the storey below.
+5. Press **+** beside Sheets. **Expect:** the new sheet opens. Drag two plans onto it.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
