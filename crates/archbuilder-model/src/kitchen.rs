@@ -262,6 +262,10 @@ fn stretches(sheets: &[Sheet]) -> Vec<Vec<(f64, f64)>> {
 }
 
 /// The walls the units stand along; none when no wall has room.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one search over the walls and their corners"
+)]
 fn legs<'a>(sheets: &'a [Sheet], shape: Shape) -> Vec<Leg<'a>> {
     let n = sheets.len();
     let open = stretches(sheets);
@@ -392,7 +396,7 @@ fn fill(length: f64, widths: &[usize]) -> Vec<f64> {
     for at in 1..=steps {
         for w in widths.iter().filter(|w| **w <= at) {
             if let Some((count, _)) = best[at - w]
-                && best[at].is_none_or(|b| count + 1 <= b.0)
+                && best[at].is_none_or(|b| count < b.0)
             {
                 best[at] = Some((count + 1, *w));
             }
@@ -484,6 +488,7 @@ fn window(sheet: &Sheet, from: f64, to: f64) -> Option<f64> {
 }
 
 /// What stands on the floor along each leg.
+#[allow(clippy::too_many_lines, reason = "one unit after the other")]
 fn floor_units(legs: &[Leg<'_>], wanted: Wanted) -> Option<Vec<Run>> {
     let hob = if wanted.tall_oven {
         Unit::HobDrawers

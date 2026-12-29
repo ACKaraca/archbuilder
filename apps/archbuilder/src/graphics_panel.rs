@@ -787,6 +787,23 @@ impl GraphicsPanel {
     }
 }
 
+/// The button that makes a presentation view of the section or elevation `view`.
+fn present(ui: &mut Ui, localize: &dyn Localize, view: &Object, actions: &mut Vec<Intent>) {
+    let drawn = archbuilder_model::model_view::ModelView::from_values(&view.values)
+        .is_some_and(|v| v.is_drawing());
+    let label = say(localize, PRESENT.message_id);
+    if drawn
+        && kit::action(ui, "sun-study", &label, true)
+            .on_hover_text(say(localize, PRESENT_HINT.message_id))
+            .clicked()
+    {
+        actions.push(
+            Intent::new(archbuilder_commands::model_view::VIEW_PRESENT)
+                .with("view", view.id.to_string()),
+        );
+    }
+}
+
 /// The crop of a plan view and the views made from it, each from the selected elements.
 fn parts(
     ui: &mut Ui,
@@ -815,19 +832,7 @@ fn parts(
         if kit::action(ui, "search", &label, !elements.is_empty()).clicked() {
             actions.push(fitted(archbuilder_commands::crop::VIEW_CREATE_CALLOUT));
         }
-        let drawn = archbuilder_model::model_view::ModelView::from_values(&view.values)
-            .is_some_and(|v| v.is_drawing());
-        let label = say(localize, PRESENT.message_id);
-        if drawn
-            && kit::action(ui, "sun-study", &label, true)
-                .on_hover_text(say(localize, PRESENT_HINT.message_id))
-                .clicked()
-        {
-            actions.push(
-                Intent::new(archbuilder_commands::model_view::VIEW_PRESENT)
-                    .with("view", view.id.to_string()),
-            );
-        }
+        present(ui, localize, view, actions);
         return;
     }
     let room = selection

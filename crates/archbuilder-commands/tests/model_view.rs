@@ -445,8 +445,9 @@ fn a_stair_behind_the_south_wall_is_not_drawn_in_the_south_elevation() {
     let object = spatial::get(&s, south).unwrap();
     let drawing = plan::build_vertical(&s, &object, &Filter::default(), &Cancel::new()).unwrap();
     // Hidden-line removal culls what stands behind the wall: only slivers of the stair's feet
-    // that lie on the wall's own bottom line (the ground) remain, none above it.
-    let rise = drawing
+    // that lie on the wall's own bottom line (the ground) remain, and the end of its railing over
+    // the top of the wall.
+    let lowest = drawing
         .links
         .iter()
         .zip(&drawing.list.primitives)
@@ -455,9 +456,10 @@ fn a_stair_behind_the_south_wall_is_not_drawn_in_the_south_elevation() {
             arc_draft::display::Shape::Stroke { curve, .. } => curve.bounding_box(),
             _ => None,
         })
-        .map(|b| b.max().y)
-        .fold(0.0_f64, f64::max);
-    assert!(rise < 1e-3, "{rise}");
+        .filter(|b| b.max().y > 1e-3)
+        .map(|b| b.min().y)
+        .fold(f64::INFINITY, f64::min);
+    assert!(lowest > 3.0 - 1e-3, "{lowest}");
     assert!(drawing.links.iter().any(|l| l.source == walls[0]));
 }
 

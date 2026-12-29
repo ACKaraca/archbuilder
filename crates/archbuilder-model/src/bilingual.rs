@@ -90,7 +90,7 @@ impl Words {
         if second.language.is_empty() || same(&second.language, language) {
             return None;
         }
-        let turkish = [language, &second.language].map(|l| defaults::turkish(l));
+        let turkish = [language, &second.language].map(defaults::turkish);
         // The list is between Turkish and English; the sheets are in one of them.
         let known = turkish[0] || same(&second.language, "tr");
         let known = known && (turkish[1] || same(&second.language, "en"));

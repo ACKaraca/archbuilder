@@ -250,7 +250,7 @@ fn layers(
         if (per - 1.0).abs() > 1e-9 {
             by.push(per);
         }
-        let asked = if at == 1 && by.first().is_none() {
+        let asked = if at == 1 && by.is_empty() {
             (Measure::Volume, share[at] * per)
         } else {
             (Measure::Area, share[at] * per)

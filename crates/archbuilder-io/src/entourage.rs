@@ -7,7 +7,7 @@ use arc_base::math::{Point3, Vector3};
 use arc_doc::Snapshot;
 use arc_mesh::TriMesh;
 use archbuilder_model::site_region::{ground, height};
-use archbuilder_model::{model_view, room, spatial};
+use archbuilder_model::{model_view, room, spatial, topo};
 
 use crate::photo::{Scene, Skin};
 
@@ -16,9 +16,9 @@ const ROOM: f64 = 8.0;
 /// The most figures of a picture.
 const MOST: usize = 200;
 /// The sides of a round part.
-const SIDES: u32 = 12;
+const SIDES: u32 = 20;
 /// The rings of a ball between its poles.
-const RINGS: u32 = 7;
+const RINGS: u32 = 11;
 /// The color of a person, linear.
 const PERSON: [f64; 3] = [0.30, 0.32, 0.36];
 /// The colors of a trunk and of leaves, linear.
@@ -72,14 +72,28 @@ pub(crate) fn figures(
     for building in spatial::buildings(snapshot) {
         for storey in spatial::storeys(snapshot, building.id) {
             for entry in room::of_storey(snapshot, storey.storey.id) {
-                let at = room::interior_point(&entry.footprint.polygon);
-                if let Some(p) = at.filter(|_| entry.area().is_some_and(|a| a >= ROOM)) {
-                    all.push(Figure {
-                        tree: false,
-                        foot: [p[0], p[1], entry.base],
-                        tall: if all.len() % 2 == 0 { 1.75 } else { 1.65 },
-                    });
-                }
+                let polygon = &entry.footprint.polygon;
+                let middle = room::interior_point(polygon)
+                    .filter(|_| entry.area().is_some_and(|a| a >= ROOM));
+                let Some(middle) = middle else {
+                    continue;
+                };
+                // Where the middle of the room is cut away, someone stands toward a corner.
+                let corners = polygon
+                    .iter()
+                    .map(|c| [0, 1].map(|k: usize| c[k] + (middle[k] - c[k]) * 0.4))
+                    .filter(|p| topo::contains(polygon, *p));
+                let tall = if all.len() % 2 == 0 { 1.75 } else { 1.65 };
+                all.extend(
+                    std::iter::once(middle)
+                        .chain(corners)
+                        .map(|p| Figure {
+                            tree: false,
+                            foot: [p[0], p[1], entry.base],
+                            tall,
+                        })
+                        .find(|f| section.is_none_or(|s| f.inside(s))),
+                );
             }
         }
     }

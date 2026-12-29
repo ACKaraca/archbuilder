@@ -128,6 +128,7 @@ fn standing(ctx: &Context<'_>, entry: &room::Entry, storey: ObjectId) -> Vec<Obj
         .collect()
 }
 
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn lay_out(ctx: &mut Context<'_>, p: LayOut) -> Result<LaidOut> {
     let is = |id: &ObjectId| spatial::type_of(ctx.snapshot(), *id).as_deref() == Some(ROOM);
     let id = match p.room {
