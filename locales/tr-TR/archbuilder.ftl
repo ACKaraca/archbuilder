@@ -4054,7 +4054,7 @@ ab-lateral-cracked = Beton çatlamış sayılsın
 ab-lateral-terrain = Arazi
 ab-lateral-keep = Uygula
 ab-lateral-copy = Tablo Olarak Kopyala
-ab-lateral-limits = Tasarım sırasında eşdeğer deprem yüküyle ilk kontroldür. İnşaat mühendisinin hesabının yerine geçmez.
+ab-lateral-limits = Tasarım sırasında ilk kontroldür. İnşaat mühendisinin hesabının yerine geçmez.
 ab-lateral-sea = Açık deniz
 ab-lateral-lakes = Göl ve engelsiz düzlük
 ab-lateral-open = Açık arazi
@@ -4077,6 +4077,26 @@ ab-lateral-finding-open = Döşemenin üçte birinden çoğu boşluk.
 ab-lateral-finding-notched = Döşemede iki yönde de beşte birden büyük çıkıntı ya da girinti var.
 ab-lateral-finding-hanging = Altında taşıyan olmadan bu katta başlayan kolon ya da duvar var.
 ab-lateral-finding-drift = Kat, alttaki kata göre izin verilenden çok ötelenir.
+ab-lateral-snow-load = Çatı ve açık döşemelerdeki kar: { $snow } kN
+ab-lateral-shear = Kat kesme kuvveti (mod birleştirme): X { $x } kN · Y { $y } kN
+ab-lateral-swing = Öteleme (mod birleştirme): X ‰{ $x } · Y ‰{ $y } (kat yüksekliğine oran)
+ab-lateral-modes = Titreşim Modları ve Spektrum
+ab-lateral-mode = { $number } · { $period } s
+ab-lateral-mode-line = kütle X %{ $x } · Y %{ $y } · dönme %{ $turn }
+ab-lateral-response = Taban kuvveti (mod birleştirme): X { $x } kN · Y { $y } kN
+ab-lateral-raised = Yönetmeliğin alt sınırı için büyütme: X { $x } · Y { $y }
+ab-lateral-ground = Temel Altı Zemin Basıncı
+ab-lateral-ground-none = Binayı taşıyan temel yok. Kolon ve duvarların altına tekil, sürekli ya da radye temel yerleştirin.
+ab-lateral-ground-line = { $load } kN · { $pressure } / { $quake } kN/m²
+ab-lateral-ground-piles = { $load } kN, kazıklı
+ab-lateral-ground-note = Yük, düşey yükte ve depremde basınç. Temelin üstündeki toprak sayılmaz; zemin dayanımı zemin etüdünden alınır.
+ab-lateral-ground-good = Zemin taşıyor.
+ab-lateral-ground-pressed = Basınç zeminin taşıdığından fazla. Temeli büyütün.
+ab-lateral-ground-tips = Depremde yük temelin dışına düşüyor. Temeli büyütün ya da komşu temele bağlayın.
+ab-lateral-ground-on-piles = Yalnız yük söylenir; kazıklar ayrıca hesaplanmalı.
+ab-lateral-snow = Zemindeki kar yükü (kN/m²)
+ab-lateral-bearing = Zemin dayanımı, düşey yük (kN/m²)
+ab-lateral-bearing-quake = Zemin dayanımı, deprem (kN/m²)
 
 ## Free forms
 

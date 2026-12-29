@@ -3834,7 +3834,7 @@ ab-lateral-cracked = Concrete is cracked
 ab-lateral-terrain = Terrain
 ab-lateral-keep = Apply
 ab-lateral-copy = Copy as Table
-ab-lateral-limits = A first check with equivalent static forces while designing. It does not replace the calculation of a structural engineer.
+ab-lateral-limits = A first check while designing. It does not replace the calculation of a structural engineer.
 ab-lateral-sea = Open sea
 ab-lateral-lakes = Lakes and flat land without obstacles
 ab-lateral-open = Open country
@@ -3857,6 +3857,26 @@ ab-lateral-finding-open = More than a third of the floor is open.
 ab-lateral-finding-notched = The floor juts out or is cut in by more than a fifth in both directions.
 ab-lateral-finding-hanging = Columns or walls begin on this floor with nothing under them.
 ab-lateral-finding-drift = The floor moves more than allowed against the one below.
+ab-lateral-snow-load = Snow on roofs and open floors: { $snow } kN
+ab-lateral-shear = Shear below this floor, modes: X { $x } kN · Y { $y } kN
+ab-lateral-swing = Movement, modes: X { $x } ‰ · Y { $y } ‰ of the height
+ab-lateral-modes = Vibration Modes and Spectrum
+ab-lateral-mode = { $number } · { $period } s
+ab-lateral-mode-line = mass X { $x } % · Y { $y } % · turn { $turn } %
+ab-lateral-response = Response at the ground: X { $x } kN · Y { $y } kN
+ab-lateral-raised = Raised to the least of the code: X { $x } · Y { $y } times
+ab-lateral-ground = Pressure under the Foundations
+ab-lateral-ground-none = No foundation carries the building. Place footings, strips or a raft under the columns and walls.
+ab-lateral-ground-line = { $load } kN · { $pressure } / { $quake } kN/m²
+ab-lateral-ground-piles = { $load } kN on piles
+ab-lateral-ground-note = Load, pressure standing and in an earthquake. The ground over the footing is not counted; what the ground takes comes from the soil report.
+ab-lateral-ground-good = The ground takes it.
+ab-lateral-ground-pressed = It presses more than the ground takes. Make the footing larger.
+ab-lateral-ground-tips = The load falls outside the footing in an earthquake. Make it larger or tie it to the next one.
+ab-lateral-ground-on-piles = Only the load is told; the piles need a design of their own.
+ab-lateral-snow = Snow on the ground (kN/m²)
+ab-lateral-bearing = The ground takes, standing (kN/m²)
+ab-lateral-bearing-quake = The ground takes, earthquake (kN/m²)
 
 ## Free forms
 
