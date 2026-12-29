@@ -1121,8 +1121,11 @@ fn an_end_of_a_member_moves_and_the_other_stays() {
     close(after.start_z, before.start_z);
     close(after.end_z, 5.0);
     assert!(
-        env.run(end, json!({"member": beam, "end": "start", "to": [6.0, 5.0]}))
-            .is_err()
+        env.run(
+            end,
+            json!({"member": beam, "end": "start", "to": [6.0, 5.0]})
+        )
+        .is_err()
     );
 }
 
@@ -1176,4 +1179,136 @@ fn the_setting_out_puts_alike_columns_together_and_says_how_the_grid_divides_the
             assert!((-drawn.height - 1.0e-6..=0.0).contains(&p[1]));
         }
     }
+}
+
+#[test]
+fn a_beam_with_a_kink_carries_its_section_and_its_bars_around_the_corner() {
+    let env = Env::new();
+    let beam = run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [0.0, 0.0], "end": [6.0, 0.0], "section": "300x500"}),
+    )["member"]
+        .clone();
+    let level = body(&env, id(&beam));
+    let crank = "archbuilder.beam.crank";
+    run(
+        &env,
+        crank,
+        json!({"beams": [beam], "at": [3.0, 0.2], "up": 1.5}),
+    );
+    let bent = body(&env, id(&beam));
+    let two = 2.0 * 3.0_f64.hypot(1.5);
+    assert!((bent.length - two).abs() < 0.3, "{} {two}", bent.length);
+    assert!(bent.z.1 > level.z.1 + 1.0 && bent.solids.len() == 1);
+    close(bent.solids[0].volume(), bent.volume);
+    // The bars turn with it, and the ties stand square to the part they are in.
+    let made = run(&env, "archbuilder.rebar.cage", json!({"hosts": [beam]}));
+    let s = env.snapshot();
+    let sets = made["members"].as_array().unwrap();
+    let long = rebar::bars(&s, &spatial::get(&s, id(&sets[0])).unwrap());
+    assert!(
+        long.iter()
+            .all(|b| b.path.len() == 3 && b.bend.code == "99")
+    );
+    let ties = rebar::bars(&s, &spatial::get(&s, id(&sets[1])).unwrap());
+    let inside = bent.solids[0].bounding_box();
+    for p in long.iter().chain(&ties).flat_map(|b| &b.path) {
+        assert!(p.z > inside.min().z && p.z < inside.max().z);
+    }
+    // Mirrored in plan it keeps its height; a kink to the side changes sides.
+    run(
+        &env,
+        crank,
+        json!({"beams": [beam], "at": [3.0, 0.0], "up": 0.0, "side": 1.0}),
+    );
+    assert_eq!(beam_of(&env, id(&beam)).kinks.len(), 1);
+    run(
+        &env,
+        "archbuilder.modify.mirror",
+        json!({"objects": [beam], "axis": [[0.0, 0.0], [1.0, 0.0]], "keep": false}),
+    );
+    close(beam_of(&env, id(&beam)).kinks[0].side, -1.0);
+    // Two kinks a hand apart on a steep peak would fold the section over; the end is no place for
+    // one.
+    run(
+        &env,
+        crank,
+        json!({"beams": [beam], "at": [3.0, 0.0], "up": 3.0}),
+    );
+    for at in [[3.1, 0.0], [6.0, 0.0]] {
+        assert!(
+            env.run(crank, json!({"beams": [beam], "at": at, "up": 3.0}))
+                .is_err()
+        );
+    }
+    run(&env, crank, json!({"beams": [beam], "remove": true}));
+    close(body(&env, id(&beam)).volume, level.volume);
+}
+
+#[test]
+fn the_check_names_missing_bars_and_what_the_forces_need() {
+    let env = Env::new();
+    let mut columns = Vec::new();
+    for x in [0.0, 6.0] {
+        columns.push(
+            run(
+                &env,
+                "archbuilder.column.create",
+                json!({"at": [x, 0.0], "section": "300x300", "height": 3.0}),
+            )["member"]
+                .clone(),
+        );
+    }
+    let beam = run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [0.0, 0.0], "end": [6.0, 0.0], "section": "300x500",
+               "start_z": 3.0, "end_z": 3.0}),
+    )["member"]
+        .clone();
+    let check = "archbuilder.rebar.check";
+    let row = |report: &Json, element: &Json, place: &str| -> Json {
+        report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["element"] == *element && r["place"] == place)
+            .unwrap()
+            .clone()
+    };
+    let report = run(&env, check, json!({}));
+    assert_eq!(report["forces"], false);
+    assert_eq!(row(&report, &beam, "bottom")["verdict"], "missing");
+    run(
+        &env,
+        "archbuilder.rebar.cage",
+        json!({"hosts": [beam, columns[0], columns[1]]}),
+    );
+    let report = run(&env, check, json!({}));
+    // Three bars of 16 mm at the underside.
+    let bottom = row(&report, &beam, "bottom");
+    close(bottom["given"].as_f64().unwrap(), 3.0 * 2.010_619_298);
+    assert_eq!(bottom["verdict"], "enough", "{bottom}");
+    assert!(bottom["needed"].is_null());
+    // A heavy load asks for more than there is.
+    run(
+        &env,
+        "archbuilder.load.create",
+        json!({"hosts": [beam], "fz": -80.0e3, "kind": "line", "category": "dead"}),
+    );
+    let report = run(&env, check, json!({}));
+    assert_eq!(report["forces"], true);
+    let bottom = row(&report, &beam, "bottom");
+    assert_eq!(bottom["verdict"], "forces", "{bottom}");
+    let needed = bottom["needed"].as_f64().unwrap();
+    assert!((8.0..40.0).contains(&needed), "{bottom}");
+    // A thin base slides.
+    let wall = run(
+        &env,
+        "archbuilder.retaining_wall.create",
+        json!({"points": [[0.0, 10.0], [5.0, 10.0]], "height": 3.0, "width": 1.0, "toe": 0.2}),
+    );
+    let report = run(&env, check, json!({}));
+    assert_eq!(report["walls"][0]["stands"], false, "{wall}");
 }

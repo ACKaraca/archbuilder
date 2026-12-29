@@ -5,7 +5,9 @@
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use archbuilder_model::foundation::{Foundation, FoundationKind};
-use archbuilder_model::rebar::{BarLayout, Grade, Hook, MeshFace, Rebar, bars};
+use archbuilder_model::rebar::{
+    BarLayout, Grade, Hook, MeshFace, Rebar, USUAL_CONCRETE, bars, strength_of,
+};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{BEAM, COLUMN, FLOOR, FOUNDATION, REBAR, WALL};
 use schemars::JsonSchema;
@@ -164,7 +166,9 @@ fn set_of(ctx: &Context<'_>, p: &RebarParams, host: ObjectId, layout: BarLayout)
         if p.extension.is_some() {
             return Err(invalid());
         }
-        set.extension = set.lap();
+        let concrete = spatial::get(ctx.snapshot(), host)
+            .map_or(USUAL_CONCRETE, |o| strength_of(ctx.snapshot(), &o));
+        set.extension = set.lap(concrete);
     }
     Ok(set)
 }

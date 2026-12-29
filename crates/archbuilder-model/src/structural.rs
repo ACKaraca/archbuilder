@@ -54,6 +54,10 @@ pub const HOLE_RANGE: (f64, f64) = (0.01, 20.0);
 const HOLE_RANGE_UP: (f64, f64) = (-HOLE_RANGE.1, HOLE_RANGE.1);
 /// The most holes through one beam.
 pub const MAX_HOLES: usize = 100;
+/// The most kinks of one beam.
+pub const MAX_KINKS: usize = 20;
+/// Where a kink can be, as a part of the plan line.
+pub const KINK_PARTS: (f64, f64) = (0.01, 0.99);
 /// The sides of the polygon a round hole is made of.
 const HOLE_SIDES: u32 = 24;
 /// A column that leans, or a beam that bends, by less than this is straight.
@@ -253,6 +257,60 @@ pub(crate) fn radians(values: &[Option<Value>], at: usize) -> f64 {
 
 fn within(v: f64, (lo, hi): (f64, f64)) -> bool {
     v.is_finite() && v >= lo && v <= hi
+}
+
+/// A point where the axis of a beam breaks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Kink {
+    /// Where it is, as a part of the plan line from the start to the end.
+    pub part: f64,
+    /// How far the axis lies above the line between the ends there.
+    pub up: f64,
+    /// How far it lies to the left of that line in plan, seen from the start.
+    pub side: f64,
+}
+
+/// The kinks of a beam's record, in the order of their places.
+fn kinks_of(values: &[Option<Value>]) -> Vec<Kink> {
+    let Some(Some(Value::List(items))) = values.get(beam::KINKS) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Kink> = items
+        .iter()
+        .take(MAX_KINKS)
+        .filter_map(|item| {
+            let Value::Record(r) = item else { return None };
+            let Some(Some(Value::F64(part))) = r.first() else {
+                return None;
+            };
+            Some(Kink {
+                part: *part,
+                up: types::meters(r, 1)?,
+                side: types::meters(r, 2)?,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.part.total_cmp(&b.part));
+    out
+}
+
+/// The value of the field that keeps `kinks`; `None` without any.
+#[must_use]
+pub fn kinks_value(kinks: &[Kink]) -> Option<Value> {
+    (!kinks.is_empty()).then(|| {
+        Value::List(
+            kinks
+                .iter()
+                .map(|k| {
+                    Value::Record(vec![
+                        Some(Value::F64(k.part)),
+                        Some(types::length(k.up)),
+                        Some(types::length(k.side)),
+                    ])
+                })
+                .collect(),
+        )
+    })
 }
 
 /// The holes of a beam's record.
@@ -491,6 +549,8 @@ pub struct Beam {
     pub bend: f64,
     /// The holes through a straight beam.
     pub holes: Vec<Hole>,
+    /// The points where a beam that is not on an arc breaks, from the start.
+    pub kinks: Vec<Kink>,
 }
 
 impl Beam {
@@ -513,6 +573,7 @@ impl Beam {
             cut_back: !matches!(values.get(beam::CUT_BACK), Some(Some(Value::Bool(false)))),
             bend: m(beam::BEND).unwrap_or(0.0),
             holes: holes_of(values),
+            kinks: kinks_of(values),
         })
     }
 
@@ -561,6 +622,21 @@ impl Beam {
             && within(self.end_extension, EXTENSION_RANGE)
             && within(self.axis_length(), LENGTH_RANGE)
             && self.bend.abs() <= self.plan_length() / 2.0 + STRAIGHT
+            && self.kinks.iter().all(|k| {
+                within(k.part, KINK_PARTS)
+                    && within(k.up, OFFSET_RANGE)
+                    && within(k.side, BEND_RANGE)
+            })
+            && self
+                .kinks
+                .windows(2)
+                .all(|k| k[1].part - k[0].part >= KINK_PARTS.0 - 1.0e-9)
+    }
+
+    /// Whether the axis is one straight line.
+    #[must_use]
+    pub fn is_straight(&self) -> bool {
+        self.bend.abs() <= STRAIGHT && self.kinks.is_empty()
     }
 
     /// The distance between the ends in plan.
@@ -573,6 +649,21 @@ impl Beam {
     /// ends, or the points of the arc, no chord of it farther than [`CHORD`] from the curve.
     #[must_use]
     pub fn axis(&self, level: f64) -> Vec<Point3> {
+        if self.bend.abs() <= STRAIGHT && !self.kinks.is_empty() {
+            let run = [self.end[0] - self.start[0], self.end[1] - self.start[1]];
+            let long = self.plan_length().max(STRAIGHT);
+            let at = |part: f64, up: f64, side: f64| {
+                Point3::new(
+                    self.start[0] + run[0] * part - run[1] / long * side,
+                    self.start[1] + run[1] * part + run[0] / long * side,
+                    level + self.start_z + (self.end_z - self.start_z) * part + up,
+                )
+            };
+            return std::iter::once(at(0.0, 0.0, 0.0))
+                .chain(self.kinks.iter().map(|k| at(k.part, k.up, k.side)))
+                .chain([at(1.0, 0.0, 0.0)])
+                .collect();
+        }
         let mut plan = if self.bend.abs() > STRAIGHT {
             let bulge = -2.0 * self.bend / self.plan_length().max(STRAIGHT);
             crate::floor::flatten_edge(self.start, self.end, bulge, CHORD)
@@ -596,7 +687,11 @@ impl Beam {
     /// The beam under the plane motion `xf`.
     #[must_use]
     pub fn moved(&self, xf: &Xform) -> Self {
+        let mut kinks = self.kinks.clone();
         let (rotation, justify_y, bend) = if xf.reflects() {
+            for k in &mut kinks {
+                k.side = -k.side;
+            }
             use LateralJustification as J;
             let other = match self.justify_y {
                 J::Left => J::Right,
@@ -613,6 +708,7 @@ impl Beam {
             rotation,
             justify_y,
             bend,
+            kinks,
             ..self.clone()
         }
     }
@@ -960,9 +1056,19 @@ fn bent(
         Some(*path.get(k)? + d - before * (d.dot(&n) / before.dot(&n)))
     };
     let along = |x: f64, y: f64, rolled: bool| -> Option<Vec<Point3>> {
-        (0..path.len()).map(|k| corner(k, x, y, rolled)).collect()
+        let line: Vec<Point3> = (0..path.len())
+            .map(|k| corner(k, x, y, rolled))
+            .collect::<Option<_>>()?;
+        // A part shorter than its miters would run backward.
+        line.windows(2)
+            .zip(&ways)
+            .all(|(p, w)| (p[1] - p[0]).dot(w) > 0.0)
+            .then_some(line)
     };
     let axis = along(0.0, 0.0, true)?;
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        along(x * s.width / 2.0, y * s.depth / 2.0, true)?;
+    }
     let rings: Vec<Vec<Vec<Point3>>> = (0..path.len())
         .map(|k| {
             s.loops()
@@ -1154,12 +1260,14 @@ fn shortened(mut path: Vec<Point3>, mut cut: f64) -> Option<Vec<Point3>> {
     None
 }
 
-/// The body of a beam on an arc, with the cuts against columns and the extensions of
+/// The body of a beam on an arc or with kinks, with the cuts against columns and the extensions of
 /// [`beam_ends`] measured along it.
 fn arched(snapshot: &Snapshot, b: &Beam, s: &Section, level: f64) -> Option<Body> {
     // The radius of the axis; a section as wide as it would fold over at the middle.
     let half = b.plan_length() / 2.0;
-    if (half * half + b.bend * b.bend) / (2.0 * b.bend.abs()) <= s.width.max(s.depth) {
+    if b.bend.abs() > STRAIGHT
+        && (half * half + b.bend * b.bend) / (2.0 * b.bend.abs()) <= s.width.max(s.depth)
+    {
         return None;
     }
     let mut path = b.axis(level);
@@ -1182,7 +1290,7 @@ fn arched(snapshot: &Snapshot, b: &Beam, s: &Section, level: f64) -> Option<Body
 fn beam_body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
     let b = Beam::from_values(&object.values)?;
     let s = section(snapshot, b.section)?;
-    if b.bend.abs() > STRAIGHT {
+    if !b.is_straight() {
         return arched(snapshot, &b, &s, level_of(snapshot, object)?);
     }
     let level = level_of(snapshot, object)?;
@@ -1257,7 +1365,7 @@ fn pierce(body: &mut Body, start: Point3, hole: &Hole) -> bool {
 #[must_use]
 pub fn takes_hole(snapshot: &Snapshot, object: &Object, hole: &Hole) -> bool {
     let read = || {
-        let b = Beam::from_values(&object.values).filter(|b| b.bend.abs() <= STRAIGHT)?;
+        let b = Beam::from_values(&object.values).filter(Beam::is_straight)?;
         let level = level_of(snapshot, object)?;
         let start = Point3::new(b.start[0], b.start[1], level + b.start_z);
         Some((beam_body(snapshot, object)?, start))
@@ -1422,6 +1530,11 @@ pub fn moved_values(key: &str, values: &[Option<Value>], xf: &Xform) -> Option<V
         BEAM => vec![(beam::BEND, Beam::from_values(values)?.moved(xf).bend)],
         _ => Vec::new(),
     };
+    if key == BEAM
+        && let Some(slot @ Some(_)) = out.get_mut(beam::KINKS)
+    {
+        *slot = kinks_value(&Beam::from_values(values)?.moved(xf).kinks);
+    }
     for (at, length) in late {
         if let Some(slot @ Some(_)) = out.get_mut(at) {
             *slot = Some(types::length(length));
@@ -1471,7 +1584,7 @@ pub fn valid(snapshot: &Snapshot, key: &str, object: &Object) -> bool {
         BEAM => Beam::from_values(&object.values).is_some_and(|b| {
             b.sizes_ok()
                 && section(snapshot, b.section).is_some()
-                && (b.bend.abs() <= STRAIGHT || plain_body(snapshot, object).is_some())
+                && (b.is_straight() || plain_body(snapshot, object).is_some())
         }),
         _ => true,
     }
@@ -1482,6 +1595,23 @@ pub(crate) fn capital_fields() -> Vec<FieldDecl> {
     ["capital_size", "capital_depth", "drop_size", "drop_depth"]
         .map(|name| types::optional_length(name, CAPITAL_RANGE))
         .to_vec()
+}
+
+/// The late field of a beam's kinks.
+pub(crate) fn kinks_field() -> FieldDecl {
+    FieldDecl::new(
+        "kinks",
+        ValueType::List(Box::new(ValueType::Record(vec![
+            FieldDecl::new("part", ValueType::F64).with_bound(real(KINK_PARTS)),
+            length_field("up", Some(real(OFFSET_RANGE))),
+            length_field("side", Some(real(BEND_RANGE))),
+        ]))),
+    )
+    .with_bound(Bound::Length {
+        max: MAX_KINKS as u64,
+    })
+    .optional()
+    .in_aspect("geometry")
 }
 
 /// The late field of a beam's holes.

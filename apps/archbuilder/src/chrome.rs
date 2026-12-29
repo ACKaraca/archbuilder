@@ -76,6 +76,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "firesafety",
     "publish",
     "results",
+    "rebarcheck",
     "performance",
     "ratios",
     "permit",
@@ -1566,6 +1567,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-beam-crank",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-crank-hint",
+                            }),
+                            archbuilder_commands::member_shape::BEAM_CRANK,
+                            "beam-crank",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-beam-hole",
                             },
                             Some(Message {
@@ -1781,6 +1793,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             "results",
                             "results",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-rebar-check",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-rebar-check-hint",
+                            }),
+                            "rebarcheck",
+                            "rebar-check",
                             ButtonSize::Large,
                         ),
                     ],
@@ -4128,6 +4151,7 @@ pub fn icons() -> Vec<(String, String)> {
         "floor-ribs",
         "retaining-wall",
         "beam-bend",
+        "beam-crank",
         "roof-edge",
         "stair-sketch",
         "separation",
@@ -4260,6 +4284,7 @@ pub fn icons() -> Vec<(String, String)> {
         "print",
         "analytical-solve",
         "results",
+        "rebar-check",
         "performance",
         "electric",
         "ratios",

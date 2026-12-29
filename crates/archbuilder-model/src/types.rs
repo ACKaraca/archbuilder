@@ -1449,6 +1449,8 @@ pub mod beam {
     pub const HOLES: usize = 21;
     /// The material of the whole element, by name; a late field.
     pub const MATERIAL: usize = 22;
+    /// The points where its axis breaks.
+    pub const KINKS: usize = 23;
 }
 
 /// Field positions of `archbuilder.foundation`.
@@ -5196,6 +5198,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![optional_length("bend", crate::structural::BEND_RANGE)],
             vec![crate::structural::holes_field()],
             material_field(),
+            vec![crate::structural::kinks_field()],
         ],
         FOUNDATION => vec![crate::foundation::stem_fields(), material_field()],
         MASS => vec![crate::mass::late_fields()],

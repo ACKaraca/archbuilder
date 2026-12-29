@@ -3298,6 +3298,12 @@ const STRUCTURE_LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "kinks",
+        Message {
+            message_id: "ab-prop-struct-kinks",
+        },
+    ),
+    (
         "bend",
         Message {
             message_id: "ab-prop-struct-bend",

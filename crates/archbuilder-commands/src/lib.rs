@@ -99,6 +99,7 @@ pub mod price_list;
 pub mod project;
 pub mod project_parameter;
 pub mod rebar;
+pub mod rebar_check;
 pub mod revision;
 pub mod roof;
 pub mod roof_extrusion;
@@ -265,6 +266,7 @@ pub fn registry() -> Result<Registry> {
     run::register(&mut registry)?;
     circuit::register(&mut registry)?;
     sizing::register(&mut registry)?;
+    rebar_check::register(&mut registry)?;
     loads::register(&mut registry)?;
     performance::register(&mut registry)?;
     electric::register(&mut registry)?;

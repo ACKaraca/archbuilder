@@ -116,6 +116,7 @@ mod printer;
 pub mod properties;
 mod publish_window;
 pub mod ramp_view;
+mod rebar_window;
 mod results_window;
 pub mod roof_view;
 pub mod room_tool;

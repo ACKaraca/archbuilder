@@ -85,6 +85,8 @@ pub mod ui {
     pub const PUBLISH: &str = "archbuilder.file.publish_window";
     /// Opens or closes the window with the light of the rooms and the loads of the panels.
     pub const ELECTRIC: &str = "archbuilder.view.electric";
+    /// Opens the window of the reinforcement check.
+    pub const REBAR_CHECK: &str = "archbuilder.view.rebar_check";
     /// Opens the window of the pressures of ducts and pipes.
     pub const PRESSURE: &str = "archbuilder.view.pressure";
     /// Opens the window of leaving the building in a fire.

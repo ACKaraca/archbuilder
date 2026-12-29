@@ -168,10 +168,21 @@ const fn category_name(c: CaseCategory) -> &'static str {
 
 /// Which loads act.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Acting {
+pub(crate) enum Acting {
     All,
     Case(ObjectId),
     Combination(ObjectId),
+}
+
+impl Acting {
+    /// The case and the combination it names.
+    pub(crate) fn ids(self) -> (Option<ObjectId>, Option<ObjectId>) {
+        match self {
+            Self::All => (None, None),
+            Self::Case(id) => (Some(id), None),
+            Self::Combination(id) => (None, Some(id)),
+        }
+    }
 }
 
 /// An analysis: of which model and loads, and what came out.
@@ -353,7 +364,7 @@ impl Window {
 }
 
 /// The records of the type `key` with their names.
-fn named(snapshot: &Snapshot, key: &str) -> Vec<(ObjectId, String)> {
+pub(crate) fn named(snapshot: &Snapshot, key: &str) -> Vec<(ObjectId, String)> {
     let name = |o: &arc_doc::Object| types::text(&o.values, 0).unwrap_or_default().to_owned();
     spatial::objects(snapshot, key)
         .iter()

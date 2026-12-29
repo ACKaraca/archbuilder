@@ -1521,6 +1521,15 @@ does not show the inner layers.
    for each storey, columns that are alike in one field, the section to scale with bars and ties, and the distances of its faces to the grid
    lines in centimeters. A width given to the item makes the table narrower and longer.
 
+### 5.77 Kinked beams and the check of reinforcement
+
+1. Select a beam and choose **Kink**, then a point on it and a height. **Expect:** the beam rises to that height there; its cages turn with it.
+2. Open **Reinforcement check**. **Expect:** each column, beam, slab, wall and foundation has a row with what it has and what it needs; elements
+   without bars are named first; a click on a row selects the element.
+3. Draw a retaining wall and change the weight and the friction of the soil in the window. **Expect:** the safety against tipping and sliding and
+   the pressure under the base change with it.
+4. Give the material of a column a higher concrete class. **Expect:** the laps of its bars get shorter.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

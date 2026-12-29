@@ -51,7 +51,7 @@ use archbuilder_commands::coordinates::COORDINATES_QUERY;
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
 use archbuilder_commands::measure::MEASURE;
-use archbuilder_commands::member_shape::{BEAM_BEND, COLUMN_LEAN};
+use archbuilder_commands::member_shape::{BEAM_BEND, BEAM_CRANK, COLUMN_LEAN};
 use archbuilder_commands::modify::MODIFY_MOVE;
 use archbuilder_commands::outline;
 use archbuilder_commands::roof::ROOF_CREATE;
@@ -89,10 +89,11 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 23] = [
+const PROMPTED: [&str; 24] = [
     archbuilder_commands::walk::VIEW_CREATE_WALK,
     COLUMN_LEAN,
     BEAM_BEND,
+    BEAM_CRANK,
     archbuilder_commands::vault::VAULT_CREATE,
     archbuilder_commands::vault::DOME_CREATE,
     archbuilder_commands::wall_band::WALL_ADD_BAND,
@@ -4957,6 +4958,7 @@ impl WallInteraction {
             ),
             (COLUMN_LEAN, archbuilder_model::types::COLUMN, "columns"),
             (BEAM_BEND, archbuilder_model::types::BEAM, "beams"),
+            (BEAM_CRANK, archbuilder_model::types::BEAM, "beams"),
         ];
         if let Some((_, kind, param)) = shaped.iter().find(|(c, ..)| *c == command) {
             let ids: Vec<String> = cx

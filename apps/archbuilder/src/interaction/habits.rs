@@ -255,6 +255,7 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
             Intent::new(ui::PUBLISH)
         }
         ("electric" | "elektrik", []) => Intent::new(ui::ELECTRIC),
+        ("rebarcheck" | "donatidenetimi" | "donatıdenetimi", []) => Intent::new(ui::REBAR_CHECK),
         ("pressure" | "basinc" | "basınç", []) => Intent::new(ui::PRESSURE),
         ("firesafety" | "yangin" | "yangın", []) => Intent::new(ui::EGRESS),
         ("details" | "detaylar", []) => Intent::new(ui::DETAILS),
@@ -1494,6 +1495,10 @@ impl WallInteraction {
             }
             ui::ELECTRIC => {
                 crate::electric_window::toggle();
+                Ok(())
+            }
+            ui::REBAR_CHECK => {
+                crate::rebar_window::toggle();
                 Ok(())
             }
             ui::PRESSURE => {

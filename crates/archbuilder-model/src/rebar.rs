@@ -96,6 +96,57 @@ coded! {
     }
 }
 
+impl Grade {
+    /// The characteristic yield strength, in MPa.
+    #[must_use]
+    pub const fn yield_strength(self) -> f64 {
+        match self {
+            Self::B420c => 420.0,
+            Self::B500b | Self::B500c => 500.0,
+        }
+    }
+}
+
+/// The cylinder strength of concrete whose material names none, in MPa.
+pub const USUAL_CONCRETE: f64 = 25.0;
+
+/// The cylinder strength in MPa that the name of a material tells: the number behind the letter
+/// C, as in `C30/37` or `Beton C25`. `None` for a name without a class between C8 and C100.
+#[must_use]
+pub fn concrete_strength(name: &str) -> Option<f64> {
+    name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '/'))
+        .filter_map(|word| word.strip_prefix(['C', 'c']))
+        .filter_map(|rest| rest.split('/').next()?.parse::<f64>().ok())
+        .find(|v| (8.0..=100.0).contains(v))
+}
+
+/// The cylinder strength in MPa of the concrete of the element `host`; that of [`USUAL_CONCRETE`]
+/// when its material names no class.
+#[must_use]
+pub fn strength_of(snapshot: &Snapshot, host: &Object) -> f64 {
+    let key = crate::spatial::type_of(snapshot, host.id).unwrap_or_default();
+    let own = concrete_strength(&crate::material::element_material(snapshot, &key, host));
+    let layered = || {
+        let (_, of_type) = crate::element_type::type_of_object(snapshot, host)?;
+        crate::element_type::Layers::from_values(&of_type.values)?
+            .layers
+            .iter()
+            .find_map(|l| concrete_strength(&l.material))
+    };
+    own.or_else(layered).unwrap_or(USUAL_CONCRETE)
+}
+
+/// The mean tensile strength in MPa of concrete of the cylinder strength `f`, EN 1992-1-1, table
+/// 3.1.
+#[must_use]
+pub fn tensile_strength(f: f64) -> f64 {
+    if f <= 50.0 {
+        0.3 * f.powf(2.0 / 3.0)
+    } else {
+        2.12 * (1.0 + (f + 8.0) / 10.0).ln()
+    }
+}
+
 /// The authored data of a set, lengths in meters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rebar {
@@ -262,17 +313,18 @@ impl Rebar {
     }
 
     /// How far two bars overlap where one carries on the other: the lap of the set, else one and a
-    /// half times the anchorage length of a ribbed bar in C25/30 concrete with good bond, as in
-    /// EN 1992-1-1, 8.4 and 8.7, with all bars lapped at one place; in whole centimeters.
+    /// half times the anchorage length of a ribbed bar with good bond in concrete of the cylinder
+    /// strength `concrete` (MPa), as in EN 1992-1-1, 8.4 and 8.7, with all bars lapped at one
+    /// place; in whole centimeters.
     #[must_use]
-    pub fn lap(&self) -> f64 {
+    pub fn lap(&self, concrete: f64) -> f64 {
         self.lap_length.unwrap_or_else(|| {
-            let yield_strength = match self.grade {
-                Grade::B420c => 420.0,
-                Grade::B500b | Grade::B500c => 500.0,
-            };
-            // The design bond strength is 2.25 times the design tensile strength, 1.2 MPa.
-            let anchorage = self.diameter / 4.0 * (yield_strength / 1.15) / 2.7;
+            // The design bond strength is 2.25 times the design tensile strength, which counts up
+            // to C60; thicker bars than 32 mm hold less.
+            let bond = 2.25 * 0.7 * tensile_strength(concrete.min(60.0)) / 1.5;
+            let thick = ((132.0 - self.diameter * 1000.0) / 100.0).min(1.0);
+            let anchorage =
+                self.diameter / 4.0 * (self.grade.yield_strength() / 1.15) / (bond * thick);
             let least = (15.0 * self.diameter).max(0.2);
             ((1.5 * anchorage).max(least) * 100.0 - 1.0e-6).ceil() / 100.0
         })
@@ -282,7 +334,8 @@ impl Rebar {
     /// the pieces of a `flipped` bar are counted from its end, so that laps do not line up.
     fn pieces(&self, straight: f64, ends: [f64; 2], flipped: bool) -> Vec<[f64; 2]> {
         let stock = self.stock_length.unwrap_or(STOCK_LENGTH);
-        let lap = self.lap();
+        // `bars` has set the lap by the concrete of the host.
+        let lap = self.lap(USUAL_CONCRETE);
         let [first, last] = if flipped { [ends[1], ends[0]] } else { ends };
         let mut out = Vec::new();
         let (mut from, mut room) = (0.0, stock - first);
@@ -501,47 +554,74 @@ fn cage(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
         return Vec::new();
     };
     let s = &body.section;
-    // shortcut: no bars along a bent axis; bend them along `path` when bent beams are detailed.
-    if !matches!(s.shape, Shape::Rect | Shape::Round)
-        || s.class != Material::Concrete
-        || body.path.len() > 2
-    {
+    if !matches!(s.shape, Shape::Rect | Shape::Round) || s.class != Material::Concrete {
         return Vec::new();
     }
     let round = s.shape == Shape::Round;
     let (from, to, u) = body.frame;
-    let length = (to - from).norm();
-    let w: Vector3 = (to - from) / length;
-    let v = w.cross(&u);
+    // The axis: straight, or the points of a beam on an arc or with kinks.
+    let beam = structural::Beam::from_values(&host.values).filter(|_| body.path.len() > 2);
+    let axis: Vec<Point3> = if beam.is_some() {
+        body.path.clone()
+    } else {
+        vec![from, to]
+    };
+    let length: f64 = axis.windows(2).map(|p| (p[1] - p[0]).norm()).sum();
+    let ways: Vec<[Vector3; 3]> = axis
+        .windows(2)
+        .map(|p| {
+            let w = (p[1] - p[0]) / (p[1] - p[0]).norm().max(f64::MIN_POSITIVE);
+            let u = beam
+                .as_ref()
+                .map_or(u, |b| structural::section_axes(w, b.rotation)[0]);
+            [u, w.cross(&u), w]
+        })
+        .collect();
+    let Some(&[u, v, _]) = ways.first() else {
+        return Vec::new();
+    };
     let half = |size: f64| size / 2.0 - d.cover - d.diameter / 2.0;
     let hu = half(s.width);
     let hv = if round { hu } else { half(s.depth) };
     if hu <= 0.0 || hv <= 0.0 || length <= 2.0 * d.cover {
         return Vec::new();
     }
-    let at = |x: f64, y: f64, z: f64| from + u * x + v * y + w * z;
+    // The point `(x, y)` of the section `z` along the axis, square to its part of the axis.
+    let at = |x: f64, y: f64, z: f64| {
+        let (mut k, mut rest) = (0, z);
+        while k + 1 < ways.len() && rest > (axis[k + 1] - axis[k]).norm() {
+            rest -= (axis[k + 1] - axis[k]).norm();
+            k += 1;
+        }
+        let [u, v, w] = ways[k];
+        axis[k] + u * x + v * y + w * rest
+    };
+    // Where the line through `(x, y)` of the section turns, in the planes that halve the corners.
+    let turns = |x: f64, y: f64| -> Vec<Point3> {
+        ways.windows(2)
+            .zip(axis.iter().skip(1))
+            .map(|(pair, corner)| {
+                let ([u, v, w], n) = (pair[0], pair[0][2] + pair[1][2]);
+                let d = u * x + v * y;
+                corner + d - w * (d.dot(&n) / w.dot(&n))
+            })
+            .collect()
+    };
+    // The radius of a beam on an arc.
+    let radius = beam
+        .as_ref()
+        .filter(|b| b.kinks.is_empty())
+        .map(|b| (b.plan_length().powi(2) / 4.0 + b.bend * b.bend) / (2.0 * b.bend.abs()));
     if d.layout == BarLayout::Longitudinal {
         let end = if d.extension > 0.0 {
             length + d.extension
         } else {
             length - d.cover
         };
-        let spots: Vec<(f64, f64)> = if round {
-            circle(hu, 2 * d.count_x + 2 * (d.count_y - 2))
-        } else {
-            let sides = across(hv, d.count_y)
-                .skip(1)
-                .take(usize::try_from(d.count_y - 2).unwrap_or(0))
-                .flat_map(|y| [(-hu, y), (hu, y)]);
-            across(hu, d.count_x)
-                .flat_map(|x| [(x, -hv), (x, hv)])
-                .chain(sides)
-                .collect()
-        };
-        return spots
+        return spots(round, [hu, hv], [d.count_x, d.count_y])
             .into_iter()
             .enumerate()
-            .flat_map(|(k, (x, y))| {
+            .flat_map(|(k, [x, y])| {
                 // The bars at a face bend away from it, those of a circle to its middle.
                 let (inward, room) = if round {
                     ((u * -x + v * -y) / hu, 2.0 * hu)
@@ -550,8 +630,22 @@ fn cage(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
                 } else {
                     (u * -x.signum(), 2.0 * hu)
                 };
-                let line = [at(x, y, d.cover), at(x, y, end)];
-                d.laid(&line, None, &Bends::to(inward, room), k % 2 == 1)
+                let mut line = vec![at(x, y, d.cover)];
+                line.extend(turns(x, y));
+                line.push(at(x, y, end));
+                let curve = radius.map(|r| {
+                    // The left of an arc that bends to the right of its chord is its inside.
+                    let left = beam.as_ref().map_or(0.0, |b| b.bend.signum());
+                    (r - x * left).abs()
+                });
+                let mut bars = d.laid(&line, curve, &Bends::to(inward, room), k % 2 == 1);
+                for bar in &mut bars {
+                    // A bar that is bent on its way has a shape of its own.
+                    if curve.is_none() && ways.len() > 1 && bar.path.len() > 2 {
+                        bar.bend.code = "99";
+                    }
+                }
+                bars
             })
             .collect();
     }
@@ -561,6 +655,25 @@ fn cage(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
         vec![(-hu, -hv), (hu, -hv), (hu, hv), (-hu, hv)]
     };
     ties(d, &corners, round, &stations(d, length), at)
+}
+
+/// Where the bars along a member stand in its section, from the center: `half` from it along the
+/// width and the depth, on a circle or on the faces of a rectangle with `count` bars each.
+pub(crate) fn spots(round: bool, [hu, hv]: [f64; 2], [nx, ny]: [i64; 2]) -> Vec<[f64; 2]> {
+    if round {
+        return circle(hu, 2 * nx + 2 * (ny - 2))
+            .into_iter()
+            .map(|(x, y)| [x, y])
+            .collect();
+    }
+    let sides = across(hv, ny)
+        .skip(1)
+        .take(usize::try_from(ny - 2).unwrap_or(0))
+        .flat_map(|y| [[-hu, y], [hu, y]]);
+    across(hu, nx)
+        .flat_map(|x| [[x, -hv], [x, hv]])
+        .chain(sides)
+        .collect()
 }
 
 /// `n` points evenly on a circle of `radius`.
@@ -929,6 +1042,10 @@ pub fn bars(snapshot: &Snapshot, object: &Object) -> Vec<Bar> {
         return Vec::new();
     };
     let kind = crate::spatial::type_of(snapshot, d.host);
+    let d = Rebar {
+        lap_length: Some(d.lap(strength_of(snapshot, &host))),
+        ..d
+    };
     let mut out = match (d.layout, kind.as_deref()) {
         (BarLayout::Longitudinal | BarLayout::Ties, Some(COLUMN | BEAM)) => {
             cage(snapshot, &d, &host)

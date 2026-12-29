@@ -135,6 +135,17 @@ impl Solved {
             .filter_map(move |(m, along)| Some((m, [node(m.a)?, node(m.b)?], along)))
     }
 
+    /// The forces along the members made of the element `source`, each with the value that says
+    /// whether its depth points up (1) or down (-1), by which a moment in it sags.
+    pub fn along_of(&self, source: ObjectId) -> impl Iterator<Item = (&Station, f64)> {
+        self.members()
+            .filter(move |(m, ..)| m.source == source)
+            .flat_map(|(_, _, along)| {
+                let sense = upright(1.0, &along.planes[1]);
+                along.stations.iter().map(move |s| (s, sense))
+            })
+    }
+
     /// The diagram of `quantity`, its ordinates `scale` times their usual size.
     #[must_use]
     pub fn diagram(&self, quantity: Quantity, scale: f64) -> Diagram {
