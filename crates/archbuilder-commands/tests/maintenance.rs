@@ -4,8 +4,10 @@
 
 mod common;
 
+use arc_base::Cancel;
+use archbuilder_model::drawing::view_drawing;
 use archbuilder_model::schedule;
-use archbuilder_model::types::{PLAN_VIEW, ROOM, SHEET_VIEWPORT};
+use archbuilder_model::types::{GRID, PLAN_VIEW, ROOM, SHEET_VIEWPORT};
 use archbuilder_model::{model_view, sheet, spatial};
 use common::Env;
 use serde_json::{Value as Json, json};
@@ -84,6 +86,11 @@ fn services_are_listed_by_the_day_they_are_due() {
 #[test]
 fn a_room_gets_a_sheet_with_its_drawings_and_lists() {
     let (env, room, _) = room_with_equipment();
+    env.run(
+        "archbuilder.grid.create",
+        json!({"start": [2.5, -9.0], "end": [2.5, 9.0]}),
+    )
+    .unwrap();
     let made = env
         .run("archbuilder.room.draw_sheet", json!({"rooms": [room]}))
         .unwrap();
@@ -97,6 +104,12 @@ fn a_room_gets_a_sheet_with_its_drawings_and_lists() {
         .collect();
     assert_eq!(lists.len(), 3);
     assert!(lists.iter().all(|t| t.rows.len() == 1), "{lists:?}");
+    // No line of a grid runs through the sides.
+    let grid = spatial::objects(&snapshot, GRID)[0].id;
+    for side in model_view::all(&snapshot) {
+        let drawn = view_drawing(&snapshot, &side, &Cancel::new());
+        assert!(drawn.is_none_or(|d| d.primitives.iter().all(|p| p.source != grid)));
+    }
     // The plan marks the four sides, unless it is cut above the room.
     let plan = spatial::objects(&snapshot, PLAN_VIEW)
         .iter()

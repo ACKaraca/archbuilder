@@ -963,6 +963,7 @@ pub(crate) fn tall(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     let height = (ui.ctx().content_rect().height() * 0.8).max(160.0);
     egui::ScrollArea::vertical()
         .max_height(height)
+        .min_scrolled_height(height)
         .show(ui, content);
 }
 
