@@ -1215,6 +1215,42 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "carriage",
+        Message {
+            message_id: "ab-prop-stair-carriage",
+        },
+    ),
+    (
+        "string_width",
+        Message {
+            message_id: "ab-prop-stair-string-width",
+        },
+    ),
+    (
+        "string_depth",
+        Message {
+            message_id: "ab-prop-stair-string-depth",
+        },
+    ),
+    (
+        "tread_plate",
+        Message {
+            message_id: "ab-prop-stair-tread-plate",
+        },
+    ),
+    (
+        "open_risers",
+        Message {
+            message_id: "ab-prop-stair-open-risers",
+        },
+    ),
+    (
+        "tread_material",
+        Message {
+            message_id: "ab-prop-stair-tread-material",
+        },
+    ),
+    (
         "pinned",
         Message {
             message_id: "ab-prop-pinned",
@@ -1326,6 +1362,24 @@ const LABELS: &[(&str, Message)] = &[
         "u_turn",
         Message {
             message_id: "ab-stair-shape-u-turn",
+        },
+    ),
+    (
+        "two_beams",
+        Message {
+            message_id: "ab-stairs-two-beams",
+        },
+    ),
+    (
+        "middle_beam",
+        Message {
+            message_id: "ab-stairs-middle-beam",
+        },
+    ),
+    (
+        "cheeks",
+        Message {
+            message_id: "ab-stairs-cheeks",
         },
     ),
     (

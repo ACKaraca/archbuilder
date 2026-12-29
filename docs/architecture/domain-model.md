@@ -737,8 +737,9 @@ the stair, the risers above it lighter and dashed, and the walking line with an 
 text (`UP`, `YUKARI`) just outside the foot. On the storey of the top level the arriving stair shows
 the risers above that cut normal and the rest lighter, the break line, the opening's outline and
 the walking line from the arrival down to the foot, with the down text (`DN`, `AŞAĞI`) just outside
-the arrival. Known limits: no stringers, nosings or
-assembled construction, no multistorey repeat.
+the arrival. Known limits: no nosings, no multistorey repeat. How the
+stair is built (`carriage` and the sizes beside it) decides its bodies: a cast slab, or beams or
+strings with treads and risers.
 
 IFC mapping: an `IfcStair` (`STRAIGHT_RUN_STAIR`, `QUARTER_TURN_STAIR` for an L, `HALF_TURN_STAIR` for a U) with no body of
 its own, contained in its storey, aggregating (`IfcRelAggregates`, parts not contained) an `IfcStairFlight` per run (`STRAIGHT`;

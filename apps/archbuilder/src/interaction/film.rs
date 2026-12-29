@@ -16,7 +16,7 @@ use arc_geom::view::{Projection, ViewFrame};
 use arc_ui::Intent;
 use archbuilder_commands::error::codes;
 use archbuilder_commands::walk::VIEW_SET_WALK;
-use archbuilder_io::photo::{self as traced, Paths, Progress};
+use archbuilder_io::photo::{self as traced, Air, Backdrop, Paths, Progress};
 use archbuilder_io::picture::{
     Background, Horizon, Rendering, SaveImage, SavePresentation, SaveVideo, Video, jpeg,
     lay_behind, write_image,
@@ -24,6 +24,7 @@ use archbuilder_io::picture::{
 use archbuilder_io::presentation::{self, Way};
 use archbuilder_model::model_view::{self as mv, Camera, ModelView};
 use archbuilder_model::spatial;
+use archbuilder_model::sun::{parse_date, parse_time};
 use archbuilder_model::types::MODEL_VIEW;
 use archbuilder_model::walk::Walk;
 
@@ -276,7 +277,7 @@ fn read<T: serde::de::DeserializeOwned>(intent: &Intent) -> Result<T> {
     for (key, value) in &mut params {
         let read = value
             .as_str()
-            .filter(|_| key != "path")
+            .filter(|_| !["path", "sky", "time", "date"].contains(&key.as_str()))
             .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
             .filter(|v| v.is_number() || v.is_boolean());
         if let Some(read) = read {
@@ -440,20 +441,35 @@ impl WallInteraction {
         let snapshot = cx.document()?.snapshot();
         let look = self.habits.shown_3d.map(|s| s.look).unwrap_or_default();
         let lists = &self.habits.lists;
-        let shown = Shown {
+        let mut sun = look.sun;
+        if let Some(time) = p.time.as_deref().and_then(parse_time) {
+            sun.time = time;
+        }
+        if let Some(date) = p.date.as_deref().and_then(parse_date) {
+            sun.date = date;
+        }
+        let mut shown = Shown {
             hidden: lists.hidden.iter().copied().collect(),
             isolated: lists.isolated.as_ref().map(|l| l.iter().copied().collect()),
-            sun: archbuilder_model::sun::toward(self.habits.true_north, &look.sun),
+            sun: archbuilder_model::sun::toward(self.habits.true_north, &sun),
             section: (self.habits.section.as_ref())
                 .and_then(|s| s.volume.as_ref())
                 .map(|b| [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]]),
             sky: p.background == Background::Sky,
+            air: Air {
+                clouds: p.clouds,
+                picture: None,
+                turn: p.sky_turn.to_radians(),
+            },
         };
         let camera = traced::View {
             around: p.around,
             ..photo::view(cx.camera())
         };
         Ok(move |_: &Receiver<Drawn>, progress: &Progress| {
+            if let Some(sky) = &p.sky {
+                shown.air.picture = Some(Arc::new(Backdrop::read(Path::new(sky))?));
+            }
             let mut scene = photo::scene(&snapshot, &shown, &progress.stop)?;
             if look.entourage {
                 let [_, right, _] = camera.axes;

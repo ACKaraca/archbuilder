@@ -8,7 +8,8 @@
 //! - A floor is divided into strips of one width, the last one cut to what is left. The strips
 //!   run over the shorter side of the floor and are parted over the walls and beams that carry
 //!   them where they are longer than a panel may be.
-//! - A panel has the concrete layers of its host and what lies between them.
+//! - A panel has the concrete layers of its host and what lies between them, or is of
+//!   cross-laminated timber ([`crate::clt`]) where its lamellas are given.
 // shortcut: arc, leaning and sketched curved walls and sloped floors are not divided; add them
 // when a project casts such panels.
 
@@ -17,6 +18,7 @@ use arc_doc::{Object, Snapshot};
 use arc_geom::{BooleanOp, Region};
 use serde::{Deserialize, Serialize};
 
+use crate::clt::{self, Layup, What};
 use crate::element_type::Layer;
 use crate::formwork::{combined, layers};
 use crate::material::{Class, Library, Material};
@@ -62,6 +64,9 @@ pub struct Rules {
     /// Whether the strips of a floor run over its longer side instead.
     #[serde(default)]
     pub turned: bool,
+    /// The lamellas of panels of cross-laminated timber; none for precast concrete.
+    #[serde(default, skip_serializing_if = "Layup::is_none")]
+    pub lamellas: Layup,
 }
 
 impl Rules {
@@ -72,6 +77,7 @@ impl Rules {
         size.contains(&self.width)
             && size.contains(&self.length)
             && (JOINT_RANGE.0..=JOINT_RANGE.1).contains(&self.joint)
+            && self.lamellas.valid()
     }
 }
 
@@ -109,8 +115,14 @@ pub struct Panel {
     pub area: f64,
     /// The mass, in kilograms.
     pub mass: f64,
-    /// The concrete.
+    /// The concrete or the timber.
     pub concrete: String,
+    /// Its lamellas; none for concrete.
+    pub lamellas: Layup,
+    /// The longest way between what carries it, or the height of a wall, in meters.
+    pub span: f64,
+    /// The mass of what else the floor has on and under it, in kilograms on a square meter.
+    pub above: f64,
     /// Where the lifting anchors are: two on the top edge of a wall panel, four in a floor panel.
     pub lifts: Vec<P>,
     /// What one anchor has to carry, in kilograms: two of them carry the panel.
@@ -126,15 +138,41 @@ impl Panel {
         ANCHORS.into_iter().find(|a| *a >= self.load)
     }
 
+    /// Whether it is of timber and larger than such panels are made.
+    #[must_use]
+    pub fn too_large(&self) -> bool {
+        let [a, b] = self.size;
+        let [long, short] = crate::clt::BILLET;
+        !self.lamellas.is_none() && (a.max(b) > long + NEAR || a.min(b) > short + NEAR)
+    }
+
+    /// How much of a panel of timber is used, the most first: of a floor under `live` newtons on
+    /// a square meter, of a wall under `load` newtons on a meter. Empty for concrete.
+    #[must_use]
+    pub fn uses(&self, live: f64, load: f64) -> Vec<(What, f64)> {
+        if self.lamellas.is_none() || self.area <= 0.0 {
+            return Vec::new();
+        }
+        let mut out = if self.wall {
+            vec![clt::wall(&self.lamellas, self.span, load)]
+        } else {
+            let dead = self.above * 9.81;
+            clt::floor(&self.lamellas, self.span, self.mass / self.area, dead, live).to_vec()
+        };
+        out.sort_by(|a, b| b.1.total_cmp(&a.1));
+        out
+    }
+
     /// What equal panels have in common.
     fn key(&self) -> String {
         let ring = |r: &Vec<P>| -> Vec<[i64; 2]> { r.iter().map(|p| p.map(mm)).collect() };
         let holes: Vec<_> = self.holes.iter().map(ring).collect();
         format!(
-            "{:?}{holes:?}{}{}",
+            "{:?}{holes:?}{}{}{}",
             ring(&self.outline),
             mm(self.thickness),
-            self.concrete
+            self.concrete,
+            self.lamellas
         )
     }
 }
@@ -218,6 +256,39 @@ struct Cast {
     /// The mass of a square meter.
     mass: f64,
     concrete: String,
+    lamellas: Layup,
+    /// The mass of a square meter of the other layers.
+    above: f64,
+}
+
+/// The panel of `lamellas` in the layers `layers`, whose thicknesses add up to `whole`: from the
+/// first face of their timber, or in their middle when they have none.
+fn timber_of(library: &Library, layers: &[Layer], whole: f64, lamellas: Layup) -> Cast {
+    let thickness = lamellas.thickness();
+    let mut at = 0.0;
+    let mut found: Option<(f64, String, f64)> = None;
+    let mut above = 0.0;
+    for layer in layers {
+        let own = library.get(&layer.material).cloned();
+        let own = own.unwrap_or_else(|| Material::guess(&layer.material));
+        if found.is_none() && own.class == Class::Wood {
+            found = Some((at, layer.material.clone(), own.density));
+        } else {
+            above += own.density * layer.thickness;
+        }
+        at += layer.thickness;
+    }
+    let none = found.is_none();
+    let (from, concrete, density) =
+        found.unwrap_or_else(|| ((whole - thickness) / 2.0, String::new(), 0.0));
+    Cast {
+        from,
+        thickness,
+        mass: thickness * if density > 0.0 { density } else { clt::DENSITY },
+        concrete,
+        lamellas,
+        above: if none { 0.0 } else { above },
+    }
 }
 
 /// The concrete among `layers`, whose thicknesses add up to `whole`, with what lies between.
@@ -235,6 +306,8 @@ fn cast(library: &Library, layers: &[Layer], whole: f64) -> Option<Cast> {
             thickness: whole,
             mass: whole * CONCRETE,
             concrete: String::new(),
+            lamellas: Layup::default(),
+            above: 0.0,
         });
     }
     let is = |(m, l): &(Material, &Layer)| m.class == Class::Concrete && l.thickness > 0.0;
@@ -247,6 +320,8 @@ fn cast(library: &Library, layers: &[Layer], whole: f64) -> Option<Cast> {
         thickness: thick(within),
         mass: within.iter().map(|(m, l)| m.density * l.thickness).sum(),
         concrete: read.get(first)?.1.material.clone(),
+        lamellas: Layup::default(),
+        above: 0.0,
     })
 }
 
@@ -338,6 +413,9 @@ fn cut_out(region: &Region, cell: &[P], host: ObjectId) -> Vec<(P, Panel)> {
                     thickness: 0.0,
                     mass: 0.0,
                     concrete: String::new(),
+                    lamellas: Layup::default(),
+                    span: size[1],
+                    above: 0.0,
                     lifts: Vec::new(),
                     load: 0.0,
                     plan: Vec::new(),
@@ -388,6 +466,8 @@ impl Panel {
         self.wall = wall;
         self.thickness = cast.thickness;
         self.concrete.clone_from(&cast.concrete);
+        self.lamellas = cast.lamellas;
+        self.above = cast.above;
         self.mass = cast.mass * self.area;
         self.load = self.mass * LIFTING / 2.0;
         let mid = middle(&self);
@@ -408,17 +488,42 @@ impl Panel {
     }
 }
 
+/// What the panels of `object`, `whole` thick, are of.
+fn made_of(snapshot: &Snapshot, object: &Object, rules: &Rules, whole: f64) -> Option<Cast> {
+    let (library, layers) = (Library::of(snapshot), layers(snapshot, object));
+    if rules.lamellas.is_none() {
+        cast(&library, &layers, whole)
+    } else {
+        Some(timber_of(&library, &layers, whole, rules.lamellas))
+    }
+}
+
+/// The longest way between the supports `over` of a strip from `lo` to `hi`. An end with no support
+/// near it hangs free and counts twice, which gives the moment of a strip on two supports.
+fn way([lo, hi]: P, over: &[f64]) -> f64 {
+    let near = |s: &&f64| **s > lo - BEARS && **s < hi + BEARS;
+    let mut on: Vec<f64> = over.iter().filter(near).copied().collect();
+    on.sort_by(f64::total_cmp);
+    let (Some(first), Some(last)) = (on.first(), on.last()) else {
+        return hi - lo;
+    };
+    if on.len() == 1 || last - first < SHORTEST {
+        // Carried in one line only: the other end is taken as carried by what is not modeled.
+        return hi - lo;
+    }
+    let free = [first - lo, hi - last].into_iter();
+    let free = free.filter(|f| *f > BEARS).map(|f| 2.0 * f);
+    let between = on.windows(2).map(|w| w[1] - w[0]);
+    between.chain(free).fold(0.0, f64::max)
+}
+
 fn wall_panels(snapshot: &Snapshot, object: &Object, rules: &Rules) -> Option<Vec<Panel>> {
     let wall = Wall::of(snapshot, object)?;
     if wall.leans() || wall.is_arc() || crate::curtain::Derived::of(snapshot, object).is_some() {
         return None;
     }
     let base = structural::level_of(snapshot, object)? + wall.base_offset;
-    let cast = cast(
-        &Library::of(snapshot),
-        &layers(snapshot, object),
-        wall.thickness,
-    )?;
+    let cast = made_of(snapshot, object, rules, wall.thickness)?;
     let openings = insert::openings_of(snapshot, object.id);
     let (mut region, ends) = if let Some(profile) = Profile::of(&object.values) {
         let (outer, holes) = profile.loops.split_first()?;
@@ -509,11 +614,7 @@ fn floor_panels(snapshot: &Snapshot, object: &Object, rules: &Rules) -> Option<V
     if clean.slope.is_some() {
         return None;
     }
-    let cast = cast(
-        &Library::of(snapshot),
-        &layers(snapshot, object),
-        clean.thickness,
-    )?;
+    let cast = made_of(snapshot, object, rules, clean.thickness)?;
     // Along the longest edge, or square to it, whichever is the shorter way over the floor.
     let rings: Vec<Vec<P>> = cleanup::flatten_parts(&clean.faceted)
         .into_iter()
@@ -570,6 +671,7 @@ fn floor_panels(snapshot: &Snapshot, object: &Object, rules: &Rules) -> Option<V
             for cell in parts(ends, &cuts(ends, rules.length, &[], &over), rules.joint) {
                 for (corner, panel) in cut_out(&region, &rectangle(cell, wide), object.id) {
                     let mut panel = panel.finished(object, &cast, false);
+                    panel.span = way([corner[0], corner[0] + panel.size[0]], &over);
                     let place = |p: &P| back([p[0] + corner[0], p[1] + corner[1]]);
                     panel.plan = panel.outline.iter().map(place).collect();
                     out.push(panel);
@@ -644,6 +746,11 @@ mod tests {
         assert_eq!(cuts([0.0, 12.0], 5.0, &[[3.5, 4.6]], &[]), vec![3.5, 7.75]);
         assert_eq!(cuts([0.0, 12.0], 8.0, &[], &[3.0, 7.0]), vec![7.0]);
         assert!(cuts([0.0, 5.0], 5.0, &[], &[]).is_empty());
+        // Over three walls, with a free end of 1.5 m that counts twice.
+        let wide = |over: &[f64]| (way([0.0, 9.0], over) * 1000.0).round();
+        assert_eq!(wide(&[-0.1, 4.0, 9.1]), 5100.0);
+        assert_eq!(wide(&[0.0, 2.5, 5.0, 7.5]), 3000.0);
+        assert_eq!(wide(&[]), 9000.0);
         assert_eq!(parts([0.0, 8.0], &[4.0], 0.02), [[0.0, 3.99], [4.01, 8.0]]);
     }
 }

@@ -12,6 +12,7 @@ use arc_base::{Error, Result};
 use arc_command::error::codes::PATH_IO;
 use arc_command::{CommandSpec, Context, Permission, Registry, UndoBehavior};
 use archbuilder_commands::export_file;
+use archbuilder_model::sun;
 use image::{ExtendedColorType, ImageEncoder};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -99,6 +100,24 @@ pub struct SaveImage {
     /// picture is photorealistic and half as high as wide.
     #[serde(default)]
     pub around: bool,
+    /// The hour of the sun in a photorealistic picture, 24-hour `HH:MM`; the one of the view when
+    /// absent.
+    #[serde(default)]
+    pub time: Option<String>,
+    /// Its day, `YYYY-MM-DD`; the one of the view when absent.
+    #[serde(default)]
+    pub date: Option<String>,
+    /// The part of the sky that clouds cover in a photorealistic picture, 0 to 1.
+    #[serde(default)]
+    pub clouds: f64,
+    /// A file with a picture of the sky all around (`.hdr`, `.png` or `.jpg`, twice as wide as
+    /// high), which stands behind a photorealistic picture and lights it. Its sun is turned to
+    /// where the sun stands.
+    #[serde(default)]
+    pub sky: Option<String>,
+    /// How far that picture is turned to the left from there, in degrees.
+    #[serde(default)]
+    pub sky_turn: f64,
 }
 
 /// Parameters of `archbuilder.view.save_presentation`.
@@ -185,9 +204,16 @@ impl SaveImage {
     /// # Errors
     /// `ab.io.picture_invalid`.
     pub fn check(&self) -> Result<()> {
-        (sides_fit(self.width, self.height) && has_extension(&self.path, &["png", "jpg", "jpeg"]))
-            .then_some(())
-            .ok_or_else(invalid)
+        let time = self.time.as_deref();
+        let date = self.date.as_deref();
+        (sides_fit(self.width, self.height)
+            && has_extension(&self.path, &["png", "jpg", "jpeg"])
+            && time.is_none_or(|t| sun::parse_time(t).is_some())
+            && date.is_none_or(|d| sun::parse_date(d).is_some())
+            && (0.0..=1.0).contains(&self.clouds)
+            && (-360.0..=360.0).contains(&self.sky_turn))
+        .then_some(())
+        .ok_or_else(invalid)
     }
 }
 

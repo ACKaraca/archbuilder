@@ -90,6 +90,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::low_voltage_window::show(ui, cx);
     crate::cable_window::show(ui, cx);
     crate::precast_window::show(ui, cx);
+    crate::stair_window::show(ui, cx);
     crate::kitchen_window::show(ui, cx);
     crate::bilingual_window::show(ui, cx);
     crate::typical_window::show(ui, cx);

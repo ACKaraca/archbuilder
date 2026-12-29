@@ -5,6 +5,7 @@
 //! and overlapping stairs are warnings of `inspect --check`.
 
 use archbuilder_model::stair::{Layout, Refusal, Shape, Stair, Turn};
+use archbuilder_model::stair_frame::{Build, Carriage};
 use archbuilder_model::types::{HEIGHT_RANGE, LEVEL, STAIR, STOREY};
 use serde_json::{Value, json};
 
@@ -14,6 +15,21 @@ fn named(value: &Value, code: u32, name: &str) -> bool {
         Value::String(s) => s == name,
         Value::Number(n) => n.as_u64() == Some(u64::from(code)),
         _ => false,
+    }
+}
+
+fn build_of(values: &Value) -> Build {
+    let n = |f: &str| values.get(f)?.as_f64();
+    let kind = Carriage::ALL
+        .into_iter()
+        .find(|c| named(&values["carriage"], c.code(), c.name()));
+    let usual = Build::usual(kind.unwrap_or_default());
+    Build {
+        carriage: usual.carriage,
+        beam_width: n("string_width").unwrap_or(usual.beam_width),
+        beam_depth: n("string_depth").unwrap_or(usual.beam_depth),
+        plate: n("tread_plate").unwrap_or(usual.plate),
+        open: values["open_risers"].as_bool() == Some(true),
     }
 }
 
@@ -37,7 +53,8 @@ fn stair_of(values: &Value) -> Option<Stair> {
             values["railing_right"].as_bool() != Some(false),
         ],
         top_level: values["top_level"].as_str().and_then(|s| s.parse().ok()),
-        radius: n("radius").unwrap_or(archbuilder_model::stair::DEFAULT_RADIUS),
+        radius: n("inner_radius").unwrap_or(archbuilder_model::stair::DEFAULT_RADIUS),
+        build: build_of(values),
     })
 }
 

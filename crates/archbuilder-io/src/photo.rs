@@ -15,8 +15,10 @@ use arc_mesh::TriMesh;
 use archbuilder_model::photometry::Spread;
 
 use crate::error::codes;
+pub use sky::Backdrop;
 use tree::Tree;
 
+mod sky;
 mod tree;
 
 type V = [f64; 3];
@@ -104,6 +106,20 @@ pub struct Scene {
     /// Whether the sky is seen behind the model; else the picture is transparent there. The model
     /// has its light either way.
     pub sky: bool,
+    /// The clouds and the picture of the sky.
+    pub air: Air,
+}
+
+/// What the sky is like.
+#[derive(Debug, Clone, Default)]
+pub struct Air {
+    /// The part of the sky that clouds cover, 0 to 1. They take the light of the sun as well.
+    pub clouds: f64,
+    /// A picture of the sky in place of the one that is worked out.
+    pub picture: Option<Arc<Backdrop>>,
+    /// How far the picture is turned to the left from where its sun stands under the sun, in
+    /// radians.
+    pub turn: f64,
 }
 
 /// Where a picture is taken from.
@@ -290,10 +306,14 @@ struct Heaven {
     /// The brightness of the sky at the horizon and overhead, by color.
     low: V,
     high: V,
+    /// The light of the sky on level ground.
+    level: f64,
+    air: Air,
 }
 
 impl Heaven {
-    fn new(sun: V) -> Self {
+    fn new(sun: V, over: &Air) -> Self {
+        let clouds = over.clouds.clamp(0.0, 1.0);
         let up = sun[2];
         // The share of the day: full above five degrees, none eight degrees under the horizon.
         let k = ((up + 0.14) / 0.23).clamp(0.0, 1.0);
@@ -309,16 +329,35 @@ impl Heaven {
         let sky = SKY / PI * day + NIGHT / PI;
         Self {
             sun,
-            shine,
+            shine: mul(shine, sky::left(clouds)),
+            level: sky * PI,
+            air: Air {
+                clouds,
+                ..over.clone()
+            },
             low: mul(mix([1.0, 1.05, 1.12], [1.5, 1.0, 0.62], warm * 0.8), sky),
             high: mul([0.45, 0.72, 1.25], sky),
         }
     }
 
+    /// Whether the sky has something in it whose edges are kept sharp.
+    fn drawn(&self) -> bool {
+        self.air.picture.is_some() || self.air.clouds > 0.0
+    }
+
     /// The light that comes from the direction `d`, without the disk of the sun.
     fn from(&self, d: V) -> V {
+        if let Some(picture) = &self.air.picture {
+            return mul(picture.from(d, self.sun, self.air.turn), self.level);
+        }
         if d[2] >= 0.0 {
-            mix(self.low, self.high, d[2].powf(0.6))
+            let clear = mix(self.low, self.high, d[2].powf(0.6));
+            let thick = sky::thick(d, self.air.clouds);
+            if thick <= 0.0 {
+                return clear;
+            }
+            let shine = (self.sun, self.shine);
+            mix(clear, sky::cloud(d, thick, self.low, shine), thick)
         } else {
             // Open ground around the model.
             let ground = add(self.low, mul(self.shine, 0.25 * self.sun[2].max(0.0) / PI));
@@ -636,15 +675,21 @@ impl<'a> Tracer<'a> {
         let (mut chance, mut gone) = (0.0, 0.0);
         while bounces < BOUNCES {
             let Some(hit) = self.hit(from, d, f64::INFINITY) else {
+                let to = behind.filter(|_| bounces == 0 && panes == 0).unwrap_or(d);
                 if bounces == 0 {
-                    first.color = [1.0; 3];
+                    first.color = if self.heaven.drawn() {
+                        // As a face with the colors of the sky, which the filter leaves alone.
+                        let seen = mul(self.heaven.from(to), PI / self.heaven.level.max(1.0e-9));
+                        seen.map(|c| c.max(0.02))
+                    } else {
+                        [1.0; 3]
+                    };
                     first.distance = FAR;
                     if !self.scene.sky && panes == 0 {
                         break;
                     }
                     first.cover = 1.0;
                 }
-                let to = behind.filter(|_| bounces == 0 && panes == 0).unwrap_or(d);
                 // What `daylight` counted already is not counted again.
                 let share = left.map_or(1.0, |(_, _, own)| own / (own + chance));
                 light = add(light, mul(by(kept, self.heaven.from(to)), share));
@@ -904,7 +949,7 @@ pub fn render(
         scene,
         tree: Tree::new(&scene.mesh),
         panes: Panes::new(scene),
-        heaven: Heaven::new(unit(scene.sun)),
+        heaven: Heaven::new(unit(scene.sun), &scene.air),
     };
     let rows: Vec<Mutex<Vec<Pixel>>> = (0..height).map(|_| Mutex::default()).collect();
     let next = AtomicUsize::new(0);
@@ -970,10 +1015,13 @@ fn trace_row(
                 } else {
                     (add(view.eye, aside), forward)
                 };
-                // Without perspective the sky runs over the picture from the horizon up.
-                let rise = f64::midpoint(down, 1.0).clamp(0.0, 1.0);
-                let behind = (!view.perspective && !view.around)
-                    .then(|| [0.0, (1.0 - rise * rise).sqrt(), rise]);
+                // Without perspective the sky runs over the picture from the horizon up, as wide
+                // as an eye would see it.
+                let rise = 0.35 * (down + 1.0).clamp(0.0, 2.0);
+                let behind = (!view.perspective && !view.around).then(|| {
+                    let ahead = [-right[1], right[0], 0.0];
+                    unit(add(add(ahead, mul(right, 0.7 * across)), [0.0, 0.0, rise]))
+                });
                 let (light, first) = tracer.path(from, d, behind, &mut dice);
                 // Without the color of the face the filter keeps its texture sharp.
                 let bare = [0, 1, 2].map(|k: usize| light[k] / first.color[k].max(0.02));
@@ -1017,7 +1065,7 @@ pub(crate) fn shaded(
             all: Vec::new(),
             area: None,
         },
-        heaven: Heaven::new(unit(scene.sun)),
+        heaven: Heaven::new(unit(scene.sun), &scene.air),
     };
     let row = |y: u32| -> Vec<u8> {
         (0..width)
@@ -1246,6 +1294,7 @@ mod tests {
             sun,
             section: None,
             sky: true,
+            air: Air::default(),
         }
     }
 
@@ -1317,7 +1366,7 @@ mod tests {
                 scene,
                 tree: Tree::new(&scene.mesh),
                 panes: Panes::new(scene),
-                heaven: Heaven::new(unit(scene.sun)),
+                heaven: Heaven::new(unit(scene.sun), &scene.air),
             };
             let rows = (0..16).flat_map(|y| trace_row(&tracer, &FRONT, (16, 16), y, Paths(400)));
             rows.map(|p| bright(p.light)).sum::<f64>()
@@ -1342,6 +1391,20 @@ mod tests {
         let share = light(&glazed) / light(&open);
         // Counted twice, the light of the sky would nearly double.
         assert!((0.9..1.05).contains(&share), "{share}");
+    }
+
+    #[test]
+    fn a_picture_of_the_sky_lights_the_model() {
+        let mut scene = room(Vec::new(), [0.0, -0.5, 0.866]);
+        // A green sky of one color colors the floor too.
+        let file = std::env::temp_dir().join(format!("archbuilder-sky-{}.png", std::process::id()));
+        let green = image::RgbImage::from_pixel(64, 32, image::Rgb([40, 200, 40]));
+        green.save(&file).unwrap();
+        scene.air.picture = Some(Arc::new(Backdrop::read(&file).unwrap()));
+        std::fs::remove_file(&file).unwrap();
+        let floor = at(&picture(&scene), 20, 36);
+        assert!(floor[1] > floor[0] + 40, "{floor:?}");
+        assert!(Backdrop::read(&file).is_err());
     }
 
     #[test]

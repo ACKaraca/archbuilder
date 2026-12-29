@@ -1,4 +1,5 @@
-//! Reinforcement: one record per set of like bars in a column, beam, floor or wall. The bars are
+//! Reinforcement: one record per set of like bars in a column, beam, floor, wall or
+//! stair. The bars are
 //! derived from the host each time, so they follow a resized or moved host and leave with it.
 //! [`positions`] gathers equal bars of all sets into the lines of a bending schedule.
 
@@ -9,7 +10,7 @@ use arc_doc::{FieldDecl, Object, OnDelete, Snapshot, TypeKey, Value, ValueType};
 use crate::profile::{Material, Section, Shape};
 use crate::structural::{self, Body, LateralJustification, VerticalJustification};
 use crate::types::{
-    self, BEAM, COLUMN, FLOOR, FOUNDATION, WALL, coded_field, length_field, name_field,
+    self, BEAM, COLUMN, FLOOR, FOUNDATION, STAIR, WALL, coded_field, length_field, name_field,
     pinned_field, real, rebar as f, reference_to,
 };
 
@@ -48,13 +49,13 @@ coded! {
         Longitudinal = 0, "longitudinal";
         /// Closed ties around a column or beam.
         Ties = 1, "ties";
-        /// Two crossing layers in a floor, wall or foundation.
+        /// Two crossing layers in a floor, wall, foundation or stair.
         Mesh = 2, "mesh";
     }
 }
 
 coded! {
-    /// The face of a floor, wall or foundation a mesh lies at.
+    /// The face of a floor, wall, foundation or stair a mesh lies at.
     MeshFace {
         /// The bottom of a floor or foundation, the first face of a wall.
         #[default]
@@ -150,7 +151,7 @@ pub fn tensile_strength(f: f64) -> f64 {
 /// The authored data of a set, lengths in meters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rebar {
-    /// The column, beam, floor, wall or foundation the bars are in.
+    /// The column, beam, floor, wall, foundation or stair the bars are in.
     pub host: ObjectId,
     /// The layout.
     pub layout: BarLayout,
@@ -807,6 +808,204 @@ fn depth_of(d: &Rebar, layer: u8) -> f64 {
     d.cover + d.diameter * (0.5 + f64::from(layer))
 }
 
+/// The mesh at the underside or the top of the level plate over `ring`, along and across its first
+/// side; the top of the plate is at `top`.
+fn plate(d: &Rebar, ring: &[[f64; 2]], top: f64, thickness: f64, under: bool) -> Vec<Bar> {
+    let room = thickness - 2.0 * d.cover - 2.0 * d.diameter;
+    let &[a, b, ..] = ring else {
+        return Vec::new();
+    };
+    let side = (b[0] - a[0]).hypot(b[1] - a[1]);
+    if side <= 0.0 || room <= 0.0 {
+        return Vec::new();
+    }
+    let (c, s) = ((b[0] - a[0]) / side, (b[1] - a[1]) / side);
+    let local: Vec<[f64; 2]> = ring
+        .iter()
+        .map(|p| {
+            let (x, y) = (p[0] - a[0], p[1] - a[1]);
+            [c * x + s * y, c * y - s * x]
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (k, ([p, q], layer)) in grid(d, &[local]).into_iter().enumerate() {
+        let (z, inward) = if under {
+            (top - thickness + depth_of(d, layer), Vector3::z())
+        } else {
+            (top - depth_of(d, layer), -Vector3::z())
+        };
+        let point =
+            |p: [f64; 2]| Point3::new(a[0] + c * p[0] - s * p[1], a[1] + s * p[0] + c * p[1], z);
+        let line = [point(p), point(q)];
+        out.extend(d.laid(&line, None, &Bends::to(inward, room), k % 2 == 1));
+    }
+    out
+}
+
+/// How far the line from `p` along `dir` stays over the convex `ring`; 0 beside it.
+fn reach(ring: &[[f64; 2]], p: [f64; 2], dir: [f64; 2]) -> f64 {
+    ring.iter()
+        .zip(ring.iter().cycle().skip(1))
+        .filter_map(|(a, b)| {
+            let e = [b[0] - a[0], b[1] - a[1]];
+            let w = [a[0] - p[0], a[1] - p[1]];
+            let cross = dir[0] * e[1] - dir[1] * e[0];
+            let (t, u) = (
+                (w[0] * e[1] - w[1] * e[0]) / cross,
+                (w[0] * dir[1] - w[1] * dir[0]) / cross,
+            );
+            (cross.abs() > 1.0e-9 && (-1.0e-9..=1.0 + 1.0e-9).contains(&u)).then_some(t)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// The mesh of a cast stair at its underside or its top: bars along every run, in one piece into
+/// the landings at its ends, bars across them, and a mesh in each landing. Turning treads have
+/// none.
+fn stair_mesh(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
+    let under = match d.face {
+        MeshFace::First => true,
+        MeshFace::Second => false,
+        MeshFace::StemFront | MeshFace::StemBack => return Vec::new(),
+    };
+    let Some(placed) = crate::stair::Placed::of(snapshot, host) else {
+        return Vec::new();
+    };
+    let Ok(l) = &placed.layout else {
+        return Vec::new();
+    };
+    let room = l.stair.waist - 2.0 * d.cover - 2.0 * d.diameter;
+    if l.stair.build.framed() || room <= 0.0 {
+        return Vec::new();
+    }
+    let landings: Vec<(&[[f64; 2]], f64)> = if l.landing.is_empty() && !l.winds() {
+        let each = l.landings.iter();
+        each.map(|(c, top)| (c.as_slice(), *top)).collect()
+    } else if l.winds() {
+        Vec::new()
+    } else {
+        vec![(l.landing.as_slice(), l.landing_top)]
+    };
+    let mut out = Vec::new();
+    for (k, run) in l.runs.iter().enumerate() {
+        let before = k.checked_sub(1).and_then(|k| landings.get(k));
+        let ends = [before, landings.get(k)].map(|e| e.map(|(ring, _)| *ring));
+        out.extend(run_bars(d, l, run, ends, placed.base, under));
+    }
+    for (ring, top) in landings {
+        let top = placed.base + top;
+        out.extend(plate(d, ring, top, l.landing_thickness(), under));
+    }
+    out
+}
+
+/// The bars of one run between the landings `ends`.
+fn run_bars(
+    d: &Rebar,
+    l: &crate::stair::Layout,
+    run: &crate::stair::Run,
+    ends: [Option<&[[f64; 2]]>; 2],
+    base: f64,
+    under: bool,
+) -> Vec<Bar> {
+    let (tread, riser) = (l.stair.tread, l.riser);
+    let (slope, slant) = (riser / tread, tread.hypot(riser) / tread);
+    let (half, slab) = (l.stair.width / 2.0, l.landing_thickness());
+    // How far a layer is below the roots of the steps, upright.
+    let below = |layer: u8| {
+        let depth = depth_of(d, layer);
+        slant * if under { l.stair.waist - depth } else { depth }
+    };
+    let edge = d.cover + d.diameter / 2.0;
+    let plan = |a: f64, c: f64| {
+        [
+            run.start[0] + run.dir[0] * a - run.dir[1] * c,
+            run.start[1] + run.dir[1] * a + run.dir[0] * c,
+        ]
+    };
+    let at = |a: f64, c: f64, z: f64| {
+        let p = plan(a, c);
+        Point3::new(p[0], p[1], base + run.base + z)
+    };
+    let back = [-run.dir[0], -run.dir[1]];
+    let lap = d.lap(USUAL_CONCRETE);
+    let mut out = Vec::new();
+    let steps = |span: f64, spacing: f64| {
+        let n = (span / spacing + 1.0e-9).floor().max(0.0);
+        let first = (span - n * spacing) / 2.0;
+        std::iter::successors(Some(0.0), move |k| (*k < n).then_some(k + 1.0))
+            .map(move |k| first + k * spacing)
+    };
+    let sunk = below(0);
+    for c in steps(2.0 * (half - edge), d.spacing) {
+        let c = half - edge - c;
+        // Where the bar is at the height `z`.
+        let to = |z: f64| (z + sunk) / slope;
+        let mut line = Vec::new();
+        if let Some(ring) = ends[0] {
+            let room = (reach(ring, plan(0.0, c), back) - d.cover).max(0.0);
+            if under {
+                // Level at the underside of the landing, then up the run.
+                let z = edge - slab;
+                let knee = to(z).max(0.0);
+                line.push(at(-lap.min(room), c, z));
+                line.push(at(knee, c, z.max(slope * knee - sunk)));
+            } else {
+                let a = to(edge - slab).max(-room);
+                line.push(at(a, c, slope * a - sunk));
+            }
+        } else {
+            let a = to(edge).max(d.cover);
+            line.push(at(a, c, slope * a - sunk));
+        }
+        let end = ends[1].map_or(run.length - d.cover, |ring| {
+            let room = reach(ring, plan(run.length, c), run.dir) - d.cover;
+            let top = f64::from(u32::try_from(run.risers).unwrap_or(0)) * riser - edge;
+            to(top).clamp(run.length, run.length + room.max(0.0))
+        });
+        line.push(at(end, c, slope * end - sunk));
+        let length: f64 = line.windows(2).map(|w| (w[1] - w[0]).norm()).sum();
+        let bend = if let [a, b, z] = line.as_slice() {
+            Bend {
+                code: "99",
+                sizes: [Some((b - a).norm()), Some((z - b).norm()), None],
+            }
+        } else {
+            Bend {
+                code: "00",
+                sizes: [Some(length), None, None],
+            }
+        };
+        out.push(Bar {
+            path: line,
+            length,
+            bend,
+        });
+    }
+    // The bars across lie inside those.
+    let sunk = below(1);
+    let first = if ends[0].is_some() {
+        d.cover
+    } else {
+        ((edge + sunk) / slope).max(d.cover)
+    };
+    let across = (run.length - d.cover - first).max(0.0);
+    for a in steps(across * slant, d.spacing) {
+        let a = first + a / slant;
+        let line = [half - d.cover, d.cover - half].map(|c| at(a, c, slope * a - sunk));
+        let length = (line[1] - line[0]).norm();
+        out.push(Bar {
+            path: line.to_vec(),
+            length,
+            bend: Bend {
+                code: "00",
+                sizes: [Some(length), None, None],
+            },
+        });
+    }
+    out
+}
+
 /// The mesh in a foundation: in the pad of a footing or cap, in each run of a strip, in a raft.
 fn foundation_mesh(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
     use crate::foundation::{Foundation, FoundationKind};
@@ -830,43 +1029,11 @@ fn foundation_mesh(snapshot: &Snapshot, d: &Rebar, host: &Object) -> Vec<Bar> {
     } else {
         0.0
     };
-    let (top, room) = (
-        body.z.1 - stem,
-        footing.thickness - 2.0 * d.cover - 2.0 * d.diameter,
-    );
-    if room <= 0.0 {
-        return Vec::new();
-    }
+    let top = body.z.1 - stem;
     let mut out = Vec::new();
     for ring in body.outlines.iter().take(rings) {
-        let &[a, b, ..] = ring.as_slice() else {
-            continue;
-        };
-        // The bars run along and across the first side.
-        let side = (b[0] - a[0]).hypot(b[1] - a[1]);
-        if side <= 0.0 {
-            continue;
-        }
-        let (c, s) = ((b[0] - a[0]) / side, (b[1] - a[1]) / side);
-        let local: Vec<[f64; 2]> = ring
-            .iter()
-            .map(|p| {
-                let (x, y) = (p[0] - a[0], p[1] - a[1]);
-                [c * x + s * y, c * y - s * x]
-            })
-            .collect();
-        for (k, ([p, q], layer)) in grid(d, &[local]).into_iter().enumerate() {
-            let (z, inward) = if d.face == MeshFace::First {
-                (top - footing.thickness + depth_of(d, layer), Vector3::z())
-            } else {
-                (top - depth_of(d, layer), -Vector3::z())
-            };
-            let point = |p: [f64; 2]| {
-                Point3::new(a[0] + c * p[0] - s * p[1], a[1] + s * p[0] + c * p[1], z)
-            };
-            let line = [point(p), point(q)];
-            out.extend(d.laid(&line, None, &Bends::to(inward, room), k % 2 == 1));
-        }
+        let bars = plate(d, ring, top, footing.thickness, d.face == MeshFace::First);
+        out.extend(bars);
     }
     out
 }
@@ -1052,6 +1219,7 @@ pub fn bars(snapshot: &Snapshot, object: &Object) -> Vec<Bar> {
         }
         (BarLayout::Mesh, Some(FLOOR | WALL)) => mesh(snapshot, &d, &host),
         (BarLayout::Mesh, Some(FOUNDATION)) => foundation_mesh(snapshot, &d, &host),
+        (BarLayout::Mesh, Some(STAIR)) => stair_mesh(snapshot, &d, &host),
         _ => Vec::new(),
     };
     out.truncate(MAX_BARS);
@@ -1100,7 +1268,7 @@ pub(crate) fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
 /// The fields of `archbuilder.rebar`, in the order of [`types::rebar`].
 pub(crate) fn fields() -> Vec<FieldDecl> {
     let mut host = reference_to(COLUMN);
-    host.targets = [COLUMN, BEAM, FLOOR, WALL, FOUNDATION]
+    host.targets = [COLUMN, BEAM, FLOOR, WALL, FOUNDATION, STAIR]
         .iter()
         .filter_map(|k| TypeKey::new(*k).ok())
         .collect();

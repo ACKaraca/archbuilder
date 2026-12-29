@@ -10,6 +10,7 @@ use arc_ui::egui::{self, Ui, Vec2};
 use archbuilder_commands::precast::DIVIDE;
 use archbuilder_commands::structure::OBJECT_SELECT;
 use archbuilder_io::precast_file::EXPORT_PRECAST;
+use archbuilder_model::clt::{self, Layup, What};
 use archbuilder_model::precast::{self, JOINT_RANGE, Piece, Precast, Rules, SIZE_RANGE};
 use archbuilder_model::types::{FLOOR, WALL};
 use archbuilder_model::{spatial, units};
@@ -64,17 +65,70 @@ const EXPORT: Message = Message {
     message_id: "ab-precast-export",
 };
 
+const TIMBER: Message = Message {
+    message_id: "ab-precast-timber",
+};
+const LAMELLAS: Message = Message {
+    message_id: "ab-precast-lamellas",
+};
+const LAMELLAS_WRONG: Message = Message {
+    message_id: "ab-precast-lamellas-wrong",
+};
+const LIVE: Message = Message {
+    message_id: "ab-precast-live",
+};
+const LOAD: Message = Message {
+    message_id: "ab-precast-load",
+};
+const USED: Message = Message {
+    message_id: "ab-precast-used",
+};
+const TOO_LARGE: Message = Message {
+    message_id: "ab-precast-too-large",
+};
+const BENDING: Message = Message {
+    message_id: "ab-precast-bending",
+};
+const SHEAR: Message = Message {
+    message_id: "ab-precast-shear",
+};
+const SAG: Message = Message {
+    message_id: "ab-precast-sag",
+};
+const SWING: Message = Message {
+    message_id: "ab-precast-swing",
+};
+const BUCKLING: Message = Message {
+    message_id: "ab-precast-buckling",
+};
+
+const fn what(of: What) -> &'static Message {
+    match of {
+        What::Bending => &BENDING,
+        What::Shear => &SHEAR,
+        What::Sag => &SAG,
+        What::Swing => &SWING,
+        What::Buckling => &BUCKLING,
+    }
+}
+
 /// How a wall or floor is divided until something else is typed.
 const USUAL: Rules = Rules {
     width: 3.0,
     length: 12.0,
     joint: 0.02,
     turned: false,
+    lamellas: Layup::NONE,
 };
 
 struct Window {
     open: bool,
     rules: Rules,
+    /// The lamellas as typed, and whether the panels are of them.
+    lamellas: String,
+    timber: bool,
+    /// What a floor and a wall of timber are checked for, in kN on a square meter and a meter.
+    loads: [f64; 2],
     /// The hosts selected the last time, whose rules were taken over.
     selected: Vec<ObjectId>,
     worked: Worked<Precast>,
@@ -85,6 +139,9 @@ impl Window {
         Self {
             open: false,
             rules: USUAL,
+            lamellas: String::new(),
+            timber: false,
+            loads: [2.0, 50.0],
             selected: Vec::new(),
             worked: Worked::new(),
         }
@@ -132,6 +189,8 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 .find_map(|o| precast::of(&snapshot, &o));
             if let Some(kept) = kept {
                 w.rules = kept;
+                w.timber = !kept.lamellas.is_none();
+                w.lamellas = kept.lamellas.to_string();
             }
             w.selected.clone_from(&hosts);
         }
@@ -151,7 +210,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 match w.worked.follow(&snapshot, ui.ctx(), precast::of_project) {
                     None => drop(kit::note(ui, &say.text(&RUNNING))),
                     Some(None) => drop(kit::note(ui, &say.text(&FAILED))),
-                    Some(Some(found)) => pieces(ui, found, &hosts, &say, &mut started),
+                    Some(Some(found)) => pieces(ui, found, (&hosts, w.loads), &say, &mut started),
                 }
             });
         if !stays {
@@ -184,16 +243,23 @@ fn form(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Intent> {
         });
     }
     ui.checkbox(&mut w.rules.turned, say.text(&TURNED));
+    let fits = timber(ui, w, say);
     let any = !w.selected.is_empty();
-    if !any {
+    if any && !fits {
+        kit::note(ui, &say.text(&LAMELLAS_WRONG));
+    } else if !any {
         kit::note(ui, &say.text(&SELECT));
     }
     let hosts = || -> Vec<String> { w.selected.iter().map(ToString::to_string).collect() };
     let mut made = None;
     ui.horizontal(|ui| {
-        if kit::primary(ui, &say.text(&APPLY), any).clicked() {
+        if kit::primary(ui, &say.text(&APPLY), any && fits).clicked() {
+            let mut intent = Intent::new(DIVIDE);
+            if !w.rules.lamellas.is_none() {
+                intent = intent.with("lamellas", w.rules.lamellas.lamellas().to_vec());
+            }
             made = Some(
-                Intent::new(DIVIDE)
+                intent
                     .with("hosts", hosts())
                     .with("width", w.rules.width)
                     .with("length", w.rules.length)
@@ -209,10 +275,44 @@ fn form(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Intent> {
     made
 }
 
+/// The choice of cross-laminated timber with its lamellas and loads; whether it can be used.
+fn timber(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> bool {
+    ui.checkbox(&mut w.timber, say.text(&TIMBER));
+    if !w.timber {
+        w.rules.lamellas = Layup::NONE;
+        return true;
+    }
+    if w.lamellas.is_empty() {
+        w.lamellas = Layup::new(clt::USUAL[4]).unwrap_or_default().to_string();
+    }
+    kit::field(ui, &say.text(&LAMELLAS), |ui, label| {
+        kit::combo("ab-clt-usual")
+            .selected_text(w.lamellas.clone())
+            .show_ui(ui, |ui| {
+                for each in clt::USUAL {
+                    let text = Layup::new(each).unwrap_or_default().to_string();
+                    ui.selectable_value(&mut w.lamellas, text.clone(), text);
+                }
+            });
+        ui.add(kit::edit(&mut w.lamellas).char_limit(40))
+            .labelled_by(label);
+    });
+    let [live, load] = &mut w.loads;
+    for (label, value, most) in [(&LIVE, live, 20.0), (&LOAD, load, 1000.0)] {
+        kit::field(ui, &say.text(label), |ui, label| {
+            ui.add(kit::number(value).range(0.0..=most).max_decimals(1))
+                .labelled_by(label);
+        });
+    }
+    let read = Layup::parse(&w.lamellas);
+    w.rules.lamellas = read.unwrap_or_default();
+    read.is_some()
+}
+
 fn pieces(
     ui: &mut Ui,
     found: &Precast,
-    selected: &[ObjectId],
+    of: (&[ObjectId], [f64; 2]),
     say: &Say<'_>,
     started: &mut Vec<Intent>,
 ) {
@@ -240,7 +340,7 @@ fn pieces(
         .auto_shrink([false, true])
         .show_rows(ui, height, found.pieces.len(), |ui, rows| {
             for piece in found.pieces.get(rows).unwrap_or_default() {
-                line(ui, piece, selected, say, started);
+                line(ui, piece, of, say, started);
             }
         });
     if ui.button(say.text(&EXPORT)).clicked() {
@@ -251,14 +351,14 @@ fn pieces(
 fn line(
     ui: &mut Ui,
     piece: &Piece,
-    selected: &[ObjectId],
+    (selected, loads): (&[ObjectId], [f64; 2]),
     say: &Say<'_>,
     started: &mut Vec<Intent>,
 ) {
     let Some(panel) = piece.panels.first() else {
         return;
     };
-    let note = say.with(
+    let mut note = say.with(
         &PIECE,
         &[
             ("count", piece.panels.len().to_string()),
@@ -267,18 +367,38 @@ fn line(
             ("mass", say.number(panel.mass / 1000.0, 2)),
         ],
     );
-    let heavy = panel.anchor().is_none();
+    let [live, load] = loads.map(|l| l * 1000.0);
+    // The panels of a mark may lie over ways of different lengths.
+    let uses = piece.panels.iter().map(|p| p.uses(live, load));
+    let uses = uses.max_by(|a, b| {
+        let most = |u: &Vec<(What, f64)>| u.first().map_or(0.0, |u| u.1);
+        most(a).total_cmp(&most(b))
+    });
+    let uses = uses.unwrap_or_default();
+    let used = |(of, part): &(What, f64)| {
+        let part = say.number(part.min(9.99) * 100.0, 0);
+        say.with(&USED, &[("what", say.text(what(*of))), ("part", part)])
+    };
+    if let Some(first) = uses.first() {
+        note = format!("{} · {note}", used(first));
+    }
+    let weak = uses.first().is_some_and(|u| u.1 > 1.0);
+    let (heavy, large) = (panel.anchor().is_none(), panel.too_large());
     let row = kit::Row {
         label: &piece.mark,
-        icon: heavy.then_some("warnings"),
+        icon: (heavy || large || weak).then_some("warnings"),
         note: &note,
         selected: piece.panels.iter().any(|p| selected.contains(&p.host)),
         ..kit::Row::default()
     };
     let hover = if heavy {
         say.text(&TOO_HEAVY)
-    } else {
+    } else if large {
+        say.text(&TOO_LARGE)
+    } else if uses.is_empty() {
         note.clone()
+    } else {
+        uses.iter().map(used).collect::<Vec<_>>().join("\n")
     };
     if kit::row(ui, &row, |_| {}).on_hover_text(hover).clicked() {
         let mut hosts: Vec<String> = piece.panels.iter().map(|p| p.host.to_string()).collect();

@@ -5,6 +5,7 @@ use arc_base::{Dimension, Error, ObjectId, Result};
 use arc_command::error::codes::PARAMS_INVALID;
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Value};
+use archbuilder_model::clt::Layup;
 use archbuilder_model::precast::{self, Rules};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{FLOOR, WALL};
@@ -37,6 +38,10 @@ pub struct Divide {
     /// Whether the strips of a floor run over its longer side instead of the shorter.
     #[serde(default)]
     pub turned: bool,
+    /// The lamellas of panels of cross-laminated timber in millimeters from face to face, such as
+    /// 40, 20, 40; the panels are of the concrete of the element when absent.
+    #[serde(default)]
+    pub lamellas: Option<Vec<u8>>,
 }
 
 /// What [`DIVIDE`] returns.
@@ -69,12 +74,17 @@ fn divide(ctx: &mut Context<'_>, p: Divide) -> Result<Divided> {
         Some(q) => ctx.quantity(q, Dimension::LENGTH).map(|q| q.value()),
         None => Ok(usual),
     };
+    let lamellas = match &p.lamellas {
+        Some(l) => Layup::new(l).ok_or_else(|| Error::new(PARAMS_INVALID))?,
+        None => Layup::default(),
+    };
     let text = if p.width.is_some() {
         let rules = Rules {
             width: of(p.width.as_ref(), 0.0)?,
             length: of(p.length.as_ref(), 12.0)?,
             joint: of(p.joint.as_ref(), 0.02)?,
             turned: p.turned,
+            lamellas,
         };
         if !rules.valid() {
             return Err(Error::new(PARAMS_INVALID));

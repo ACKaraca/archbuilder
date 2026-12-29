@@ -166,6 +166,12 @@ pub mod codes {
         category: Category::Unsupported,
         message_id: "ab-io-picture-needs-window",
     };
+    /// A file that is no picture of the sky all around.
+    pub const SKY_INVALID: ErrorCode = ErrorCode {
+        code: "ab.io.sky_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-io-sky-invalid",
+    };
     /// A size, a background, a rate or a file extension that a picture or a video cannot have.
     pub const PICTURE_INVALID: ErrorCode = ErrorCode {
         code: "ab.io.picture_invalid",

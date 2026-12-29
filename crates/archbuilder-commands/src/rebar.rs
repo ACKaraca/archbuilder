@@ -1,5 +1,6 @@
 //! `archbuilder.rebar.cage` puts longitudinal bars and ties into columns and beams;
-//! `archbuilder.rebar.area` puts meshes into floors, walls and foundations. Sets are edited through
+//! `archbuilder.rebar.area` puts meshes into floors, walls, foundations and
+//! cast stairs. Sets are edited through
 //! `archbuilder.property.set` and leave with their host.
 
 use arc_base::{Error, ObjectId, Result};
@@ -9,7 +10,7 @@ use archbuilder_model::rebar::{
     BarLayout, Grade, Hook, MeshFace, Rebar, USUAL_CONCRETE, bars, strength_of,
 };
 use archbuilder_model::spatial;
-use archbuilder_model::types::{BEAM, COLUMN, FLOOR, FOUNDATION, REBAR, WALL};
+use archbuilder_model::types::{BEAM, COLUMN, FLOOR, FOUNDATION, REBAR, STAIR, WALL};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -32,7 +33,7 @@ fn invalid() -> Error {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RebarParams {
-    /// The columns and beams of a cage, the floors, walls and foundations of a
+    /// The columns and beams of a cage, the floors, walls, foundations and cast stairs of a
     /// mesh; else the selected ones.
     #[serde(default)]
     pub hosts: Option<Vec<IdParam>>,
@@ -63,7 +64,7 @@ pub struct RebarParams {
     /// `B420C` (default), `B500B` or `B500C`.
     #[serde(default)]
     pub grade: Option<String>,
-    /// `first_face` (the bottom of a floor or foundation), `second_face` (its top) or `both`;
+    /// `first_face` (the bottom of a floor, foundation or stair), `second_face` (its top) or `both`;
     /// `stem_front` and `stem_back` for the stem of a retaining wall. Else the bottom of a floor or
     /// foundation, both faces of a wall and all four of a retaining wall.
     #[serde(default)]
@@ -219,7 +220,7 @@ fn cage(ctx: &mut Context<'_>, p: &RebarParams) -> Result<MembersCreated> {
 
 fn area(ctx: &mut Context<'_>, p: &RebarParams) -> Result<MembersCreated> {
     let mut sets = Vec::new();
-    for (host, kind) in hosts(ctx, p, &[FLOOR, WALL, FOUNDATION])? {
+    for (host, kind) in hosts(ctx, p, &[FLOOR, WALL, FOUNDATION, STAIR])? {
         let retaining = kind == FOUNDATION
             && spatial::get(ctx.snapshot(), host)
                 .and_then(|o| Foundation::from_values(&o.values))

@@ -39,6 +39,7 @@ use arc_doc::{Object, Snapshot, Value};
 use arc_geom::{Curve2, Loop2, PlaneFrame, Polyhedron, Region, RegionPart, Segment2, extrude};
 
 use crate::spatial;
+use crate::stair_frame::{Build, Form, Part, Role, Stepped};
 use crate::stair_winding::{self, Spiral};
 use crate::types::{self, level, stair};
 
@@ -249,6 +250,8 @@ pub struct Stair {
     pub top_level: Option<ObjectId>,
     /// The radius of the inner edge of a spiral; the other shapes do not read it.
     pub radius: f64,
+    /// Whether it is a cast slab or of beams and treads.
+    pub build: Build,
 }
 
 fn enumerated(values: &[Option<Value>], at: usize) -> Option<u32> {
@@ -289,6 +292,7 @@ impl Stair {
                 _ => None,
             },
             radius: m(stair::RADIUS).unwrap_or(DEFAULT_RADIUS),
+            build: Build::from_values(values),
         })
     }
 
@@ -313,6 +317,7 @@ impl Stair {
             values.resize(stair::RADIUS + 1, None);
             values[stair::RADIUS] = Some(types::length(self.radius));
         }
+        self.build.write(&mut values);
         values
     }
 
@@ -417,9 +422,12 @@ impl Stair {
             moved.top_level = None;
         }
         let mut out = moved.values(name);
-        out.resize(stair::RADIUS + 1, None);
-        // Kept for every shape, so that a stair turned back into a spiral has it.
-        out[stair::RADIUS] = values.get(stair::RADIUS).cloned().flatten();
+        out.resize(out.len().max(stair::TREAD_MATERIAL + 1), None);
+        // Kept for every shape and construction, so that a stair turned back into a spiral has it.
+        let kept = out.iter_mut().enumerate();
+        for (at, value) in kept.filter(|(at, _)| *at >= stair::RADIUS) {
+            *value = values.get(at).cloned().flatten();
+        }
         out[stair::HEADROOM] = values.get(stair::HEADROOM).cloned().flatten();
         let lines = run_lines(values);
         if !lines.is_empty() {
@@ -612,6 +620,37 @@ fn slab(corners: &[[f64; 2]], bottom: f64, height: f64) -> Result<Polyhedron> {
     )
 }
 
+/// The side view `outline` of `run` as a solid `width` wide, from `from` to the left of its middle.
+fn side_solid(
+    run: &Run,
+    outline: &[[f64; 2]],
+    from: f64,
+    width: f64,
+    base: f64,
+) -> Result<Polyhedron> {
+    let tolerance = Tolerance::DEFAULT;
+    // The frame's normal (along x up) points to the right of the run: the extrusion runs from the
+    // left edge across the width.
+    let frame = PlaneFrame::new(
+        Point3::new(
+            run.start[0] - run.dir[1] * from,
+            run.start[1] + run.dir[0] * from,
+            base + run.base,
+        ),
+        Vector3::new(run.dir[0], run.dir[1], 0.0),
+        Vector3::z(),
+        &tolerance,
+    )?;
+    extrude(
+        &region(outline)?,
+        &frame,
+        width,
+        CHORD,
+        &tolerance,
+        &Limits::DEFAULT,
+    )
+}
+
 /// A square bar of side `size` from `p` to `q`.
 fn bar(p: [f64; 3], q: [f64; 3], size: f64) -> Result<Polyhedron> {
     let tolerance = Tolerance::DEFAULT;
@@ -635,32 +674,6 @@ fn bar(p: [f64; 3], q: [f64; 3], size: f64) -> Result<Polyhedron> {
         &tolerance,
         &Limits::DEFAULT,
     )
-}
-
-/// The side profile of a run with `n` risers in its own `(along, up)` plane, counterclockwise:
-/// the steps on top up to the last tread, the waist below, cut vertically at the top end and flat
-/// on the base. The last riser is the edge of what the run arrives at: the landing or the floor
-/// of the top level.
-fn profile(n: usize, riser: f64, tread: f64, waist: f64) -> Vec<[f64; 2]> {
-    let length = (n - 1) as f64 * tread;
-    let slope = riser / tread;
-    // The waist is measured square to the pitch line through the roots of the steps.
-    let drop = waist * tread.hypot(riser) / tread;
-    let mut steps = vec![[0.0, 0.0]];
-    for k in 0..n - 1 {
-        let a = k as f64 * tread;
-        steps.push([a, (k + 1) as f64 * riser]);
-        steps.push([a + tread, (k + 1) as f64 * riser]);
-    }
-    let top = slope * length - drop;
-    if top > 0.0 {
-        steps.push([length, top]);
-        steps.push([drop / slope, 0.0]);
-    } else {
-        steps.push([length, 0.0]);
-    }
-    steps.reverse();
-    steps
 }
 
 impl Layout {
@@ -1188,22 +1201,59 @@ impl Layout {
             .collect()
     }
 
-    /// The side profile area of a run times the width: the concrete of the run, in cubic meters.
+    /// The side view of a cast run in its own `(along, up)` plane, counterclockwise: the steps on
+    /// top up to the last tread, the waist below. The last riser is the edge of what the run
+    /// arrives at: the landing or the floor of the top level. The waist runs on below a landing
+    /// the run arrives at and starts at the edge of the one it leaves, so that they are one body;
+    /// on the base it is cut flat.
+    pub(crate) fn side(&self, run: &Run) -> Stepped {
+        let slab = if self.winds() {
+            self.riser + self.stair.waist
+        } else {
+            self.landing_thickness()
+        };
+        let mut side = Stepped {
+            risers: run.risers,
+            riser: self.riser,
+            tread: self.stair.tread,
+            depth: self.stair.waist,
+            sunk: 0.0,
+            foot: if run.base > 0.0 { -slab } else { 0.0 },
+            head: None,
+        };
+        let next = self.runs.iter().position(|r| r == run).map(|k| k + 1);
+        let landing = next.filter(|k| *k < self.runs.len() && !self.winds());
+        let landing = landing.and_then(|k| match self.landings.get(k - 1) {
+            Some((corners, _)) => Some(corners),
+            None => Some(&self.landing).filter(|l| !l.is_empty()),
+        });
+        if let Some(corners) = landing {
+            let under = run.risers as f64 * self.riser - slab;
+            let (h, out) = (self.stair.width / 2.0 - 1.0e-6, side.reaches(under));
+            let on = [-h, h].into_iter().all(|c| {
+                let p = [
+                    run.start[0] + run.dir[0] * out - run.dir[1] * c,
+                    run.start[1] + run.dir[1] * out + run.dir[0] * c,
+                ];
+                crate::topo::contains(corners, p)
+            });
+            side.head = on.then_some(under);
+        }
+        side
+    }
+
+    /// The side view of a cast run times the width: its concrete, in cubic meters.
     fn run_volume(&self, run: &Run) -> f64 {
-        signed_area(&profile(
-            run.risers,
-            self.riser,
-            self.stair.tread,
-            self.stair.waist,
-        ))
-        .abs()
-            * self.stair.width
+        signed_area(&self.side(run).outline()).abs() * self.stair.width
     }
 
     /// The formwork of the concrete in square meters: the underside of the runs, the landing and
     /// the turning treads, and beside them the risers and the strings of the runs.
     #[must_use]
     pub fn formwork(&self) -> (f64, f64) {
+        if self.stair.build.framed() {
+            return (0.0, 0.0);
+        }
         let width = self.stair.width;
         let (mut under, mut beside) = (signed_area(&self.landing).abs(), 0.0);
         under += self
@@ -1224,6 +1274,9 @@ impl Layout {
     /// the last riser of the first run.
     #[must_use]
     pub fn landing_thickness(&self) -> f64 {
+        if self.stair.build.framed() {
+            return self.plate();
+        }
         self.stair.waist.max(self.riser)
     }
 
@@ -1231,7 +1284,7 @@ impl Layout {
     /// landing, for a turning tread the riser and the waist, down to the base at most.
     #[must_use]
     pub fn step_thickness(&self, top: f64) -> f64 {
-        if self.winds() {
+        if self.winds() && !self.stair.build.framed() {
             (self.riser + self.stair.waist).min(top)
         } else {
             self.landing_thickness()
@@ -1250,18 +1303,58 @@ impl Layout {
     /// # Errors
     /// The solid kernel's errors.
     pub fn step_solids(&self, base: f64) -> Result<Vec<Polyhedron>> {
-        let steps = self.landings.iter().map(|(corners, top)| {
-            let t = self.step_thickness(*top);
-            slab(corners, base + top - t, t)
-        });
-        let column = self.column().map(|(c, height)| slab(&c, base, height));
-        steps.chain(column).collect()
+        let mut out = Vec::new();
+        for (corners, top) in &self.landings {
+            out.extend(self.landing_solids(corners, *top, base)?);
+        }
+        if let Some((outline, height)) = self.column() {
+            out.push(slab(&outline, base, height)?);
+        }
+        Ok(out)
+    }
+
+    /// The solids of the landing or turning tread `corners` with its top at `top`: the slab, or
+    /// the plate and the beams around it.
+    ///
+    /// # Errors
+    /// The solid kernel's errors.
+    pub fn landing_solids(
+        &self,
+        corners: &[[f64; 2]],
+        top: f64,
+        base: f64,
+    ) -> Result<Vec<Polyhedron>> {
+        if corners.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !self.stair.build.framed() {
+            let t = self.step_thickness(top);
+            return Ok(vec![slab(corners, base + top - t, t)?]);
+        }
+        let mut out = Vec::new();
+        for part in self.landing_parts(corners, top) {
+            if let Form::Flat {
+                outline,
+                top,
+                thickness,
+            } = part.form
+            {
+                out.push(slab(&outline, base + top - thickness, thickness)?);
+            }
+        }
+        Ok(out)
     }
 
     /// The volume of the concrete: the runs, the landing slab and the turning treads, in cubic
-    /// meters.
+    /// meters; the one of the members when the stair is of beams and treads.
     #[must_use]
     pub fn volume(&self) -> f64 {
+        if self.stair.build.framed() {
+            let column = self
+                .column()
+                .map_or(0.0, |(c, height)| signed_area(&c).abs() * height);
+            return self.parts().iter().map(Part::volume).sum::<f64>() + column;
+        }
         let landing = signed_area(&self.landing).abs() * self.landing_thickness()
             + self
                 .landings
@@ -1274,61 +1367,69 @@ impl Layout {
         self.runs.iter().map(|r| self.run_volume(r)).sum::<f64>() + landing
     }
 
-    /// The solid of a run, its base at the elevation `base` of the stair's base level.
+    /// The solids of a run, the base of the stair at the elevation `base`: the cast steps, or the
+    /// beams, treads and risers.
     ///
     /// # Errors
     /// The solid kernel's errors.
-    pub fn run_solid(&self, run: &Run, base: f64) -> Result<Polyhedron> {
-        let tolerance = Tolerance::DEFAULT;
-        let h = self.stair.width / 2.0;
-        let left = [run.start[0] - run.dir[1] * h, run.start[1] + run.dir[0] * h];
-        // The frame's normal (along x up) points to the right of the run: the extrusion runs
-        // from the left edge across the width.
-        let frame = PlaneFrame::new(
-            Point3::new(left[0], left[1], base + run.base),
-            Vector3::new(run.dir[0], run.dir[1], 0.0),
-            Vector3::z(),
-            &tolerance,
-        )?;
-        extrude(
-            &region(&profile(
-                run.risers,
-                self.riser,
-                self.stair.tread,
-                self.stair.waist,
-            ))?,
-            &frame,
-            self.stair.width,
-            CHORD,
-            &tolerance,
-            &Limits::DEFAULT,
-        )
-    }
-
-    /// The landing slab, its top at the landing; `None` for a straight stair.
-    ///
-    /// # Errors
-    /// The solid kernel's errors.
-    pub fn landing_solid(&self, base: f64) -> Option<Result<Polyhedron>> {
-        if self.landing.is_empty() {
-            return None;
+    pub fn run_solids(&self, run: &Run, base: f64) -> Result<Vec<Polyhedron>> {
+        let width = self.stair.width;
+        if !self.stair.build.framed() {
+            let outline = self.side(run).outline();
+            return Ok(vec![side_solid(run, &outline, width / 2.0, width, base)?]);
         }
-        let t = self.landing_thickness();
-        Some(slab(&self.landing, base + self.landing_top - t, t))
+        let mut out = Vec::new();
+        for part in self.run_parts(run) {
+            if let Form::Side {
+                outline,
+                from,
+                width,
+            } = part.form
+            {
+                out.push(side_solid(run, &outline, from, width, base)?);
+            }
+        }
+        Ok(out)
     }
 
-    /// The solids of the stair's concrete: the runs, then the landing.
+    /// The solids of a stair of members: what carries, then the treads, risers and plates.
+    ///
+    /// # Errors
+    /// The solid kernel's errors.
+    pub fn framed_solids(&self, base: f64) -> Result<[Vec<Polyhedron>; 2]> {
+        let mut out = [Vec::new(), Vec::new()];
+        let mut put = |parts: Vec<Part>, solids: Vec<Polyhedron>| {
+            for (part, solid) in parts.into_iter().zip(solids) {
+                let board = matches!(part.role, Role::Tread | Role::Riser);
+                out[usize::from(board)].push(solid);
+            }
+        };
+        for run in &self.runs {
+            put(self.run_parts(run), self.run_solids(run, base)?);
+        }
+        let own = std::iter::once((&self.landing, self.landing_top));
+        for (corners, top) in own.chain(self.landings.iter().map(|(c, top)| (c, *top))) {
+            put(
+                self.landing_parts(corners, top),
+                self.landing_solids(corners, top, base)?,
+            );
+        }
+        if let Some((outline, height)) = self.column() {
+            out[0].push(slab(&outline, base, height)?);
+        }
+        Ok(out)
+    }
+
+    /// The solids of the stair: the runs, then the landing.
     ///
     /// # Errors
     /// The solid kernel's errors.
     pub fn solids(&self, base: f64) -> Result<Vec<Polyhedron>> {
         let mut out = Vec::new();
         for run in &self.runs {
-            out.push(self.run_solid(run, base)?);
+            out.extend(self.run_solids(run, base)?);
         }
-        if let Some(landing) = self.landing_solid(base) {
-            out.push(landing?);
-        }
+        out.extend(self.landing_solids(&self.landing, self.landing_top, base)?);
         out.extend(self.step_solids(base)?);
         Ok(out)
     }
@@ -1941,6 +2042,7 @@ mod tests {
             railings: [true, true],
             top_level: None,
             radius: DEFAULT_RADIUS,
+            build: Build::default(),
         }
     }
 
@@ -2074,7 +2176,16 @@ mod tests {
             assert!(!layout.railing_solids(3.0).unwrap().is_empty());
         }
         // A two-riser run by hand: the first step's rectangle less the triangle under the waist.
-        let p = profile(2, 0.2, 0.25, 0.1);
+        let p = Stepped {
+            risers: 2,
+            riser: 0.2,
+            tread: 0.25,
+            depth: 0.1,
+            sunk: 0.0,
+            foot: 0.0,
+            head: None,
+        }
+        .outline();
         let drop = 0.1 * 0.25_f64.hypot(0.2) / 0.25;
         let top_end = 0.2 - drop;
         let foot = drop * 0.25 / 0.2;
