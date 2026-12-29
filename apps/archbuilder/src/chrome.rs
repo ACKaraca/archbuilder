@@ -113,10 +113,8 @@ pub const TYPED_WORDS: &[&str] = &[
     "graphs",
     "library",
     "copyclip",
-    "cut",
     "paste",
     "pastestorey",
-    "selectall",
     "hide",
     "isolate",
     "unhide",
@@ -498,14 +496,6 @@ fn clipboard_group() -> CommandGroup {
             ),
             button(
                 Message {
-                    message_id: "ab-menu-cut",
-                },
-                None,
-                "cut",
-                "clip-cut",
-            ),
-            button(
-                Message {
                     message_id: "ab-menu-paste",
                 },
                 Some(Message {
@@ -523,14 +513,6 @@ fn clipboard_group() -> CommandGroup {
                 }),
                 "pastestorey",
                 "clip-storey",
-            ),
-            button(
-                Message {
-                    message_id: "ab-menu-select-all",
-                },
-                None,
-                "selectall",
-                "select-all",
             ),
         ],
     )
@@ -2418,14 +2400,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "merge",
                             ButtonSize::Small,
                         ),
-                    ],
-                ),
-                bodies_group(),
-                group(
-                    Message {
-                        message_id: "ab-group-arrays",
-                    },
-                    vec![
                         icon_button(
                             Message {
                                 message_id: "ab-tool-array",
@@ -2450,6 +2424,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                     ],
                 ),
+                bodies_group(),
                 group(
                     Message {
                         message_id: "ab-group-element",
@@ -4618,10 +4593,8 @@ pub fn icons() -> Vec<(String, String)> {
         "storey-delete",
         "select",
         "clip-copy",
-        "clip-cut",
         "clip-paste",
         "clip-storey",
-        "select-all",
         "move",
         "copy",
         "rotate",

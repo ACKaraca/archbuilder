@@ -580,7 +580,8 @@ fn the_join_cut_corner_and_paint_buttons_start_their_tools_and_fit_the_window() 
                 .filter(|b| b.y1 < 140.0)
                 .fold(0.0_f64, |x, b| x.max(b.x1))
         };
-        assert!(widest(&mut ui) <= 1280.0, "{language}");
+        let x = widest(&mut ui);
+        assert!(x <= 1280.0, "{language}: {x}");
         let wall = spatial::objects(&ui.snapshot(), archbuilder_model::types::WALL)[0].id;
         ui.select(&[wall]);
         let at = ui
