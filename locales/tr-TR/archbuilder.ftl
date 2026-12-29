@@ -2174,6 +2174,7 @@ cmd-prompt-param =
         [at] Konumu girin.
         [axis] Ekseni girin.
         [base] Taban noktasını girin.
+        [parts] Fiyatın işçilik, malzeme ve makine satırlarını girin.
         [email] E-posta adresini girin.
         [fire_zone] Yangın bölgesinin adını girin.
         [boundary] Sınırı girin.
