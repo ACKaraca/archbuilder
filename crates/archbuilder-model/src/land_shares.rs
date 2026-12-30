@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use arc_doc::Snapshot;
 use serde::{Deserialize, Serialize};
 
+use crate::code_needs::Usage;
 use crate::names::fold;
 use crate::targets::{self, MAX_LINES, Unit};
 use crate::{spatial, types};
@@ -40,6 +41,9 @@ pub struct Entry {
     /// Whether it belongs to all owners together and has no share.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub common: bool,
+    /// What it is used for, for the parking and the shelter it asks for.
+    #[serde(skip_serializing_if = "Usage::is_auto")]
+    pub usage: Usage,
 }
 
 impl Default for Entry {
@@ -51,6 +55,7 @@ impl Default for Entry {
             factor: 1.0,
             extras: String::new(),
             common: false,
+            usage: Usage::Auto,
         }
     }
 }

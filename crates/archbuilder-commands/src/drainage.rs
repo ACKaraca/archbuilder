@@ -10,13 +10,16 @@ use arc_command::{
 };
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::drainage::{self, Catchment, Rules};
+use archbuilder_model::expr::{Evaluated, Stored};
 use archbuilder_model::run::{Class, Domain, Run, Shape, System};
+use archbuilder_model::site_drain::{self, Wanted};
 use archbuilder_model::types::{RUN, SYSTEM};
 use archbuilder_model::{defaults, spatial};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::codes;
+use crate::family_project::{LoadLibrary, load_library};
 use crate::run::{free_name, project};
 use crate::structure::{create, ensure_valid, language};
 
@@ -26,6 +29,9 @@ pub const DRAINAGE_SET: &str = "archbuilder.drainage.set";
 pub const DRAINAGE_REPORT: &str = "archbuilder.drainage.report";
 /// The identifier of the command that makes downpipes.
 pub const DRAINAGE_DOWNPIPES: &str = "archbuilder.drainage.downpipes";
+
+/// The identifier of the command that leads the stacks and downpipes to the sewer.
+pub const DRAINAGE_SITE: &str = "archbuilder.drainage.site";
 
 /// Parameters of `archbuilder.drainage.set`; what is absent stays.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -241,6 +247,192 @@ fn ground_storey(snapshot: &Snapshot) -> Option<(ObjectId, f64)> {
         .copied()
 }
 
+/// The first system of `class`, made when the project has none.
+fn system_of(ctx: &mut Context<'_>, class: Class, tongue: &str) -> Result<ObjectId> {
+    let there = spatial::objects(ctx.snapshot(), SYSTEM)
+        .iter()
+        .find(|o| System::of(o).is_some_and(|s| s.class == class))
+        .map(|o| o.id);
+    if let Some(id) = there {
+        return Ok(id);
+    }
+    let owner = project(ctx.snapshot())?;
+    let snapshot = ctx.txn()?.snapshot().clone();
+    let name = free_name(&snapshot, SYSTEM, None, |n| {
+        defaults::system(tongue, class, n)
+    });
+    let values = vec![Some(Value::String(name)), Some(Value::Enum(class.code()))];
+    create(ctx, SYSTEM, Some(owner), values)
+}
+
+/// A pipe of `system` on `storey`; the levels of its path are above the storey.
+fn pipe_of(
+    ctx: &mut Context<'_>,
+    (storey, system): (ObjectId, ObjectId),
+    path: Vec<[f64; 3]>,
+    diameter: f64,
+    tongue: &str,
+) -> Result<ObjectId> {
+    let run = Run {
+        domain: Domain::Pipe,
+        shape: Shape::Round,
+        path,
+        width: diameter,
+        height: diameter,
+        diameter,
+        insulation: 0.0,
+        lining: 0.0,
+        system: Some(system),
+        run_type: None,
+        hanger_spacing: 0.0,
+        hanger_group: None,
+    };
+    let snapshot = ctx.txn()?.snapshot().clone();
+    let name = free_name(&snapshot, RUN, Some(storey), |n| {
+        defaults::run(tongue, Domain::Pipe, n)
+    });
+    create(ctx, RUN, Some(storey), run.values(&name))
+}
+
+/// Parameters of `archbuilder.drainage.site`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SiteDrain {
+    /// Where the waste pipe meets the sewer, in plan, in meters; the rain pipe ends 0.8 m beside it.
+    pub to: [f64; 2],
+    /// Whether waste water is led away.
+    #[serde(default = "yes")]
+    pub soil: bool,
+    /// Whether rain is led away.
+    #[serde(default = "yes")]
+    pub rain: bool,
+    /// The distance of the waste pipe from the building; 1.5 m when absent.
+    #[serde(default)]
+    pub offset: Option<QuantityParam>,
+    /// The least cover over the pipes; 0.8 m when absent.
+    #[serde(default)]
+    pub cover: Option<QuantityParam>,
+    /// A storey of the building; else every building.
+    #[serde(default)]
+    pub storey: Option<IdParam>,
+}
+
+const fn yes() -> bool {
+    true
+}
+
+/// What `archbuilder.drainage.site` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SiteDrainResult {
+    /// The new pipes.
+    pub runs: Vec<IdParam>,
+    /// The new manholes.
+    pub manholes: Vec<IdParam>,
+    /// How many stacks and downpipes are led away.
+    pub outlets: usize,
+    /// The elevation of the middle of the waste pipe at the sewer, in meters.
+    pub soil_level: Option<f64>,
+    /// The elevation of the middle of the rain pipe there.
+    pub rain_level: Option<f64>,
+}
+
+fn site(ctx: &mut Context<'_>, p: SiteDrain) -> Result<SiteDrainResult> {
+    let measure = |given: &Option<QuantityParam>, default: f64| match given {
+        Some(v) => crate::length(ctx, v).map(|l| l.value()),
+        None => Ok(default),
+    };
+    let (offset, cover) = (measure(&p.offset, 1.5)?, measure(&p.cover, 0.8)?);
+    let within = |v: f64, (low, high): (f64, f64)| (low..=high).contains(&v);
+    if !(p.to.iter().all(|v| v.is_finite())
+        && within(offset, site_drain::OFFSET_RANGE)
+        && within(cover, site_drain::COVER_RANGE))
+    {
+        return Err(Error::new(PARAMS_INVALID));
+    }
+    let wanted = Wanted {
+        to: p.to,
+        soil: p.soil,
+        rain: p.rain,
+        offset,
+        cover,
+    };
+    let snapshot = ctx.snapshot().clone();
+    let plans: Vec<site_drain::Plan> = spatial::buildings(&snapshot)
+        .iter()
+        .filter(|b| {
+            p.storey.as_ref().is_none_or(|s| {
+                spatial::storeys(&snapshot, b.id)
+                    .iter()
+                    .any(|l| l.storey.id == s.0)
+            })
+        })
+        .filter_map(|b| site_drain::plan(&snapshot, b.id, &wanted))
+        .collect();
+    if plans.is_empty() {
+        return Err(Error::new(codes::NO_OUTLET));
+    }
+    let (storey, level) = ground_storey(&snapshot).ok_or_else(|| Error::new(PARAMS_INVALID))?;
+    let library = load_library(
+        ctx,
+        LoadLibrary {
+            category: None,
+            families: vec!["manhole".to_owned()],
+        },
+    )?;
+    let manhole = library.families.first().and_then(|f| f.types.first());
+    let manhole = manhole
+        .map(|t| t.id.0)
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let tongue = language(ctx);
+    let mut done = SiteDrainResult {
+        runs: Vec::new(),
+        manholes: Vec::new(),
+        outlets: 0,
+        soil_level: None,
+        rain_level: None,
+    };
+    for plan in plans {
+        ctx.checkpoint()?;
+        done.outlets += plan.outlets;
+        done.soil_level = plan.ends[0].or(done.soil_level);
+        done.rain_level = plan.ends[1].or(done.rain_level);
+        for pipe in &plan.pipes {
+            let system = system_of(ctx, pipe.class, &tongue)?;
+            let path = pipe.path.iter().map(|p| [p[0], p[1], p[2] - level]);
+            let id = pipe_of(
+                ctx,
+                (storey, system),
+                path.collect(),
+                pipe.diameter,
+                &tongue,
+            )?;
+            done.runs.push(IdParam(id));
+        }
+        for hole in &plan.manholes {
+            let wide = hole.diameter();
+            let number = |v: f64| Stored::Literal(Evaluated::Number(v));
+            let sizes = [
+                ("Width", wide),
+                ("Depth", wide),
+                ("Height", (hole.top - hole.bottom).clamp(0.4, 12.0)),
+            ];
+            let id = crate::fire_water::place(
+                ctx,
+                storey,
+                manhole,
+                (hole.at, 0.0, hole.bottom - level),
+                [wide, wide],
+                sizes.map(|(k, v)| (k.to_owned(), number(v))).into(),
+            )?;
+            done.manholes.push(IdParam(id));
+        }
+    }
+    ensure_valid(ctx)?;
+    let made = done.runs.iter().chain(&done.manholes).map(|i| i.0);
+    ctx.set_selection_after(made.collect());
+    Ok(done)
+}
+
 fn downpipes(ctx: &mut Context<'_>, _: NoParams) -> Result<DownpipesResult> {
     let made = drainage::downpipes(ctx.snapshot());
     if made.is_empty() {
@@ -249,50 +441,18 @@ fn downpipes(ctx: &mut Context<'_>, _: NoParams) -> Result<DownpipesResult> {
     let (storey, level) =
         ground_storey(ctx.snapshot()).ok_or_else(|| Error::new(PARAMS_INVALID))?;
     let tongue = language(ctx);
-    let there = spatial::objects(ctx.snapshot(), SYSTEM)
-        .iter()
-        .find(|o| System::of(o).is_some_and(|s| s.class == Class::Rain))
-        .map(|o| o.id);
-    let system = match there {
-        Some(id) => id,
-        None => {
-            let owner = project(ctx.snapshot())?;
-            let name = free_name(ctx.snapshot(), SYSTEM, None, |n| {
-                defaults::system(&tongue, Class::Rain, n)
-            });
-            let values = vec![
-                Some(Value::String(name)),
-                Some(Value::Enum(Class::Rain.code())),
-            ];
-            create(ctx, SYSTEM, Some(owner), values)?
-        }
-    };
+    let system = system_of(ctx, Class::Rain, &tongue)?;
     let diameter = drainage::of(ctx.snapshot()).pipe;
     let mut runs = Vec::new();
     for pipe in made {
-        let run = Run {
-            domain: Domain::Pipe,
-            shape: Shape::Round,
-            path: pipe
-                .path
-                .iter()
-                .map(|p| [p[0], p[1], p[2] - level])
-                .collect(),
-            width: diameter,
-            height: diameter,
+        let path = pipe.path.iter().map(|p| [p[0], p[1], p[2] - level]);
+        runs.push(pipe_of(
+            ctx,
+            (storey, system),
+            path.collect(),
             diameter,
-            insulation: 0.0,
-            lining: 0.0,
-            system: Some(system),
-            run_type: None,
-            hanger_spacing: 0.0,
-            hanger_group: None,
-        };
-        let snapshot = ctx.txn()?.snapshot().clone();
-        let name = free_name(&snapshot, RUN, Some(storey), |n| {
-            defaults::run(&tongue, Domain::Pipe, n)
-        });
-        runs.push(create(ctx, RUN, Some(storey), run.values(&name))?);
+            &tongue,
+        )?);
     }
     ensure_valid(ctx)?;
     ctx.set_selection_after(runs.clone());
@@ -350,5 +510,17 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         label.message_id,
         description.message_id,
         downpipes,
+    ))?;
+    let label = Msg {
+        message_id: "ab-cmd-drainage-site-label",
+    };
+    let description = Msg {
+        message_id: "ab-cmd-drainage-site-description",
+    };
+    registry.register(CommandSpec::new(
+        DRAINAGE_SITE,
+        label.message_id,
+        description.message_id,
+        site,
     ))
 }

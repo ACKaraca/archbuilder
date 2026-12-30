@@ -50,7 +50,7 @@ const IN_LINE: [(&str, Category, f64, &str, &str); 20] = {
 
 /// The devices that stand by themselves: key, category, width, depth, height, entity and type.
 type Device = (&'static str, Category, [f64; 3], &'static str, &'static str);
-const DEVICES: [Device; 38] = {
+const DEVICES: [Device; 42] = {
     use Category::{
         AirTerminal as Air, DataDevice as Data, ElectricalEquipment as Equipment,
         FireAlarmDevice as Fire, LightingFixture as Light, MechanicalEquipment as Mechanical,
@@ -276,6 +276,28 @@ const DEVICES: [Device; 38] = {
             "WATERTANK",
         ),
         (
+            "garage_extract",
+            Mechanical,
+            [1.0, 0.6, 1.0],
+            "IfcFan",
+            "GARAGEEXTRACT",
+        ),
+        (
+            "garage_supply",
+            Mechanical,
+            [1.0, 0.6, 1.0],
+            "IfcFan",
+            "GARAGESUPPLY",
+        ),
+        ("jet_fan", Mechanical, [2.4, 0.4, 0.4], "IfcFan", "JETFAN"),
+        (
+            "manhole",
+            Mechanical,
+            [1.0, 1.0, 1.5],
+            "IfcUnitaryEquipment",
+            "MANHOLE",
+        ),
+        (
             "booster_set",
             Mechanical,
             [1.2, 0.7, 1.2],
@@ -328,6 +350,7 @@ pub(super) fn is_sized_by_piece(key: &str) -> bool {
             key,
             "wall_flue"
                 | "water_tank"
+                | "manhole"
                 | "booster_set"
                 | "hot_water_store"
                 | "expansion_vessel"
@@ -358,7 +381,15 @@ pub(super) fn of(key: &str) -> Option<Spec> {
         return Some(sized(*category, [*length, across, up], parts));
     }
     let (_, category, size, ..) = DEVICES.iter().find(|f| f.0 == key)?;
-    let size = size.map(|v| s(v, v / 2.0, v * 2.0));
+    let size = if key == "manhole" {
+        [
+            s(size[0], 0.4, 3.0),
+            s(size[1], 0.4, 3.0),
+            s(size[2], 0.4, 12.0),
+        ]
+    } else {
+        size.map(|v| s(v, v / 2.0, v * 2.0))
+    };
     Some(spec(*category, size, device(key)))
 }
 
@@ -583,6 +614,41 @@ fn device(key: &str) -> Vec<Part> {
             disc_of(0.4, (l(0.0), l(0.1))),
             disc_of(0.5, (l(0.1), h(1.0, 0.0))),
         ],
+        // The box in the wall with the round mouth of the fan in front.
+        "garage_extract" | "garage_supply" => vec![
+            bx(FW, (l(0.1), d(1.0, 0.0)), FH),
+            Part {
+                round: true,
+                axis: Axis::Y,
+                x: (w(0.1, 0.0), w(0.9, 0.0)),
+                y: (l(0.0), l(0.1)),
+                z: (h(0.1, 0.0), h(0.9, 0.0)),
+                cut: false,
+                slot: super::BODY,
+            },
+        ],
+        // The fan between two silencers, and the plate it hangs from.
+        "jet_fan" => vec![
+            Part {
+                round: true,
+                axis: Axis::X,
+                x: FW,
+                y: (d(0.1, 0.0), d(0.9, 0.0)),
+                z: (l(0.0), h(0.8, 0.0)),
+                cut: false,
+                slot: super::BODY,
+            },
+            bx(
+                (w(0.4, 0.0), w(0.6, 0.0)),
+                (d(0.2, 0.0), d(0.8, 0.0)),
+                (h(0.7, 0.0), h(1.0, 0.0)),
+            ),
+        ],
+        // The chamber with the frame of its cover, and the cover a little deeper in it.
+        "manhole" => vec![
+            disc_of(0.5, (l(0.0), h(1.0, -0.15))),
+            disc_of(0.4, (h(1.0, -0.15), h(1.0, 0.0))),
+        ],
         "access_point" => vec![disc_of(0.5, FH)],
         "water_heater" => vec![disc_of(0.5, FH)],
         "fire_extinguisher" => vec![
@@ -763,7 +829,8 @@ pub(super) fn joints(key: &str) -> Vec<Joint> {
             ),
         ],
         "expansion_vessel" => vec![("pipe", "both", "z+", top, 0.022, "heating_return")],
-        "vent_grille" | "fire_extinguisher" => Vec::new(),
+        "vent_grille" | "fire_extinguisher" | "manhole" | "jet_fan" | "garage_extract"
+        | "garage_supply" => Vec::new(),
         key if DEVICES.iter().any(|f| f.0 == key) => {
             vec![("cable", "in", "z+", top, 0.02, "")]
         }
@@ -807,6 +874,18 @@ pub(super) fn ratings(key: &str) -> &'static [Rating] {
             ),
         ],
         "emergency_light" | "exit_sign" => load!(5.0, 230.0, 1.0),
+        "garage_extract" | "garage_supply" => &[
+            ("flow", "Flow (l/s)", "Debi (l/s)", 5000.0),
+            (
+                "apparent_load",
+                "Apparent load (VA)",
+                "Görünür güç (VA)",
+                4000.0,
+            ),
+            ("voltage", "Voltage (V)", "Gerilim (V)", 400.0),
+            ("poles", "Poles", "Kutup sayısı", 3.0),
+        ],
+        "jet_fan" => load!(1500.0, 400.0, 3.0),
         "extract_fan" => &[
             ("flow", "Flow (l/s)", "Debi (l/s)", 25.0),
             (

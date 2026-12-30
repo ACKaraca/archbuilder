@@ -7,10 +7,14 @@ use arc_app::shell::{Action, PanelContext};
 use arc_base::ObjectId;
 use arc_ui::Intent;
 use arc_ui::egui::{self, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
-use archbuilder_commands::arcades::{ARCADE_CHANGE, ARCADE_CREATE, SURROUND, arcade_of};
+use archbuilder_commands::arcades::{
+    ARCADE_CHANGE, ARCADE_CREATE, ARCH as INSERT_ARCH, SURROUND, arcade_of,
+};
 use archbuilder_model::arcade::{
     Arcade, Arch, COVER_RANGE, CROWN_RANGE, MOST_BAYS, SIZE_RANGE, SPRING_RANGE,
 };
+use archbuilder_model::bend::RADIUS_RANGE;
+use archbuilder_model::insert::RISE_RANGE;
 use archbuilder_model::surround::{DEPTH_RANGE, Faces, Surround, Top, WIDTH_RANGE};
 use archbuilder_model::{spatial, types, units};
 
@@ -58,6 +62,12 @@ const COVER: Message = Message {
 };
 const COVER_HINT: Message = Message {
     message_id: "ab-arcade-cover-hint",
+};
+const CURVE: Message = Message {
+    message_id: "ab-arcade-curve",
+};
+const CURVE_HINT: Message = Message {
+    message_id: "ab-arcade-curve-hint",
 };
 const PLACE: Message = Message {
     message_id: "ab-arcade-place",
@@ -126,6 +136,25 @@ const CHOOSE: Message = Message {
     message_id: "ab-surround-choose",
 };
 
+const BOW: Message = Message {
+    message_id: "ab-surround-bow",
+};
+const HALF: Message = Message {
+    message_id: "ab-surround-half",
+};
+const RISE: Message = Message {
+    message_id: "ab-surround-rise",
+};
+const BOW_APPLY: Message = Message {
+    message_id: "ab-surround-bow-apply",
+};
+const STRAIGHT: Message = Message {
+    message_id: "ab-surround-straight",
+};
+const BOW_HINT: Message = Message {
+    message_id: "ab-surround-bow-hint",
+};
+
 const ARCHES: [(Arch, &str, &Message); 4] = [
     (Arch::Round, "round", &ROUND),
     (Arch::Segment, "segment", &SEGMENT),
@@ -148,6 +177,8 @@ struct Window {
     design: Option<Arcade>,
     around: Option<Surround>,
     same_type: bool,
+    /// The rise of an arched top in the field, and whether it is half a circle instead.
+    rise: (f64, bool),
 }
 
 thread_local! {
@@ -157,6 +188,7 @@ thread_local! {
             design: None,
             around: None,
             same_type: false,
+            rise: (0.3, true),
         })
     };
 }
@@ -212,6 +244,9 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                     kit::fold(ui, "ab-arcade-row", &say.text(&ARCADE), true, |ui| {
                         let design = w.design.get_or_insert_with(Arcade::default);
                         made.extend(arcade(ui, design, one, &say));
+                    });
+                    kit::fold(ui, "ab-surround-bow", &say.text(&BOW), false, |ui| {
+                        made.extend(bow(ui, &mut w.rise, &mut w.same_type, framed, &say));
                     });
                     kit::fold(ui, "ab-surround", &say.text(&AROUND), true, |ui| {
                         let around = w.around.get_or_insert_with(Surround::default);
@@ -273,6 +308,9 @@ fn arcade(
     number(ui, &say.text(&SPRING), &mut a.spring, SPRING_RANGE);
     number(ui, &say.text(&CROWN), &mut a.crown, CROWN_RANGE);
     number(ui, &say.text(&COVER), &mut a.cover, COVER_RANGE).on_hover_text(say.text(&COVER_HINT));
+    let widest = RADIUS_RANGE.1;
+    number(ui, &say.text(&CURVE), &mut a.curve, (-widest, widest))
+        .on_hover_text(say.text(&CURVE_HINT));
     ui.checkbox(&mut a.round, say.text(&COLUMNS));
     // The line that is drawn gives the length; the picture shows bays of three meters.
     let shown = match one {
@@ -282,7 +320,11 @@ fn arcade(
         },
         None => Arcade {
             #[allow(clippy::cast_precision_loss, reason = "at most forty")]
-            length: 3.0_f64.max(a.size + 1.0) * a.bays.max(1) as f64,
+            length: (3.0_f64.max(a.size + 1.0) * a.bays.max(1) as f64).min(if a.curve == 0.0 {
+                f64::INFINITY
+            } else {
+                2.0 * a.curve.abs()
+            }),
             ..*a
         },
     };
@@ -293,7 +335,7 @@ fn arcade(
     }
     let design = serde_json::json!({
         "bays": a.bays, "arch": word(&a.arch, &ARCHES), "round": a.round, "size": a.size,
-        "spring": a.spring, "crown": a.crown, "cover": a.cover,
+        "spring": a.spring, "crown": a.crown, "cover": a.cover, "curve": a.curve,
     });
     let mut out = None;
     if kit::primary(ui, &say.text(&PLACE), true)
@@ -343,17 +385,49 @@ fn picture(ui: &mut Ui, a: &Arcade) {
         )
     };
     for body in a.bodies() {
-        let line = if body.flat {
+        let line = if let Some((foot, along)) = body.stands {
+            let place = |p: &[f64; 2]| at(foot[0] + along[0] * p[0], p[1]);
+            body.outline.iter().map(place).collect()
+        } else {
             let xs = body.outline.iter().map(|p| p[0]);
             let low = xs.clone().fold(f64::INFINITY, f64::min);
             let high = xs.fold(f64::NEG_INFINITY, f64::max);
             let [z0, z1] = body.span;
             vec![at(low, z0), at(high, z0), at(high, z1), at(low, z1)]
-        } else {
-            body.outline.iter().map(|p| at(p[0], p[1])).collect()
         };
         ui.painter().add(Shape::closed_line(line, stroke));
     }
+}
+
+/// The arched top of the selected doors and windows.
+fn bow(
+    ui: &mut Ui,
+    (rise, half): &mut (f64, bool),
+    same_type: &mut bool,
+    framed: bool,
+    say: &Say<'_>,
+) -> Option<Action> {
+    ui.checkbox(half, say.text(&HALF));
+    if !*half {
+        number(ui, &say.text(&RISE), rise, RISE_RANGE);
+    }
+    ui.checkbox(same_type, say.text(&SAME_TYPE));
+    kit::note(ui, &say.text(if framed { &BOW_HINT } else { &CHOOSE }));
+    let base = Intent::new(INSERT_ARCH).with("same_type", *same_type);
+    let mut out = None;
+    if kit::primary(ui, &say.text(&BOW_APPLY), framed).clicked() {
+        let arched = base.clone();
+        out = Some(Action::Intent(if *half {
+            arched
+        } else {
+            arched.with("rise", *rise)
+        }));
+    }
+    let straight = egui::Button::new(say.text(&STRAIGHT));
+    if ui.add_enabled(framed, straight).clicked() {
+        out = Some(Action::Intent(base.with("rise", 0.0)));
+    }
+    out
 }
 
 fn frame(

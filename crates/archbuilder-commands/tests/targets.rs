@@ -345,3 +345,41 @@ fn a_key_table_gives_every_room_of_a_name_its_finishes() {
     }
     assert_eq!(env.dump(), before);
 }
+
+#[test]
+fn the_parking_and_the_shelter_follow_the_use_of_the_units() {
+    let (env, rooms, _) = house();
+    for (room, unit) in rooms.iter().zip(["Dükkân", "Daire 1"]) {
+        env.run(
+            "archbuilder.property.set",
+            json!({"objects": [room], "field": "department", "value": unit}),
+        )
+        .unwrap();
+    }
+    let needs = || {
+        let query = env.run("archbuilder.model.code_needs", json!({}));
+        query.unwrap().value
+    };
+    let before = needs();
+    // A dwelling under 80 square meters and a shop: one stall each.
+    assert_eq!(before["stalls"], 2, "{before}");
+    assert_eq!(before["rows"][0]["usage"], "dwelling");
+    assert_eq!(before["rows"][0]["people"], 2);
+    assert_eq!(before["shelter"], Value::Null);
+    env.run(
+        "archbuilder.project.set_targets",
+        json!({"land_units": [{"department": "Dükkân", "usage": "hall"}]}),
+    )
+    .unwrap();
+    let after = needs();
+    assert_eq!(after["rows"][1]["usage"], "hall", "{after}");
+    let table = archbuilder_model::figures::table(&env.document.snapshot(), 0.0, "tr");
+    assert!(
+        table
+            .texts
+            .into_iter()
+            .any(|t| t.2.contains("Otopark ve sığınak"))
+    );
+    let refused = json!({"land_units": [{"department": "Dükkân", "usage": "moon"}]});
+    assert!(env.run("archbuilder.project.set_targets", refused).is_err());
+}

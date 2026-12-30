@@ -9,7 +9,9 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use arc_ui::Intent;
 use arc_ui::egui::{self, Sense, Ui, Vec2, pos2, vec2};
-use archbuilder_commands::programme::{PROGRAMME_DRAFT, PROGRAMME_EXPORT, PROGRAMME_SET};
+use archbuilder_commands::programme::{
+    PROGRAMME_DRAFT, PROGRAMME_DRAW, PROGRAMME_EXPORT, PROGRAMME_SET,
+};
 use archbuilder_model::programme::{
     self, BUILT, MAX_DAYS, MAX_TASKS, Programme, Span, Task, date_of, day_of,
 };
@@ -115,11 +117,23 @@ const PLAYED: f64 = 20.0;
 /// The most names shown of what is being done.
 const NAMES: usize = 4;
 
-/// What the document has, read once for each state of it.
+const HOLIDAYS: Message = Message {
+    message_id: "ab-programme-holidays",
+};
+const HOLIDAYS_HINT: Message = Message {
+    message_id: "ab-programme-holidays-hint",
+};
+const HOLIDAYS_ADD: Message = Message {
+    message_id: "ab-programme-holidays-add",
+};
+const DRAW: Message = Message {
+    message_id: "ab-programme-draw",
+};
 const REMOVES: Message = Message {
     message_id: "ab-programme-removes",
 };
 
+/// What the document has, read once for each state of it.
 struct Read {
     snapshot: Snapshot,
     kept: Programme,
@@ -139,6 +153,8 @@ struct Window {
     open: bool,
     read: Option<Read>,
     typed: Programme,
+    /// The holidays as they are being typed.
+    holidays: String,
     derived: Option<Derived>,
     /// The number of the task in the form.
     shown: Option<u32>,
@@ -156,8 +172,10 @@ thread_local! {
         typed: Programme {
             start: String::new(),
             week: [true, true, true, true, true, true, false],
+            holidays: Vec::new(),
             tasks: Vec::new(),
         },
+        holidays: String::new(),
         derived: None,
         shown: None,
         day: None,
@@ -212,6 +230,7 @@ impl Window {
         // What is typed stays while something else in the model changes.
         if self.read.as_ref().is_none_or(|r| r.kept != kept) {
             self.typed = kept.clone();
+            self.holidays = programme::holidays_text(&kept.holidays);
             if self.typed.start.is_empty() {
                 self.typed.start = today();
             }
@@ -357,8 +376,9 @@ fn head(ui: &mut Ui, w: &mut Window, say: &Say<'_>, started: &mut Vec<Action>) {
             ui.toggle_value(on, name);
         }
     });
+    let good = holidays(ui, w, say);
     let kept = w.read.as_ref().map(|r| r.kept.clone()).unwrap_or_default();
-    let sound = w.typed.sound();
+    let sound = w.typed.sound() && good;
     let changed = w.typed != kept && !(kept.tasks.is_empty() && w.typed.tasks.is_empty());
     ui.horizontal_wrapped(|ui| {
         if w.typed.tasks.is_empty() && kept.tasks.is_empty() {
@@ -397,12 +417,18 @@ fn head(ui: &mut Ui, w: &mut Window, say: &Say<'_>, started: &mut Vec<Action>) {
             }
             if ui.button(say.text(&REVERT)).clicked() {
                 w.typed.clone_from(&kept);
+                w.holidays = programme::holidays_text(&kept.holidays);
                 if w.typed.start.is_empty() {
                     w.typed.start = today();
                 }
             }
-        } else if !kept.tasks.is_empty() && ui.button(say.text(&EXPORT)).clicked() {
-            started.push(Action::Start(Intent::new(PROGRAMME_EXPORT)));
+        } else if !kept.tasks.is_empty() {
+            if ui.button(say.text(&EXPORT)).clicked() {
+                started.push(Action::Start(Intent::new(PROGRAMME_EXPORT)));
+            }
+            if ui.button(say.text(&DRAW)).clicked() {
+                started.push(Action::Intent(Intent::new(PROGRAMME_DRAW)));
+            }
         }
     });
     if !sound && !w.typed.tasks.is_empty() {
@@ -414,6 +440,33 @@ fn head(ui: &mut Ui, w: &mut Window, say: &Say<'_>, started: &mut Vec<Action>) {
             kit::note(ui, &say.with(&LEFT, &[("count", left.to_string())]));
         }
     }
+}
+
+/// The days no work is done on besides those of the week; whether they are all days.
+fn holidays(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> bool {
+    kit::field(ui, &say.text(&HOLIDAYS), |ui, label| {
+        ui.add(kit::edit(&mut w.holidays).char_limit(12_000))
+            .labelled_by(label)
+            .on_hover_text(say.text(&HOLIDAYS_HINT));
+    });
+    let read = programme::holidays_of(&w.holidays);
+    let good = read.is_some();
+    if let Some(read) = read {
+        w.typed.holidays = read;
+    }
+    if let Some((first, last)) = w.derived.as_ref().and_then(ends) {
+        let missing: Vec<(i64, i64)> = programme::fixed_holidays(first, last)
+            .into_iter()
+            .filter(|(d, _)| (first..last).contains(d))
+            .filter(|(d, _)| !w.typed.holidays.iter().any(|(a, b)| (a..=b).contains(&d)))
+            .collect();
+        if good && !missing.is_empty() && ui.button(say.text(&HOLIDAYS_ADD)).clicked() {
+            w.typed.holidays.extend(missing);
+            w.typed.holidays.sort_unstable();
+            w.holidays = programme::holidays_text(&w.typed.holidays);
+        }
+    }
+    good
 }
 
 /// The command that keeps `programme`.
@@ -439,6 +492,10 @@ fn kept_as(programme: &Programme) -> Intent {
     Intent::new(PROGRAMME_SET)
         .with("start", programme.start.trim())
         .with("week", json!(programme.week))
+        .with(
+            "holidays",
+            json!([programme::holidays_text(&programme.holidays)]),
+        )
         .with("tasks", json!(tasks))
 }
 

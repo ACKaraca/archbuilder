@@ -701,6 +701,7 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
                         | ItemKind::Isometric
                         | ItemKind::Figures
                         | ItemKind::Payment
+                        | ItemKind::Programme
                         | ItemKind::Columns
                         | ItemKind::Road
                 )
@@ -797,7 +798,7 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             [item.x, item.y - TITLE - ROW * rows, item.x + w, item.y]
         }
         ItemKind::ScaleBar => point,
-        ItemKind::SingleLine | ItemKind::Risers | ItemKind::Isometric => {
+        ItemKind::SingleLine | ItemKind::Risers | ItemKind::Isometric | ItemKind::Programme => {
             let d = diagram(snapshot, item);
             [item.x, item.y - d.height, item.x + d.width, item.y]
         }
@@ -846,6 +847,7 @@ pub fn diagram(snapshot: &Snapshot, item: &Item) -> crate::circuit::Diagram {
     match (item.kind, item.schedule) {
         (ItemKind::SingleLine, _) => crate::circuit::diagram(snapshot),
         (ItemKind::Risers, _) => crate::riser::diagram(snapshot),
+        (ItemKind::Programme, _) => crate::programme::chart(snapshot, item.size),
         (ItemKind::Isometric, Some(system)) => crate::isometric::diagram(snapshot, system),
         _ => crate::circuit::Diagram::default(),
     }

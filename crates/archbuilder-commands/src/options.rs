@@ -20,6 +20,8 @@ pub const CREATE: &str = "archbuilder.design_option.create";
 pub const RENAME: &str = "archbuilder.design_option.rename";
 /// Shows an option in the model.
 pub const SHOW: &str = "archbuilder.design_option.show";
+/// Shows an option in one view, whatever the model shows.
+pub const SHOW_IN_VIEW: &str = "archbuilder.design_option.show_in_view";
 /// Chooses where new elements go.
 pub const EDIT: &str = "archbuilder.design_option.edit";
 /// Moves elements into an option or the main model.
@@ -54,6 +56,22 @@ pub struct CreateOption {
     /// The name; else `Option <n>`.
     #[serde(default)]
     pub name: Option<String>,
+    /// The option whose elements the new one gets copies of.
+    #[serde(default)]
+    pub copy_of: Option<IdParam>,
+}
+
+/// Parameters of `show_in_view`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShowInView {
+    /// The plan, section, elevation or 3D view.
+    pub view: IdParam,
+    /// The set.
+    pub set: IdParam,
+    /// The option of the set the view shows; the one the model shows when absent.
+    #[serde(default)]
+    pub option: Option<IdParam>,
 }
 
 /// Parameters of `rename`.
@@ -183,7 +201,71 @@ pub(crate) fn create_option(ctx: &mut Context<'_>, p: CreateOption) -> Result<Ch
     let set = record_of(ctx, p.set.0, OPTION_SET)?.id;
     let n = options::of_set(ctx.snapshot(), set).len() + 1;
     let option = new_option(ctx, set, name_or(p.name, format!("Option {n}")), false)?;
-    Ok(changed(Some(set), Some(option), 0))
+    let mut count = 0;
+    if let Some(IdParam(from)) = p.copy_of {
+        if options::set_of(record_of(ctx, from, OPTION)?.as_ref()) != Some(set) {
+            return Err(Error::new(codes::KIND_MISMATCH));
+        }
+        count = copy_elements(ctx, from, option)?;
+    }
+    Ok(changed(Some(set), Some(option), count))
+}
+
+/// Puts copies of the elements of the option `from` into `to`, in the same places. A hosted part
+/// goes with its host; a railing on a stair and other kinds that are not copied stay out.
+fn copy_elements(ctx: &mut Context<'_>, from: ObjectId, to: ObjectId) -> Result<usize> {
+    let named: Vec<IdParam> = members(ctx, &[from])
+        .into_iter()
+        .filter(|id| {
+            spatial::type_of(ctx.snapshot(), *id).is_some_and(|k| crate::modify::takes(&k))
+        })
+        .map(IdParam)
+        .collect();
+    if named.is_empty() {
+        return Ok(0);
+    }
+    let mut set = crate::modify::gather(ctx, Some(named))?;
+    set.option = Some((from, to));
+    let still = archbuilder_model::transform::Xform::Translate([0.0, 0.0]);
+    let made = crate::modify::copy_set(ctx, &set, &still, None)?;
+    Ok(made.created.len())
+}
+
+/// Puts those of `made` that are in the option `from` into `to`.
+pub(crate) fn retag(
+    ctx: &mut Context<'_>,
+    made: &[ObjectId],
+    from: ObjectId,
+    to: ObjectId,
+) -> Result<()> {
+    for id in made {
+        let snapshot = ctx.txn()?.snapshot().clone();
+        let named = spatial::get(&snapshot, *id).and_then(|o| options::own(&snapshot, &o));
+        if named == Some(from) {
+            write(ctx, *id, FIELD, Some(Value::Reference(to)))?;
+        }
+    }
+    Ok(())
+}
+
+/// Chooses which option of a set one view shows.
+fn show_in_view(ctx: &mut Context<'_>, p: ShowInView) -> Result<Changed> {
+    ctx.checkpoint()?;
+    let set = record_of(ctx, p.set.0, OPTION_SET)?.id;
+    let snapshot = ctx.snapshot();
+    let mut chosen = options::of_view(snapshot, p.view.0);
+    chosen.retain(|id| spatial::get(snapshot, *id).and_then(|o| options::set_of(&o)) != Some(set));
+    if let Some(IdParam(option)) = p.option {
+        if options::set_of(record_of(ctx, option, OPTION)?.as_ref()) != Some(set) {
+            return Err(Error::new(codes::KIND_MISMATCH));
+        }
+        chosen.push(option);
+    }
+    let text: Vec<String> = chosen.iter().map(ToString::to_string).collect();
+    let text = text.join(",");
+    let value = (!text.is_empty()).then_some(text.as_str());
+    crate::view::set_setting(ctx, p.view.0, options::VIEW_KEY, value)?;
+    Ok(changed(Some(set), p.option.map(|o| o.0), 0))
 }
 
 pub(crate) fn rename(ctx: &mut Context<'_>, p: Rename) -> Result<Changed> {
@@ -374,6 +456,7 @@ where
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     registry.register(spec(
         SET_CREATE,
@@ -414,6 +497,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-option-show-description",
         },
         show,
+    ))?;
+    registry.register(spec(
+        SHOW_IN_VIEW,
+        Msg {
+            message_id: "ab-cmd-option-show-in-view-label",
+        },
+        Msg {
+            message_id: "ab-cmd-option-show-in-view-description",
+        },
+        show_in_view,
     ))?;
     registry.register(spec(
         EDIT,

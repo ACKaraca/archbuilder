@@ -889,7 +889,7 @@ pub fn between(snapshot: &Snapshot) -> Vec<Between> {
                     .filter(|(host, _)| *host == Some(id))
                     .map(|(_, i)| {
                         let r = rules.openings[usize::from(i.kind == Kind::Window)];
-                        (i.width * i.height, r)
+                        (i.area(), r)
                     })
                     .collect();
                 let sound = layers_of(TypeKind::Wall, &object)

@@ -253,3 +253,55 @@ fn a_riser_diagram_shows_what_a_stack_serves_on_its_storey() {
         1
     );
 }
+
+#[test]
+fn stacks_and_downpipes_are_led_around_the_building_to_the_sewer() {
+    let env = Env::new();
+    let run = |id: &str, p: Value| env.run(id, p).unwrap().value;
+    let c = [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]];
+    for k in 0..4 {
+        run(
+            "archbuilder.wall.create",
+            json!({"start": c[k], "end": c[(k + 1) % 4], "height": 3.0, "thickness": 0.2}),
+        );
+    }
+    let to = json!({"to": [5.0, -20.0]});
+    assert!(env.run("archbuilder.drainage.site", to.clone()).is_err());
+    for (class, x, y) in [
+        ("soil", 1.0, 5.0),
+        ("soil", 9.0, 5.0),
+        ("rain", -0.18, 6.0),
+        ("rain", 10.18, 6.0),
+    ] {
+        let system = run("archbuilder.system.create", json!({"class": class}))["system"].clone();
+        run(
+            "archbuilder.pipe.create",
+            json!({"points": [[x, y, 3.0], [x, y, 0.0]], "diameter": 0.1, "system": system}),
+        );
+    }
+    let done = run("archbuilder.drainage.site", to);
+    assert_eq!(done["outlets"], 4);
+    let level = |key: &str| done[key].as_f64().unwrap();
+    assert!(
+        level("soil_level") < level("rain_level") && level("rain_level") < -0.9,
+        "{done}"
+    );
+    // Every stack belongs to one of two networks, one for each kind of water.
+    let net = Network::of(&env.snapshot());
+    let sets = net.connected();
+    let with_pipes = sets
+        .iter()
+        .filter(|s| net.runs.iter().any(|r| s.contains(&r.id)))
+        .count();
+    assert_eq!(with_pipes, 2, "{sets:?}");
+    let s = env.snapshot();
+    for id in done["manholes"].as_array().unwrap() {
+        let id = id.as_str().unwrap().parse().unwrap();
+        assert!(spatial::get(&s, id).is_some());
+    }
+    // They are led away now: nothing is left to do.
+    assert!(
+        env.run("archbuilder.drainage.site", json!({"to": [5.0, -20.0]}))
+            .is_err()
+    );
+}

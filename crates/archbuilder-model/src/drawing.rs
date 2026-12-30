@@ -193,6 +193,11 @@ pub fn view_drawing(
     view: &Arc<Object>,
     cancel: &Cancel,
 ) -> Option<ViewDrawing> {
+    if let Some(seen) = crate::design_option::seen_by(snapshot, view.id) {
+        let mut drawing = view_drawing(&seen, view, cancel)?;
+        drawing.source_revision = snapshot.revision();
+        return Some(drawing);
+    }
     let filter = Filter::default();
     let mut primitives = Vec::new();
     match crate::spatial::type_of(snapshot, view.id).as_deref() {

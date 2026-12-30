@@ -190,6 +190,77 @@ fn lay(
     Ok(made.run.0)
 }
 
+/// A connector of a device, by its place in the family.
+pub(crate) type Joint = (ObjectId, usize);
+
+/// Joins the connectors of each group to the goal of the group, over the runs laid for it, with a
+/// router that knows what to keep clear of.
+pub(crate) fn gather(
+    ctx: &mut Context<'_>,
+    mut router: Router,
+    groups: &[(Vec<Joint>, Joint)],
+) -> Result<Connected> {
+    let net = Network::of(ctx.snapshot());
+    let mut open = connect::free(ctx.snapshot(), &net, &[]);
+    let mut out = Connected::default();
+    for (leads, goal) in groups {
+        let is = |l: &Lead, j: &Joint| (l.device, l.index) == *j;
+        let Some(end) = open.iter().find(|l| is(l, goal)).cloned() else {
+            continue;
+        };
+        let mut todo: Vec<Lead> = open
+            .iter()
+            .filter(|l| leads.iter().any(|j| is(l, j)))
+            .cloned()
+            .collect();
+        let far = |l: &Lead| run::distance(l.point, end.point);
+        todo.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        let mut laid: Vec<ObjectId> = Vec::new();
+        for lead in todo {
+            // Only the connector asked for: a pump has two of one class.
+            let others: Vec<Lead> = open
+                .iter()
+                .filter(|l| l.device != goal.0 || l.index == goal.1)
+                .cloned()
+                .collect();
+            let targets = laid.iter().copied().chain([goal.0]);
+            let cost = |w: &connect::Way| {
+                let long = w.path.windows(2).map(|p| run::distance(p[0], p[1]));
+                (w.clashes, long.sum::<f64>())
+            };
+            let way = targets
+                .filter_map(|only| router.way(&lead, &others, Some(only)))
+                .min_by(|a, b| {
+                    let (a, b) = (cost(a), cost(b));
+                    a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+                });
+            let Some(way) = way else {
+                out.left.push(LeftOpen {
+                    device: IdParam(lead.device),
+                    class: lead.class.name(),
+                });
+                continue;
+            };
+            let system = system_of(ctx, lead.class)?;
+            let id = lay(ctx, &lead, &way.path, system)?;
+            if way.clashes > 0 {
+                out.crossing.push(IdParam(id));
+            }
+            out.runs.push(IdParam(id));
+            laid.push(id);
+            open.retain(|l| {
+                (l.device, l.index) != (lead.device, lead.index)
+                    && way.goal != Goal::Device(l.device, l.index)
+            });
+            let made = spatial::get(ctx.snapshot(), id);
+            if let Some(made) = made.and_then(|o| run::derived(ctx.snapshot(), &o)) {
+                router.add(&made);
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn connect(ctx: &mut Context<'_>, p: Connect) -> Result<Connected> {
     let given: Vec<ObjectId> = match p.objects {
         Some(list) => list.into_iter().map(|i| i.0).collect(),

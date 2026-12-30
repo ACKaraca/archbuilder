@@ -91,6 +91,9 @@ const SHEET_NORTH_ARROW: Message = Message {
 const SHEET_SINGLE_LINE: Message = Message {
     message_id: "ab-sheet-add-single-line",
 };
+const SHEET_PROGRAMME: Message = Message {
+    message_id: "ab-sheet-programme",
+};
 const SHEET_RISERS: Message = Message {
     message_id: "ab-sheet-add-risers",
 };
@@ -769,6 +772,7 @@ impl SheetsBranch {
                         (&SHEET_FIGURES, ItemKind::Figures),
                         (&SHEET_COLUMNS, ItemKind::Columns),
                         (&SHEET_PAYMENT, ItemKind::Payment),
+                        (&SHEET_PROGRAMME, ItemKind::Programme),
                     ] {
                         let of_views = !matches!(
                             kind,
@@ -777,6 +781,7 @@ impl SheetsBranch {
                                 | ItemKind::Figures
                                 | ItemKind::Columns
                                 | ItemKind::Payment
+                                | ItemKind::Programme
                         );
                         if (first.is_some() || !of_views)
                             && ui.button(say(cx.localize, label)).clicked()
@@ -879,6 +884,7 @@ impl SheetsBranch {
                         ItemKind::Columns => say(cx.localize, &SHEET_COLUMNS),
                         ItemKind::Road => say(cx.localize, &SHEET_ROAD),
                         ItemKind::Payment => say(cx.localize, &SHEET_PAYMENT),
+                        ItemKind::Programme => say(cx.localize, &SHEET_PROGRAMME),
                     };
                     let icon = match item.kind {
                         ItemKind::Schedule => "schedule",
@@ -888,7 +894,10 @@ impl SheetsBranch {
                         ItemKind::Isometric => "isometric",
                         ItemKind::Keynotes => "tag",
                         ItemKind::Legend => "legend",
-                        ItemKind::Figures | ItemKind::Columns | ItemKind::Payment => "schedule",
+                        ItemKind::Figures
+                        | ItemKind::Columns
+                        | ItemKind::Payment
+                        | ItemKind::Programme => "schedule",
                         ItemKind::Road => "road",
                     };
                     let row = kit::row(ui, &part(&name, icon), |_| {});

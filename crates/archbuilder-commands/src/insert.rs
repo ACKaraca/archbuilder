@@ -40,6 +40,8 @@ use serde_json::{Map, Value as Json};
 use crate::error::codes;
 use crate::structure::{LANGUAGE_SETTING, create, ensure_valid, expect, language, named};
 
+/// The identifier of the command that moves one edge of a door, a window or an opening.
+pub const INSERT_MOVE_EDGE: &str = "archbuilder.insert.move_edge";
 /// The identifier of the place-door command.
 pub const DOOR_PLACE: &str = "archbuilder.door.place";
 /// The identifier of the place-window command.
@@ -161,6 +163,33 @@ pub struct FlipInserts {
     /// The doors and windows; else those of the selection.
     #[serde(default)]
     pub inserts: Option<Vec<IdParam>>,
+}
+
+/// An edge as `archbuilder.insert.move_edge` takes it.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeParam {
+    /// The jamb toward the start of the wall.
+    Start,
+    /// The jamb toward the end of the wall.
+    End,
+    /// The top.
+    Head,
+    /// The bottom.
+    Sill,
+}
+
+/// Parameters of `archbuilder.insert.move_edge`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveEdge {
+    /// The door, window or opening.
+    pub insert: IdParam,
+    /// The edge that moves; the one across from it stays.
+    pub edge: EdgeParam,
+    /// Where it goes: for a jamb the distance along the wall from its start, for the head and the
+    /// sill the height over the foot of the wall, in meters.
+    pub to: f64,
 }
 
 /// Parameters of `archbuilder.insert.rehost`.
@@ -574,6 +603,60 @@ fn flip(ctx: &mut Context<'_>, given: Option<Vec<IdParam>>, hand: bool) -> Resul
         for (field, code) in fields {
             ctx.txn()?
                 .modify(id, FieldPath::new(field), Some(Value::Enum(code)))?;
+        }
+    }
+    ensure_valid(ctx)
+}
+
+/// Puts one edge of a door, a window or an opening somewhere else, the edge across staying: a jamb
+/// changes the width, the head the height, the bottom the sill and the height.
+fn move_edge(ctx: &mut Context<'_>, p: MoveEdge) -> Result<()> {
+    let IdParam(id) = p.insert;
+    let object = spatial::get(ctx.snapshot(), id).ok_or(Error::new(codes::KIND_MISMATCH))?;
+    if !matches!(
+        spatial::type_of(ctx.snapshot(), id).as_deref(),
+        Some(DOOR | WINDOW | types::WALL_OPENING)
+    ) {
+        return Err(Error::new(codes::KIND_MISMATCH));
+    }
+    let item = Insert::of(ctx.snapshot(), &object).ok_or(Error::new(codes::KIND_MISMATCH))?;
+    let edge = match p.edge {
+        EdgeParam::Start => insert::Edge::Start,
+        EdgeParam::End => insert::Edge::End,
+        EdgeParam::Head => insert::Edge::Head,
+        EdgeParam::Sill => insert::Edge::Sill,
+    };
+    let moved = item.with_edge(edge, p.to);
+    if !p.to.is_finite() || moved.width <= 0.0 || moved.height <= 0.0 {
+        return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+    }
+    let key = spatial::type_of(ctx.snapshot(), id).ok_or(Error::new(codes::KIND_MISMATCH))?;
+    let fields: Vec<String> = ctx
+        .snapshot()
+        .registry()
+        .get(&key)
+        .map(|d| d.schema.fields.iter().map(|f| f.name.to_string()).collect())
+        .unwrap_or_default();
+    let mut values: Vec<_> = object.values.to_vec();
+    values.resize(fields.len().max(values.len()), None);
+    for (field, before, after) in [
+        ("distance", item.distance, moved.distance),
+        ("width", item.width, moved.width),
+        ("height", item.height, moved.height),
+        ("sill", item.sill, moved.sill),
+    ] {
+        if (before - after).abs() > 1.0e-9
+            && let Some(at) = fields.iter().position(|f| f == field)
+        {
+            values[at] = Some(types::length(after));
+        }
+    }
+    // A door or window of another size is of another type.
+    crate::element_type::rebind(ctx, &key, &mut values)?;
+    for (at, field) in fields.iter().enumerate() {
+        if values[at].as_ref() != object.values.get(at).and_then(Option::as_ref) {
+            let path = FieldPath::new(field.as_str());
+            ctx.txn()?.modify(id, path, values[at].clone())?;
         }
     }
     ensure_valid(ctx)
@@ -1102,6 +1185,18 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         FLIP_FACING_LABEL.message_id,
         FLIP_FACING_DESCRIPTION.message_id,
         |ctx: &mut Context<'_>, p: FlipInserts| flip(ctx, p.inserts, false),
+    ))?;
+    registry.register(CommandSpec::new(
+        INSERT_MOVE_EDGE,
+        Msg {
+            message_id: "ab-cmd-insert-move-edge-label",
+        }
+        .message_id,
+        Msg {
+            message_id: "ab-cmd-insert-move-edge-description",
+        }
+        .message_id,
+        move_edge,
     ))?;
     registry.register(CommandSpec::new(
         INSERT_REHOST,

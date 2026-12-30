@@ -119,7 +119,7 @@ impl Filter {
 }
 
 /// What a view is drawn from: the two passes of a storey's drawing.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Built {
     /// The document revision the drawing was resolved against.
     pub source_revision: u64,
@@ -1480,18 +1480,12 @@ impl PlanSource<'_> {
         {
             return Some(self.with_sign(out, place));
         }
-        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for (k, s) in placed
             .solids
             .iter()
             .filter(|s| s.shown.at(level, ViewKind::Plan))
             .enumerate()
         {
-            let b = s.solid.bounding_box();
-            for i in 0..2 {
-                lo[i] = lo[i].min(b.min()[i]);
-                hi[i] = hi[i].max(b.max()[i]);
-            }
             out = out.with_part(
                 Part::new(
                     u32::try_from(k).unwrap_or(0),
@@ -1516,9 +1510,7 @@ impl PlanSource<'_> {
         }
         let solids = placed.solids.iter();
         let shown = solids.filter(|s| s.shown.at(level, ViewKind::Plan));
-        if lo[0].is_finite()
-            && let Some(c) = curve(&around(shown.map(|s| &s.solid), lo, hi), true)
-        {
+        if let Some(c) = curve(&around(shown.map(|s| &s.solid)), true) {
             out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY));
         }
         // How far a crane reaches.
@@ -1600,31 +1592,87 @@ impl PlanSource<'_> {
     }
 }
 
-/// The outline in plan of solids with the box `lo` to `hi`: that of the one that fills the box
-/// without reaching its corners (a crown, a round table, a turned cabinet), else the box.
-fn around<'a>(
-    solids: impl Iterator<Item = &'a arc_geom::Polyhedron>,
-    lo: [f64; 2],
-    hi: [f64; 2],
-) -> Vec<[f64; 2]> {
-    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
-    let corner = |p: &[f64; 2]| (0..2).all(|i| near(p[i], lo[i]) || near(p[i], hi[i]));
-    for solid in solids {
-        let b = solid.bounding_box();
-        if !(0..2).all(|i| near(b.min()[i], lo[i]) && near(b.max()[i], hi[i])) {
+/// The outline in plan of `solids`: that of the one that covers nearly all, as curved as it is,
+/// else the convex outline of all.
+fn around<'a>(solids: impl Iterator<Item = &'a arc_geom::Polyhedron>) -> Vec<[f64; 2]> {
+    use crate::floor::signed_area;
+    use crate::structural::convex_hull;
+    let solids: Vec<_> = solids.collect();
+    let hull = |of: &[&arc_geom::Polyhedron]| {
+        let points = of.iter().flat_map(|s| s.vertices()).map(|p| [p.x, p.y]);
+        convex_hull(points.collect())
+    };
+    let all = hull(&solids);
+    let area = signed_area(&all).abs();
+    solids
+        .iter()
+        .filter(|s| signed_area(&hull(&[**s])).abs() > area * 0.9)
+        .find_map(|s| from_above(s))
+        .unwrap_or(all)
+}
+
+/// The outer line of `solid` seen from above: the edges that only one of its faces that look up
+/// has. `None` for a solid whose upper faces do not meet in plan.
+fn from_above(solid: &arc_geom::Polyhedron) -> Option<Vec<[f64; 2]>> {
+    type Key = ([i64; 2], usize);
+    // Corners above each other are one place, also when they differ in the last digits.
+    let mut places: BTreeMap<[i64; 2], Vec<[f64; 2]>> = BTreeMap::new();
+    let mut key = |p: &arc_base::math::Point3| -> Key {
+        #[allow(clippy::cast_possible_truncation, reason = "tenths of a millimeter")]
+        let cell = [p.x, p.y].map(|c| (c * 1.0e4).round() as i64);
+        for (i, j) in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i, j))) {
+            let near = [cell[0] + i, cell[1] + j];
+            let same = |q: &[f64; 2]| (q[0] - p.x).hypot(q[1] - p.y) < 1.0e-5;
+            if let Some(n) = places.get(&near).and_then(|q| q.iter().position(same)) {
+                return (near, n);
+            }
+        }
+        let here = places.entry(cell).or_default();
+        here.push([p.x, p.y]);
+        (cell, here.len() - 1)
+    };
+    let corner = |v: u32| solid.vertices().get(usize::try_from(v).ok()?);
+    let mut next: BTreeMap<Key, Vec<(Key, [f64; 2])>> = BTreeMap::new();
+    for (k, face) in solid.faces().iter().enumerate() {
+        if solid.face_normal(k).is_none_or(|n| n.z < 1.0e-6) {
             continue;
         }
-        let mut points: Vec<[f64; 2]> = solid.vertices().iter().map(|p| [p.x, p.y]).collect();
-        if points.iter().any(corner) {
-            break;
+        for ring in face.loops() {
+            for (at, v) in ring.iter().enumerate() {
+                let (a, b) = (corner(*v)?, corner(ring[(at + 1) % ring.len()])?);
+                let (from, to) = (key(a), key(b));
+                let back = next.get_mut(&to);
+                if let Some(back) = back
+                    && let Some(i) = back.iter().position(|(k, _)| *k == from)
+                {
+                    back.swap_remove(i);
+                } else if from != to {
+                    next.entry(from).or_default().push((to, [a.x, a.y]));
+                }
+            }
         }
-        let mid = [0, 1].map(|i| f64::midpoint(lo[i], hi[i]));
-        let angle = |p: &[f64; 2]| (p[1] - mid[1]).atan2(p[0] - mid[0]);
-        points.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
-        points.dedup_by(|a, b| near(a[0], b[0]) && near(a[1], b[1]));
-        return points;
     }
-    vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]
+    next.retain(|_, to| !to.is_empty());
+    let mut best: Option<(f64, Vec<[f64; 2]>)> = None;
+    while let Some(first) = next.keys().next().copied() {
+        let (mut at, mut line) = (first, Vec::new());
+        loop {
+            let to = next.remove(&at)?;
+            let [(on, point)] = to.as_slice() else {
+                return None;
+            };
+            line.push(*point);
+            at = *on;
+            if at == first {
+                break;
+            }
+        }
+        let area = crate::floor::signed_area(&line);
+        if best.as_ref().is_none_or(|(a, _)| area > *a) {
+            best = Some((area, line));
+        }
+    }
+    best.map(|(_, line)| line)
 }
 
 impl ViewSource for PlanSource<'_> {
@@ -2422,6 +2470,13 @@ pub fn build(
     filter: &Filter,
     cancel: &Cancel,
 ) -> Option<Arc<Built>> {
+    if let Some(seen) = crate::design_option::seen_by(snapshot, view.id) {
+        let built = build(&seen, view, filter, cancel)?;
+        return Some(Arc::new(Built {
+            source_revision: snapshot.revision(),
+            ..(*built).clone()
+        }));
+    }
     let settings = crate::view::settings_of(snapshot, view)?;
     let (storey, level, above) = crate::view::levels_of(snapshot, view)?;
     let range = settings.range(level, above);
@@ -2514,6 +2569,9 @@ pub fn underlay(
     view: &Arc<Object>,
     cancel: &Cancel,
 ) -> Option<Arc<ViewResult>> {
+    if let Some(seen) = crate::design_option::seen_by(snapshot, view.id) {
+        return underlay(&seen, view, cancel);
+    }
     let settings = crate::view::settings_of(snapshot, view)?;
     let (storey, level, _) = crate::view::levels_of(snapshot, view)?;
     let building = spatial::get(snapshot, storey)?.header.owner?;
@@ -2931,6 +2989,9 @@ pub fn build_vertical(
     filter: &Filter,
     cancel: &Cancel,
 ) -> Option<Arc<ViewResult>> {
+    if let Some(seen) = crate::design_option::seen_by(snapshot, view.id) {
+        return build_vertical(&seen, view, filter, cancel);
+    }
     let settings = crate::model_view::effective(snapshot, view)
         .filter(crate::model_view::ModelView::is_drawing)?;
     let building = view.header.owner?;

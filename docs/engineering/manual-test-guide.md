@@ -1883,6 +1883,20 @@ what is missing**. **Expect:** signs over the exits, lights along the corridor, 
 5. Type `ifcchoose` and pick an IFC file. Expected: its storeys and classes with their counts. Leave a storey out and import: only the others
    come.
 
+### 5.132 Arched tops, edges, curved rows and services of 0.2.36
+
+1. Type `arcade`, open **Arched Top of Doors and Windows**, select a window and press **Arch the Selected**. **Expect:** half a circle on top,
+   with the same height. Select it in an elevation and drag its right and its upper edge. **Expect:** width and height follow.
+2. In the same window set the curve radius to 6, five arches, and click two points 9 m apart. **Expect:** the columns stand on a circle.
+   In **Auditorium** set a curve radius of 12 and draw a first row of 20 m. **Expect:** curved rows, seats that face the middle.
+3. Open **Kitchen** and choose **Island in the middle** in a wide room. **Expect:** an island with a way around it.
+4. In a project with downpipes and stacks open **Drainage**, press **Lead to the Sewer** and click outside. **Expect:** two rings of pipes with
+   manholes that end beside each other.
+5. Name a large room "Car park", open **Ventilation**, **Car Parks**, and press **Place fans and detectors**. **Expect:** fans at both ends.
+6. Place a plant room. **Expect:** pipes between the machines, none through a machine.
+7. Open the construction programme, add the holidays and press **Put on a sheet**. **Expect:** a bar chart on a sheet; tasks skip the holidays.
+8. Open **Targets**. **Expect:** stalls and shelter that are needed and drawn.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

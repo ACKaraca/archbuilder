@@ -1,6 +1,7 @@
 //! The construction programme ([`archbuilder_model::programme`]): `archbuilder.programme.set`
 //! keeps it, `archbuilder.programme.draft` makes a first one from the model,
-//! `archbuilder.programme.report` tells its days and `archbuilder.programme.export` writes them to
+//! `archbuilder.programme.report` tells its days, `archbuilder.programme.draw` puts its bar chart
+//! on a sheet and `archbuilder.programme.export` writes them to
 //! a file.
 
 use std::path::Path;
@@ -9,13 +10,17 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::error::codes::PARAMS_INVALID;
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use arc_doc::{FieldPath, Snapshot, Value};
-use archbuilder_model::programme::{self, BUILT, MAX_BYTES, Programme, Task, text_of};
-use archbuilder_model::{spatial, types};
+use archbuilder_model::programme::{
+    self, BUILT, CHART_WIDTH, MAX_BYTES, Programme, Task, holidays_of, text_of,
+};
+use archbuilder_model::sheet_layout::{BLOCK_HEIGHT, BORDER};
+use archbuilder_model::{defaults, sheet, spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::codes;
 use crate::run::project;
+use crate::set_drawings::sheet_of;
 use crate::structure::{ensure_valid, language};
 
 /// The identifier of the command that keeps the programme.
@@ -26,6 +31,9 @@ pub const PROGRAMME_DRAFT: &str = "archbuilder.programme.draft";
 pub const PROGRAMME_REPORT: &str = "archbuilder.programme.report";
 /// The identifier of the command that writes the programme to a file.
 pub const PROGRAMME_EXPORT: &str = "archbuilder.programme.export";
+
+/// The identifier of the command that draws the bar chart on a sheet.
+pub const PROGRAMME_DRAW: &str = "archbuilder.programme.draw";
 
 /// A task.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -67,6 +75,10 @@ pub struct SetProgramme {
     /// absent.
     #[serde(default)]
     pub week: Option<[bool; 7]>,
+    /// The holidays, each a day such as `2027-04-23` or a stretch such as `2027-05-15..2027-05-19`;
+    /// those the programme has when absent.
+    #[serde(default)]
+    pub holidays: Option<Vec<String>>,
     /// The tasks; without any the project has no programme.
     pub tasks: Vec<TaskParam>,
 }
@@ -212,7 +224,14 @@ fn set(ctx: &mut Context<'_>, p: SetProgramme) -> Result<ProgrammeReport> {
             removes: t.removes,
         });
     }
+    let holidays = match p.holidays {
+        Some(all) => {
+            holidays_of(&all.join(",")).ok_or_else(|| Error::new(codes::PROGRAMME_UNSOUND))?
+        }
+        None => programme::of(ctx.snapshot()).holidays,
+    };
     let programme = Programme {
+        holidays,
         start: p.start.trim().to_owned(),
         week: p.week.unwrap_or(Programme::default().week),
         tasks,
@@ -225,11 +244,53 @@ fn draft(ctx: &mut Context<'_>, p: DraftProgramme) -> Result<ProgrammeReport> {
         return Err(Error::new(codes::PROGRAMME_THERE));
     }
     let turkish = language(ctx).starts_with("tr");
-    let made = programme::draft(ctx.snapshot(), p.start.trim(), turkish);
+    let mut made = programme::draft(ctx.snapshot(), p.start.trim(), turkish);
     if made.tasks.is_empty() {
         return Err(Error::new(codes::PROGRAMME_EMPTY));
     }
+    made.holidays = programme::of(ctx.snapshot()).holidays;
     keep(ctx, &made)
+}
+
+/// What `archbuilder.programme.draw` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProgrammeDrawn {
+    /// The new sheet.
+    pub sheet: IdParam,
+}
+
+/// A sheet with the bar chart, wide enough for the paper that takes all tasks.
+fn draw(ctx: &mut Context<'_>, _: NoParams) -> Result<ProgrammeDrawn> {
+    let height = programme::chart(ctx.snapshot(), 0.0).height;
+    if height <= 0.0 {
+        return Err(Error::new(codes::PROGRAMME_EMPTY));
+    }
+    let [largest, ..] = sheet::PAPERS;
+    let edge = 2.0 * BORDER + 10.0;
+    let paper = sheet::PAPERS
+        .iter()
+        .rev()
+        .filter(|p| p.1 >= CHART_WIDTH + edge)
+        .find(|p| height + edge + BLOCK_HEIGHT <= p.2)
+        .unwrap_or(&largest);
+    let tongue = language(ctx);
+    let sheet = sheet_of(ctx, &tongue, defaults::programme(&tongue), paper.0)?;
+    let item = crate::sheet::PlaceItem {
+        sheet: IdParam(sheet),
+        kind: "programme".to_owned(),
+        schedule: None,
+        road: None,
+        system: None,
+        viewport: None,
+        x: Some(BORDER + 5.0),
+        y: Some(f64::from(u16::MAX)),
+        size: Some(paper.1 - edge),
+    };
+    crate::sheet::place_item(ctx, item)?;
+    ensure_valid(ctx)?;
+    Ok(ProgrammeDrawn {
+        sheet: IdParam(sheet),
+    })
 }
 
 /// A cell of the file: a text that would be read as a formula is kept a text.
@@ -327,6 +388,18 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read]),
     )?;
+    let label = Msg {
+        message_id: "ab-cmd-programme-draw-label",
+    };
+    let description = Msg {
+        message_id: "ab-cmd-programme-draw-description",
+    };
+    registry.register(CommandSpec::new(
+        PROGRAMME_DRAW,
+        label.message_id,
+        description.message_id,
+        draw,
+    ))?;
     let label = Msg {
         message_id: "ab-cmd-programme-export-label",
     };

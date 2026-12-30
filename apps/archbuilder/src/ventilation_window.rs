@@ -8,7 +8,8 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use arc_ui::Intent;
 use arc_ui::egui::{self, Ui, Vec2};
-use archbuilder_commands::ventilation::{VENTILATION_CONNECT, VENTILATION_LAY_OUT};
+use archbuilder_commands::ventilation::{GARAGE_LAY_OUT, VENTILATION_CONNECT, VENTILATION_LAY_OUT};
+use archbuilder_model::garage_air::{self, CHANGES, CHANGES_RANGE, Garage, Rule};
 use archbuilder_model::units;
 use archbuilder_model::ventilation::{self, MOST, Part, Rates, RoomAir};
 
@@ -69,11 +70,47 @@ const LIMITS: Message = Message {
     message_id: "ab-ventilation-limits",
 };
 
+const GARAGES: Message = Message {
+    message_id: "ab-garage-air",
+};
+const GARAGE_NONE: Message = Message {
+    message_id: "ab-garage-air-none",
+};
+const GARAGE_CHANGES: Message = Message {
+    message_id: "ab-garage-air-changes",
+};
+const GARAGE_RULE: Message = Message {
+    message_id: "ab-garage-air-rule",
+};
+const GARAGE_2007: Message = Message {
+    message_id: "ab-garage-air-2007",
+};
+const GARAGE_2026: Message = Message {
+    message_id: "ab-garage-air-2026",
+};
+const GARAGE_DAILY: Message = Message {
+    message_id: "ab-garage-air-daily",
+};
+const GARAGE_SMOKE: Message = Message {
+    message_id: "ab-garage-air-smoke",
+};
+const GARAGE_PLACE: Message = Message {
+    message_id: "ab-garage-air-place",
+};
+const GARAGE_PLACE_HINT: Message = Message {
+    message_id: "ab-garage-air-place-hint",
+};
+const GARAGE_LIMITS: Message = Message {
+    message_id: "ab-garage-air-limits",
+};
+
 struct Window {
     open: bool,
     /// The figures typed, in cubic meters an hour.
     rates: Option<Rates>,
-    worked: Worked<Vec<RoomAir>>,
+    worked: Worked<(Vec<RoomAir>, Vec<Garage>)>,
+    /// The changes an hour and the rules of car parks.
+    garage: (f64, Rule),
 }
 
 thread_local! {
@@ -82,6 +119,7 @@ thread_local! {
             open: false,
             rates: None,
             worked: Worked::new(),
+            garage: (CHANGES, Rule::Of2007),
         })
     };
 }
@@ -91,8 +129,9 @@ pub fn toggle() {
     WINDOW.with_borrow_mut(|w| w.open = !w.open);
 }
 
-fn rooms(snapshot: &Snapshot) -> Vec<RoomAir> {
-    ventilation::report(snapshot, &Rates::default())
+fn rooms(snapshot: &Snapshot) -> (Vec<RoomAir>, Vec<Garage>) {
+    let rooms = ventilation::report(snapshot, &Rates::default());
+    (rooms, garage_air::garages(snapshot))
 }
 
 /// Draws the window while it is open.
@@ -141,14 +180,18 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                     kit::note(ui, &say.text(&RUNNING));
                     return;
                 };
-                let Some(rooms) = found else {
+                let Some((rooms, parks)) = found else {
                     kit::note(ui, &say.text(&FAILED));
                     return;
                 };
+                let garage = &mut w.garage;
                 let rates = *rates;
                 let rooms = ventilation::balanced(rooms.clone(), &rates);
                 tall(ui, |ui| {
                     done = body(ui, &rooms, &rates, &selected, &say, &mut started);
+                    ui.separator();
+                    let more = garages(ui, parks, garage, &selected, &say, &mut started);
+                    done = done.take().or(more);
                 });
             });
         w.open = stays;
@@ -223,5 +266,82 @@ fn body(
         done = Some(Intent::new(VENTILATION_CONNECT));
     }
     kit::note(ui, &say.text(&LIMITS));
+    done
+}
+
+/// The car parks, whose fans have nothing to do with the rest of the building.
+fn garages(
+    ui: &mut Ui,
+    parks: &[Garage],
+    (changes, rule): &mut (f64, Rule),
+    selected: &[ObjectId],
+    say: &Say<'_>,
+    started: &mut Vec<Intent>,
+) -> Option<Intent> {
+    let mut done = None;
+    kit::fold(
+        ui,
+        "ventilation-garages",
+        &say.text(&GARAGES),
+        false,
+        |ui| {
+            number(ui, &say.text(&GARAGE_CHANGES), changes, CHANGES_RANGE);
+            kit::field(ui, &say.text(&GARAGE_RULE), |ui, label| {
+                let name = |rule: Rule| {
+                    say.text(match rule {
+                        Rule::Of2007 => &GARAGE_2007,
+                        Rule::Of2026 => &GARAGE_2026,
+                    })
+                };
+                kit::combo("garage-rule")
+                    .selected_text(name(*rule))
+                    .show_ui(ui, |ui| {
+                        for one in [Rule::Of2007, Rule::Of2026] {
+                            ui.selectable_value(rule, one, name(one));
+                        }
+                    })
+                    .response
+                    .labelled_by(label);
+            });
+            let found = garage_air::asked(parks.to_vec(), *changes, *rule);
+            if found.is_empty() {
+                kit::note(ui, &say.text(&GARAGE_NONE));
+                return;
+            }
+            for g in &found {
+                let words = [
+                    ("need", say.number(g.needs(), 0)),
+                    ("extracted", say.number(g.extracted, 0)),
+                    ("supplied", say.number(g.supplied, 0)),
+                    ("jets", g.jets.to_string()),
+                    ("detectors", g.detectors.to_string()),
+                ];
+                let line = if g.smoke.is_some() {
+                    &GARAGE_SMOKE
+                } else {
+                    &GARAGE_DAILY
+                };
+                let note = say.with(line, &words);
+                let icon = g.lacking().then_some("warnings");
+                element(ui, (g.room, &g.name, &note), icon, selected, started);
+            }
+            if kit::primary(
+                ui,
+                &say.text(&GARAGE_PLACE),
+                found.iter().any(Garage::lacking),
+            )
+            .on_hover_text(say.text(&GARAGE_PLACE_HINT))
+            .clicked()
+            {
+                let year = match rule {
+                    Rule::Of2007 => "2007",
+                    Rule::Of2026 => "2026",
+                };
+                let intent = Intent::new(GARAGE_LAY_OUT).with("changes", *changes);
+                done = Some(intent.with("rule", year));
+            }
+            kit::note(ui, &say.text(&GARAGE_LIMITS));
+        },
+    );
     done
 }

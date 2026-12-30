@@ -329,7 +329,8 @@ struct Reading {
     quake: bool,
 }
 
-fn ifc_of(snapshot: &Snapshot, component: &Component) -> Option<String> {
+/// The type of `component` in IFC, in capitals.
+pub(crate) fn ifc_of(snapshot: &Snapshot, component: &Component) -> Option<String> {
     let resolved = loaded::resolve(snapshot, component).ok()?;
     let named = resolved.definition.header.ifc_type.trim();
     Some(named.to_ascii_uppercase())

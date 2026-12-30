@@ -11,13 +11,14 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use arc_ui::Intent;
 use arc_ui::egui::{self, Ui, Vec2};
-use archbuilder_commands::drainage::{DRAINAGE_DOWNPIPES, DRAINAGE_SET};
+use archbuilder_commands::drainage::{DRAINAGE_DOWNPIPES, DRAINAGE_SET, DRAINAGE_SITE};
 use archbuilder_commands::sizing::SYSTEM_SIZE;
 use archbuilder_commands::structure::OBJECT_SELECT;
 use archbuilder_model::drainage::{
     self, Catchment, Drain, FALL_RANGE, Finding, INTENSITY_RANGE, PIPE_RANGE, Rain, Rules,
     USAGE_RANGE, YEARLY_RANGE,
 };
+use archbuilder_model::site_drain::{COVER_RANGE, OFFSET_RANGE};
 use archbuilder_model::units;
 
 use crate::performance_window::{Message, Say};
@@ -92,6 +93,27 @@ const NO_VENT: Message = Message {
 const SIZE: Message = Message {
     message_id: "ab-drainage-size",
 };
+const SITE: Message = Message {
+    message_id: "ab-drainage-site",
+};
+const SITE_SOIL: Message = Message {
+    message_id: "ab-drainage-site-soil",
+};
+const SITE_RAIN: Message = Message {
+    message_id: "ab-drainage-site-rain",
+};
+const SITE_OFFSET: Message = Message {
+    message_id: "ab-drainage-site-offset",
+};
+const SITE_COVER: Message = Message {
+    message_id: "ab-drainage-site-cover",
+};
+const SITE_LAY: Message = Message {
+    message_id: "ab-drainage-site-lay",
+};
+const SITE_HINT: Message = Message {
+    message_id: "ab-drainage-site-hint",
+};
 const RULES: Message = Message {
     message_id: "ab-drainage-rules",
 };
@@ -123,6 +145,25 @@ const LIMITS: Message = Message {
     message_id: "ab-drainage-limits",
 };
 
+/// What is asked of the pipes outside.
+struct Site {
+    soil: bool,
+    rain: bool,
+    offset: f64,
+    cover: f64,
+}
+
+impl Default for Site {
+    fn default() -> Self {
+        Self {
+            soil: true,
+            rain: true,
+            offset: 1.5,
+            cover: 0.8,
+        }
+    }
+}
+
 /// What was worked out of one model.
 struct Figures {
     rules: Rules,
@@ -144,6 +185,7 @@ struct Window {
     outcome: Option<Outcome>,
     /// The rules being typed, and those of the project they were read from.
     typed: Option<(Rules, Rules)>,
+    site: Site,
 }
 
 thread_local! {
@@ -243,6 +285,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 ui.separator();
                 drains(ui, figures, &selected, &say, &mut started);
                 ui.separator();
+                outside(ui, &mut w.site, &say, &mut started);
                 rules(ui, &mut w.typed, figures.rules, &say, &mut started);
                 if ui.button(say.text(&COPY)).clicked() {
                     ui.ctx().copy_text(table(figures, &say));
@@ -406,6 +449,34 @@ fn drains(
     if ui.button(say.text(&SIZE)).clicked() {
         started.push(Intent::new(SYSTEM_SIZE));
     }
+}
+
+/// The pipes around the building and on to the sewer.
+fn outside(ui: &mut Ui, site: &mut Site, say: &Say<'_>, started: &mut Vec<Intent>) {
+    kit::fold(ui, "drainage-site", &say.text(&SITE), false, |ui| {
+        ui.checkbox(&mut site.soil, say.text(&SITE_SOIL));
+        ui.checkbox(&mut site.rain, say.text(&SITE_RAIN));
+        for (label, value, (low, high)) in [
+            (&SITE_OFFSET, &mut site.offset, OFFSET_RANGE),
+            (&SITE_COVER, &mut site.cover, COVER_RANGE),
+        ] {
+            kit::field(ui, &say.text(label), |ui, label| {
+                let field = kit::number(value).range(low..=high).speed(0.05);
+                ui.add(field.max_decimals(2)).labelled_by(label);
+            });
+        }
+        let any = site.soil || site.rain;
+        if kit::primary(ui, &say.text(&SITE_LAY), any).clicked() {
+            started.push(
+                Intent::new(DRAINAGE_SITE)
+                    .with("soil", site.soil)
+                    .with("rain", site.rain)
+                    .with("offset", site.offset)
+                    .with("cover", site.cover),
+            );
+        }
+        kit::note(ui, &say.text(&SITE_HINT));
+    });
 }
 
 /// What the calculation goes by; kept in the project with the button.

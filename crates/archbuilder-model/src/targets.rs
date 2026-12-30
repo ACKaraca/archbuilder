@@ -15,12 +15,15 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use serde::{Deserialize, Serialize};
 
+use crate::family::library;
+use crate::family::loaded::{self, Component};
 use crate::floor::{self, signed_area};
 use crate::land_shares::Land;
 use crate::names::{fold, same};
 use crate::room::{self, Entry, State};
 use crate::types::{
-    self, ELEVATOR, FLOOR, PROJECT, PROPERTY_LINE, ROOM, SITE_REGION, STAIR, STOREY, WALL, project,
+    self, COMPONENT, ELEVATOR, FLOOR, PROJECT, PROPERTY_LINE, ROOM, SITE_REGION, STAIR, STOREY,
+    WALL, project,
 };
 use crate::wall::Wall;
 use crate::{area, cleanup, loads, quantity, site_region, spatial, topo};
@@ -310,6 +313,17 @@ fn built_area(snapshot: &Snapshot, storey: ObjectId) -> f64 {
     covered - courts(snapshot, storey)
 }
 
+/// The parking bays placed as components, such as those of a garage.
+fn bays(snapshot: &Snapshot) -> usize {
+    let bays = ["parking_bay", "parking_bay_accessible"].map(library::family_id);
+    spatial::objects(snapshot, COMPONENT)
+        .iter()
+        .filter_map(|o| Component::of(o))
+        .filter_map(|c| loaded::family_of(snapshot, c.family_type))
+        .filter(|f| bays.contains(f))
+        .count()
+}
+
 /// The ratios of the model with `targets`. A courtyard is not built over.
 #[must_use]
 pub fn ratios(snapshot: &Snapshot, targets: &Targets) -> Ratios {
@@ -328,7 +342,8 @@ pub fn ratios(snapshot: &Snapshot, targets: &Targets) -> Ratios {
             .iter()
             .filter_map(|o| site_region::Region::from_values(&o.values))
             .map(|r| r.stall_count())
-            .sum(),
+            .sum::<usize>()
+            + bays(snapshot),
         ..Ratios::default()
     };
     for building in &buildings {

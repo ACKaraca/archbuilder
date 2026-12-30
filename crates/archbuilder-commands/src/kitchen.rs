@@ -35,6 +35,8 @@ pub enum ShapeParam {
     Corner,
     /// Around two corners.
     TwoCorners,
+    /// Along two walls that face each other.
+    Facing,
 }
 
 /// Parameters of `archbuilder.kitchen.lay_out`.
@@ -45,7 +47,7 @@ pub struct LayOut {
     /// The room; the selected one when absent.
     #[serde(default)]
     pub room: Option<IdParam>,
-    /// `auto` (default), `line`, `corner` or `two_corners`.
+    /// `auto` (default), `line`, `corner`, `two_corners` or `facing`.
     #[serde(default)]
     pub shape: ShapeParam,
     /// Whether a refrigerator stands at the end.
@@ -60,6 +62,9 @@ pub struct LayOut {
     /// Whether cabinets hang on the wall.
     #[serde(default = "yes")]
     pub wall_cabinets: bool,
+    /// Whether an island stands in the middle of the room, where there is a way around it.
+    #[serde(default)]
+    pub island: bool,
     /// Whether the kitchen units that stand in the room are taken away first.
     #[serde(default = "yes")]
     pub replace: bool,
@@ -105,7 +110,7 @@ fn standing(ctx: &Context<'_>, entry: &room::Entry, storey: ObjectId) -> Vec<Obj
                 )) => *v,
                 _ => 0.6,
             };
-            (t.id, [size("width"), size("depth")])
+            (t.id, [size("Width"), size("Depth")])
         })
         .collect();
     spatial::children(snapshot, COMPONENT, storey)
@@ -148,6 +153,11 @@ fn lay_out(ctx: &mut Context<'_>, p: LayOut) -> Result<LaidOut> {
         .into_iter()
         .find(|e| e.id == id)
         .ok_or_else(|| Error::new(PARAMS_INVALID))?;
+    let old = if p.replace {
+        standing(ctx, &entry, storey)
+    } else {
+        Vec::new()
+    };
     let units = kitchen::plan(
         ctx.snapshot(),
         &entry,
@@ -157,21 +167,19 @@ fn lay_out(ctx: &mut Context<'_>, p: LayOut) -> Result<LaidOut> {
                 ShapeParam::Line => Shape::Line,
                 ShapeParam::Corner => Shape::Corner,
                 ShapeParam::TwoCorners => Shape::TwoCorners,
+                ShapeParam::Facing => Shape::Facing,
             },
             refrigerator: p.refrigerator,
             dishwasher: p.dishwasher,
             tall_oven: p.tall_oven,
             wall_cabinets: p.wall_cabinets,
+            island: p.island,
         },
+        &old.iter().copied().collect(),
     );
     if units.is_empty() {
         return Err(Error::new(codes::KITCHEN_NO_ROOM));
     }
-    let old = if p.replace {
-        standing(ctx, &entry, storey)
-    } else {
-        Vec::new()
-    };
     for old in &old {
         ctx.txn()?.delete(*old)?;
     }

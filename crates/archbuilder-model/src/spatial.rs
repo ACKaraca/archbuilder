@@ -50,18 +50,22 @@ pub fn get(snapshot: &Snapshot, id: ObjectId) -> Option<Arc<Object>> {
 /// excepted: those are read with [`objects_raw`] by the group code only.
 #[must_use]
 pub fn objects(snapshot: &Snapshot, key: &str) -> Vec<Arc<Object>> {
-    let listed = listed(snapshot, key);
+    shown(snapshot, &listed(snapshot, key)).to_vec()
+}
+
+/// Those of `listed` that are in no group definition and in no option the model does not show.
+fn shown<'a>(snapshot: &Snapshot, listed: &'a Listed) -> &'a [Arc<Object>] {
     let shown = listed.shown.get_or_init(|| {
         any(snapshot, OPTION).then(|| {
             let visible = crate::design_option::visible(snapshot);
-            let mut shown = outside(snapshot, &listed).to_vec();
+            let mut shown = outside(snapshot, listed).to_vec();
             shown.retain(|o| !crate::design_option::hidden(snapshot, o, &visible));
             shown
         })
     });
     match shown {
-        Some(shown) => shown.clone(),
-        None => outside(snapshot, &listed).to_vec(),
+        Some(shown) => shown,
+        None => outside(snapshot, listed),
     }
 }
 
@@ -130,7 +134,7 @@ fn in_definition(snapshot: &Snapshot, object: &Object) -> bool {
 #[must_use]
 pub fn children(snapshot: &Snapshot, key: &str, owner: ObjectId) -> Vec<Arc<Object>> {
     let listed = listed(snapshot, key);
-    let outside = outside(snapshot, &listed);
+    let outside = shown(snapshot, &listed);
     let owned = listed.owned.get_or_init(|| {
         let mut owned: HashMap<ObjectId, Vec<usize>> = HashMap::new();
         for (at, object) in outside.iter().enumerate() {

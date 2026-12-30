@@ -59,6 +59,7 @@ pub mod analytical;
 pub mod annotation;
 pub mod arcade;
 pub mod area;
+pub mod bend;
 pub mod bilingual;
 pub mod bodies;
 pub mod building_code;
@@ -71,6 +72,7 @@ pub mod classification;
 pub mod cleanup;
 pub mod climate;
 pub mod clt;
+pub mod code_needs;
 pub mod color_scheme;
 pub mod column_details;
 pub mod compare;
@@ -117,6 +119,7 @@ pub mod foundation;
 pub mod frame;
 pub mod frame_diagram;
 pub mod framing;
+pub mod garage_air;
 pub mod gas;
 pub mod geo;
 pub mod grading;
@@ -212,6 +215,7 @@ pub mod shading;
 pub mod shape;
 pub mod sheet;
 pub mod sheet_layout;
+pub mod site_drain;
 pub mod site_region;
 pub mod site_works;
 pub mod sizing;
@@ -503,7 +507,17 @@ pub mod defaults {
         }
     }
 
-    /// The name of the sheet with the riser diagram.
+    /// The name of the sheet with the construction programme.
+    #[must_use]
+    pub fn programme(language: &str) -> &'static str {
+        if turkish(language) {
+            "İş Programı"
+        } else {
+            "Construction Programme"
+        }
+    }
+
+    /// The name of the sheet of the riser diagram.
     #[must_use]
     pub fn risers(language: &str) -> &'static str {
         if turkish(language) {

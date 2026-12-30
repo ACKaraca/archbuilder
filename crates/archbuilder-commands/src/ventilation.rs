@@ -15,6 +15,8 @@ use archbuilder_model::ceiling;
 use archbuilder_model::connect::{self, Lead};
 use archbuilder_model::expr::{Evaluated, Stored};
 use archbuilder_model::family::loaded::Component;
+use archbuilder_model::garage_air::{self, Kind, Rule};
+use archbuilder_model::gas::DETECTOR_AT;
 use archbuilder_model::network::{self, Network};
 use archbuilder_model::run::{self, Class, Domain};
 use archbuilder_model::spatial;
@@ -25,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::connect::{LeftOpen, join, system_of};
 use crate::error::codes;
 use crate::family_project::{LoadLibrary, load_library};
-use crate::fire_water::place;
+use crate::fire_water::{against, place};
 use crate::run::{CreateRun, create_run};
 use crate::structure::ensure_valid;
 
@@ -35,6 +37,11 @@ pub const VENTILATION_REPORT: &str = "archbuilder.ventilation.report";
 pub const VENTILATION_LAY_OUT: &str = "archbuilder.ventilation.lay_out";
 /// The identifier of the command that joins the terminals to the unit.
 pub const VENTILATION_CONNECT: &str = "archbuilder.ventilation.connect";
+
+/// The identifier of the query of the car parks and their air.
+pub const GARAGE_REPORT: &str = "archbuilder.ventilation.garage_report";
+/// The identifier of the command that places the fans and detectors car parks lack.
+pub const GARAGE_LAY_OUT: &str = "archbuilder.ventilation.garage_lay_out";
 
 /// The room a duct needs over a terminal that hangs without a ceiling, in meters.
 const DUCT_ROOM: f64 = 0.35;
@@ -236,6 +243,176 @@ fn lay_out(ctx: &mut Context<'_>, p: AirParams) -> Result<TerminalsLaidOut> {
     Ok(out)
 }
 
+/// Whose figures the smoke of car parks is cleared by.
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+pub enum SmokeRule {
+    /// The Turkish rules of 2007: ten changes an hour above 2000 square meters.
+    #[default]
+    #[serde(rename = "2007")]
+    Of2007,
+    /// Those of 2026, in force from 2028: 300 liters a minute for each square meter above 1000
+    /// square meters.
+    #[serde(rename = "2026")]
+    Of2026,
+}
+
+impl From<SmokeRule> for Rule {
+    fn from(rule: SmokeRule) -> Self {
+        match rule {
+            SmokeRule::Of2007 => Self::Of2007,
+            SmokeRule::Of2026 => Self::Of2026,
+        }
+    }
+}
+
+/// What the air of car parks goes by.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct GarageParams {
+    /// How often an hour the air is changed every day; 6 when absent.
+    pub changes: Option<f64>,
+    /// Whose figures the smoke is cleared by; `2007` when absent.
+    pub rule: SmokeRule,
+}
+
+impl GarageParams {
+    fn changes(&self) -> Result<f64> {
+        let changes = self.changes.unwrap_or(garage_air::CHANGES);
+        let (low, high) = garage_air::CHANGES_RANGE;
+        if (low..=high).contains(&changes) {
+            Ok(changes)
+        } else {
+            Err(Error::new(PARAMS_INVALID))
+        }
+    }
+}
+
+/// The air of a car park, in cubic meters an hour.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct GarageAir {
+    /// The room.
+    pub room: IdParam,
+    /// Its name.
+    pub name: String,
+    /// Its floor in square meters.
+    pub area: f64,
+    /// The air for every day.
+    pub daily: f64,
+    /// The air to clear smoke, where the rules ask for it.
+    pub smoke: Option<f64>,
+    /// What its fans take out.
+    pub extracted: f64,
+    /// What its fans bring in.
+    pub supplied: f64,
+    /// Its jet fans.
+    pub jets: usize,
+    /// Its detectors of carbon monoxide.
+    pub detectors: usize,
+}
+
+/// What `archbuilder.ventilation.garage_report` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct GarageReport {
+    /// The car parks.
+    pub garages: Vec<GarageAir>,
+}
+
+/// What `archbuilder.ventilation.garage_lay_out` returns.
+#[derive(Debug, Default, Serialize, JsonSchema)]
+pub struct GarageLaidOut {
+    /// The new fans that take air out or bring it in.
+    pub fans: Vec<IdParam>,
+    /// The new jet fans.
+    pub jets: Vec<IdParam>,
+    /// The new detectors.
+    pub detectors: Vec<IdParam>,
+}
+
+fn garage_report(snapshot: &Snapshot, p: &GarageParams) -> Result<GarageReport> {
+    let garages = garage_air::asked(garage_air::garages(snapshot), p.changes()?, p.rule.into());
+    Ok(GarageReport {
+        garages: garages
+            .into_iter()
+            .map(|g| GarageAir {
+                room: IdParam(g.room),
+                name: g.name,
+                area: g.area,
+                daily: g.daily,
+                smoke: g.smoke,
+                extracted: g.extracted,
+                supplied: g.supplied,
+                jets: g.jets,
+                detectors: g.detectors,
+            })
+            .collect(),
+    })
+}
+
+fn garage_lay_out(ctx: &mut Context<'_>, p: GarageParams) -> Result<GarageLaidOut> {
+    let snapshot = ctx.snapshot().clone();
+    let places = garage_air::plan(&snapshot, p.changes()?, p.rule.into());
+    if places.is_empty() {
+        return Err(Error::new(codes::VENTILATION_NOTHING));
+    }
+    let key = |kind: Kind| match kind {
+        Kind::Extract(_) => "garage_extract",
+        Kind::Supply(_) => "garage_supply",
+        Kind::Jet => "jet_fan",
+        Kind::Detector => "co_detector",
+    };
+    let keys: BTreeSet<&str> = places.iter().map(|p| key(p.kind)).collect();
+    let library = LoadLibrary {
+        category: None,
+        families: keys.into_iter().map(str::to_owned).collect(),
+    };
+    let types: BTreeMap<String, ObjectId> = load_library(ctx, library)?
+        .families
+        .into_iter()
+        .filter_map(|f| Some((f.key, f.types.first()?.id.0)))
+        .collect();
+    let mut out = GarageLaidOut::default();
+    for seat in &places {
+        ctx.checkpoint()?;
+        let kind = types.get(key(seat.kind)).copied();
+        let kind = kind.ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+        let under = crate::low_voltage::underside(&snapshot, seat.storey, seat.at);
+        let (size, offset, flow) = match seat.kind {
+            Kind::Extract(flow) | Kind::Supply(flow) => {
+                ([1.0, 0.6], (under - 1.1).max(0.1), Some(flow))
+            }
+            Kind::Jet => ([2.4, 0.4], under - 0.42, None),
+            Kind::Detector => ([0.1, 0.05], DETECTOR_AT - 0.05, None),
+        };
+        let (at, turn) = if seat.kind == Kind::Jet {
+            (seat.at, seat.way[1].atan2(seat.way[0]))
+        } else {
+            against(seat.at, seat.way, size[1])
+        };
+        let values = flow.map(|f| {
+            let flow = Stored::Literal(Evaluated::Number(f / HOURLY));
+            ("flow".to_owned(), flow)
+        });
+        let id = place(
+            ctx,
+            seat.storey,
+            kind,
+            (at, turn, offset),
+            size,
+            values.into_iter().collect(),
+        )?;
+        match seat.kind {
+            Kind::Extract(_) | Kind::Supply(_) => &mut out.fans,
+            Kind::Jet => &mut out.jets,
+            Kind::Detector => &mut out.detectors,
+        }
+        .push(IdParam(id));
+    }
+    ensure_valid(ctx)?;
+    let all = out.fans.iter().chain(&out.jets).chain(&out.detectors);
+    ctx.set_selection_after(all.map(|i| i.0).collect());
+    Ok(out)
+}
+
 /// The devices that give supply air and take the used air back.
 fn units(snapshot: &Snapshot) -> Vec<ObjectId> {
     network::equipment(snapshot)
@@ -367,11 +544,43 @@ struct Msg {
     message_id: &'static str,
 }
 
+fn register_garages(registry: &mut Registry) -> Result<()> {
+    let label = Msg {
+        message_id: "ab-cmd-garage-report-label",
+    };
+    let description = Msg {
+        message_id: "ab-cmd-garage-report-description",
+    };
+    registry.register(
+        CommandSpec::new(
+            GARAGE_REPORT,
+            label.message_id,
+            description.message_id,
+            |ctx: &mut Context<'_>, p: GarageParams| garage_report(ctx.snapshot(), &p),
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read]),
+    )?;
+    let label = Msg {
+        message_id: "ab-cmd-garage-lay-out-label",
+    };
+    let description = Msg {
+        message_id: "ab-cmd-garage-lay-out-description",
+    };
+    registry.register(CommandSpec::new(
+        GARAGE_LAY_OUT,
+        label.message_id,
+        description.message_id,
+        garage_lay_out,
+    ))
+}
+
 /// Registers the commands of this module.
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
+    register_garages(registry)?;
     let label = Msg {
         message_id: "ab-cmd-ventilation-report-label",
     };

@@ -86,3 +86,63 @@ fn an_office_gets_as_much_air_as_leaves_it() {
     let check = run("archbuilder.system.check", json!({}));
     assert_eq!(check["class_conflicts"], 0, "{check}");
 }
+
+#[test]
+fn a_car_park_gets_fans_at_both_ends_jet_fans_and_detectors() {
+    let env = Env::new();
+    let run = |id: &str, p: Value| env.run(id, p).unwrap().value;
+    let c = [[0.0, 0.0], [0.0, 30.0], [50.0, 30.0], [50.0, 0.0]];
+    for k in 0..4 {
+        let wall = json!({"start": c[k], "end": c[(k + 1) % 4], "height": 3.0, "thickness": 0.2});
+        run("archbuilder.wall.create", wall);
+    }
+    let room = run("archbuilder.room.place", json!({"points": [[25.0, 15.0]]}))["rooms"][0].clone();
+    assert!(
+        env.run("archbuilder.ventilation.garage_lay_out", json!({}))
+            .is_err(),
+        "no car park"
+    );
+    run(
+        "archbuilder.property.set",
+        json!({"objects": [room], "field": "name", "value": "Kapalı otopark"}),
+    );
+    let report = |rule: &str| {
+        run(
+            "archbuilder.ventilation.garage_report",
+            json!({"rule": rule}),
+        )["garages"][0]
+            .clone()
+    };
+    // 49.8 by 29.8 m: below 2000 and above 1000 square meters.
+    let (old, new) = (report("2007"), report("2026"));
+    let of = |v: &Value, key: &str| v[key].as_f64().unwrap();
+    assert!(old["smoke"].is_null());
+    assert!(
+        (of(&new, "smoke") - 18.0 * of(&new, "area")).abs() < 1.0e-6,
+        "{new}"
+    );
+
+    let made = run(
+        "archbuilder.ventilation.garage_lay_out",
+        json!({"rule": "2026"}),
+    );
+    assert_eq!(
+        (len(&made["fans"]), len(&made["detectors"])),
+        (2, 5),
+        "{made}"
+    );
+    assert!(len(&made["jets"]) >= 5, "{made}");
+    let after = report("2026");
+    let need = of(&after, "smoke").max(of(&after, "daily"));
+    for key in ["extracted", "supplied"] {
+        assert!((of(&after, key) - need).abs() < 1.0e-6, "{after}");
+    }
+    assert!(
+        env.run(
+            "archbuilder.ventilation.garage_lay_out",
+            json!({"rule": "2026"})
+        )
+        .is_err(),
+        "nothing is missing any more"
+    );
+}

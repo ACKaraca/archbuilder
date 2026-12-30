@@ -472,7 +472,15 @@ fn add_variants(ctx: &mut Context<'_>, p: AddVariants) -> Result<VariantsAdded> 
             None => None,
             Some(set) if k > 0 => {
                 let name = Some(v.name.clone());
-                options::create_option(ctx, options::CreateOption { set, name })?.option
+                options::create_option(
+                    ctx,
+                    options::CreateOption {
+                        set,
+                        name,
+                        copy_of: None,
+                    },
+                )?
+                .option
             }
             Some(set) => {
                 let first = design_option::of_set(ctx.txn()?.snapshot(), set.0);

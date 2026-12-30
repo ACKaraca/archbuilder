@@ -159,7 +159,8 @@ const REPEATED: [&str; 36] = [
 
 /// The commands whose window sends what was set there and leaves the parameter named here to be
 /// asked in the view.
-const PLACED: [(&str, &str); 8] = [
+const PLACED: [(&str, &str); 9] = [
+    (archbuilder_commands::drainage::DRAINAGE_SITE, "to"),
     (archbuilder_commands::arcades::ARCADE_CREATE, "start"),
     (archbuilder_commands::casework::CABINET_PLACE, "point"),
     (archbuilder_commands::numbering::RENUMBER_ALONG, "points"),

@@ -754,6 +754,72 @@ fn the_top_handle_sets_the_height_in_a_view_from_the_side() {
     assert!((rig.wall_now(wall).height - 3.0).abs() < 1e-9);
 }
 
+#[test]
+fn the_edges_of_a_window_are_dragged_in_the_plan_and_in_an_elevation() {
+    let rig = Rig::new();
+    let wall = rig.wall([0.0, 0.0], [6.0, 0.0]);
+    rig.run(
+        "archbuilder.window.place",
+        json!({"wall": wall, "distance": 3.0, "width": 1.0, "height": 1.2, "sill": 0.9}),
+    )
+    .unwrap();
+    let window = hosted(&rig.document.snapshot(), wall)[0].0.id;
+    let sizes = || {
+        let snapshot = rig.document.snapshot();
+        let item = Insert::of(&snapshot, &spatial::get(&snapshot, window).unwrap()).unwrap();
+        [item.distance, item.width, item.sill, item.height]
+    };
+    let same = |b: [f64; 4]| {
+        let a = sizes();
+        assert!((0..4).all(|k| (a[k] - b[k]).abs() < 1e-9), "{a:?} {b:?}");
+    };
+    // In the plan the right jamb goes out, the left one stays.
+    let mut direct = Direct::new();
+    let done = drag(
+        &rig,
+        &mut direct,
+        &Pointer::plan(&[window]),
+        [3.5, 0.0],
+        [4.02, 0.3],
+    )
+    .unwrap();
+    assert_eq!(done.commands[0].name, "archbuilder.insert.move_edge");
+    rig.execute(&done, &[window]);
+    same([3.25, 1.5, 0.9, 1.2]);
+    // In an elevation there is no ray: the pointer has a place on its plane.
+    let pull = |from: [f64; 2], to: [f64; 2]| {
+        let mut direct = Direct::new();
+        let pointer = Pointer {
+            frame: side(),
+            selection: vec![window],
+            ctrl: false,
+        };
+        let snapshot = rig.document.snapshot();
+        let found = [window];
+        let at = |p: [f64; 2]| Input {
+            pixel: [p[0] * PPU, -p[1] * PPU],
+            ray: None,
+            free: true,
+            side: Some(p[1]),
+            plan: Some(&found),
+            ..pointer.at(&rig, &snapshot, [p[0], 0.0], p[1])
+        };
+        assert!(direct.press(&at(from)));
+        assert!(direct.moved(&at(to)));
+        let done = direct.release(&at(to)).unwrap();
+        assert_eq!(done.commands[0].name, "archbuilder.insert.move_edge");
+        rig.execute(&done, &[window]);
+    };
+    pull([3.25, 2.1], [3.3, 2.41]);
+    same([3.25, 1.5, 0.9, 1.5]);
+    pull([3.25, 0.9], [3.2, 0.39]);
+    same([3.25, 1.5, 0.4, 2.0]);
+    pull([2.5, 1.4], [2.0, 1.4]);
+    same([3.0, 2.0, 0.4, 2.0]);
+    rig.undo();
+    same([3.25, 1.5, 0.4, 2.0]);
+}
+
 /// The element a command creates, named `key` in its result.
 fn create(rig: &Rig, command: &str, params: Value, key: &str) -> ObjectId {
     let value = rig.run(command, params).unwrap().value;

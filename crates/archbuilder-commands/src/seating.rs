@@ -5,6 +5,7 @@
 use arc_base::{Error, ObjectId, Result};
 use arc_command::error::codes::PARAMS_INVALID;
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
+use archbuilder_model::bend::Bend;
 use archbuilder_model::seating::{self, Kind, Plan, Wanted};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 use crate::error::codes;
 use crate::family_project::{LoadLibrary, load_library};
 use crate::fire_water::{against, place as put};
+use crate::in_place::carried;
 use crate::structure::{ensure_valid, language};
 
 /// The identifier of the query that works the rows out.
@@ -23,6 +25,8 @@ pub const SEATING_PLACE: &str = "archbuilder.seating.place";
 
 /// The thickness of the slab of a stand that is open below, in meters.
 const SLAB: f64 = 0.15;
+/// The most steps in one body.
+const MOST_FORMS: usize = 200;
 /// The most seats placed at once.
 const MOST: usize = 5000;
 
@@ -65,6 +69,9 @@ pub struct RowsParams {
     pub between: Option<usize>,
     /// Whether an aisle runs along both ends of the rows.
     pub end_aisles: Option<bool>,
+    /// The radius of the front row around the stage, in meters; 0, which it is when absent, for
+    /// straight rows.
+    pub curve: Option<f64>,
 }
 
 impl RowsParams {
@@ -85,6 +92,7 @@ impl RowsParams {
             aisle: self.aisle.unwrap_or(d.aisle),
             between: self.between.unwrap_or(d.between),
             ends: self.end_aisles.unwrap_or(d.ends),
+            curve: self.curve.unwrap_or(d.curve),
         };
         if wanted.valid() {
             Ok(wanted)
@@ -115,7 +123,8 @@ pub struct PlaceSeating {
     /// Whether guards stand at the sides, behind the last row and before a raised first row.
     #[serde(default)]
     pub guards: bool,
-    /// What is asked of the rows; their length is that of the line.
+    /// What is asked of the rows; their length is that of the line, or of the part of a circle
+    /// over it.
     #[serde(default)]
     pub seating: Option<RowsParams>,
 }
@@ -170,14 +179,18 @@ fn place(ctx: &mut Context<'_>, p: PlaceSeating) -> Result<SeatingReport> {
     } else {
         (p.start, p.end)
     };
-    let long = (to[0] - from[0]).hypot(to[1] - from[1]);
-    let wanted = p.seating.unwrap_or_default().wanted(Some(long))?;
+    let asked = p.seating.unwrap_or_default();
+    // The stage and the middle of the circle lie on the right.
+    let line = Bend::new(from, to, asked.curve.unwrap_or(0.0).max(0.0))
+        .ok_or_else(|| Error::new(PARAMS_INVALID))?;
+    let long = line.length();
+    let wanted = asked.wanted(Some(long))?;
     let plan = seating::plan(&wanted);
     if plan.seats.is_empty() || plan.seats.len() > MOST {
         return Err(Error::new(PARAMS_INVALID));
     }
-    let along = [(to[0] - from[0]) / long, (to[1] - from[1]) / long];
-    let left = [-along[1], along[0]];
+    let curved = wanted.curve > 0.0;
+    let along = line.at(0.0).1;
     let mut report = SeatingReport::from(&plan);
     let outline = |aisle| {
         seating::outline(
@@ -188,7 +201,21 @@ fn place(ctx: &mut Context<'_>, p: PlaceSeating) -> Result<SeatingReport> {
         )
     };
     let (rows, steps) = (outline(false), outline(true));
-    if !rows.is_empty() {
+    if curved {
+        let base = turkish_or(ctx, "Tribün basamakları", "Aisle steps");
+        let mut bodies = Vec::new();
+        if !rows.is_empty() {
+            bodies.push((line.way(0.0, long, 0.0), rows));
+            let name = name(ctx, wanted.kind);
+            let body = carried(ctx, (storey, 0.0), from, &bodies, name)?;
+            report.placed.push(IdParam(body));
+        }
+        for some in aisle_steps(&line, &plan, wanted.depth).chunks(MOST_FORMS) {
+            let name = free(ctx, base);
+            let body = carried(ctx, (storey, 0.0), from, some, name)?;
+            report.placed.push(IdParam(body));
+        }
+    } else if !rows.is_empty() {
         let parts = [(&plan.blocks, &rows), (&plan.aisles, &steps)];
         let bodies: Vec<([f64; 2], Vec<P>)> = parts
             .into_iter()
@@ -200,13 +227,13 @@ fn place(ctx: &mut Context<'_>, p: PlaceSeating) -> Result<SeatingReport> {
     }
     if p.guards {
         let bodies = seating::guards(&wanted, &plan.levels);
-        let base = if language(ctx).starts_with("tr") {
-            "Tribün korkuluğu"
-        } else {
-            "Stand guard"
-        };
+        let base = turkish_or(ctx, "Tribün korkuluğu", "Stand guard");
         let name = free(ctx, base);
-        let body = crate::in_place::beside(ctx, (storey, 0.0), (from, along), &bodies, name)?;
+        let bodies: Vec<(Vec<P>, Vec<P>)> = bodies
+            .into_iter()
+            .map(|([a, b], outline)| (beside_line(&line, long, a, b), outline))
+            .collect();
+        let body = carried(ctx, (storey, 0.0), from, &bodies, name)?;
         report.placed.push(IdParam(body));
     }
     let library = LoadLibrary {
@@ -222,8 +249,11 @@ fn place(ctx: &mut Context<'_>, p: PlaceSeating) -> Result<SeatingReport> {
     for (row, u) in &plan.seats {
         let level = plan.levels.get(*row).copied().unwrap_or(0.0);
         // The back of a seat stands at the back of its row.
-        let v = wanted.depth * f64::from(u32::try_from(row + 1).unwrap_or(u32::MAX)) - 0.02;
-        let at = [0, 1].map(|i| from[i] + along[i] * u + left[i] * v);
+        let v =
+            wanted.depth * f64::from(u32::try_from(row + 1).unwrap_or(u32::MAX)) - seating::BEHIND;
+        let (on, along) = line.at(*u);
+        let left = [-along[1], along[0]];
+        let at = [0, 1].map(|i| on[i] + left[i] * v);
         let (middle, turn) = against(at, left.map(|n| -n), d);
         let id = put(
             ctx,
@@ -238,6 +268,50 @@ fn place(ctx: &mut Context<'_>, p: PlaceSeating) -> Result<SeatingReport> {
     ensure_valid(ctx)?;
     ctx.set_selection_after(report.placed.iter().map(|p| p.0).collect::<Vec<ObjectId>>());
     Ok(report)
+}
+
+/// The steps of the aisles of curved rows, each an outline with the way it is carried along. They go
+/// straight up, as wide at the back as in front.
+fn aisle_steps(line: &Bend, plan: &Plan, depth: f64) -> Vec<(Vec<P>, Vec<P>)> {
+    let steps = seating::steps(&plan.levels, depth);
+    let steps = &steps;
+    plan.aisles
+        .iter()
+        .flat_map(|[a, b]| {
+            let (m, t) = line.at(f64::midpoint(*a, *b));
+            let half = (b - a) / 2.0;
+            let ends = [-half, half].map(|u| [m[0] + t[0] * u, m[1] + t[1] * u]);
+            steps.iter().map(move |(v, z)| {
+                let outline = [[v[0], z[0]], [v[1], z[0]], [v[1], z[1]], [v[0], z[1]]];
+                (ends.to_vec(), outline.to_vec())
+            })
+        })
+        .collect()
+}
+
+/// The way of a guard from `a` to `b`: along the whole line, or beside one of its ends.
+fn beside_line(line: &Bend, long: f64, a: f64, b: f64) -> Vec<P> {
+    let whole = line.way(0.0, long, 0.0);
+    let ends = match whole.as_slice() {
+        [p, q, ..] if b <= 0.0 => (*p, *p, *q, 0.0),
+        [.., p, q] if a >= long => (*q, *p, *q, long),
+        _ => return whole,
+    };
+    // Square to the end of the rows, which is square to their last straight piece.
+    let (at, p, q, zero) = ends;
+    let d = [q[0] - p[0], q[1] - p[1]];
+    let n = d[0].hypot(d[1]);
+    [a, b]
+        .map(|u| [0, 1].map(|i| at[i] + d[i] / n * (u - zero)))
+        .to_vec()
+}
+
+fn turkish_or(ctx: &Context<'_>, tr: &'static str, en: &'static str) -> &'static str {
+    if language(ctx).starts_with("tr") {
+        tr
+    } else {
+        en
+    }
 }
 
 /// The name of the body: the first free one.

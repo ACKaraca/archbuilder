@@ -8,6 +8,7 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use serde::{Deserialize, Serialize};
 
+use crate::circuit::Diagram;
 use crate::spatial;
 use crate::types::{self, project};
 
@@ -53,6 +54,9 @@ pub const BUILT: [&str; 27] = [
     types::MASS,
 ];
 
+/// The most holidays, and the most days of one.
+const MAX_HOLIDAYS: usize = 500;
+const LONGEST_HOLIDAY: i64 = 366;
 /// The names of the task that sets the site up, in English and Turkish.
 const SET_UP: [&str; 2] = ["Site set-up", "Şantiye kurulumu"];
 /// The names of the task that clears it.
@@ -91,6 +95,9 @@ pub struct Programme {
     pub start: String,
     /// The days of the week on which work is done, from Monday on.
     pub week: [bool; 7],
+    /// The first and the last day of each holiday, counted from 1970.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub holidays: Vec<(i64, i64)>,
     /// The tasks, in the order they are shown.
     pub tasks: Vec<Task>,
 }
@@ -100,6 +107,7 @@ impl Default for Programme {
         Self {
             start: String::new(),
             week: [true, true, true, true, true, true, false],
+            holidays: Vec::new(),
             tasks: Vec::new(),
         }
     }
@@ -162,6 +170,143 @@ pub fn text_of(day: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// The holidays written in `text`, each a day or `first..last`, with commas between; `None` when
+/// one of them is not a day.
+#[must_use]
+pub fn holidays_of(text: &str) -> Option<Vec<(i64, i64)>> {
+    text.split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            let (a, b) = t.split_once("..").unwrap_or((t, t));
+            let (a, b) = (day_of(a)?, day_of(b)?);
+            (a <= b).then_some((a, b))
+        })
+        .collect()
+}
+
+/// `holidays` as [`holidays_of`] reads them.
+#[must_use]
+pub fn holidays_text(holidays: &[(i64, i64)]) -> String {
+    let one = |(a, b): &(i64, i64)| {
+        if a == b {
+            text_of(*a)
+        } else {
+            format!("{}..{}", text_of(*a), text_of(*b))
+        }
+    };
+    holidays.iter().map(one).collect::<Vec<_>>().join(", ")
+}
+
+/// The public holidays of Turkey with a fixed date in the years of `first` to `last`.
+#[must_use]
+pub fn fixed_holidays(first: i64, last: i64) -> Vec<(i64, i64)> {
+    const DAYS: [&str; 7] = [
+        "01-01", "04-23", "05-01", "05-19", "07-15", "08-30", "10-29",
+    ];
+    (date_of(first).0..=date_of(last).0)
+        .take(20)
+        .flat_map(|y| {
+            DAYS.iter()
+                .filter_map(move |d| day_of(&format!("{y:04}-{d}")))
+        })
+        .map(|d| (d, d))
+        .collect()
+}
+
+/// The height of a task of the chart, and the room for its name, in millimeters.
+const ROW: f64 = 5.0;
+const NAMES: f64 = 75.0;
+/// The width of the chart when none is given, in millimeters.
+pub const CHART_WIDTH: f64 = 380.0;
+
+/// The bar chart of the programme for a sheet, `width` millimeters wide: the months above, a bar
+/// for each task with its days, hatched where the end of the work hangs on it.
+#[must_use]
+pub fn chart(snapshot: &Snapshot, width: f64) -> Diagram {
+    let programme = of(snapshot);
+    let spans = programme.spans();
+    let mut out = Diagram::default();
+    let (Some(first), Some(last)) = (
+        spans.iter().map(|s| s.start).min(),
+        spans.iter().map(|s| s.end).max(),
+    ) else {
+        return out;
+    };
+    let last = last.max(first + 1);
+    let width = if width > 0.0 { width } else { CHART_WIDTH }.max(NAMES + 60.0);
+    #[allow(clippy::cast_precision_loss, reason = "days of a calendar")]
+    let x = |day: i64| NAMES + (width - NAMES) * (day - first) as f64 / (last - first) as f64;
+    let mut y = -2.0 * ROW;
+    #[allow(clippy::cast_precision_loss, reason = "the tasks of a programme")]
+    let foot = y - ROW * spans.len() as f64;
+    // A line for each month, and its name where there is room for it.
+    let mut free = f64::NEG_INFINITY;
+    for day in first..last {
+        let (year, month, d) = date_of(day);
+        if day != first && d != 1 {
+            continue;
+        }
+        out.lines.push([[x(day), -ROW], [x(day), foot]]);
+        if x(day) >= free && x(day) + 14.0 <= width {
+            out.texts
+                .push(([x(day) + 1.0, -1.5 * ROW], format!("{year:04}-{month:02}")));
+            free = x(day) + 16.0;
+        }
+    }
+    let line = |out: &mut Diagram, y: f64| out.lines.push([[0.0, y], [width, y]]);
+    line(&mut out, -ROW);
+    line(&mut out, y);
+    for (task, span) in programme.tasks.iter().zip(&spans) {
+        let middle = y - ROW / 2.0;
+        let mut name: String = task.name.chars().take(32).collect();
+        if name.len() < task.name.len() {
+            name.push('…');
+        }
+        out.texts
+            .push(([1.0, middle], format!("{} {name}", task.id)));
+        let (a, b) = (x(span.start), x(span.end));
+        let (low, high) = (middle - 1.3, middle + 1.3);
+        if span.start == span.end {
+            // A milestone.
+            let ring = [[a, high], [a + 1.3, middle], [a, low], [a - 1.3, middle]];
+            for (p, q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                out.lines.push([*p, *q]);
+            }
+        } else {
+            let ring = [[a, low], [b, low], [b, high], [a, high]];
+            for (p, q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                out.lines.push([*p, *q]);
+            }
+            let mut at = a;
+            while span.critical && at < b {
+                let end = (at + high - low).min(b);
+                out.lines.push([[at, low], [end, low + end - at]]);
+                at += 2.0;
+            }
+        }
+        let days = format!(
+            "{} – {}",
+            text_of(span.start),
+            text_of((span.end - 1).max(span.start))
+        );
+        // After the bar, or before it when it ends near the edge.
+        let wide = 38.0;
+        if b + wide <= width {
+            out.texts.push(([b + 2.0, middle], days));
+        } else if a - wide >= NAMES {
+            out.texts.push(([a - wide, middle], days));
+        }
+        y -= ROW;
+        line(&mut out, y);
+    }
+    out.lines.push([[0.0, -ROW], [0.0, foot]]);
+    out.lines.push([[width, -ROW], [width, foot]]);
+    out.width = width;
+    out.height = -foot;
+    out
+}
+
 /// The programme of the project; an empty one when it has none.
 #[must_use]
 pub fn of(snapshot: &Snapshot) -> Programme {
@@ -182,6 +327,11 @@ impl Programme {
         let day = |t: &str| day_of(t).is_some_and(|d| (REACH.0..=REACH.1).contains(&d));
         day(&self.start)
             && self.week.contains(&true)
+            && self.holidays.len() <= MAX_HOLIDAYS
+            && self
+                .holidays
+                .iter()
+                .all(|(a, b)| REACH.0 <= *a && a <= b && *b <= REACH.1 && b - a < LONGEST_HOLIDAY)
             && self.tasks.len() <= MAX_TASKS
             && ids.len() == self.tasks.len()
             && self.tasks.iter().all(|t| {
@@ -231,6 +381,7 @@ impl Programme {
     pub fn works_on(&self, day: i64) -> bool {
         // The first of January 1970 was a Thursday.
         usize::try_from((day + 3).rem_euclid(7)).is_ok_and(|k| self.week[k])
+            && !self.holidays.iter().any(|(a, b)| (*a..=*b).contains(&day))
     }
 
     /// The day after `days` working days from `from` on, or before them with `back`.
@@ -238,7 +389,7 @@ impl Programme {
         let mut day = from;
         let mut left = days;
         // A sound week has a working day, so seven steps bring one.
-        for _ in 0..u64::from(days) * 7 + 7 {
+        for _ in 0..u64::from(days) * 7 + 7 * (1 + self.free()) {
             if left == 0 {
                 break;
             }
@@ -249,9 +400,15 @@ impl Programme {
         day
     }
 
+    /// The days of all holidays: no more weeks than that go by without a working day.
+    fn free(&self) -> u64 {
+        let days = self.holidays.iter().map(|(a, b)| b.abs_diff(*a) + 1);
+        days.sum()
+    }
+
     /// The working day `day` or the next one.
     fn working(&self, mut day: i64) -> i64 {
-        for _ in 0..7 {
+        for _ in 0..7 * (1 + self.free()) {
             if self.works_on(day) {
                 break;
             }

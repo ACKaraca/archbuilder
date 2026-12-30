@@ -4,6 +4,7 @@
 
 use arc_doc::Snapshot;
 
+use crate::code_needs;
 use crate::defaults::turkish;
 use crate::land_shares::{self, Land};
 use crate::targets::{self, Targets};
@@ -183,6 +184,7 @@ pub fn table(snapshot: &Snapshot, size: f64, language: &str) -> Drawn {
     out.part(t("Areas by storey", "Kat alanları"), heads, &rows);
     if !wanted.land.is_empty() {
         land(&mut out, snapshot, &wanted.land, turkish, &area);
+        needs(&mut out, snapshot, &wanted, &r, turkish);
         out.close();
         return out;
     }
@@ -206,9 +208,69 @@ pub fn table(snapshot: &Snapshot, size: f64, language: &str) -> Drawn {
             t("Gross", "Brüt"),
         ];
         out.part(t("Units", "Bağımsız bölümler"), heads, &units);
+        needs(&mut out, snapshot, &wanted, &r, turkish);
     }
     out.close();
     out
+}
+
+/// Adds the parking stalls and the shelter the regulations ask for.
+fn needs(
+    out: &mut Drawn,
+    snapshot: &Snapshot,
+    wanted: &Targets,
+    ratios: &targets::Ratios,
+    turkish: bool,
+) {
+    let t = |en: &'static str, tr: &'static str| if turkish { tr } else { en };
+    let n = code_needs::of(snapshot, &targets::units(snapshot), ratios, &wanted.land);
+    if n.rows.is_empty() {
+        return;
+    }
+    let area = |v: f64| {
+        let text = format!("{v:.2} m²");
+        if turkish {
+            text.replace('.', ",")
+        } else {
+            text
+        }
+    };
+    let mut rows: Vec<[String; 4]> = (n.rows.iter())
+        .map(|r| {
+            [
+                format!("{} ({})", r.usage.name(turkish), r.units),
+                area(r.gross),
+                r.stalls.to_string(),
+                String::new(),
+            ]
+        })
+        .collect();
+    rows.push([
+        t("Parking stalls in all", "Toplam otopark yeri").to_owned(),
+        String::new(),
+        n.stalls.to_string(),
+        n.has_stalls.to_string(),
+    ]);
+    if let Some(s) = &n.shelter {
+        let people = t("people", "kişi");
+        rows.push([
+            format!("{} ({} {people})", t("Shelter", "Sığınak"), s.people),
+            String::new(),
+            area(s.area),
+            area(n.has_shelter),
+        ]);
+    }
+    let heads = [
+        t("Use", "Kullanım"),
+        t("Gross", "Brüt"),
+        t("Needed", "Gereken"),
+        t("In the project", "Projede"),
+    ];
+    out.part(
+        t("Parking and shelter", "Otopark ve sığınak hesabı"),
+        heads,
+        &rows,
+    );
 }
 
 /// Adds the units with their shares of the plot.

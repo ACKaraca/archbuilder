@@ -8,6 +8,7 @@ use arc_ui::egui::{self, Ui};
 use arc_ui::{Intent, Localize};
 use archbuilder_commands::options::{
     ACCEPT, ASSIGN, CREATE, DELETE as OPTION_DELETE, EDIT, MAKE_PRIMARY, SET_CREATE, SHOW,
+    SHOW_IN_VIEW,
 };
 use archbuilder_commands::phase::{
     ELEMENT_DEMOLISH, ELEMENT_SET_PHASE, PHASE_CREATE, PHASE_DELETE, PHASE_SET, PHASE_SET_CURRENT,
@@ -111,6 +112,15 @@ const EDIT_OPTION: Message = Message {
 const MAIN_MODEL: Message = Message {
     message_id: "ab-options-main",
 };
+const COPY_OPTION: Message = Message {
+    message_id: "ab-options-copy",
+};
+const IN_VIEW: Message = Message {
+    message_id: "ab-options-in-view",
+};
+const AS_MODEL: Message = Message {
+    message_id: "ab-options-as-model",
+};
 const PRIMARY: Message = Message {
     message_id: "ab-options-primary",
 };
@@ -128,6 +138,7 @@ const ACCEPT_PRIMARY: Message = Message {
 fn options(
     ui: &mut Ui,
     snapshot: &arc_doc::Snapshot,
+    view: Option<ObjectId>,
     localize: &dyn Localize,
     run: &mut Vec<Intent>,
 ) {
@@ -196,6 +207,10 @@ fn options(
                         run.push(Intent::new(MAKE_PRIMARY).with("option", oid.clone()));
                     }
                 }
+                if kit::tool(ui, "copy", &say(localize, &COPY_OPTION), true).clicked() {
+                    let copy = Intent::new(CREATE).with("set", id.clone());
+                    run.push(copy.with("copy_of", oid.clone()));
+                }
                 if kit::tool(ui, "move", &say(localize, &MOVE_HERE), true).clicked() {
                     run.push(Intent::new(ASSIGN).with("option", oid.clone()));
                 }
@@ -208,6 +223,59 @@ fn options(
                 run.push(Intent::new(SHOW).with("option", oid.clone()));
             }
         }
+    }
+    if let Some(view) = view.and_then(|v| crate::plan_state::resolve(snapshot, v)) {
+        ui.add_space(6.0);
+        kit::note(ui, &say(localize, &IN_VIEW));
+        in_view(ui, snapshot, view, &sets, localize, run);
+    }
+}
+
+/// Which option of each set the open view shows.
+fn in_view(
+    ui: &mut Ui,
+    snapshot: &arc_doc::Snapshot,
+    view: ObjectId,
+    sets: &[std::sync::Arc<arc_doc::Object>],
+    localize: &dyn Localize,
+    run: &mut Vec<Intent>,
+) {
+    let name = |o: &arc_doc::Object| {
+        archbuilder_model::types::text(&o.values, 0)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let own = design_option::of_view(snapshot, view);
+    for set in sets {
+        let options = design_option::of_set(snapshot, set.id);
+        let chosen = options.iter().find(|o| own.contains(&o.id));
+        let change = || {
+            Intent::new(SHOW_IN_VIEW)
+                .with("view", view.to_string())
+                .with("set", set.id.to_string())
+        };
+        kit::field(ui, &name(set), |ui, label| {
+            let text = chosen.map_or_else(|| say(localize, &AS_MODEL), |o| name(o));
+            let _ = kit::combo(("ab-options-view", set.id))
+                .width(ui.available_width())
+                .selected_text(text)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(chosen.is_none(), say(localize, &AS_MODEL))
+                        .clicked()
+                    {
+                        run.push(change());
+                    }
+                    for option in &options {
+                        let on = chosen.is_some_and(|c| c.id == option.id);
+                        if ui.selectable_label(on, name(option)).clicked() {
+                            run.push(change().with("option", option.id.to_string()));
+                        }
+                    }
+                })
+                .response
+                .labelled_by(label);
+        });
     }
 }
 
@@ -433,7 +501,7 @@ impl Panel for PhasePanel {
                     }
                     Part::Options => {
                         kit::section(ui, "options", &say(localize, &OPTIONS), |ui| {
-                            options(ui, &snapshot, localize, &mut run);
+                            options(ui, &snapshot, view, localize, &mut run);
                         });
                     }
                 });

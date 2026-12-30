@@ -78,7 +78,7 @@ struct Main {
     half: f64,
 }
 
-/// A column: its outlines, and its lowest and highest point.
+/// A column or a machine: its outlines, and its lowest and highest point.
 struct Column {
     outlines: Vec<Vec<P>>,
     z: (f64, f64),
@@ -164,6 +164,14 @@ impl Router {
             out.add(d);
         }
         out
+    }
+
+    /// Keeps ways clear of a thing with the plan `outline` between two heights.
+    pub fn block(&mut self, outline: Vec<P>, z: (f64, f64)) {
+        self.columns.push(Column {
+            outlines: vec![outline],
+            z,
+        });
     }
 
     /// Takes in a run.

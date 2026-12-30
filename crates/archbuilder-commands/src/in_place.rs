@@ -666,18 +666,38 @@ fn sweep(ctx: &mut Context<'_>, p: SweepBody) -> Result<Drawn> {
 /// `u` to `u` of the frame at `origin`, whose `u` runs along `along` and whose `v` goes to its left.
 pub(crate) fn beside(
     ctx: &mut Context<'_>,
-    (storey, offset): (ObjectId, f64),
+    at: (ObjectId, f64),
     (origin, along): (P, P),
     bodies: &[([f64; 2], Vec<P>)],
     name: String,
 ) -> Result<ObjectId> {
+    let on = |u: f64| [origin[0] + along[0] * u, origin[1] + along[1] * u];
+    let bodies: Vec<(Vec<P>, Vec<P>)> = bodies
+        .iter()
+        .map(|([from, to], outline)| (vec![on(*from), on(*to)], outline.clone()))
+        .collect();
+    carried(ctx, at, origin, &bodies, name)
+}
+
+/// Places a family of bodies at `origin`: each is an outline `[v, z]` carried along a level way of
+/// the storey, with `v` to the left of it.
+pub(crate) fn carried(
+    ctx: &mut Context<'_>,
+    (storey, offset): (ObjectId, f64),
+    origin: P,
+    bodies: &[(Vec<P>, Vec<P>)],
+    name: String,
+) -> Result<ObjectId> {
     let mut def = empty(ctx, None, Some(name))?;
-    for (k, ([from, to], outline)) in bodies.iter().enumerate() {
+    for (k, (way, outline)) in bodies.iter().enumerate() {
         let (path, section) = (format!("path{}", k + 1), format!("section{}", k + 1));
-        let on = |u: f64| [along[0] * u, along[1] * u];
+        let way = way
+            .iter()
+            .map(|p| [p[0] - origin[0], p[1] - origin[1]])
+            .collect();
         def.profiles.push(ProfileDef {
             open: true,
-            vertices: vertices(vec![on(*from), on(*to)], None),
+            vertices: vertices(way, None),
             ..profile(path.clone(), Axis::Z, Vec::new())
         });
         def.profiles

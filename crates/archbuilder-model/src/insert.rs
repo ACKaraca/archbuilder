@@ -25,6 +25,7 @@ use arc_geom::{
 };
 
 use crate::error::codes;
+use crate::floor::signed_area;
 use crate::sash::{self, Sash, Sashes};
 use crate::spatial;
 use crate::surround::Surround;
@@ -49,8 +50,8 @@ const PANE: f64 = 0.01;
 const GAP: f64 = 0.005;
 /// How far the two panels of a sliding door or window overlap, in meters.
 const OVERLAP: f64 = 0.05;
-/// The chord of the prisms; every outline is straight.
-const CHORD: f64 = 0.01;
+/// How far the straight pieces of an arched top may lie from it.
+const CHORD: f64 = 0.002;
 /// The most inserts one wall can hold.
 pub const MAX_PER_WALL: usize = 1_000;
 /// The most vertices of the sketched profile of a wall opening.
@@ -129,6 +130,140 @@ impl Profile {
             }
         }
         false
+    }
+}
+
+/// An edge of the opening of an insert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    /// The jamb toward the start of the wall; its place is a distance along the wall.
+    Start,
+    /// The jamb toward the end of the wall.
+    End,
+    /// The top; its place is a height over the foot of the wall.
+    Head,
+    /// The bottom.
+    Sill,
+}
+
+impl Edge {
+    /// The name a command takes.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::End => "end",
+            Self::Head => "head",
+            Self::Sill => "sill",
+        }
+    }
+
+    /// Whether it goes along the wall; else up and down.
+    #[must_use]
+    pub fn is_jamb(self) -> bool {
+        matches!(self, Self::Start | Self::End)
+    }
+}
+
+/// The rises of the arched top of a door or a window, in meters. A rise is never more than half
+/// the width, where the arch is half a circle.
+pub const RISE_RANGE: (f64, f64) = (0.02, 5.0);
+/// The straight pieces an arched top is made of.
+const ARC_PIECES: u32 = 24;
+
+/// The arch over a door or a window: part of a circle around a middle on its axis.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Arch {
+    /// The middle of the circle along the baseline and above the wall's base.
+    middle: [f64; 2],
+    radius: f64,
+    half: f64,
+}
+
+impl Arch {
+    /// The arch over `item`, when it has one.
+    pub(crate) fn of(item: &Insert) -> Option<Self> {
+        if item.kind == Kind::Opening || item.rise <= Tolerance::DEFAULT.linear {
+            return None;
+        }
+        let half = item.width / 2.0;
+        let radius = (half * half + item.rise * item.rise) / (2.0 * item.rise);
+        Some(Self {
+            middle: [item.distance, item.top() - radius],
+            radius,
+            half,
+        })
+    }
+
+    /// The angle above the horizontal where the arch `inset` inside this one starts on the right.
+    fn start(&self, inset: f64) -> f64 {
+        ((self.half - inset) / (self.radius - inset))
+            .clamp(0.0, 1.0)
+            .acos()
+    }
+
+    /// The place at the angle `turn` on the arch `inset` inside this one.
+    fn at(&self, inset: f64, turn: f64) -> [f64; 2] {
+        let r = self.radius - inset;
+        [
+            self.middle[0] + r * turn.cos(),
+            self.middle[1] + r * turn.sin(),
+        ]
+    }
+
+    /// The angles from `start` on the right to the left.
+    fn turns(start: f64) -> Vec<f64> {
+        let step = (std::f64::consts::PI - 2.0 * start) / f64::from(ARC_PIECES);
+        (0..=ARC_PIECES)
+            .map(|k| start + step * f64::from(k))
+            .collect()
+    }
+
+    /// The outline under the arch `inset` inside this one down to `low`, counterclockwise.
+    pub(crate) fn outline(&self, inset: f64, low: f64) -> Vec<[f64; 2]> {
+        let reach = self.half - inset;
+        let mut out = vec![[self.middle[0] - reach, low], [self.middle[0] + reach, low]];
+        out.extend(
+            Self::turns(self.start(inset))
+                .into_iter()
+                .map(|t| self.at(inset, t)),
+        );
+        out
+    }
+
+    /// The pieces of a band from `inner` to `outer` inside this arch (negative for outside it),
+    /// with two jambs down to `low`: outlines counterclockwise.
+    pub(crate) fn band(&self, outer: f64, inner: f64, low: f64) -> Vec<Vec<[f64; 2]>> {
+        let start = self.start(inner);
+        let turns = Self::turns(start);
+        let mut out: Vec<Vec<[f64; 2]>> = turns
+            .windows(2)
+            .map(|t| {
+                vec![
+                    self.at(inner, t[0]),
+                    self.at(outer, t[0]),
+                    self.at(outer, t[1]),
+                    self.at(inner, t[1]),
+                ]
+            })
+            .collect();
+        let (near, far) = (self.half - inner, self.half - outer);
+        let (top, end) = (self.at(inner, start), self.at(outer, start));
+        // Where the outer edge of the jamb meets the end of the band.
+        let shoulder = self.at(outer, self.start(outer))[1].min(end[1]);
+        let mut jamb = vec![[near, low], [far, low], [far, shoulder]];
+        if (end[0] - self.middle[0] - far).abs() > 1.0e-6 || (end[1] - shoulder).abs() > 1.0e-6 {
+            jamb.push([end[0] - self.middle[0], end[1]]);
+        }
+        jamb.push([near, top[1]]);
+        out.push(jamb.iter().map(|p| [self.middle[0] + p[0], p[1]]).collect());
+        out.push(
+            jamb.iter()
+                .rev()
+                .map(|p| [self.middle[0] - p[0], p[1]])
+                .collect(),
+        );
+        out
     }
 }
 
@@ -284,7 +419,7 @@ pub struct Insert {
     pub hand: Hand,
     /// The facing.
     pub facing: Facing,
-    /// The rise of the arched top of a bare opening, which counts in `height`; 0 for a rectangle.
+    /// The rise of the arched top, which counts in `height`; 0 for a rectangle.
     pub rise: f64,
     /// The sketched outline of a bare opening; when present it replaces the rectangle and the arch.
     pub profile: Option<Profile>,
@@ -357,7 +492,12 @@ impl Insert {
             operation: Operation::of_field(values, insert::OPERATION),
             hand: Hand::of_field(values, insert::HAND),
             facing: Facing::of_field(values, insert::FACING),
-            rise: 0.0,
+            // Not over half a circle, and the jambs stay longer than the frame is wide.
+            rise: m(insert::RISE)
+                .unwrap_or(0.0)
+                .min(m(insert::WIDTH)? / 2.0)
+                .min(m(insert::HEIGHT)? - 2.0 * m(insert::FRAME_WIDTH)? - MIN_CLEAR)
+                .max(0.0),
             profile: None,
             sashes: types::text(values, insert::SASHES).and_then(Sashes::parse),
             surround: types::text(values, insert::SURROUND).and_then(Surround::parse),
@@ -397,6 +537,32 @@ impl Insert {
             self.distance - self.width / 2.0,
             self.distance + self.width / 2.0,
         )
+    }
+
+    /// The insert with one of its edges put at `to`, the edge across from it staying.
+    #[must_use]
+    pub fn with_edge(&self, edge: Edge, to: f64) -> Self {
+        let mut out = *self;
+        let (from, end) = self.extent();
+        match edge {
+            Edge::Start => (out.distance, out.width) = (f64::midpoint(to, end), end - to),
+            Edge::End => (out.distance, out.width) = (f64::midpoint(from, to), to - from),
+            Edge::Head => out.height = to - self.sill,
+            Edge::Sill => (out.sill, out.height) = (to, self.top() - to),
+        }
+        out
+    }
+
+    /// The area of the opening in square meters.
+    #[must_use]
+    pub fn area(&self) -> f64 {
+        let whole = self.width * self.height;
+        let Some(arch) = Arch::of(self) else {
+            return whole;
+        };
+        let turn = std::f64::consts::PI - 2.0 * arch.start(0.0);
+        let cap = arch.radius * arch.radius * (turn - turn.sin()) / 2.0;
+        whole - self.width * self.rise + cap
     }
 
     /// The height of the opening's top above the wall's base.
@@ -522,6 +688,11 @@ fn meets_wall(
     let storey = wall_object.header.owner?;
     if wall.is_arc() {
         // shortcut: a wall meeting an arc wall's opening is not checked, until arcs have a T test.
+        return None;
+    }
+    // The walls the model shows are not those of a wall in an option that is not shown.
+    let shown = crate::design_option::visible(snapshot);
+    if crate::design_option::hidden(snapshot, wall_object, &shown) {
         return None;
     }
     let axes = Axes::new(wall, 0.0).ok()?;
@@ -1003,19 +1174,52 @@ pub enum Role {
 ///
 /// # Errors
 /// The errors of the solid kernel for numbers it cannot make solids of.
+pub fn pieces(wall: &Wall, level: f64, item: &Insert) -> Result<Vec<(Role, Polyhedron)>> {
+    pieces_in(wall, level, item, None)
+}
+
+/// [`pieces`] that end at the outline `within`: what stands under an arch is cut by it.
 #[allow(
     clippy::too_many_lines,
     reason = "the frame and one arm for each operation"
 )]
-pub fn pieces(wall: &Wall, level: f64, item: &Insert) -> Result<Vec<(Role, Polyhedron)>> {
+fn pieces_in(
+    wall: &Wall,
+    level: f64,
+    item: &Insert,
+    within: Option<&[[f64; 2]]>,
+) -> Result<Vec<(Role, Polyhedron)>> {
     if item.kind == Kind::Opening {
         return Ok(Vec::new());
     }
     let (wall, item) = on_arc(wall, item);
     let (wall, item) = (&wall, &item);
+    let arch = Arch::of(item);
+    let under = arch.map(|a| a.outline(item.frame_width, item.sill));
+    let within = under.as_deref().or(within);
     let axes = Axes::new(wall, level)?;
     let tolerance = Tolerance::DEFAULT;
-    let boxed = |x: (f64, f64), y: (f64, f64), z: (f64, f64)| -> Result<Polyhedron> {
+    let swept = |outline: &[[f64; 2]], y: (f64, f64)| -> Result<Polyhedron> {
+        let at = |p: &[f64; 2], y: f64| {
+            let q = axes.at(p[0], y);
+            [q.x, q.y, axes.base + p[1]]
+        };
+        let face: Vec<[f64; 3]> = outline.iter().map(|p| at(p, y.0)).collect();
+        let (a, b) = (at(&[0.0; 2], y.0), at(&[0.0; 2], y.1));
+        crate::dormer::thick(&face, [b[0] - a[0], b[1] - a[1], 0.0])
+    };
+    let boxed = |x: (f64, f64), y: (f64, f64), z: (f64, f64)| -> Result<Option<Polyhedron>> {
+        if let Some(within) = within {
+            let square = [[x.0, z.0], [x.1, z.0], [x.1, z.1], [x.0, z.1]];
+            let cut = crate::terrain::clip_convex(&square, within);
+            // Nothing of it, or a sliver, is under the arch.
+            if cut.len() < 3 || signed_area(&cut) < 1.0e-5 {
+                return Ok(None);
+            }
+            if signed_area(&cut) < signed_area(&square) - 1.0e-9 {
+                return swept(&without_doubles(&cut), y).map(Some);
+            }
+        }
         let plan = region(
             [
                 axes.at(x.0, y.0),
@@ -1033,6 +1237,7 @@ pub fn pieces(wall: &Wall, level: f64, item: &Insert) -> Result<Vec<(Role, Polyh
             &tolerance,
             &Limits::DEFAULT,
         )
+        .map(Some)
     };
     let (x0, x1) = item.extent();
     let (z0, z1) = (item.sill, item.top());
@@ -1041,6 +1246,15 @@ pub fn pieces(wall: &Wall, level: f64, item: &Insert) -> Result<Vec<(Role, Polyh
     let half = item.frame_depth.min(wall.thickness) / 2.0;
     let depth = (middle - half, middle + half);
     let mut out = Vec::with_capacity(6);
+    if let Some(arch) = &arch
+        && fw > 0.0
+    {
+        for outline in arch.band(0.0, fw, z0) {
+            out.push((Role::Frame, swept(&outline, depth)?));
+        }
+        let bar = boxed((x0 + fw, x1 - fw), depth, (z0, z0 + fw))?;
+        out.extend(bar.map(|s| (Role::Frame, s)));
+    }
     for (x, z) in [
         ((x0, x0 + fw), (z0, z1)),
         ((x1 - fw, x1), (z0, z1)),
@@ -1048,8 +1262,8 @@ pub fn pieces(wall: &Wall, level: f64, item: &Insert) -> Result<Vec<(Role, Polyh
         ((x0 + fw, x1 - fw), (z0, z0 + fw)),
     ] {
         // A door leaf among panes has no frame of its own.
-        if fw > 0.0 {
-            out.push((Role::Frame, boxed(x, depth, z)?));
+        if fw > 0.0 && arch.is_none() {
+            out.extend(boxed(x, depth, z)?.map(|s| (Role::Frame, s)));
         }
     }
     if let Some(surround) = &item.surround {
@@ -1059,10 +1273,10 @@ pub fn pieces(wall: &Wall, level: f64, item: &Insert) -> Result<Vec<(Role, Polyh
     let parts = sash::parts(item);
     if !parts.is_empty() {
         for (x, z) in sash::bars(item) {
-            out.push((Role::Frame, boxed(x, depth, z)?));
+            out.extend(boxed(x, depth, z)?.map(|s| (Role::Frame, s)));
         }
         for (part, sash) in &parts {
-            let made = pieces(wall, level, part)?;
+            let made = pieces_in(wall, level, part, within)?;
             out.extend(made.into_iter().map(|(role, solid)| match role {
                 Role::Glass if *sash == Sash::Panel => (Role::Panel, solid),
                 role => (role, solid),
@@ -1081,20 +1295,18 @@ pub fn pieces(wall: &Wall, level: f64, item: &Insert) -> Result<Vec<(Role, Polyh
     match item.operation {
         // Two leaves meeting in the middle.
         Operation::DoubleSwing => {
-            out.push((role, boxed((c0, mid - GAP / 2.0), across(0.0), clear.1)?));
-            out.push((role, boxed((mid + GAP / 2.0, c1), across(0.0), clear.1)?));
+            out.extend(boxed((c0, mid - GAP / 2.0), across(0.0), clear.1)?.map(|s| (role, s)));
+            out.extend(boxed((mid + GAP / 2.0, c1), across(0.0), clear.1)?.map(|s| (role, s)));
         }
         // Two panels side by side in two tracks, overlapping a little in the middle.
         Operation::Sliding => {
             let track = (half - thick / 2.0).clamp(0.0, thick);
-            out.push((
-                role,
-                boxed((c0, mid + OVERLAP / 2.0), across(-track), clear.1)?,
-            ));
-            out.push((
-                role,
-                boxed((mid - OVERLAP / 2.0, c1), across(track), clear.1)?,
-            ));
+            out.extend(
+                boxed((c0, mid + OVERLAP / 2.0), across(-track), clear.1)?.map(|s| (role, s)),
+            );
+            out.extend(
+                boxed((mid - OVERLAP / 2.0, c1), across(track), clear.1)?.map(|s| (role, s)),
+            );
         }
         // Leaves of equal width side by side, folded against each other when open.
         Operation::Folding => {
@@ -1103,10 +1315,10 @@ pub fn pieces(wall: &Wall, level: f64, item: &Insert) -> Result<Vec<(Role, Polyh
             for k in 0..n {
                 let (a, b) = (c0 + step * f64::from(k), c0 + step * f64::from(k + 1));
                 let (a, b) = (a + GAP / 2.0, b - GAP / 2.0);
-                out.push((role, boxed((a, b), across(0.0), clear.1)?));
+                out.extend(boxed((a, b), across(0.0), clear.1)?.map(|s| (role, s)));
             }
         }
-        _ => out.push((role, boxed(clear.0, across(0.0), clear.1)?)),
+        _ => out.extend(boxed(clear.0, across(0.0), clear.1)?.map(|s| (role, s))),
     }
     if item.kind == Kind::Door
         && item.operation == Operation::SingleSwing
@@ -1130,12 +1342,27 @@ pub fn pieces(wall: &Wall, level: f64, item: &Insert) -> Result<Vec<(Role, Polyh
         } else {
             (face + toward, face)
         };
-        out.push((
-            Role::Handle,
-            boxed((at - 0.06, at + 0.06), (y0, y1), (z0 + 0.95, z0 + 1.05))?,
-        ));
+        out.extend(
+            boxed((at - 0.06, at + 0.06), (y0, y1), (z0 + 0.95, z0 + 1.05))?
+                .map(|s| (Role::Handle, s)),
+        );
     }
     Ok(out)
+}
+
+/// `outline` without corners that lie on the one before.
+fn without_doubles(outline: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = Vec::with_capacity(outline.len());
+    let apart = |a: &[f64; 2], b: &[f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) > 1.0e-4;
+    for p in outline {
+        if out.last().is_none_or(|l| apart(l, p)) {
+            out.push(*p);
+        }
+    }
+    while out.len() > 3 && !apart(&out[0], &out[out.len() - 1]) {
+        out.pop();
+    }
+    out
 }
 
 /// How many leaves a folding door or window has: two, or four when it is wide.

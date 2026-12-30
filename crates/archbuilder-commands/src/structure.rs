@@ -852,8 +852,10 @@ pub(crate) fn delete_storey(ctx: &mut Context<'_>, p: DeleteStorey) -> Result<()
     let walls: usize = types::STOREY_ELEMENTS
         .iter()
         .chain(&[types::FOREIGN_ELEMENT])
-        .map(|k| spatial::children(&now, k, id).len())
-        .sum();
+        // Those of a design option that is not shown count too.
+        .flat_map(|k| spatial::objects_raw(&now, k))
+        .filter(|o| o.header.owner == Some(id))
+        .count();
     if walls > 0 {
         return Err(Error::new(codes::STOREY_HAS_WALLS).with_arg("count", walls.to_string()));
     }

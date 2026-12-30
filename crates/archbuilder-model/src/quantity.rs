@@ -322,7 +322,7 @@ pub fn opening(item: &Insert) -> Quantities {
     Quantities {
         width: Some(item.width),
         height: Some(item.height),
-        net_area: Some(item.width * item.height),
+        net_area: Some(item.area()),
         ..Quantities::default()
     }
 }

@@ -1,6 +1,7 @@
 //! The plant room ([`archbuilder_model::plant_room`]): `archbuilder.plant.report` sizes the store
 //! of water, the booster set and the central heating of the building, and
-//! `archbuilder.plant.place` sets their machines out in a room.
+//! `archbuilder.plant.place` sets their machines out in a room
+//! with the pipes between them.
 
 use std::collections::BTreeMap;
 
@@ -8,13 +9,17 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::error::codes::PARAMS_INVALID;
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use arc_doc::Snapshot;
+use archbuilder_model::connect::Router;
 use archbuilder_model::expr::{Evaluated, Stored};
+use archbuilder_model::network::{self, Network};
 use archbuilder_model::plant_room::{self, Basis, Heating, Machine, Plant, Wanted, Water};
 use archbuilder_model::room::Entry;
+use archbuilder_model::run::Class;
 use archbuilder_model::spatial;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::connect::{Joint, gather};
 use crate::error::codes;
 use crate::family_project::{LoadLibrary, load_library};
 use crate::fire_water::{against, place as put};
@@ -51,6 +56,8 @@ pub struct PlantParams {
     pub water: Option<bool>,
     /// Whether there is a central heating with hot water; there is when absent.
     pub heating: Option<bool>,
+    /// Whether the machines are joined with pipes; they are when absent.
+    pub pipes: Option<bool>,
 }
 
 /// The water of the building.
@@ -148,6 +155,8 @@ pub struct PlantReport {
     pub heating: Option<HeatingReport>,
     /// The machines placed.
     pub placed: Vec<IdParam>,
+    /// The pipes between the machines.
+    pub pipes: Vec<IdParam>,
     /// The library families of the machines the room has no place for.
     pub left_out: Vec<&'static str>,
 }
@@ -190,9 +199,93 @@ fn size(snapshot: &Snapshot, p: &PlantParams) -> Result<Found> {
         water: plant.water.map(Into::into),
         heating: plant.heating.map(Into::into),
         placed: Vec::new(),
+        pipes: Vec::new(),
         left_out: Vec::new(),
     };
     Ok((report, room, plant))
+}
+
+/// A machine that was placed.
+struct Standing {
+    id: ObjectId,
+    family: &'static str,
+    middle: [f64; 2],
+    turn: f64,
+    size: [f64; 3],
+    /// Its foot over the storey.
+    foot: f64,
+}
+
+/// How far inside its sides a machine is kept clear of: a pipe may touch them.
+const INSIDE: f64 = 0.05;
+
+impl Standing {
+    /// What pipes keep clear of in plan.
+    fn outline(&self) -> Vec<[f64; 2]> {
+        let (s, c) = self.turn.sin_cos();
+        let (w, d) = (self.size[0] / 2.0 - INSIDE, self.size[1] / 2.0 - INSIDE);
+        [[-w, -d], [w, -d], [w, d], [-w, d]]
+            .map(|[x, y]| {
+                [
+                    self.middle[0] + c * x - s * y,
+                    self.middle[1] + s * x + c * y,
+                ]
+            })
+            .to_vec()
+    }
+}
+
+/// Lays the pipes between the machines: the tanks to the pumps, the pumps to the boilers and the
+/// hot water store, and the boilers, the store and the expansion vessel to each other.
+fn plumb(ctx: &mut Context<'_>, storey: ObjectId, machines: &[Standing]) -> Result<Vec<IdParam>> {
+    let snapshot = ctx.snapshot().clone();
+    let level =
+        spatial::get(&snapshot, storey).map_or(0.0, |s| spatial::storey_elevation(&snapshot, &s));
+    let equipment = network::equipment(&snapshot);
+    // The connectors of the machines of `family` with a class and a direction of flow.
+    let of = |family: &str, class: Class, flow: &str| -> Vec<Joint> {
+        let ids = machines.iter().filter(|m| m.family == family).map(|m| m.id);
+        ids.filter_map(|id| equipment.iter().find(|e| e.0 == id))
+            .flat_map(|(id, connectors, _)| {
+                connectors.iter().enumerate().filter_map(move |(i, c)| {
+                    (c.class == class.name() && c.flow == flow).then_some((*id, i))
+                })
+            })
+            .collect()
+    };
+    let mut groups: Vec<(Vec<Joint>, Joint)> = Vec::new();
+    let mut group = |mut leads: Vec<Joint>, goals: Vec<Joint>| {
+        // Without a goal of its own the first one is what the others are joined to.
+        let goal = goals
+            .first()
+            .copied()
+            .or_else(|| (leads.len() > 1).then(|| leads.remove(0)));
+        if let Some(goal) = goal {
+            groups.push((leads, goal));
+        }
+    };
+    let (cold, supply, back) = (Class::ColdWater, Class::HeatingSupply, Class::HeatingReturn);
+    group(of("water_tank", cold, "out"), of("booster_set", cold, "in"));
+    let mut takers = of("hot_water_store", cold, "in");
+    takers.extend(of("boiler", cold, "in"));
+    group(takers, of("booster_set", cold, "out"));
+    let mut stores = of("hot_water_store", supply, "in");
+    let mut boilers = of("boiler", supply, "out");
+    boilers.extend(stores.drain(1.min(stores.len())..));
+    group(boilers, stores);
+    let mut stores = of("hot_water_store", back, "out");
+    let mut boilers = of("boiler", back, "in");
+    boilers.extend(of("expansion_vessel", back, "both"));
+    boilers.extend(stores.drain(1.min(stores.len())..));
+    group(boilers, stores);
+
+    let mut router = Router::new(&snapshot, &Network::of(&snapshot));
+    for m in machines {
+        let foot = level + m.foot;
+        let z = (foot + INSIDE, foot + m.size[2] - INSIDE);
+        router.block(m.outline(), z);
+    }
+    Ok(gather(ctx, router, &groups)?.runs)
 }
 
 fn place(ctx: &mut Context<'_>, p: PlantParams) -> Result<PlantReport> {
@@ -217,6 +310,7 @@ fn place(ctx: &mut Context<'_>, p: PlantParams) -> Result<PlantReport> {
     let base = room.base
         - spatial::get(ctx.snapshot(), storey)
             .map_or(0.0, |s| spatial::storey_elevation(ctx.snapshot(), &s));
+    let mut standing: Vec<Standing> = Vec::new();
     for Machine { family, size, seat } in machines {
         let Some((at, inward)) = seat else {
             report.left_out.push(family);
@@ -239,6 +333,17 @@ fn place(ctx: &mut Context<'_>, p: PlantParams) -> Result<PlantReport> {
         let (middle, turn) = against(at, inward, d);
         let id = put(ctx, storey, kind, (middle, turn, offset), [w, d], values)?;
         report.placed.push(IdParam(id));
+        standing.push(Standing {
+            id,
+            family,
+            middle,
+            turn,
+            size,
+            foot: offset,
+        });
+    }
+    if p.pipes.unwrap_or(true) {
+        report.pipes = plumb(ctx, storey, &standing)?;
     }
     ensure_valid(ctx)?;
     ctx.set_selection_after(report.placed.iter().map(|p| p.0).collect());
