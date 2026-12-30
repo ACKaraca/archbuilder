@@ -1171,7 +1171,7 @@ impl SheetsBranch {
                 {
                     cx.actions.push(place_view(open_sheet.sheet, view.0, at));
                 }
-                if !data.handles.iter().any(|h| h.viewport) {
+                if data.handles.is_empty() {
                     painter.text(
                         sheet.center(),
                         egui::Align2::CENTER_CENTER,
