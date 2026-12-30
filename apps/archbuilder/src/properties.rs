@@ -1601,6 +1601,12 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "room_bounding",
+        Message {
+            message_id: "ab-prop-room-bounding",
+        },
+    ),
+    (
         "arc_radius",
         Message {
             message_id: "ab-prop-wall-arc-radius",

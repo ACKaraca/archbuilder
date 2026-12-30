@@ -26,6 +26,10 @@ pub struct Running {
     pub location: Option<String>,
     /// The offset of the base from the storey's level, in meters.
     pub base_offset: Option<f64>,
+    /// Walls held by a level.
+    pub top_offset: Option<f64>,
+    /// Walls; `None` follows the type.
+    pub room_bounding: Option<Option<bool>>,
     /// The level the top is held by; `Some(None)` when the top is free.
     pub top_level: Option<Option<ObjectId>>,
     /// The free height in meters.
@@ -49,6 +53,8 @@ impl Running {
             storey,
             location: None,
             base_offset: None,
+            top_offset: None,
+            room_bounding: None,
             top_level: None,
             height: None,
             offset: None,
@@ -68,6 +74,10 @@ pub enum Change {
     Location(&'static str),
     /// The base's offset from the storey's level.
     BaseOffset(f64),
+    /// The height of the top above the level that holds it.
+    TopOffset(f64),
+    /// Whether the wall bounds rooms.
+    RoomBounding(Option<bool>),
     /// The level that holds the top; `None` leaves it free.
     TopLevel(Option<ObjectId>),
     /// The free height.

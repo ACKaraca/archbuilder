@@ -955,6 +955,8 @@ pub mod wall {
     pub const FIRE_RATING: usize = 31;
     /// How the wall is divided into precast panels ([`crate::precast`]), as JSON.
     pub const PRECAST: usize = 32;
+    /// Whether the wall bounds rooms, where it differs from its type.
+    pub const ROOM_BOUNDING: usize = 33;
 }
 
 /// Field positions of `archbuilder.door` and `archbuilder.window`, which share one layout.
@@ -5461,6 +5463,12 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             ],
             vec![fire_rating_field()],
             vec![precast_field()],
+            // Absent, the wall bounds rooms as its type says.
+            vec![
+                FieldDecl::new("room_bounding", ValueType::Bool)
+                    .optional()
+                    .in_aspect("data"),
+            ],
         ],
         FLOOR => vec![vec![precast_field()]],
         WALL_TYPE | FLOOR_TYPE | ROOF_TYPE | CEILING_TYPE => {
@@ -6511,6 +6519,7 @@ mod tests {
                     ("skin_gap", wall::SKIN_GAP),
                     ("fire_rating", wall::FIRE_RATING),
                     ("precast", wall::PRECAST),
+                    ("room_bounding", wall::ROOM_BOUNDING),
                 ],
             ),
             (

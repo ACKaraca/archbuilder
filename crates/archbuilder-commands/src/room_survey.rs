@@ -211,6 +211,8 @@ fn draw(ctx: &mut Context<'_>, p: DrawSurvey) -> Result<SurveyDrawn> {
                 bulge: None,
                 through: None,
                 join: None,
+                top_offset: None,
+                room_bounding: None,
             },
         )?;
         walls.push(made.wall);

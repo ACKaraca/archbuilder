@@ -51,7 +51,31 @@ const EDIT_TYPE: Message = Message {
     message_id: "ab-types-edit",
 };
 
-const LABELS: [(&str, Message); 9] = [
+const BOUNDS: [Message; 3] = [
+    Message {
+        message_id: "ab-room-bounding-type",
+    },
+    Message {
+        message_id: "ab-room-bounding-yes",
+    },
+    Message {
+        message_id: "ab-room-bounding-no",
+    },
+];
+
+const LABELS: [(&str, Message); 11] = [
+    (
+        "top_offset",
+        Message {
+            message_id: "ab-prop-top-offset",
+        },
+    ),
+    (
+        "room_bounding",
+        Message {
+            message_id: "ab-prop-room-bounding",
+        },
+    ),
     (
         "storey",
         Message {
@@ -201,6 +225,16 @@ fn choices(snapshot: &Snapshot, localize: &dyn Localize, run: &Running) -> Vec<C
                 .collect(),
         ));
     }
+    if let Some(bounds) = run.room_bounding {
+        let states = [None, Some(true), Some(false)];
+        let at = states.iter().position(|s| *s == bounds);
+        out.push(choice(
+            "room_bounding",
+            BOUNDS.iter().map(|m| say(localize, m)).collect(),
+            at.unwrap_or(0),
+            states.into_iter().map(Change::RoomBounding).collect(),
+        ));
+    }
     if let (Some(top), Some(base)) = (run.top_level, spatial::get(snapshot, run.storey)) {
         let above = archbuilder_model::room::levels_above(snapshot, &base);
         let mut names = vec![say(localize, &UNCONNECTED)];
@@ -233,6 +267,7 @@ fn lengths(run: &Running) -> Vec<Length> {
             run.base_offset,
             Change::BaseOffset as fn(f64) -> Change,
         ),
+        ("top_offset", run.top_offset, Change::TopOffset),
         ("height", height, Change::Height),
         ("offset", run.offset, Change::Offset),
         ("overhang", run.overhang, Change::Overhang),

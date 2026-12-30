@@ -92,6 +92,10 @@ pub struct Chain {
     pub flip: bool,
     /// The offset of the next wall's base from the storey's level, in meters.
     pub base_offset: Option<f64>,
+    /// The height of the top above its level, where chosen.
+    pub top_offset: Option<f64>,
+    /// Whether the walls bound rooms, where chosen.
+    pub room_bounding: Option<bool>,
     /// The start of each wall placed, in order: where the chain goes back to on undo. A shape
     /// drawn counts as one wall here and leaves no start.
     pub trail: Vec<Option<[f64; 2]>>,
@@ -285,6 +289,8 @@ impl Tool {
             location: None,
             flip: false,
             base_offset: None,
+            top_offset: None,
+            room_bounding: None,
             trail: Vec::new(),
             shape: ShapeOptions::default(),
             leaves: None,
@@ -426,6 +432,12 @@ impl Tool {
         }
         if let Some(location) = &chain.location {
             preset.insert("location_line".into(), Value::from(location.as_str()));
+        }
+        if let (Some(offset), true) = (chain.top_offset, chain.top_level.is_some()) {
+            preset.insert("top_offset".into(), Value::from(offset));
+        }
+        if let Some(bounds) = chain.room_bounding {
+            preset.insert("room_bounding".into(), Value::from(bounds));
         }
         if let (Some(start), true) = (chain.start, chain.run >= 2) {
             preset.insert("close_to".into(), Value::from(start.to_vec()));
@@ -829,6 +841,8 @@ impl Tool {
         let mut out = Running::new(TypeKind::Wall, chain.storey);
         out.location = Some(location.map_or("center", String::as_str).to_owned());
         out.base_offset = Some(chain.base_offset.unwrap_or(0.0));
+        out.top_offset = level.map(|_| chain.top_offset.unwrap_or(0.0));
+        out.room_bounding = Some(chain.room_bounding);
         out.top_level = Some(level);
         out.height = arg("height_m")
             .and_then(|v| v.parse().ok())
@@ -869,6 +883,8 @@ impl Tool {
                     }
                 }
                 Change::BaseOffset(v) => chain.base_offset = Some(*v),
+                Change::TopOffset(v) => chain.top_offset = Some(*v),
+                Change::RoomBounding(on) => chain.room_bounding = *on,
                 Change::TopLevel(Some(level)) => {
                     chain.top_level = Some(level.to_string());
                     chain.height = None;

@@ -1470,10 +1470,16 @@ pub fn roof_storey(snapshot: &Snapshot, storey: ObjectId) -> (ObjectId, f64) {
 pub fn room_walls(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall)> {
     use crate::element_type::{TypeKind, WallType, type_of};
     let bounding = |id: ObjectId| {
-        crate::spatial::get(snapshot, id)
-            .and_then(|o| type_of(snapshot, TypeKind::Wall, &o.values))
-            .and_then(|t| WallType::from_values(&t.values))
-            .is_none_or(|t| t.room_bounding)
+        let Some(wall) = crate::spatial::get(snapshot, id) else {
+            return true;
+        };
+        // What the wall itself says wins over its type.
+        match wall.values.get(crate::types::wall::ROOM_BOUNDING) {
+            Some(Some(arc_doc::Value::Bool(own))) => *own,
+            _ => type_of(snapshot, TypeKind::Wall, &wall.values)
+                .and_then(|t| WallType::from_values(&t.values))
+                .is_none_or(|t| t.room_bounding),
+        }
     };
     storey_walls(snapshot, storey)
         .into_iter()
