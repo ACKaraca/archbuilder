@@ -3204,6 +3204,9 @@ impl Interaction for WallInteraction {
             },
             prompt,
             options,
+            // A plan is one object of the viewport, so tinting what is under the pointer would
+            // color all of it; the hover and the selection of a plan are overlays.
+            plain: self.habits.plan.is_some(),
             overlays: Vec::new(),
             cursor: self
                 .tool
