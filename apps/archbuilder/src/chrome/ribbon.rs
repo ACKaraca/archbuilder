@@ -583,7 +583,11 @@ pub(super) fn in_place_tab() -> CommandTab {
                 Message {
                     message_id: "ab-group-in-place-plane",
                 },
-                &[("plane", "form-plane"), ("level", "work-plane")],
+                &[
+                    ("plane", "form-plane"),
+                    ("workplane", "work-plane"),
+                    ("level", "plan-view"),
+                ],
                 ButtonSize::Small,
             ),
             of(

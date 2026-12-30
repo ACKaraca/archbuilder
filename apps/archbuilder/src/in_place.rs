@@ -337,6 +337,8 @@ pub struct Session {
     pub plane: FormFrame,
     /// Whether the plane is the storey's own.
     pub on_level: bool,
+    /// The outlines of the face the plane was picked on: they attract the pointer.
+    face: Vec<Outline>,
     /// The level of the storey.
     level: f64,
     /// Whether the next form is a void.
@@ -714,6 +716,7 @@ impl Session {
             },
             plane: level_plane(level),
             on_level: true,
+            face: Vec::new(),
             level,
             void: false,
             numbers: Numbers::default(),
@@ -993,6 +996,7 @@ impl Session {
     fn set_plane(&mut self, plane: FormFrame, level: bool) {
         self.plane = plane;
         self.on_level = level;
+        self.face.clear();
         if let Tool::Draw(d) = &mut self.tool
             && d.stage == Stage::Base
             && d.loops.is_empty()
@@ -1002,6 +1006,21 @@ impl Session {
         } else {
             self.tool = Tool::Select;
         }
+    }
+
+    /// Lays the plane on the active work plane of the building.
+    ///
+    /// # Errors
+    /// `ab.cmd.no_work_plane` when there is none.
+    pub fn use_work_plane(&mut self, snapshot: &Snapshot) -> Result<()> {
+        let building = spatial::get(snapshot, self.storey).and_then(|s| s.header.owner);
+        let plane = building
+            .and_then(|b| archbuilder_model::datum::active(snapshot, b))
+            .and_then(|(_, plane)| plane)
+            .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_WORK_PLANE))?;
+        let normal = unit(plane.normal).ok_or_else(|| refused("plane"))?;
+        self.set_plane(forming::plane_at(plane.origin, normal), false);
+        Ok(())
     }
 
     /// Lays the plane `by` further out.
@@ -1091,6 +1110,15 @@ impl Session {
                 }
             }
         }
+        if frame == self.plane {
+            for l in &self.face {
+                scene.ends.extend(&l.points);
+                let next = l.points.iter().cycle().skip(1);
+                scene
+                    .edges
+                    .extend(l.points.iter().zip(next).map(|(a, b)| [*a, *b]));
+            }
+        }
         match &self.tool {
             Tool::Draw(d) => {
                 scene.ends.extend(&d.open.points);
@@ -1168,6 +1196,7 @@ impl Session {
             Tool::Plane => {
                 let face = self.nearer(ray, model).ok_or_else(|| refused("face"))?;
                 self.set_plane(face.frame, false);
+                self.face = face.loops;
                 self.tool = Tool::Select;
                 Ok(())
             }
@@ -1428,6 +1457,7 @@ impl Session {
         self.next_stage()
     }
 
+    #[allow(clippy::too_many_lines, reason = "one arm per form and stage")]
     fn next_stage(&mut self) -> Result<()> {
         let n = self.numbers.clone();
         let Tool::Draw(d) = &self.tool else {
@@ -1623,6 +1653,9 @@ impl Session {
             return false;
         };
         let n = outline.points.len();
+        if k >= n {
+            return false;
+        }
         let least = if outline.open { 2 } else { 3 };
         let last = outline.open && k + 1 == n;
         let (a, b) = (outline.points[k], outline.points[(k + 1) % n]);
@@ -1855,8 +1888,10 @@ impl Session {
                     let by = [at[0] - from[0], at[1] - from[1]];
                     if let Some(o) = r.drawing.loops.get_mut(l) {
                         let n = o.points.len();
-                        for i in [k, (k + 1) % n] {
-                            o.points[i] = [o.points[i][0] + by[0], o.points[i][1] + by[1]];
+                        for i in [k, (k + 1) % n.max(1)] {
+                            if let Some(p) = o.points.get_mut(i) {
+                                *p = [p[0] + by[0], p[1] + by[1]];
+                            }
                         }
                     }
                     r.drag = Some(Hold::Side(l, k, at));

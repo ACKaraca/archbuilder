@@ -92,6 +92,7 @@ fn near(a: f64, b: f64) -> bool {
 // One test: the sessions of a program are kept by tab, and the tabs of two windows of one test
 // process have the same numbers.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one session after the other")]
 fn an_element_is_modeled_from_the_dialog_to_the_project() {
     let mut ui = Ui::new("in-place");
     plan(&mut ui);
@@ -170,6 +171,9 @@ fn an_element_is_modeled_from_the_dialog_to_the_project() {
     holds(&ui, 13.0, 0.2);
     ui.menu(arc_app::commands::EDIT_UNDO);
     holds(&ui, 9.0, 1.0e-6);
+    // There is no active work plane; it says so and the level stays.
+    ui.line("inplace workplane");
+    assert!(with(&ui, |s| s.on_level));
     ui.line("inplace plane");
     click(&mut ui, [12.5, 3.0, 1.0]);
     let plane = with(&ui, |s| s.plane);

@@ -390,6 +390,7 @@ fn simple(points: &[P]) -> bool {
 
 /// The body between the outline `loops[0]` with its holes on the plane across `axis` at `from`
 /// and what `change` makes of it at `to`.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 pub(super) fn drawn_out(
     loops: Vec<Vec<P>>,
     axis: Axis,
@@ -763,12 +764,12 @@ pub(super) fn carried(
     let (u, v) = axis.plane_axes();
     let mut sections = Vec::with_capacity(n);
     let mut spans = Vec::with_capacity(n);
-    for i in 0..n {
+    for (i, way) in ways.iter().take(n).enumerate() {
         let loops = loops_at(i);
         if end.is_some() && !simple(&loops[0]) {
             return Err("crosses");
         }
-        let up = level + carry.rise * ways[i] / whole;
+        let up = level + carry.rise * way / whole;
         let bounds = loops[0].iter().fold(
             [
                 f64::INFINITY,

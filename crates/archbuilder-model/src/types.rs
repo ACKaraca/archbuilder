@@ -6103,6 +6103,7 @@ mod tests {
                     ("pulls", mass::PULLS),
                     ("panels", mass::PANELS),
                     ("option", mass::OPTION),
+                    ("body", mass::BODY),
                 ],
             ),
             (

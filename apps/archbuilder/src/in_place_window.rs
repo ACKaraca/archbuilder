@@ -698,7 +698,7 @@ const NUMBER_NAMES: [(&str, Message); 22] = [
 ];
 
 /// What the buttons of a session say: the word they send, the label and the hint.
-pub(crate) const WORDS: [(&str, Message, Message); 23] = [
+pub(crate) const WORDS: [(&str, Message, Message); 24] = [
     (
         "extrude",
         Message {
@@ -787,6 +787,15 @@ pub(crate) const WORDS: [(&str, Message, Message); 23] = [
         },
         Message {
             message_id: "ab-in-place-do-plane-hint",
+        },
+    ),
+    (
+        "workplane",
+        Message {
+            message_id: "ab-in-place-do-workplane",
+        },
+        Message {
+            message_id: "ab-in-place-do-workplane-hint",
         },
     ),
     (
@@ -1505,6 +1514,7 @@ fn plane(ui: &mut Ui, w: &mut Window, s: &mut Session, say: &Say<'_>, sent: &mut
         if ui.button(say.text(&PLANE_PICK)).clicked() {
             word(sent, "plane");
         }
+        button(ui, "workplane", true, say, sent);
         button(ui, "level", !s.on_level, say, sent);
     });
     if let Some(by) = dial(ui, &say.text(&PLANE_SHIFT), w.shift, 1.0, -FAR..=FAR) {

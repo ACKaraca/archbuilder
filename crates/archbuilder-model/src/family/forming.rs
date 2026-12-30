@@ -205,7 +205,7 @@ fn nested(loops: &[Outline]) -> Vec<(usize, Vec<usize>)> {
         .map(|k| (0..loops.len()).filter(|j| within(k, *j)).count())
         .collect();
     (0..loops.len())
-        .filter(|k| depth[*k] % 2 == 0)
+        .filter(|k| depth[*k].is_multiple_of(2))
         .map(|k| {
             let holes = (0..loops.len()).filter(|j| depth[*j] == depth[k] + 1 && within(*j, k));
             (k, holes.collect())
@@ -261,6 +261,7 @@ pub fn check(def: &Definition) -> Result<()> {
     super::eval::bodies(def).map(|_| ())
 }
 
+#[allow(clippy::too_many_lines, reason = "one arm per shape")]
 fn added(
     def: &mut Definition,
     drawing: &Drawing,
@@ -870,31 +871,37 @@ pub fn carried(text: &str, xf: &crate::transform::Xform) -> Option<String> {
     def.to_text().ok()
 }
 
+/// The plane through `at` whose way out is `normal`, of length one: its x axis is level and its y
+/// axis goes up; a level plane has the x axis of the project.
+#[must_use]
+pub fn plane_at(at: P3, normal: P3) -> FormFrame {
+    let n = vector(normal);
+    let x = if n.x.hypot(n.y) < 1.0e-6 {
+        Vector3::x()
+    } else {
+        Vector3::z().cross(&n).normalize()
+    };
+    FormFrame {
+        at,
+        x: list(x),
+        y: list(n.cross(&x)),
+        z: normal,
+    }
+}
+
 /// The flat face of `mesh` that the triangle `at` belongs to: a plane on it, whose x axis is level
 /// and whose y axis goes up, or the axes of the project for a level face, and its outlines there.
 /// `None` for a triangle without an area.
 #[must_use]
 pub fn face_of(mesh: &arc_mesh::TriMesh, at: usize) -> Option<Drawing> {
     super::combine::face_of(mesh, at).map(|(points, normal)| {
-        let n = list(normal);
-        let level = n[0].hypot(n[1]) < 1.0e-6;
-        let x = if level {
-            Vector3::x()
-        } else {
-            Vector3::z().cross(&normal).normalize()
-        };
-        let y = normal.cross(&x);
+        let level = normal.x.hypot(normal.y) < 1.0e-6;
         let first = points
             .first()
             .and_then(|l| l.first())
             .copied()
             .unwrap_or_default();
-        let mut frame = FormFrame {
-            at: first,
-            x: list(x),
-            y: list(y),
-            z: n,
-        };
+        let mut frame = plane_at(first, list(normal));
         // A level plane keeps the coordinates of the project; another begins at its lowest
         // corner on the left, so that what is read on it are its own measures.
         let all: Vec<P3> = points.iter().flatten().map(|p| frame.inverse(*p)).collect();
@@ -1077,7 +1084,7 @@ pub fn redraw(def: &mut Definition, key: &str, part: Part, loops: &[Outline]) ->
 #[must_use]
 pub fn pushed(outline: &Outline, edge: usize, by: f64) -> Option<Outline> {
     let n = outline.points.len();
-    if outline.open || n < 3 || outline.bulges.get(edge).is_some_and(|b| *b != 0.0) {
+    if outline.open || n < 3 || edge >= n || outline.bulges.get(edge).is_some_and(|b| *b != 0.0) {
         return None;
     }
     let at = |k: usize| outline.points[k % n];

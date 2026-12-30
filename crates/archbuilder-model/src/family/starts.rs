@@ -268,6 +268,7 @@ fn standing(frame: FormFrame, loops: Vec<Outline>, start: f64, end: f64) -> Piec
 }
 
 /// The forms of the start `id` for `v`, its numbers in order.
+#[allow(clippy::too_many_lines, reason = "one arm per start")]
 fn pieces(id: &str, v: &[f64]) -> Option<Vec<Piece>> {
     Some(match (id, v) {
         ("leaning_wall", [l, h, t, lean]) => {

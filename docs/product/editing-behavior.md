@@ -241,8 +241,8 @@ project as one undo step; **Cancel** leaves the project as it was. A double clic
 "Edit in place" in its context menu, opens a session on it. The menu offers it for a body drawn in the
 plan too.
 
-- **Work plane.** Outlines lie on the level of the storey, or on a picked face of any element, level,
-  upright or slanted, and can be moved out from it.
+- **Work plane.** Outlines lie on the level of the storey, on the active work plane, or on a picked face of
+  any element, level, upright or slanted, and the plane can be moved out from it.
 - **Forms.** Extrusion, blend, revolve, sweep and sweep between two sections, each solid or void. A form
   asks for its outlines one after the other; `Enter` goes on and makes it. An outline inside another is a
   hole. Lines, rectangles, polygons, circles, arcs through three points, smooth lines and the outline of a

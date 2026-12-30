@@ -412,6 +412,13 @@ impl WallInteraction {
                 s.tool = Tool::Plane;
                 Ok(())
             }),
+            "workplane" => {
+                let snapshot = cx.document().map(arc_doc::Document::snapshot);
+                on(&mut |s| match &snapshot {
+                    Ok(snapshot) => s.use_work_plane(snapshot),
+                    Err(_) => Ok(()),
+                })
+            }
             "level" => on(&mut |s| {
                 s.use_level();
                 Ok(())
