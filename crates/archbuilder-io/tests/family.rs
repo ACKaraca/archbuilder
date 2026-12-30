@@ -549,3 +549,111 @@ fn a_mirrored_occurrence_never_becomes_the_shared_geometry_of_its_type() {
     );
     assert!(!body(mirrored).contains("'MappedRepresentation'"));
 }
+
+/// A block of 2 x 1 x 3 m with a slanted hole, of `category`, as an in-place session ends.
+fn in_place(category: Category) -> archbuilder_model::family::Definition {
+    use archbuilder_model::family::def::{FormFrame, FormKind};
+    use archbuilder_model::family::eval::Outline;
+    use archbuilder_model::family::forming::{self, Drawing, Shape};
+    let mut def = table();
+    def.header.name = category.name().to_owned();
+    def.header.category = category;
+    def.header.ifc_entity.clear();
+    def.parameters.clear();
+    def.planes.clear();
+    def.profiles.clear();
+    def.forms.clear();
+    def.symbols.clear();
+    def.tests.clear();
+    def.types.truncate(1);
+    def.types[0].values.clear();
+    let rect = |x: f64, y: f64, w: f64, h: f64| Outline {
+        points: vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
+        bulges: vec![0.0; 4],
+        open: false,
+    };
+    let pull = |start, end| Shape::Extrusion {
+        start,
+        end,
+        taper: 1.0,
+        twist: 0.0,
+    };
+    let mut put = |frame, outline, shape: &Shape, kind| {
+        let drawing = Drawing {
+            frame,
+            loops: vec![outline],
+        };
+        forming::add(&mut def, &drawing, shape, kind, "body").unwrap();
+    };
+    let level = FormFrame::default();
+    put(
+        level,
+        rect(0.0, 0.0, 2.0, 1.0),
+        &pull(0.0, 3.0),
+        FormKind::Solid,
+    );
+    let (s, c) = 0.5_f64.sin_cos();
+    let slanted = FormFrame {
+        at: [1.0, 0.0, 1.5],
+        x: [1.0, 0.0, 0.0],
+        y: [0.0, -s, c],
+        z: [0.0, -c, -s],
+    };
+    put(
+        slanted,
+        rect(-0.3, -0.3, 0.6, 0.6),
+        &pull(-3.0, 3.0),
+        FormKind::Void,
+    );
+    def
+}
+
+#[test]
+fn elements_modeled_in_place_are_written_as_what_their_category_is() {
+    let document = place_families(Vec::new());
+    let registry = archbuilder_commands::registry().unwrap();
+    let session = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
+    for category in [
+        Category::Wall,
+        Category::Furniture,
+        Category::Roof,
+        Category::Stair,
+        Category::Planting,
+        Category::Signage,
+        Category::Mass,
+    ] {
+        let text = in_place(category).to_text().unwrap();
+        Invoker::new(&registry)
+            .invoke(
+                &document,
+                &session,
+                Invocation::new("archbuilder.in_place.finish", json!({"text": text})),
+            )
+            .unwrap();
+    }
+    let snapshot = document.snapshot();
+    let export = export_ifc(&snapshot, &ExportOptions::default()).unwrap();
+    assert!(export.valid);
+    let text = String::from_utf8_lossy(&export.bytes);
+    for class in [
+        "IFCWALL(",
+        "IFCFURNITURE(",
+        "IFCROOF(",
+        "IFCSTAIR(",
+        "IFCGEOGRAPHICELEMENT(",
+    ] {
+        assert_eq!(text.matches(class).count(), 1, "{class}");
+    }
+    // The sign and the mass say what they are.
+    assert_eq!(text.matches("IFCBUILDINGELEMENTPROXY(").count(), 2);
+    assert!(text.contains("'SIGNAGE'") && text.contains("'MASS'"));
+    assert!(
+        export
+            .report
+            .items
+            .iter()
+            .all(|i| i.reason != "ab.io.ifc.body_not_exported"),
+        "{:?}",
+        export.report.items
+    );
+}

@@ -89,12 +89,42 @@ pub(super) enum Entity {
     Column,
     /// `IfcBeam`; only by a family's own assignment, no category defaults to it.
     Beam,
+    /// `IfcWall`.
+    Wall,
+    /// `IfcSlab`.
+    Slab,
+    /// `IfcRoof`.
+    Roof,
+    /// `IfcCovering`.
+    Covering,
+    /// `IfcStair`.
+    Stair,
+    /// `IfcRamp`.
+    Ramp,
+    /// `IfcRailing`.
+    Railing,
+    /// `IfcFooting`.
+    Footing,
+    /// `IfcPipeFitting`.
+    PipeFitting,
+    /// `IfcGeographicElement`.
+    GeographicElement,
     /// `IfcBuildingElementProxy`; only by a family's own assignment, never a default.
     Proxy,
 }
 
 impl Entity {
-    const ALL: [Self; 31] = [
+    const ALL: [Self; 41] = [
+        Self::Wall,
+        Self::Slab,
+        Self::Roof,
+        Self::Covering,
+        Self::Stair,
+        Self::Ramp,
+        Self::Railing,
+        Self::Footing,
+        Self::PipeFitting,
+        Self::GeographicElement,
         Self::AudioVisualAppliance,
         Self::CableCarrierFitting,
         Self::Coil,
@@ -161,6 +191,16 @@ impl Entity {
             Self::Window => "IFCWINDOW",
             Self::Column => "IFCCOLUMN",
             Self::Beam => "IFCBEAM",
+            Self::Wall => "IFCWALL",
+            Self::Slab => "IFCSLAB",
+            Self::Roof => "IFCROOF",
+            Self::Covering => "IFCCOVERING",
+            Self::Stair => "IFCSTAIR",
+            Self::Ramp => "IFCRAMP",
+            Self::Railing => "IFCRAILING",
+            Self::Footing => "IFCFOOTING",
+            Self::PipeFitting => "IFCPIPEFITTING",
+            Self::GeographicElement => "IFCGEOGRAPHICELEMENT",
             Self::Proxy => "IFCBUILDINGELEMENTPROXY",
         }
     }
@@ -198,8 +238,24 @@ impl Entity {
             Self::Window => ElementKind::Window,
             Self::Column => ElementKind::Column,
             Self::Beam => ElementKind::Beam,
+            Self::Wall => ElementKind::Wall,
+            Self::Slab => ElementKind::Slab,
+            Self::Roof => ElementKind::Roof,
+            Self::Covering => ElementKind::Covering,
+            Self::Stair => ElementKind::Stair,
+            Self::Ramp => ElementKind::Ramp,
+            Self::Railing => ElementKind::Railing,
+            Self::Footing => ElementKind::Footing,
+            Self::PipeFitting => ElementKind::PipeFitting,
+            Self::GeographicElement => ElementKind::GeographicElement,
             Self::Proxy => ElementKind::BuildingElementProxy,
         }
+    }
+
+    /// Whether the writer has a type object for the entity: a stair, a ramp and a railing say
+    /// everything on the element itself.
+    const fn has_type(self) -> bool {
+        !matches!(self, Self::Stair | Self::Ramp | Self::Railing)
     }
 
     fn parse(text: &str) -> Option<Self> {
@@ -222,7 +278,15 @@ pub(super) struct Assignment {
 /// A profile, a generic model and specialty equipment have none: their family must name one.
 pub(super) fn default_of(category: Category) -> Option<(Entity, Option<&'static str>)> {
     Some(match category {
-        Category::Profile | Category::GenericModel | Category::SpecialtyEquipment => return None,
+        // What an element of these modeled in place is called stands in its own family.
+        Category::Profile
+        | Category::GenericModel
+        | Category::SpecialtyEquipment
+        | Category::Mass
+        | Category::Parking
+        | Category::Signage
+        | Category::StructuralConnection
+        | Category::TemporaryWork => return None,
         Category::Furniture => (Entity::Furniture, None),
         // Casework has no furniture type of its own: a user-defined type with the text.
         Category::Casework => (Entity::Furniture, Some("CASEWORK")),
@@ -241,6 +305,30 @@ pub(super) fn default_of(category: Category) -> Option<(Entity, Option<&'static 
         Category::LightingDevice => (Entity::SwitchingDevice, Some("TOGGLESWITCH")),
         Category::DataDevice => (Entity::Outlet, Some("DATAOUTLET")),
         Category::FireAlarmDevice => (Entity::Alarm, None),
+        Category::Wall => (Entity::Wall, None),
+        Category::Floor => (Entity::Slab, Some("FLOOR")),
+        Category::Roof => (Entity::Roof, None),
+        Category::Ceiling => (Entity::Covering, Some("CEILING")),
+        Category::Stair => (Entity::Stair, None),
+        Category::Ramp => (Entity::Ramp, None),
+        Category::Railing => (Entity::Railing, None),
+        Category::Planting => (Entity::GeographicElement, Some("PLANTING")),
+        Category::Site => (Entity::GeographicElement, None),
+        Category::Paving => (Entity::GeographicElement, Some("PAVING")),
+        Category::StructuralColumn => (Entity::Column, Some("COLUMN")),
+        Category::Beam => (Entity::Beam, Some("BEAM")),
+        Category::Foundation => (Entity::Footing, None),
+        Category::KitchenEquipment => (Entity::ElectricAppliance, Some("KITCHENMACHINE")),
+        Category::MedicalEquipment => (Entity::ElectricAppliance, Some("MEDICAL")),
+        Category::FireEquipment => (Entity::FireSuppressionTerminal, None),
+        Category::PlumbingEquipment => (Entity::UnitaryEquipment, Some("PLUMBING")),
+        Category::DuctFitting => (Entity::DuctFitting, None),
+        Category::PipeFitting => (Entity::PipeFitting, None),
+        Category::CableFitting => (Entity::CableCarrierFitting, None),
+        Category::ControlDevice => (Entity::UnitaryControlElement, None),
+        Category::CommunicationDevice => (Entity::CommunicationsAppliance, None),
+        Category::SecurityDevice => (Entity::Sensor, None),
+        Category::AudioVisualDevice => (Entity::AudioVisualAppliance, None),
     })
 }
 
@@ -462,17 +550,21 @@ impl Mapper<'_> {
 
     /// The element type of a family type, created on its first occurrence: its predefined type,
     /// its property sets (`ArchBuilder_Type` and `ArchBuilder_Family`) and the parameters IFC has
-    /// no value type for, counted once. Returns the identifier of the type.
+    /// no value type for, counted once. Returns the identifier of the type; `None` for an entity
+    /// without one.
     fn ensure_type(
         &mut self,
         resolved: &Resolved,
         assigned: &Assignment,
         values: &BTreeMap<String, Evaluated>,
         object: &Object,
-    ) -> u128 {
+    ) -> Option<u128> {
+        if !assigned.entity.has_type() {
+            return None;
+        }
         let type_id = resolved.ty.id.as_u128();
         if self.types.iter().any(|t| t.id == type_id) {
-            return type_id;
+            return Some(type_id);
         }
         let mut ty = ElementType::new(type_id, assigned.entity.kind(), &resolved.ty.name);
         ty.predefined_type = assigned.predefined.clone();
@@ -491,14 +583,14 @@ impl Mapper<'_> {
             );
         }
         self.types.push(ty);
-        type_id
+        Some(type_id)
     }
 
     /// Makes `body` the shared geometry of the type `type_id` when it has none, and whether the
     /// type holds `body`: an occurrence with that body maps the type's representation instead of
     /// writing its own.
-    fn share_geometry(&mut self, type_id: u128, body: &Body) -> bool {
-        let Some(ty) = self.types.iter_mut().find(|t| t.id == type_id) else {
+    fn share_geometry(&mut self, type_id: Option<u128>, body: &Body) -> bool {
+        let Some(ty) = self.types.iter_mut().find(|t| Some(t.id) == type_id) else {
             return false;
         };
         if ty.representation.is_none() {
@@ -513,10 +605,19 @@ impl Mapper<'_> {
     fn occurrence(
         &mut self,
         element: &mut Element,
-        (resolved, assigned, type_id): (&Resolved, &Assignment, u128),
+        (resolved, assigned, type_id): (&Resolved, &Assignment, Option<u128>),
         values: &BTreeMap<String, Evaluated>,
         object: &Object,
     ) {
+        if type_id.is_none() {
+            // What the type would say.
+            let (properties, _) = parameter_set(&resolved.definition, values, Scope::Type);
+            if !properties.is_empty() {
+                element
+                    .property_sets
+                    .push(PropertySet::new("ArchBuilder_Type", properties));
+            }
+        }
         let (properties, as_text) = parameter_set(&resolved.definition, values, Scope::Instance);
         if !properties.is_empty() {
             element
@@ -555,7 +656,7 @@ impl Mapper<'_> {
             }
         }
         element.property_sets.push(family_set(resolved));
-        element.element_type = Some(type_id);
+        element.element_type = type_id;
     }
 
     /// A hosted family instance of a wall: the `IfcOpeningElement` its host-cutting void makes

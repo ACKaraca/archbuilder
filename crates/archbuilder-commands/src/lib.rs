@@ -91,6 +91,7 @@ pub mod hearth;
 pub mod height_file;
 pub mod hold;
 pub mod in_place;
+pub mod in_place_session;
 pub mod insert;
 pub mod key_table;
 pub mod keynote;
@@ -318,6 +319,7 @@ pub fn registry() -> Result<Registry> {
     mass::register(&mut registry)?;
     free_form::register(&mut registry)?;
     in_place::register(&mut registry)?;
+    in_place_session::register(&mut registry)?;
     spaces::register(&mut registry)?;
     sun::register(&mut registry)?;
     color_scheme::register(&mut registry)?;
