@@ -342,6 +342,9 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         }
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
         ("library" | "kitaplik", []) => Intent::new(ui::LIBRARY),
+        ("materialbrowser" | "malzemetarayici" | "malzemetarayıcı", []) => {
+            Intent::new(ui::MATERIAL_BROWSER)
+        }
         ("graphs" | "grafikler", []) => Intent::new(ui::GRAPHS),
         ("graph" | "grafik", name) if !name.is_empty() => {
             Intent::new(ui::GRAPH_RUN).with("name", name.join(" "))
@@ -1818,6 +1821,10 @@ impl WallInteraction {
             }
             ui::MACROS => {
                 crate::macro_window::toggle();
+                Ok(())
+            }
+            ui::MATERIAL_BROWSER => {
+                crate::material_browser::toggle();
                 Ok(())
             }
             ui::LIBRARY => {

@@ -1213,7 +1213,7 @@ impl TypePanel {
                 } else if kind.layered() {
                     let title = say(localize, &LAYERS_HEADING, &[]);
                     kit::section(ui, "types-layers", &title, |ui| {
-                        layers(ui, localize, draft, kind);
+                        layers(ui, localize, &snapshot, draft, kind);
                     });
                 } else {
                     let title = say(localize, &DIMENSIONS, &[]);
@@ -1382,7 +1382,13 @@ fn behavior(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft) {
 
 /// The layers from the outside in: the section to scale, then each layer on two lines, its
 /// material and thickness over its function and what moves and removes it.
-fn layers(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft, kind: TypeKind) {
+fn layers(
+    ui: &mut Ui,
+    localize: &dyn Localize,
+    snapshot: &Snapshot,
+    draft: &mut Draft,
+    kind: TypeKind,
+) {
     let t = tokens(ui);
     let m = &t.metrics;
     strip(ui, &draft.rows, localize, kind);
@@ -1405,6 +1411,7 @@ fn layers(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft, kind: TypeKin
                         ui.allocate_exact_size(Vec2::splat(m.icon * 0.75), Sense::hover());
                     let color = color(row.function, &t.colors);
                     ui.painter().rect_filled(mark, m.radius_small, color);
+                    crate::material_browser::choice(ui, localize, snapshot, material);
                     let field = kit::edit(material).desired_width(ui.available_width());
                     ui.add(field).on_hover_text(say(localize, &MATERIAL, &[]));
                 },

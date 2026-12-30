@@ -130,6 +130,7 @@ mod macro_window;
 mod maintenance_window;
 pub mod masonry_window;
 mod match_window;
+mod material_browser;
 mod material_panel;
 pub mod menu;
 pub mod modify_tool;
@@ -441,6 +442,33 @@ fn picture_dialog() -> PathDialog {
             extensions: ["png", "jpg", "jpeg"].map(Into::into).into(),
         }],
         default_name: None,
+    }
+}
+
+/// The dialogs of the export and import of materials.
+fn materials_dialog(mode: PathMode) -> PathDialog {
+    let save = mode == PathMode::Save;
+    let title = if save {
+        Message {
+            message_id: "ab-materials-export-title",
+        }
+    } else {
+        Message {
+            message_id: "ab-materials-import-title",
+        }
+    };
+    PathDialog {
+        default_name: save.then(|| "materials.archbmat".into()),
+        mode,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-materials-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["archbmat".into()],
+        }],
     }
 }
 
@@ -1081,6 +1109,14 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(
         archbuilder_io::material::MATERIAL_SET_PICTURE,
         picture_dialog(),
+    );
+    add(
+        archbuilder_io::material::MATERIAL_EXPORT,
+        materials_dialog(PathMode::Save),
+    );
+    add(
+        archbuilder_io::material::MATERIAL_IMPORT,
+        materials_dialog(PathMode::Open),
     );
     add(
         archbuilder_io::title_block::TITLE_BLOCK_SET_LOGO,
