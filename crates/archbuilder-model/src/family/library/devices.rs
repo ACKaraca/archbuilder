@@ -408,7 +408,7 @@ fn pipe(key: &str) -> Vec<Part> {
         // The case hangs in front of the pipe.
         "gas_meter" => out.push(bx(
             about(w(0.5, 0.0), 0.1),
-            (d(0.0, -0.08), d(1.0, 0.08)),
+            (d(0.0, -0.075), d(1.0, 0.075)),
             (l(-0.26), l(-0.03)),
         )),
         "quake_valve" => out.push(stem(0.04, 0.0, 0.07)),
