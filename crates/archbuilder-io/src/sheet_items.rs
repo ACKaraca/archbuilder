@@ -11,6 +11,7 @@ use arc_base::{Color, ObjectId, Result, Tolerance};
 use arc_doc::Snapshot;
 use arc_draft::plot::{Item, ItemKind};
 use arc_draft::text_layout::{HAlign, VAlign};
+use arc_geom::{Polyline2, PolylineVertex};
 use archbuilder_model::bilingual::Second;
 use archbuilder_model::plan::legend;
 use archbuilder_model::schedule::Cell;
@@ -18,7 +19,7 @@ use archbuilder_model::schedule::{self, Schedule};
 use archbuilder_model::sheet::{self, ItemKind as Kind};
 use archbuilder_model::sheet_layout::{GAP, PAD, ROW, SKETCH, TEXT, TITLE, cell_text, cut};
 pub use archbuilder_model::sheet_layout::{Grid, grid, rows_per_block};
-use archbuilder_model::{drawing, sheet_layout, spatial};
+use archbuilder_model::{drawing, sheet_layout, spatial, underlay};
 
 use crate::publish::{
     Letters, Note, ink, labels, line, polyline, printed, rectangle, shift, text_block, text_items,
@@ -607,6 +608,189 @@ pub(crate) fn marker_items(
     Ok(items)
 }
 
+/// An imported picture or drawing: the picture cut to its shown part, or the lines and fills of
+/// the drawing cut to it.
+#[allow(clippy::too_many_lines, reason = "one kind of content after the other")]
+fn file_items(snapshot: &Snapshot, source: ObjectId, item: &sheet::Item) -> Result<Vec<Item>> {
+    let (Some(object), Some(shape), Some(corners)) =
+        (spatial::get(snapshot, source), item.file, item.corners())
+    else {
+        return Ok(Vec::new());
+    };
+    let point = |[x, y]: [f64; 2]| Point2::new(x, y);
+    if let Some(pixels) = underlay::item_pixels(&object) {
+        let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|s| point(item.point_of(s)));
+        let outline = corners
+            .iter()
+            .map(|c| PolylineVertex::new(point(*c), 0.0))
+            .collect();
+        return Ok(vec![Item {
+            source,
+            part: 0,
+            layer: None,
+            clip: None,
+            kind: ItemKind::Image {
+                image: arc_draft::image::Placed {
+                    path: source.to_string(),
+                    boundary: Polyline2::new(outline, true)?,
+                    position: o,
+                    width: x - o,
+                    height: y - o,
+                    adjust: arc_draft::image::Adjust::default(),
+                },
+                opacity: 1.0,
+                pixels: Some(pixels),
+            },
+        }]);
+    }
+    let Some(content) = underlay::item_drawing(&object.values) else {
+        return Ok(Vec::new());
+    };
+    let Some((lo, hi)) = content.bounds() else {
+        return Ok(Vec::new());
+    };
+    let size = [(hi[0] - lo[0]).max(1.0e-9), (hi[1] - lo[1]).max(1.0e-9)];
+    let [left, bottom, right, top] = shape.crop;
+    let window = [[left, bottom], [1.0 - right, 1.0 - top]];
+    let whole = shape.crop == [0.0; 4];
+    let mut out = Vec::new();
+    for path in &content.paths {
+        let shares: Vec<[f64; 2]> = path
+            .points
+            .iter()
+            .map(|p| {
+                [
+                    (f64::from(p[0]) - lo[0]) / size[0],
+                    (f64::from(p[1]) - lo[1]) / size[1],
+                ]
+            })
+            .collect();
+        // White lines of a drawing made on a dark screen are black on paper.
+        let [r, g, b] = if path.color.iter().all(|c| *c > 220) {
+            [0; 3]
+        } else {
+            path.color
+        };
+        let mut pen = ink(
+            0.0,
+            f64::from(if path.weight == 0 { 13 } else { path.weight }) / 100.0,
+        );
+        pen.color = Color::from_srgb8([r, g, b, 255]);
+        let on_sheet = |shares: &[[f64; 2]], closed: bool| {
+            let points: Vec<(f64, f64)> = shares.iter().map(|s| item.point_of(*s).into()).collect();
+            polyline(&points, closed)
+        };
+        if path.filled {
+            let shares = if whole {
+                shares
+            } else {
+                clipped_area(shares, window)
+            };
+            if shares.len() < 3 {
+                continue;
+            }
+            // A fill that cannot be built is left out, not the whole drawing.
+            if let Ok(arc_geom::Curve2::Polyline(region)) = on_sheet(&shares, true) {
+                out.push(Item {
+                    source,
+                    part: 0,
+                    layer: None,
+                    clip: None,
+                    kind: ItemKind::Fill { region, pen },
+                });
+            }
+            continue;
+        }
+        let pieces = if whole {
+            vec![shares]
+        } else {
+            clipped_line(&shares, window)
+        };
+        for piece in pieces.iter().filter(|p| p.len() > 1) {
+            if let Ok(curve) = on_sheet(piece, false) {
+                out.push(Item {
+                    source,
+                    part: 0,
+                    layer: None,
+                    clip: None,
+                    kind: ItemKind::Stroke {
+                        curve,
+                        pieces: None,
+                        pen,
+                    },
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The parts of the line `points` inside the box `[lo, hi]`.
+fn clipped_line(points: &[[f64; 2]], [lo, hi]: [[f64; 2]; 2]) -> Vec<Vec<[f64; 2]>> {
+    let mut out: Vec<Vec<[f64; 2]>> = Vec::new();
+    for (a, b) in points.iter().zip(points.iter().skip(1)) {
+        let (mut from, mut to) = (0.0_f64, 1.0_f64);
+        for axis in 0..2 {
+            let d = b[axis] - a[axis];
+            for (p, q) in [(-d, a[axis] - lo[axis]), (d, hi[axis] - a[axis])] {
+                if p == 0.0 {
+                    if q < 0.0 {
+                        to = -1.0;
+                    }
+                } else if p < 0.0 {
+                    from = from.max(q / p);
+                } else {
+                    to = to.min(q / p);
+                }
+            }
+        }
+        if from > to {
+            continue;
+        }
+        let at = |t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        let (start, end) = (at(from), at(to));
+        match out.last_mut() {
+            Some(piece) if piece.last() == Some(&start) => piece.push(end),
+            _ => out.push(vec![start, end]),
+        }
+    }
+    out
+}
+
+/// The area `points` cut to the box `[lo, hi]`.
+fn clipped_area(mut points: Vec<[f64; 2]>, [lo, hi]: [[f64; 2]; 2]) -> Vec<[f64; 2]> {
+    for (axis, limit, keep_above) in [
+        (0, lo[0], true),
+        (0, hi[0], false),
+        (1, lo[1], true),
+        (1, hi[1], false),
+    ] {
+        let inside = |p: &[f64; 2]| {
+            if keep_above {
+                p[axis] >= limit
+            } else {
+                p[axis] <= limit
+            }
+        };
+        let mut next = Vec::with_capacity(points.len());
+        for (i, p) in points.iter().enumerate() {
+            let before = points[(i + points.len() - 1) % points.len()];
+            if inside(p) != inside(&before) {
+                let t = (limit - before[axis]) / (p[axis] - before[axis]);
+                next.push([
+                    before[0] + (p[0] - before[0]) * t,
+                    before[1] + (p[1] - before[1]) * t,
+                ]);
+            }
+            if inside(p) {
+                next.push(*p);
+            }
+        }
+        points = next;
+    }
+    points
+}
+
 /// The items of one sheet item.
 fn items_of(
     snapshot: &Snapshot,
@@ -629,6 +813,7 @@ fn items_of(
             column_items(snapshot, fonts, id, item, texts.0, notes)
         }
         Kind::Figures | Kind::Payment => figure_items(snapshot, fonts, id, item, texts.0, notes),
+        Kind::File => file_items(snapshot, id, item),
     }
 }
 
@@ -727,6 +912,7 @@ pub fn default_position(
         | Kind::Road
         | Kind::Programme
         | Kind::Payment => (BORDER + 5.0, height - BORDER - 5.0),
+        Kind::File => (width / 2.0, height / 2.0),
         Kind::Keynotes => (
             width - BORDER - 5.0 - archbuilder_model::keynote::DEFAULT_WIDTH,
             height - BORDER - 5.0,

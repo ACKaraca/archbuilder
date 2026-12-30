@@ -295,6 +295,7 @@ fn study(ctx: &mut Context<'_>, p: SunStudy) -> Result<StudyDrawn> {
                 x: Some(BORDER + cell[0] * (count(column) + 0.5)),
                 y: Some(height - BORDER - cell[1] * (count(row) + 0.5) + TITLE / 4.0),
                 title: None,
+                duplicate: false,
             };
             crate::sheet::place_view(ctx, place)?;
             views.push(IdParam(view));

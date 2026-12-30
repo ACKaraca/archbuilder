@@ -59,6 +59,10 @@ pub mod ui {
     /// Ends the temporary hide and isolation.
     pub const RESET_VISIBILITY: &str = "archbuilder.view.reset";
     /// Makes a plan view (the `view` parameter), the plan view of the active storey (`plan`) or the
+    /// Saves a copy of the default 3D view, with its camera when `shown` says it is open.
+    pub const DUPLICATE_DEFAULT_3D: &str = "archbuilder.view.duplicate_default_3d";
+    /// Saves a copy of the default 3D view and places it on a sheet (`sheet`, `x`, `y`).
+    pub const PLACE_DEFAULT_3D: &str = "archbuilder.sheet.place_default_3d";
     /// 3D view (`3d`) the view of the viewport.
     pub const OPEN_VIEW: &str = "archbuilder.view.open";
     /// Sets the visual style (the `style` parameter: `wireframe`, `hidden_line`, `shaded`,

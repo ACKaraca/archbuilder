@@ -46,6 +46,8 @@ pub const VIEW_SET: &str = "archbuilder.view.set";
 
 /// The identifier of the command that sets the range and the underlay of a plan view.
 pub const VIEW_SET_RANGE: &str = "archbuilder.view.set_range";
+/// The identifier of the command that moves views to a group of the project browser.
+pub const VIEW_SET_GROUP: &str = "archbuilder.view.set_group";
 
 /// The identifier of the set-named-setting command.
 pub const VIEW_SET_SETTING: &str = "archbuilder.view.set_setting";
@@ -358,6 +360,32 @@ fn set_view_setting(ctx: &mut Context<'_>, p: SetViewSetting) -> Result<ViewMade
     Ok(ViewMade { view: IdParam(id) })
 }
 
+/// Parameters of `archbuilder.view.set_group`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetViewGroup {
+    /// The views (or storeys for their default views).
+    #[schemars(length(min = 1, max = 10000))]
+    pub views: Vec<IdParam>,
+    /// The group of the project browser: one of `architecture`, `structure`, `mechanical`,
+    /// `electrical`, `plumbing`, `coordination` or a name; absent goes back to the group the view
+    /// has by itself.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 64))]
+    pub group: Option<String>,
+}
+
+fn set_group(ctx: &mut Context<'_>, p: SetViewGroup) -> Result<()> {
+    let group = p.group.as_deref().map(str::trim);
+    if group.is_some_and(str::is_empty) {
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
+    for IdParam(view) in p.views {
+        set_setting(ctx, view, archbuilder_model::plan::GROUP_SETTING, group)?;
+    }
+    Ok(())
+}
+
 /// Parameters of `archbuilder.view.ensure_defaults`: none.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -576,6 +604,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                 message_id: "ab-cmd-view-set-range-description",
             },
             set_range,
+        ),
+        spec(
+            VIEW_SET_GROUP,
+            Message {
+                message_id: "ab-cmd-view-set-group-label",
+            },
+            Message {
+                message_id: "ab-cmd-view-set-group-description",
+            },
+            set_group,
         ),
         spec(
             VIEW_ENSURE_DEFAULTS,

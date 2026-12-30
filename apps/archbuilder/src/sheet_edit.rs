@@ -4,7 +4,9 @@
 
 use archbuilder_commands::sheet as commands;
 use archbuilder_io::publish::Handle;
+use archbuilder_model::sheet::{Item, LEAST_SHOWN};
 
+use arc_base::ObjectId;
 use arc_ui::Intent;
 
 /// The index in `handles` of the part under `at` (millimeters), within `tolerance` of its extent.
@@ -24,8 +26,9 @@ pub fn hit(handles: &[Handle], at: [f64; 2], tolerance: f64) -> Option<usize> {
         .enumerate()
         .filter(|(_, h)| inside(h))
         .min_by(|(_, a), (_, b)| {
-            a.viewport
-                .cmp(&b.viewport)
+            a.under
+                .cmp(&b.under)
+                .then(a.viewport.cmp(&b.viewport))
                 .then(area(a).total_cmp(&area(b)))
         })
         .map(|(i, _)| i)
@@ -101,10 +104,95 @@ impl Drag {
     }
 }
 
+/// A part of an imported file that resizes or cuts it when dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grip {
+    /// A corner of the shown part, counterclockwise from the lower left: resizes about the
+    /// opposite corner, keeping the proportion.
+    Corner(usize),
+    /// An edge of the shown part, left, bottom, right or top: cuts there.
+    Edge(usize),
+}
+
+/// The grips of an imported file with where each is, in millimeters.
+#[must_use]
+pub fn grips(item: &Item) -> Vec<(Grip, [f64; 2])> {
+    let Some([a, b, c, d]) = item.corners() else {
+        return Vec::new();
+    };
+    let middle = |p: [f64; 2], q: [f64; 2]| [f64::midpoint(p[0], q[0]), f64::midpoint(p[1], q[1])];
+    let corners = [a, b, c, d].into_iter().enumerate();
+    let edges = [middle(d, a), middle(a, b), middle(b, c), middle(c, d)];
+    corners
+        .map(|(i, p)| (Grip::Corner(i), p))
+        .chain(
+            edges
+                .into_iter()
+                .enumerate()
+                .map(|(i, p)| (Grip::Edge(i), p)),
+        )
+        .collect()
+}
+
+/// An imported file as it is when `grip` is dragged to `at`.
+#[must_use]
+pub fn dragged_file(item: &Item, grip: Grip, at: [f64; 2]) -> Item {
+    let mut out = item.clone();
+    let (Some(shape), Some(corners)) = (item.file, item.corners()) else {
+        return out;
+    };
+    let round = |v: f64| (v * 10.0).round() / 10.0;
+    match grip {
+        Grip::Corner(i) => {
+            let fixed = corners[(i + 2) % 4];
+            let from = corners[i % 4];
+            let span = [from[0] - fixed[0], from[1] - fixed[1]];
+            let length = span[0] * span[0] + span[1] * span[1];
+            if length <= 0.0 {
+                return out;
+            }
+            let by = ((at[0] - fixed[0]) * span[0] + (at[1] - fixed[1]) * span[1]) / length;
+            let width = item.width_mm();
+            let size = round(width * by).clamp(5.0, 10_000.0);
+            let by = size / width;
+            out.size = size;
+            out.x = fixed[0] + (item.x - fixed[0]) * by;
+            out.y = fixed[1] + (item.y - fixed[1]) * by;
+        }
+        Grip::Edge(i) => {
+            let [u, v] = item.share_at(at);
+            let mut crop = shape.crop;
+            let (side, value) = match i {
+                0 => (0, u),
+                1 => (1, v),
+                2 => (2, 1.0 - u),
+                _ => (3, 1.0 - v),
+            };
+            let most = (1.0 - LEAST_SHOWN - crop[(side + 2) % 4]).max(0.0);
+            crop[side] = value.clamp(0.0, most);
+            out.file = Some(archbuilder_model::sheet::FileShape { crop, ..shape });
+        }
+    }
+    out
+}
+
+/// The command that ends the drag of `grip` of the imported file `id` at `at`.
+#[must_use]
+pub fn file_intent(id: ObjectId, item: &Item, grip: Grip, at: [f64; 2]) -> Option<Intent> {
+    let to = dragged_file(item, grip, at);
+    if to == *item {
+        return None;
+    }
+    let intent = Intent::new(commands::SHEET_SET_ITEM).with("item", id.to_string());
+    Some(match grip {
+        Grip::Corner(_) => intent.with("size", to.size).with("x", to.x).with("y", to.y),
+        Grip::Edge(_) => intent.with("crop", to.file?.crop.to_vec()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arc_base::ObjectId;
     use arc_base::id::Identifier;
     use serde_json::json;
 
@@ -113,6 +201,7 @@ mod tests {
             id: ObjectId::from_u128(id),
             viewport,
             legend: false,
+            under: false,
             rect,
             at,
         }
@@ -177,5 +266,33 @@ mod tests {
         assert_eq!(drag.target([5000.0, -400.0]), [841.0, 0.0]);
         assert!(drag.intent([510.0, 60.0]).is_none());
         assert!(drag.intent([510.02, 60.0]).is_none());
+    }
+
+    #[test]
+    fn a_corner_resizes_about_the_opposite_one_and_an_edge_cuts() {
+        let item = Item {
+            kind: archbuilder_model::sheet::ItemKind::File,
+            x: 100.0,
+            y: 100.0,
+            schedule: None,
+            viewport: None,
+            size: 100.0,
+            order: 1,
+            file: Some(archbuilder_model::sheet::FileShape {
+                aspect: 0.5,
+                rotation: std::f64::consts::FRAC_PI_2,
+                crop: [0.0; 4],
+            }),
+        };
+        // Turned a quarter, 50 wide and 100 high on the page.
+        let [a, _, c, _] = item.corners().unwrap();
+        let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.0e-6;
+        assert!(close(a, [125.0, 50.0]) && close(c, [75.0, 150.0]));
+        let bigger = dragged_file(&item, Grip::Corner(2), [25.0, 250.0]);
+        assert!((bigger.size - 200.0).abs() < 1.0e-6);
+        assert!(close(bigger.corners().unwrap()[0], a));
+        // The left edge of the content lies at the bottom of the page now.
+        let cut = dragged_file(&item, Grip::Edge(0), [100.0, 75.0]);
+        assert!((cut.file.unwrap().crop[0] - 0.25).abs() < 1.0e-9);
     }
 }

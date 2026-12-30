@@ -428,6 +428,18 @@ fn underlay_dialog() -> PathDialog {
     }
 }
 
+/// The open dialog of a file put on a sheet.
+fn sheet_file_dialog() -> PathDialog {
+    PathDialog {
+        title: Message {
+            message_id: "ab-sheet-import-title",
+        }
+        .message_id
+        .into(),
+        ..underlay_dialog()
+    }
+}
+
 const LOGO_TITLE: Message = Message {
     message_id: "ab-title-block-logo-title",
 };
@@ -1096,6 +1108,7 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(archbuilder_io::import::IFC_CONTENTS, import_ifc_dialog());
     add(archbuilder_io::link::LINK_ADD, link_dialog());
     add(archbuilder_io::underlay::UNDERLAY_ADD, underlay_dialog());
+    add(archbuilder_io::underlay::SHEET_IMPORT, sheet_file_dialog());
     add(
         archbuilder_commands::site::TERRAIN_IMPORT_POINTS,
         terrain_dialog(),

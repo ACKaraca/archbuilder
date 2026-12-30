@@ -10,7 +10,7 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{Accept, PointDims, PromptSequence, PromptStep};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use archbuilder_model::model_view::{
-    self as mv, Camera, DEFAULT_FOV, DEPTH_RANGE, FOV_RANGE, ModelView, ViewKind,
+    self as mv, Camera, DEFAULT_FOV, DEPTH_RANGE, FOV_RANGE, ModelView, ViewKind, VisualStyle,
 };
 use archbuilder_model::types::{BUILDING, COORDINATE_RANGE, MODEL_VIEW};
 use archbuilder_model::{names, spatial, types};
@@ -89,7 +89,7 @@ pub(crate) fn name_or(given: Option<String>, default: impl FnOnce() -> String) -
 }
 
 /// Parameters of `archbuilder.view.create_3d`.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Create3d {
     /// The name; else the first free `3D View <n>` in the interface language.
@@ -108,6 +108,12 @@ pub struct Create3d {
     /// The vertical field of view in radians.
     #[serde(default)]
     pub fov: Option<f64>,
+    /// The visual style, by its name in a view record.
+    #[serde(default)]
+    pub style: Option<String>,
+    /// Display settings the view starts with, as named settings of a view.
+    #[serde(default)]
+    pub look: std::collections::BTreeMap<String, String>,
 }
 
 fn camera_of(
@@ -130,7 +136,7 @@ fn camera_of(
     })
 }
 
-fn create_3d(ctx: &mut Context<'_>, p: Create3d) -> Result<ViewMade> {
+pub(crate) fn create_3d(ctx: &mut Context<'_>, p: Create3d) -> Result<ViewMade> {
     let project =
         spatial::project(ctx.snapshot()).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
     let camera = match (p.eye, p.target) {
@@ -147,7 +153,17 @@ fn create_3d(ctx: &mut Context<'_>, p: Create3d) -> Result<ViewMade> {
     });
     let mut view = ModelView::new(&name, ViewKind::ThreeD);
     view.camera = camera;
-    made(ctx, project.id, &view)
+    if let Some(name) = p.style {
+        view.style = VisualStyle::ALL
+            .into_iter()
+            .find(|s| s.name() == name)
+            .ok_or_else(|| Error::new(codes::VALUE_INVALID))?;
+    }
+    let made = made(ctx, project.id, &view)?;
+    for (key, value) in &p.look {
+        crate::view::set_setting(ctx, made.view.0, key, Some(value))?;
+    }
+    Ok(made)
 }
 
 pub(crate) fn made(ctx: &mut Context<'_>, owner: ObjectId, view: &ModelView) -> Result<ViewMade> {

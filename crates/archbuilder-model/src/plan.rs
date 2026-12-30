@@ -310,6 +310,29 @@ pub const SITE_VIEW: &str = "site";
 /// (`mechanical`) or electrical (`electrical`) plan of its storey.
 pub const DISCIPLINE_VIEW: &str = "discipline";
 
+/// The view setting that names the group of the project browser a view stands in: one of
+/// [`BROWSER_GROUPS`] or a name the user typed.
+pub const GROUP_SETTING: &str = "browser.group";
+/// The groups every project has.
+pub const BROWSER_GROUPS: [&str; 6] = [
+    "architecture",
+    "structure",
+    "mechanical",
+    "electrical",
+    "plumbing",
+    "coordination",
+];
+
+/// The browser group of `view`: what it sets, else the discipline it draws, else architecture.
+#[must_use]
+pub fn browser_group(snapshot: &Snapshot, view: ObjectId) -> String {
+    let of = |key| crate::view_settings::of_view(snapshot, view, key);
+    of(GROUP_SETTING).unwrap_or_else(|| match of(DISCIPLINE_VIEW) {
+        Some(d) if BROWSER_GROUPS.contains(&d.as_str()) => d,
+        _ => BROWSER_GROUPS[0].to_owned(),
+    })
+}
+
 /// Whether a callout is a drawing of its own, not marked on the plan it was made from.
 pub(crate) fn unmarked(snapshot: &Snapshot, view: ObjectId) -> bool {
     discipline(snapshot, view).is_some_and(|d| d != "architecture")
