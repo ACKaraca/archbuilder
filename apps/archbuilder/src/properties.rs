@@ -7012,7 +7012,11 @@ fn view_scale_row(
     let free = !archbuilder_model::graphics::controls(snapshot, &object, "scale");
     let localize = cx.localize;
     let chosen = kit::field(ui, &label_text(localize, "scale"), |ui, _| {
-        crate::view_bar::scale_choice(ui, localize, snapshot, id, scale, free)
+        // The view bar has the same choice for the same view.
+        ui.push_id("ab-prop-scale", |ui| {
+            crate::view_bar::scale_choice(ui, localize, snapshot, id, scale, free)
+        })
+        .inner
     });
     cx.actions.extend(chosen.into_iter().map(Action::Intent));
 }

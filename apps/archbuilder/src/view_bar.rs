@@ -493,6 +493,8 @@ impl Bar<'_> {
             .on_hover_text(say(localize, &STYLE_HINT));
         let mut chosen = None;
         egui::Popup::menu(&button).show(|ui| {
+            // The rows take the whole width there is.
+            ui.set_max_width(ui.spacing().interact_size.y * 9.0);
             for style in VisualStyle::ALL {
                 let (name, icon) = crate::style_menu::face(style);
                 let row = kit::Row {

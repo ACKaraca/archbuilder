@@ -1075,6 +1075,7 @@ impl TypeWindow {
             .open(&mut open)
             .resizable(true)
             .default_size([720.0, 520.0])
+            .default_pos(ui.ctx().content_rect().center() - egui::vec2(360.0, 260.0))
             .show(ui.ctx(), |ui| {
                 kit::muted(ui, say(cx.localize, &AT_ONCE, &[]));
                 ui.horizontal_top(|ui| {

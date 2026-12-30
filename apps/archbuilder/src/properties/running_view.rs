@@ -332,10 +332,10 @@ pub(crate) fn show(
     };
     let units = spatial::unit_settings(snapshot).display_units();
     let label = |name: &str| {
-        LABELS
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map_or_else(|| name.to_owned(), |(_, m)| say(localize, m))
+        LABELS.iter().find(|(n, _)| *n == name).map_or_else(
+            || super::label_text(localize, name),
+            |(_, m)| say(localize, m),
+        )
     };
     let context = GridContext {
         localize,
@@ -620,9 +620,10 @@ pub(crate) fn show_tool(
         if name == "storey" {
             return say(localize, &LABELS_STOREY);
         }
-        rows.iter()
-            .find(|(n, ..)| *n == name)
-            .map_or_else(|| name.to_owned(), |(_, m, _)| say(localize, m))
+        rows.iter().find(|(n, ..)| *n == name).map_or_else(
+            || super::label_text(localize, name),
+            |(_, m, _)| say(localize, m),
+        )
     };
     let context = GridContext {
         localize,

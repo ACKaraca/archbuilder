@@ -25,7 +25,7 @@ use archbuilder_model::materials::{self, Entry};
 use archbuilder_model::{names, texture};
 
 use crate::material_panel::{
-    self as form, APPLY, CLASSES, DELETE, EDIT, Message, NONE, REVERT, class_name, say,
+    self as form, APPLY, CLASSES, DELETE, EDIT, Message, REVERT, class_name, say,
 };
 use crate::properties::kit;
 
@@ -94,6 +94,9 @@ const IN_USE: Message = Message {
 };
 const NOTHING: Message = Message {
     message_id: "ab-materials-nothing",
+};
+const CHOOSE_ONE: Message = Message {
+    message_id: "ab-materials-choose-one",
 };
 const CHOOSE: Message = Message {
     message_id: "ab-materials-choose",
@@ -701,7 +704,7 @@ impl Window {
             self.form.as_ref().map(|(_, _, draft)| draft.clone())
         };
         let Some(mut draft) = shown else {
-            kit::note(ui, &say(localize, &NONE));
+            kit::note(ui, &say(localize, &CHOOSE_ONE));
             return;
         };
         ui.horizontal_wrapped(|ui| {
@@ -789,6 +792,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .open(&mut stays)
             .resizable(true)
             .default_size([760.0, 520.0])
+            .default_pos(ui.ctx().content_rect().center() - egui::vec2(380.0, 260.0))
             .show(ui.ctx(), |ui| {
                 egui::Panel::left(egui::Id::unique("ab-browser-left"))
                     .default_size(300.0)

@@ -78,12 +78,9 @@ const TABS: [(Drawing, Message); 7] = [
         },
     ),
 ];
-const DRAW: Message = Message {
-    message_id: "ab-group-draw",
-};
 
 /// The fixed messages the tab shows, which the controller resolves with the prompt's.
-pub(crate) const WORDS: [Message; 19] = [
+pub(crate) const WORDS: [Message; 20] = [
     Message {
         message_id: "ab-draw-close",
     },
@@ -94,7 +91,10 @@ pub(crate) const WORDS: [Message; 19] = [
         message_id: "ab-group-draw-height",
     },
     Message {
-        message_id: "ab-group-draw-place",
+        message_id: "ab-group-draw-levels",
+    },
+    Message {
+        message_id: "ab-group-draw",
     },
     Message {
         message_id: "ab-group-draw-end",
@@ -151,7 +151,8 @@ pub(super) fn tabs() -> Vec<CommandTab> {
             CommandTab {
                 label: label.message_id.to_owned(),
                 groups: vec![CommandGroup {
-                    label: DRAW.message_id.to_owned(),
+                    // Each part of the panel has its own name.
+                    label: String::new(),
                     items: vec![ToolItem::Custom(CustomItem {
                         draw: Arc::new(panel),
                         replaces_options: true,
@@ -178,19 +179,42 @@ fn named(response: &egui::Response, name: &str, value: &str) {
     });
 }
 
-/// A column of controls under its name.
+/// A group of controls, two rows high, over its name: the names of all groups stand on one line.
 fn column(ui: &mut Ui, strip: &Strip, name: &str, add: impl FnOnce(&mut Ui)) {
-    ui.separator();
+    let row = tokens(ui).metrics.row_height;
     ui.vertical(|ui| {
-        add(ui);
-        kit::muted(ui, word(strip, name));
+        let gap = ui.spacing().item_spacing.y;
+        let used = ui
+            .vertical(|ui| {
+                ui.set_min_height(row * 2.0 + gap * 2.0);
+                add(ui);
+            })
+            .response
+            .rect;
+        ui.add_space(gap);
+        ui.allocate_ui_with_layout(
+            Vec2::new(used.width(), row * 0.75),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| kit::muted(ui, word(strip, name)),
+        );
     });
 }
 
 /// A length field that asks for a change when Enter or leaving it ends an edit.
 fn length(ui: &mut Ui, tab: TabId, strip: &Strip, name: &str, entry: Entry, value: &str, on: bool) {
     ui.horizontal(|ui| {
-        let label = ui.label(word(strip, name)).id;
+        // The fields under each other start at one line.
+        let size = Vec2::new(tokens(ui).metrics.row_height * 2.25, ui.available_height());
+        let label = ui
+            .allocate_ui_with_layout(
+                size,
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(size.x);
+                    ui.label(word(strip, name)).id
+                },
+            )
+            .inner;
         let id = ui.make_persistent_id(("archbuilder-draw", name));
         let held = ui.data_mut(|d| d.get_temp::<String>(id));
         let mut text = held.unwrap_or_else(|| value.to_owned());
@@ -221,41 +245,52 @@ fn panel(ui: &mut Ui, tab: Option<TabId>) -> Option<ToolReply> {
     let line = |id: &str| Some(ToolReply::Line(id.to_owned()));
     let side = tokens(ui).metrics.row_height;
     let icon_color: Color32 = tokens(ui).colors.text;
-    // Three rows of controls and their caption stay within the ribbon.
-    ui.spacing_mut().item_spacing.y = 0.0;
+    // Two rows of controls and their caption stay within the ribbon.
+    let gap = tokens(ui).metrics.margin * 0.5;
+    ui.spacing_mut().item_spacing = Vec2::new(gap * 2.0, gap);
     ui.horizontal(|ui| {
         // The shapes, each an icon; the one in use is pressed.
-        egui::Grid::new("archbuilder-draw-shapes")
-            .spacing(Vec2::ZERO)
-            .show(ui, |ui| {
-                let shapes = strip.options.options.iter().filter_map(|o| {
-                    let (_, icon) = SHAPE_ICONS.iter().find(|(w, _)| *w == o.id)?;
-                    Some((o, *icon))
-                });
-                for (at, (option, icon)) in shapes.enumerate() {
-                    let name = word(&strip, &option.label);
-                    let tip = option.tooltip.as_deref().map(|t| word(&strip, t));
-                    let label = tip.map_or_else(|| name.to_owned(), |tip| format!("{name}: {tip}"));
-                    let button = match kit::icon(ui, icon, side * 0.75, icon_color) {
-                        Some(image) => egui::Button::image(image),
-                        None => egui::Button::new(word(&strip, &option.label)),
-                    };
-                    let response = ui
-                        .add(button.selected(option.selected).min_size(Vec2::splat(side)))
-                        .on_hover_text(label);
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::Role::Button, true, option.selected, name)
+        column(ui, &strip, "ab-group-draw", |ui| {
+            egui::Grid::new("archbuilder-draw-shapes")
+                .min_col_width(side)
+                .spacing(Vec2::splat(gap))
+                .show(ui, |ui| {
+                    let shapes = strip.options.options.iter().filter_map(|o| {
+                        let (_, icon) = SHAPE_ICONS.iter().find(|(w, _)| *w == o.id)?;
+                        Some((o, *icon))
                     });
-                    if response.clicked() {
-                        reply = line(&option.id);
+                    for (at, (option, icon)) in shapes.enumerate() {
+                        let name = word(&strip, &option.label);
+                        let tip = option.tooltip.as_deref().map(|t| word(&strip, t));
+                        let label =
+                            tip.map_or_else(|| name.to_owned(), |tip| format!("{name}: {tip}"));
+                        let button = match kit::icon(ui, icon, side * 0.75, icon_color) {
+                            Some(image) => egui::Button::image(image),
+                            None => egui::Button::new(word(&strip, &option.label)),
+                        };
+                        let response = ui
+                            .add(button.selected(option.selected).min_size(Vec2::splat(side)))
+                            .on_hover_text(label);
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::Button,
+                                true,
+                                option.selected,
+                                name,
+                            )
+                        });
+                        if response.clicked() {
+                            reply = line(&option.id);
+                        }
+                        if (at + 1) % COLUMNS == 0 {
+                            ui.end_row();
+                        }
                     }
-                    if (at + 1) % COLUMNS == 0 {
-                        ui.end_row();
-                    }
-                }
-            });
+                });
+        });
         if !strip.tops.is_empty() {
-            column(ui, &strip, "ab-group-draw-height", |ui| {
+            ui.separator();
+            column(ui, &strip, "ab-group-draw-levels", |ui| {
                 let name = |id: Option<arc_base::ObjectId>, shown: &str| match id {
                     Some(_) => shown.to_owned(),
                     None => word(&strip, "ab-new-unconnected").to_owned(),
@@ -288,7 +323,8 @@ fn panel(ui: &mut Ui, tab: Option<TabId>) -> Option<ToolReply> {
             });
         }
         if let Some(current) = &strip.location {
-            column(ui, &strip, "ab-group-draw-place", |ui| {
+            ui.separator();
+            column(ui, &strip, "ab-prop-location-line", |ui| {
                 let shown = |name: &str| {
                     word(&strip, &format!("ab-location-{}", name.replace('_', "-"))).to_owned()
                 };
@@ -308,10 +344,10 @@ fn panel(ui: &mut Ui, tab: Option<TabId>) -> Option<ToolReply> {
                     word(&strip, "ab-prop-location-line"),
                     &shown(current),
                 );
-                kit::muted(ui, word(&strip, "ab-prop-location-line"));
             });
         }
         // The words of the prompt come and go: after the controls that keep their places.
+        ui.separator();
         column(ui, &strip, "ab-group-draw-options", |ui| {
             ui.horizontal(|ui| {
                 if let Some([offset, radius]) = &strip.lengths {
@@ -357,9 +393,10 @@ fn panel(ui: &mut Ui, tab: Option<TabId>) -> Option<ToolReply> {
                 });
             });
         });
+        ui.separator();
         column(ui, &strip, "ab-group-draw-end", |ui| {
             ui.horizontal(|ui| {
-                if ui.button(word(&strip, "ab-draw-finish")).clicked() {
+                if kit::primary(ui, word(&strip, "ab-draw-finish"), true).clicked() {
                     if strip.options.options.iter().any(|o| o.id == "done") {
                         reply = line("done");
                     } else {
