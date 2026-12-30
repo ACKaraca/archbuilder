@@ -10,12 +10,13 @@ use super::{
 };
 
 /// The accessories that stand in a run: key, category, length, entity and predefined type.
-const IN_LINE: [(&str, Category, f64, &str, &str); 20] = {
+const IN_LINE: [(&str, Category, f64, &str, &str); 21] = {
     use Category::{DuctAccessory as Duct, ElectricalEquipment as Cable, PipeAccessory as Pipe};
     [
         ("valve", Pipe, 0.12, "IfcValve", "ISOLATING"),
         ("ball_valve", Pipe, 0.1, "IfcValve", "STOPCOCK"),
         ("check_valve", Pipe, 0.1, "IfcValve", "CHECK"),
+        ("circulator", Pipe, 0.18, "IfcPump", "CIRCULATOR"),
         ("balancing_valve", Pipe, 0.14, "IfcValve", "REGULATING"),
         ("control_valve", Pipe, 0.14, "IfcValve", "DIVERTING"),
         (
@@ -364,6 +365,11 @@ pub(super) fn is_in_line(key: &str) -> bool {
     IN_LINE.iter().any(|f| f.0 == key)
 }
 
+/// The length along its run of the accessory `key`, in meters.
+pub(super) fn length_in_line(key: &str) -> Option<f64> {
+    IN_LINE.iter().find(|f| f.0 == key).map(|f| f.2)
+}
+
 /// The entity and predefined type of the family `key`; empty for a family of another table.
 pub(super) fn ifc(key: &str) -> (&'static str, &'static str) {
     let in_line = IN_LINE.iter().find(|f| f.0 == key).map(|f| (f.3, f.4));
@@ -446,6 +452,24 @@ fn pipe(key: &str) -> Vec<Part> {
             ),
         ]),
         "check_valve" => out.push(stem(0.02, 0.0, 0.025)),
+        // The motor lies across the pipe, the box of its electronics in front.
+        "circulator" => out.extend([
+            round((w(0.5, -0.045), w(0.5, 0.045)), 0.025),
+            Part {
+                round: true,
+                axis: Axis::Y,
+                x: about(w(0.5, 0.0), 0.045),
+                y: (d(0.5, 0.0), d(1.0, 0.1)),
+                z: about(h(0.5, 0.0), 0.045),
+                cut: false,
+                slot: super::BODY,
+            },
+            bx(
+                about(w(0.5, 0.0), 0.05),
+                (d(1.0, 0.1), d(1.0, 0.14)),
+                about(h(0.5, 0.0), 0.05),
+            ),
+        ]),
         "balancing_valve" => out.extend([stem(0.01, 0.0, 0.04), stem(0.025, 0.04, 0.08)]),
         "control_valve" => out.extend([
             stem(0.01, 0.0, 0.04),
@@ -910,6 +934,7 @@ pub(super) fn ratings(key: &str) -> &'static [Rating] {
         "supply_valve" | "extract_valve" => &[("flow", "Flow (l/s)", "Debi (l/s)", 12.0)],
         "panel_radiator" => &[("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 0.03)],
         "booster_set" => load!(1500.0, 400.0, 3.0),
+        "circulator" => load!(120.0, 230.0, 1.0),
         "ev_charger" => load!(7400.0, 230.0, 1.0),
         "water_heater" => load!(2000.0, 230.0, 1.0),
         "split_outdoor" => load!(1500.0, 230.0, 1.0),

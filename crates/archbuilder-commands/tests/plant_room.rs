@@ -66,6 +66,36 @@ fn a_plant_room_takes_its_machines() {
             .any(|set| placed.iter().all(|id| set.contains(id))),
         "{together:?}"
     );
+    let count = |list: &str, family: &str| {
+        let all = made[list].as_array().unwrap();
+        let one = all.iter().find(|p| p["family"] == family);
+        one.map_or(0, |p| p["count"].as_u64().unwrap())
+    };
+    let boilers = report["heating"]["boilers"].as_u64().unwrap();
+    let pumps = count("fittings", "circulator") + count("fittings_left_out", "circulator");
+    assert_eq!(pumps, boilers, "{made}");
+    assert!(count("fittings", "ball_valve") >= 3, "{made}");
+    // The chimney goes up outside and ends a meter over the building.
+    let chimney = &made["chimney"];
+    assert_eq!(chimney["shaft"], json!(false), "{made}");
+    let id: arc_base::ObjectId = chimney["runs"][0].as_str().unwrap().parse().unwrap();
+    let snapshot = env.snapshot();
+    let run = archbuilder_model::spatial::get(&snapshot, id).unwrap();
+    let path = archbuilder_model::run::derived(&snapshot, &run)
+        .unwrap()
+        .world_path();
+    let end = path[path.len() - 1];
+    assert!((end[2] - 4.0).abs() < 1.0e-6, "{path:?}");
+    assert!(end[0] < -0.1 || end[1] < -0.1 || end[1] > 5.1, "{path:?}");
+    let heat = archbuilder_model::run::all(&snapshot);
+    let class = |r: &archbuilder_model::run::Derived| r.system.as_ref().map(|s| s.class);
+    let supply = Some(archbuilder_model::run::Class::HeatingSupply);
+    assert!(heat.iter().any(|r| class(r) == supply));
+    assert!(
+        heat.iter()
+            .filter(|r| class(r) == supply)
+            .all(|r| r.run.insulation > 0.0)
+    );
     let twice = env.run("archbuilder.plant.place", json!({"people": -1}));
     assert!(twice.is_err());
 }

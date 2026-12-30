@@ -11,6 +11,7 @@ use arc_doc::Snapshot;
 use crate::building_code::{Use, use_of};
 use crate::room::{self, Entry, State};
 use crate::room_layout::{Seat, Thing, along_walls};
+use crate::run::Class;
 use crate::types::STOREY;
 use crate::{elevator_traffic, gas, loads, spatial};
 
@@ -137,6 +138,44 @@ impl Heating {
     #[must_use]
     pub fn gas(&self) -> f64 {
         self.power() / f64::from(self.boilers.max(1)) / gas::HEAT
+    }
+}
+
+/// The diameters of steel chimneys, in meters.
+const CHIMNEYS: [f64; 13] = [
+    0.08, 0.1, 0.125, 0.15, 0.18, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.6,
+];
+/// The flue gas of a kilowatt of a gas boiler at 80 °C, in m³/h, and its speed in m/s.
+const FLUE_GAS: f64 = 1.7;
+const FLUE_SPEED: f64 = 4.0;
+
+/// The inner diameter of a chimney for `power` kW of gas boilers with fans.
+#[must_use]
+pub fn chimney(power: f64) -> f64 {
+    let area = power * FLUE_GAS / 3600.0 / FLUE_SPEED;
+    let least = (4.0 * area / PI).sqrt();
+    CHIMNEYS
+        .into_iter()
+        .find(|d| *d >= least)
+        .unwrap_or(CHIMNEYS[CHIMNEYS.len() - 1])
+}
+
+/// The insulation of a pipe of the diameter `d`, in meters: for heat 20 and 30 mm for small ones
+/// and as much as the pipe is wide from 35 mm on, against sweat 13 mm for cold water.
+#[must_use]
+pub fn insulation(class: Class, d: f64) -> f64 {
+    match class {
+        Class::HeatingSupply | Class::HeatingReturn | Class::HotWater => {
+            if d <= 0.0221 {
+                0.02
+            } else if d <= 0.0351 {
+                0.03
+            } else {
+                d.min(0.1)
+            }
+        }
+        Class::ColdWater => 0.013,
+        _ => 0.0,
     }
 }
 

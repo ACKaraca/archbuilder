@@ -43,7 +43,7 @@ pub const GROUPS: [&str; 10] = [
 ];
 
 /// The families: key, group, English name, Turkish name.
-pub const FAMILIES: [(&str, &str, &str, &str); 147] = [
+pub const FAMILIES: [(&str, &str, &str, &str); 148] = [
     ("tower_crane", "building_site", "Tower crane", "Kule vinç"),
     (
         "site_office",
@@ -246,6 +246,12 @@ pub const FAMILIES: [(&str, &str, &str, &str); 147] = [
     ("junction_box", "services", "Junction box", "Buat"),
     ("ball_valve", "services", "Ball valve", "Küresel vana"),
     ("check_valve", "services", "Check valve", "Çekvalf"),
+    (
+        "circulator",
+        "services",
+        "Circulation pump",
+        "Sirkülasyon pompası",
+    ),
     (
         "balancing_valve",
         "services",
@@ -457,6 +463,13 @@ pub const FAMILIES: [(&str, &str, &str, &str); 147] = [
     (solar::KEY, "services", "Solar panel", "Güneş paneli"),
     ("data_cabinet", "services", "Data cabinet", "Veri dolabı"),
 ];
+
+/// The length along its run of the library family `key`, in meters; `None` for a family that does
+/// not stand in one.
+#[must_use]
+pub fn length_in_line(key: &str) -> Option<f64> {
+    devices::length_in_line(key)
+}
 
 /// Whether the family is a library family that stands outside a building: planting, parking
 /// or a vehicle.
@@ -1045,6 +1058,7 @@ type Joint = (
 );
 
 /// Where runs join the library family `key`.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn joints(key: &str) -> Vec<Joint> {
     let (mx, my, mz) = (w(0.5, 0.0), d(0.5, 0.0), h(0.5, 0.0));
     let top = [mx, my, h(1.0, 0.0)];
@@ -1070,6 +1084,14 @@ fn joints(key: &str) -> Vec<Joint> {
             ("pipe", "in", "x-", upper_left, 0.015, "heating_supply"),
             ("pipe", "out", "x-", lower_left, 0.015, "heating_return"),
         ],
+        "kitchen_hood" => vec![(
+            "duct",
+            "in",
+            "z+",
+            [mx, d(1.0, -0.15), h(1.0, 1.45)],
+            0.15,
+            "exhaust",
+        )],
         "boiler" => vec![
             (
                 "pipe",
@@ -1104,6 +1126,14 @@ fn joints(key: &str) -> Vec<Joint> {
                 "hot_water",
             ),
             ("pipe", "in", "y+", [mx, d(1.0, 0.0), mz], 0.02, "gas"),
+            (
+                "duct",
+                "out",
+                "z+",
+                [mx, d(0.25, 0.0), h(1.0, 0.0)],
+                0.1,
+                "exhaust",
+            ),
         ],
         "pump" => vec![
             ("pipe", "in", "x-", left, 0.022, ""),
@@ -1202,6 +1232,7 @@ fn ratings(key: &str) -> &'static [Rating] {
             ),
         ],
         "boiler" => &[("gas_flow", "Gas flow (m³/h)", "Gaz debisi (m³/h)", 2.7)],
+        "kitchen_hood" => &[("flow", "Flow (l/s)", "Debi (l/s)", 110.0)],
         "wc" => sanitary!(2.2, 2.0),
         "washbasin" => sanitary!(0.7, 0.5),
         "sink_unit" => sanitary!(1.4, 0.8),

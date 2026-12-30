@@ -78,6 +78,15 @@ const PLACE: Message = Message {
 const PIPES: Message = Message {
     message_id: "ab-plant-pipes",
 };
+const FITTINGS: Message = Message {
+    message_id: "ab-plant-fittings",
+};
+const CHIMNEY: Message = Message {
+    message_id: "ab-plant-chimney",
+};
+const CHIMNEY_HINT: Message = Message {
+    message_id: "ab-plant-chimney-hint",
+};
 const PLACE_HINT: Message = Message {
     message_id: "ab-plant-place-hint",
 };
@@ -93,6 +102,10 @@ struct Window {
     room: Option<ObjectId>,
     /// Whether the machines are joined with pipes.
     pipes: bool,
+    /// Whether these get their valves, pumps and insulation.
+    fittings: bool,
+    /// Whether the boilers get a chimney.
+    chimney: bool,
     worked: Worked<Basis>,
 }
 
@@ -103,6 +116,8 @@ thread_local! {
         people: 0.0,
         room: None,
         pipes: true,
+        fittings: true,
+        chimney: true,
         worked: Worked::new(),
     });
 }
@@ -146,6 +161,8 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                     people,
                     room,
                     pipes,
+                    fittings,
+                    chimney,
                     worked,
                     ..
                 } = w;
@@ -158,7 +175,13 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                     return;
                 };
                 tall(ui, |ui| {
-                    made = body(ui, basis, (wanted, people, room, pipes), &say);
+                    made = body(
+                        ui,
+                        basis,
+                        (wanted, people, room),
+                        [pipes, fittings, chimney],
+                        &say,
+                    );
                 });
             });
         w.open = stays;
@@ -176,7 +199,8 @@ fn number(ui: &mut Ui, title: &str, value: &mut f64, range: (f64, f64), speed: f
 fn body(
     ui: &mut Ui,
     basis: &Basis,
-    (wanted, people, room, pipes): (&mut Wanted, &mut f64, &mut Option<ObjectId>, &mut bool),
+    (wanted, people, room): (&mut Wanted, &mut f64, &mut Option<ObjectId>),
+    more: [&mut bool; 3],
     say: &Say<'_>,
 ) -> Option<Action> {
     let chosen = basis
@@ -251,7 +275,7 @@ fn body(
         }
     }
     ui.separator();
-    let made = place(ui, chosen.map(|r| r.id), wanted, &plant, pipes, say);
+    let made = place(ui, chosen.map(|r| r.id), wanted, &plant, more, say);
     kit::note(ui, &say.text(&LIMITS));
     made
 }
@@ -301,10 +325,16 @@ fn place(
     room: Option<ObjectId>,
     wanted: &Wanted,
     plant: &Plant,
-    pipes: &mut bool,
+    [pipes, fittings, chimney]: [&mut bool; 3],
     say: &Say<'_>,
 ) -> Option<Action> {
     ui.checkbox(pipes, say.text(&PIPES));
+    ui.add_enabled(*pipes, egui::Checkbox::new(fittings, say.text(&FITTINGS)));
+    ui.add_enabled(
+        plant.heating.is_some(),
+        egui::Checkbox::new(chimney, say.text(&CHIMNEY)),
+    )
+    .on_hover_text(say.text(&CHIMNEY_HINT));
     let some = plant.water.is_some() || plant.heating.is_some();
     let clicked = kit::primary(ui, &say.text(&PLACE), some && room.is_some())
         .on_hover_text(say.text(&PLACE_HINT))
@@ -319,7 +349,9 @@ fn place(
         .with("winter", wanted.winter)
         .with("water", wanted.water)
         .with("heating", wanted.heating)
-        .with("pipes", *pipes);
+        .with("pipes", *pipes)
+        .with("fittings", *fittings)
+        .with("chimney", *chimney);
     if let Some(people) = wanted.people {
         intent = intent.with("people", people);
     }

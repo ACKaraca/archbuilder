@@ -366,3 +366,5 @@ archbuilder.window_type 2 sashes
 archbuilder.stair 9 carriage string_width string_depth tread_plate open_risers tread_material
 archbuilder.door 9 surround
 archbuilder.window 9 surround
+archbuilder.door 10 rise
+archbuilder.window 10 rise

@@ -350,7 +350,7 @@ impl Open {
                 .zip(&self.kept)
             {
                 if typed != kept {
-                    intent = intent.with(*name, typed.trim());
+                    intent = intent.with(name, typed.trim());
                 }
             }
             made = Some(intent);
@@ -502,6 +502,7 @@ impl Panel for IssuePanel {
         true
     }
 
+    #[allow(clippy::too_many_lines, reason = "one step after the other")]
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let Some(tab_id) = cx.tab else {
             return;

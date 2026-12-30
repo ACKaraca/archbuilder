@@ -165,6 +165,7 @@ pub mod names;
 pub mod network;
 mod occluded;
 pub mod opening;
+pub mod outlet;
 pub mod panels;
 pub mod parameter;
 pub mod payment;

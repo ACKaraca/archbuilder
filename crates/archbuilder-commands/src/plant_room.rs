@@ -7,15 +7,20 @@ use std::collections::BTreeMap;
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::error::codes::PARAMS_INVALID;
-use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
-use arc_doc::Snapshot;
-use archbuilder_model::connect::Router;
+use arc_command::{
+    CommandSpec, Context, IdParam, Permission, QuantityParam, Registry, UndoBehavior,
+};
+use arc_doc::{FieldPath, Snapshot};
+use archbuilder_model::connect::{Lead, Router};
 use archbuilder_model::expr::{Evaluated, Stored};
+use archbuilder_model::family::loaded::{self, Component};
 use archbuilder_model::network::{self, Network};
+use archbuilder_model::outlet;
 use archbuilder_model::plant_room::{self, Basis, Heating, Machine, Plant, Wanted, Water};
 use archbuilder_model::room::Entry;
-use archbuilder_model::run::Class;
+use archbuilder_model::run::{Class, Derived, Domain, Run, distance, nearest_on_segment};
 use archbuilder_model::spatial;
+use archbuilder_model::types::run::INSULATION as RUN_INSULATION;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +28,9 @@ use crate::connect::{Joint, gather};
 use crate::error::codes;
 use crate::family_project::{LoadLibrary, load_library};
 use crate::fire_water::{against, place as put};
+use crate::gas::flue_system;
+use crate::run::{CreateRun, create_run};
+use crate::run_accessory;
 use crate::structure::ensure_valid;
 
 /// The identifier of the query that sizes the plant.
@@ -58,6 +66,12 @@ pub struct PlantParams {
     pub heating: Option<bool>,
     /// Whether the machines are joined with pipes; they are when absent.
     pub pipes: Option<bool>,
+    /// Whether the pipes get their valves, strainers and pumps and their insulation; they do when
+    /// absent.
+    pub fittings: Option<bool>,
+    /// Whether the boilers get a chimney up a shaft of the storey or on an outer wall, to a meter
+    /// over the roof; they do when absent.
+    pub chimney: Option<bool>,
 }
 
 /// The water of the building.
@@ -138,6 +152,28 @@ impl From<Heating> for HeatingReport {
     }
 }
 
+/// The chimney of the boilers.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ChimneyReport {
+    /// The inner diameter, in meters.
+    pub diameter: f64,
+    /// How high it rises from the pipe under the ceiling, in meters.
+    pub height: f64,
+    /// Whether it stands in a shaft; else outside on a wall.
+    pub shaft: bool,
+    /// Its ducts.
+    pub runs: Vec<IdParam>,
+}
+
+/// So many of one thing.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Part {
+    /// The library family.
+    pub family: &'static str,
+    /// How many.
+    pub count: usize,
+}
+
 /// What the commands return.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PlantReport {
@@ -159,6 +195,12 @@ pub struct PlantReport {
     pub pipes: Vec<IdParam>,
     /// The library families of the machines the room has no place for.
     pub left_out: Vec<&'static str>,
+    /// The valves, strainers and pumps in the pipes.
+    pub fittings: Vec<Part>,
+    /// Those the pipes have no straight level piece for.
+    pub fittings_left_out: Vec<Part>,
+    /// The chimney; absent when no shaft and no outer wall over the ground was found.
+    pub chimney: Option<ChimneyReport>,
 }
 
 type Found = (PlantReport, Option<(ObjectId, Entry)>, Plant);
@@ -201,6 +243,9 @@ fn size(snapshot: &Snapshot, p: &PlantParams) -> Result<Found> {
         placed: Vec::new(),
         pipes: Vec::new(),
         left_out: Vec::new(),
+        fittings: Vec::new(),
+        fittings_left_out: Vec::new(),
+        chimney: None,
     };
     Ok((report, room, plant))
 }
@@ -288,6 +333,239 @@ fn plumb(ctx: &mut Context<'_>, storey: ObjectId, machines: &[Standing]) -> Resu
     Ok(gather(ctx, router, &groups)?.runs)
 }
 
+/// How far apart the fittings of a pipe stand, and how far from its ends, in meters.
+const APART: f64 = 0.06;
+
+/// The fittings in the pipe at a connector of a machine, from the machine on.
+fn fittings_of(family: &str, class: Class) -> &'static [&'static str] {
+    match (family, class) {
+        ("boiler", Class::HeatingReturn) => {
+            &["ball_valve", "check_valve", "circulator", "strainer"]
+        }
+        ("boiler" | "hot_water_store", Class::ColdWater) => &["ball_valve", "check_valve"],
+        ("boiler" | "hot_water_store", Class::HeatingSupply | Class::HeatingReturn)
+        | ("water_tank", _) => &["ball_valve"],
+        // Nothing may shut the vessel off.
+        _ => &[],
+    }
+}
+
+/// The free pieces `[from, to]` of the level segments of `run`: its segment and the distances from
+/// the start of it, without the places where others of `runs` end on it.
+fn free_pieces(run: &Derived, runs: &[Derived]) -> Vec<(usize, [f64; 2])> {
+    let mut out = Vec::new();
+    let path = run.world_path();
+    for (segment, w) in path.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let long = distance(a, b);
+        if (b[2] - a[2]).abs() > 1.0e-6 || long < 2.0 * APART {
+            continue;
+        }
+        let ends = runs.iter().filter(|r| r.id != run.id).flat_map(|r| {
+            let path = r.world_path();
+            [path.first().copied(), path.last().copied()]
+        });
+        let mut cuts: Vec<f64> = ends
+            .flatten()
+            .filter_map(|p| {
+                let (q, away) = nearest_on_segment(p, a, b);
+                (away < run.run.diameter).then(|| distance(a, q))
+            })
+            .collect();
+        cuts.extend([0.0, long]);
+        cuts.sort_by(f64::total_cmp);
+        out.extend(
+            cuts.windows(2)
+                .map(|c| (segment, [c[0] + APART, c[1] - APART]))
+                .filter(|(_, [from, to])| to > from),
+        );
+    }
+    out
+}
+
+/// Puts the valves, strainers and pumps in the pipes at the machines and gives the pipes their
+/// insulation. `leads` are the connectors the pipes began at.
+fn fit(
+    ctx: &mut Context<'_>,
+    storey: ObjectId,
+    (machines, leads): (&[Standing], &[Lead]),
+    report: &mut PlantReport,
+) -> Result<()> {
+    for id in &report.pipes {
+        let Some(run) = derived(ctx.snapshot(), id.0) else {
+            continue;
+        };
+        let class = run.system.as_ref().map(|s| s.class);
+        let thick = class.map_or(0.0, |c| plant_room::insulation(c, run.run.diameter));
+        if thick > 0.0 {
+            let new = Run {
+                insulation: thick,
+                ..run.run.clone()
+            };
+            let value = new.values(&run.name).into_iter().nth(RUN_INSULATION);
+            ctx.txn()?
+                .modify(id.0, FieldPath::new("insulation"), value.flatten())?;
+        }
+    }
+    let library = LoadLibrary {
+        category: None,
+        families: ["ball_valve", "check_valve", "circulator", "strainer"]
+            .map(str::to_owned)
+            .to_vec(),
+    };
+    let mut kinds: BTreeMap<String, (ObjectId, f64)> = BTreeMap::new();
+    for f in load_library(ctx, library)?.families {
+        let Some(kind) = f.types.first().map(|t| t.id.0) else {
+            continue;
+        };
+        let long = archbuilder_model::family::library::length_in_line(&f.key).unwrap_or(0.2);
+        kinds.insert(f.key, (kind, long));
+    }
+    let (mut done, mut missed) = (BTreeMap::new(), BTreeMap::new());
+    for id in report.pipes.clone() {
+        let runs: Vec<Derived> = archbuilder_model::run::all(ctx.snapshot());
+        let Some(run) = runs.iter().find(|r| r.id == id.0) else {
+            continue;
+        };
+        let start = run.world_path().first().copied();
+        let lead = leads
+            .iter()
+            .find(|l| start.is_some_and(|p| distance(p, l.point) < 1.0e-3));
+        let Some((lead, machine)) =
+            lead.and_then(|l| Some((l, machines.iter().find(|m| m.id == l.device)?)))
+        else {
+            continue;
+        };
+        // The way out of a machine follows the pipe, the way into one goes against it.
+        let against = match (machine.family, lead.class) {
+            ("boiler", class) => class != Class::HeatingSupply,
+            ("hot_water_store", class) => class != Class::HeatingReturn,
+            _ => false,
+        };
+        let mut pieces = free_pieces(run, &runs).into_iter().peekable();
+        let mut seats = Vec::new();
+        for key in fittings_of(machine.family, lead.class) {
+            let Some((kind, long)) = kinds.get(*key) else {
+                continue;
+            };
+            while pieces.peek().is_some_and(|(_, [a, b])| b - a < *long) {
+                pieces.next();
+            }
+            let Some((segment, [from, _])) = pieces.peek_mut() else {
+                *missed.entry(*key).or_insert(0) += 1;
+                continue;
+            };
+            seats.push((*key, *kind, *segment, *from + long / 2.0));
+            *from += long + APART;
+        }
+        // From the far end back, so that the pipe keeps its beginning.
+        for (key, kind, segment, along) in seats.into_iter().rev() {
+            let Some(run) = derived(ctx.snapshot(), id.0) else {
+                continue;
+            };
+            let component = Component {
+                id: storey,
+                storey: Some(storey),
+                name: String::new(),
+                family_type: kind,
+                offset: 0.0,
+                origin: [0.0; 2],
+                rotation: 0.0,
+                mirror: against,
+                values: BTreeMap::new(),
+            };
+            let def = loaded::resolve(ctx.snapshot(), &component)?.definition;
+            if run_accessory::place_at(ctx, &def, component, (run, segment, along))?.is_some() {
+                *done.entry(key).or_insert(0) += 1;
+            }
+        }
+    }
+    let parts = |counted: BTreeMap<&'static str, usize>| -> Vec<Part> {
+        let all = counted.into_iter();
+        all.map(|(family, count)| Part { family, count }).collect()
+    };
+    report.fittings = parts(done);
+    report.fittings_left_out = parts(missed);
+    Ok(())
+}
+
+fn derived(snapshot: &Snapshot, id: ObjectId) -> Option<Derived> {
+    archbuilder_model::run::derived(snapshot, &*spatial::get(snapshot, id)?)
+}
+
+/// The insulation in the wall of a steel chimney, in meters.
+const CHIMNEY_WALL: f64 = 0.025;
+
+/// Leads the flues of the boilers together under the ceiling and up to a meter over the roof.
+fn chimney(
+    ctx: &mut Context<'_>,
+    (storey, room): (ObjectId, &Entry),
+    machines: &[Standing],
+    power: f64,
+) -> Result<Option<ChimneyReport>> {
+    let snapshot = ctx.snapshot().clone();
+    let level =
+        spatial::get(&snapshot, storey).map_or(0.0, |s| spatial::storey_elevation(&snapshot, &s));
+    let ids: Vec<ObjectId> = (machines.iter().filter(|m| m.family == "boiler"))
+        .map(|m| m.id)
+        .collect();
+    let mut ports = Vec::new();
+    for (id, connectors, _) in network::equipment(&snapshot) {
+        let flue = connectors.iter().find(|c| c.class == Class::Exhaust.name());
+        if let Some(flue) = flue.filter(|_| ids.contains(&id)) {
+            ports.push((flue.point, flue.size));
+        }
+    }
+    let Some((first, _)) = ports.first().copied() else {
+        return Ok(None);
+    };
+    let diameter = plant_room::chimney(power);
+    let r = diameter / 2.0 + CHIMNEY_WALL;
+    let z = (room.top - r - 0.1).max(first[2] + r + 0.05);
+    let from = [first[0], first[1]];
+    let Some(outlet) = outlet::nearest(&snapshot, (storey, room.id), from, (z, r), true) else {
+        return Ok(None);
+    };
+    let far = |p: &[f64; 3]| (p[0] - outlet.at[0]).hypot(p[1] - outlet.at[1]);
+    ports.sort_by(|a, b| far(&b.0).total_cmp(&far(&a.0)));
+    let top = (outlet::top(&snapshot) + outlet::OVER_ROOF).max(z + 1.0);
+    let mut main: Vec<[f64; 3]> = ports.first().map(|p| p.0).into_iter().collect();
+    main.extend(ports.iter().map(|([x, y, _], _)| [*x, *y, z]));
+    let last = ports.last().map_or(from, |p| [p.0[0], p.0[1]]);
+    let way = outlet.way(last, r, true);
+    main.extend(way.iter().map(|[x, y]| [*x, *y, z]));
+    if let Some([x, y]) = way.last() {
+        main.push([*x, *y, top]);
+    }
+    let system = flue_system(ctx)?;
+    let mut lay = |path: &[[f64; 3]], size: f64| {
+        create_run(
+            ctx,
+            CreateRun {
+                storey: Some(IdParam(storey)),
+                points: (path.iter().map(|p| vec![p[0], p[1], p[2] - level])).collect(),
+                shape: Some("round".to_owned()),
+                diameter: Some(QuantityParam::Si(size)),
+                insulation: Some(QuantityParam::Si(CHIMNEY_WALL)),
+                system: Some(system.clone()),
+                ..CreateRun::default()
+            },
+            Domain::Duct,
+        )
+        .map(|made| made.run)
+    };
+    let mut runs = vec![lay(&main, diameter)?];
+    for (p, size) in ports.iter().skip(1) {
+        runs.push(lay(&[*p, [p[0], p[1], z]], *size)?);
+    }
+    Ok(Some(ChimneyReport {
+        diameter,
+        height: top - z,
+        shaft: outlet.wall.is_none(),
+        runs,
+    }))
+}
+
 fn place(ctx: &mut Context<'_>, p: PlantParams) -> Result<PlantReport> {
     let (mut report, room, plant) = size(ctx.snapshot(), &p)?;
     let (storey, room) = room.ok_or_else(|| Error::new(codes::PLANT_NO_ROOM))?;
@@ -342,8 +620,17 @@ fn place(ctx: &mut Context<'_>, p: PlantParams) -> Result<PlantReport> {
             foot: offset,
         });
     }
+    if let Some(heating) = plant.heating.filter(|_| p.chimney.unwrap_or(true)) {
+        report.chimney = chimney(ctx, (storey, &room), &standing, heating.power())?;
+    }
     if p.pipes.unwrap_or(true) {
+        let net = Network::of(ctx.snapshot());
+        let ids: Vec<ObjectId> = standing.iter().map(|m| m.id).collect();
+        let leads = archbuilder_model::connect::free(ctx.snapshot(), &net, &ids);
         report.pipes = plumb(ctx, storey, &standing)?;
+        if p.fittings.unwrap_or(true) {
+            fit(ctx, storey, (&standing, &leads), &mut report)?;
+        }
     }
     ensure_valid(ctx)?;
     ctx.set_selection_after(report.placed.iter().map(|p| p.0).collect());

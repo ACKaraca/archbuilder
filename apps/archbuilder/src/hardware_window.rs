@@ -83,11 +83,13 @@ struct Window {
 }
 
 thread_local! {
-    static WINDOW: RefCell<Window> = RefCell::new(Window {
-        open: false,
-        worked: Worked::new(),
-        shown: None,
-    });
+    static WINDOW: RefCell<Window> = const {
+        RefCell::new(Window {
+            open: false,
+            worked: Worked::new(),
+            shown: None,
+        })
+    };
 }
 
 /// Opens the window, or closes it when it is open.

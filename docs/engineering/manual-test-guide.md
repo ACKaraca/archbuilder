@@ -1897,6 +1897,24 @@ what is missing**. **Expect:** signs over the exits, lights along the corridor, 
 7. Open the construction programme, add the holidays and press **Put on a sheet**. **Expect:** a bar chart on a sheet; tasks skip the holidays.
 8. Open **Targets**. **Expect:** stalls and shelter that are needed and drawn.
 
+### 5.133 Clash rules, door hardware, tunnels and services of 0.2.37
+
+1. Open **Clash Rules**, make a rule of walls against columns with a clearance of 0.05 and look for clashes. **Expect:** only pairs of these
+   kinds. Make an issue, give it a person, a due date and a remark in **Issues**, and export a BCF file. **Expect:** another viewer shows
+   the remark and the picture.
+2. Link a second project or a scan and draw a wall along it. **Expect:** the pointer snaps to its corners; a section shows the scan.
+3. Open **Door Hardware** and press the button that drafts the sets. **Expect:** every door has a set and doors with a fire rating a closer.
+   Put the table on a sheet.
+4. In **Auditorium** choose a stand of 18 rows and 30 m with 2 exit tunnels, and draw the first row. **Expect:** two openings at aisles, stairs
+   at both sides, guards around them and a covered way to the back.
+5. Lay out a plant room on the ground storey. **Expect:** valves and pumps in the pipes, thicker pipes for heat, and a chimney on an outer
+   wall to a meter over the roof.
+6. Lay out a **Kitchen** with the duct of the hood. **Expect:** a duct over the cabinets through an outer wall, clear of the windows. Lay it
+   out again. **Expect:** one duct.
+7. Lead the drains outside to the sewer and put their long section on a sheet. **Expect:** ground, pipe, levels, depths and falls.
+8. In **Vehicle Turning and Ramps** draw a way that backs into a bay. **Expect:** the way forward past the bay and the way back in another line.
+9. Draw a fence with a sliding gate. **Expect:** a leaf beside its opening.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
