@@ -765,6 +765,7 @@ mod tests {
             ("panel_board", Some(Sign::Board)),
             ("junction_box", Some(Sign::Junction)),
             ("radiator", Some(Sign::Radiator)),
+            ("panel_radiator", Some(Sign::Radiator)),
             ("supply_diffuser", Some(Sign::SupplyTerminal)),
             ("return_grille", Some(Sign::ExtractTerminal)),
             ("valve", Some(Sign::Valve)),

@@ -313,6 +313,8 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("furnish" | "tefris" | "tefriş", []) => Intent::new(ui::FURNISH),
         ("lettering" | "tabela" | "harf", []) => Intent::new(ui::LETTERING),
         ("fireplace" | "somine" | "şömine" | "pool" | "havuz", []) => Intent::new(ui::HEARTH),
+        ("radiators" | "radyator" | "radyatör" | "petek", []) => Intent::new(ui::RADIATORS),
+        ("findtool" | "aracbul" | "araçbul", []) => Intent::new(ui::FIND_TOOL),
         ("escapelights" | "acilaydinlatma" | "acilaydınlatma", []) => {
             Intent::new(ui::ESCAPE_LIGHTING)
         }
@@ -1722,6 +1724,14 @@ impl WallInteraction {
             }
             ui::HEARTH => {
                 crate::hearth_window::toggle();
+                Ok(())
+            }
+            ui::RADIATORS => {
+                crate::radiator_window::toggle();
+                Ok(())
+            }
+            ui::FIND_TOOL => {
+                crate::find_window::toggle();
                 Ok(())
             }
             ui::ESCAPE_LIGHTING => {

@@ -50,7 +50,7 @@ const IN_LINE: [(&str, Category, f64, &str, &str); 20] = {
 
 /// The devices that stand by themselves: key, category, width, depth, height, entity and type.
 type Device = (&'static str, Category, [f64; 3], &'static str, &'static str);
-const DEVICES: [Device; 35] = {
+const DEVICES: [Device; 36] = {
     use Category::{
         AirTerminal as Air, DataDevice as Data, ElectricalEquipment as Equipment,
         FireAlarmDevice as Fire, LightingFixture as Light, MechanicalEquipment as Mechanical,
@@ -296,6 +296,13 @@ const DEVICES: [Device; 35] = {
             "IfcUnitaryEquipment",
             "EXPANSIONVESSEL",
         ),
+        (
+            "panel_radiator",
+            Mechanical,
+            [1.0, 0.1, 0.6],
+            "IfcUnitaryEquipment",
+            "RADIATOR",
+        ),
     ]
 };
 
@@ -305,7 +312,12 @@ pub(super) fn is_sized_by_piece(key: &str) -> bool {
     is_in_line(key)
         || matches!(
             key,
-            "wall_flue" | "water_tank" | "booster_set" | "hot_water_store" | "expansion_vessel"
+            "wall_flue"
+                | "water_tank"
+                | "booster_set"
+                | "hot_water_store"
+                | "expansion_vessel"
+                | "panel_radiator"
         )
 }
 
@@ -508,6 +520,16 @@ fn device(key: &str) -> Vec<Part> {
             }
             out
         }
+        // A plate in front and one at the back with the ribs between them.
+        "panel_radiator" => vec![
+            bx(FW, (l(0.0), l(0.012)), FH),
+            bx(FW, (d(1.0, -0.024), d(1.0, -0.012)), FH),
+            bx(
+                (l(0.02), w(1.0, -0.02)),
+                (l(0.012), d(1.0, -0.024)),
+                (l(0.03), h(1.0, -0.01)),
+            ),
+        ],
         "water_tank" => vec![
             bx(FW, FD, (l(0.1), h(1.0, 0.0))),
             // Two beams under it and the cover of the way in.
@@ -700,6 +722,24 @@ pub(super) fn joints(key: &str) -> Vec<Joint> {
         ]
         .map(|(flow, way, x, z, class)| ("pipe", flow, way, [x, my, h(z, 0.0)], 0.028, class))
         .to_vec(),
+        "panel_radiator" => vec![
+            (
+                "pipe",
+                "in",
+                "x-",
+                [l(0.0), my, h(1.0, -0.06)],
+                0.015,
+                "heating_supply",
+            ),
+            (
+                "pipe",
+                "out",
+                "x-",
+                [l(0.0), my, l(0.06)],
+                0.015,
+                "heating_return",
+            ),
+        ],
         "expansion_vessel" => vec![("pipe", "both", "z+", top, 0.022, "heating_return")],
         "vent_grille" | "fire_extinguisher" => Vec::new(),
         key if DEVICES.iter().any(|f| f.0 == key) => {
@@ -765,6 +805,7 @@ pub(super) fn ratings(key: &str) -> &'static [Rating] {
             "En büyük debi (m³/h)",
             6.0,
         )],
+        "panel_radiator" => &[("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 0.03)],
         "booster_set" => load!(1500.0, 400.0, 3.0),
         "ev_charger" => load!(7400.0, 230.0, 1.0),
         "water_heater" => load!(2000.0, 230.0, 1.0),

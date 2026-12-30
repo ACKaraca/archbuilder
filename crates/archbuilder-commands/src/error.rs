@@ -251,6 +251,42 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-risers",
     };
+    /// No device with connectors is chosen.
+    pub const CONNECT_NO_DEVICE: ErrorCode = ErrorCode {
+        code: "ab.cmd.connect_no_device",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-connect-no-device",
+    };
+    /// Every connector of the devices has a pipe or duct.
+    pub const CONNECT_NOTHING: ErrorCode = ErrorCode {
+        code: "ab.cmd.connect_nothing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-connect-nothing",
+    };
+    /// No run and no device of the class is near enough.
+    pub const CONNECT_NO_GOAL: ErrorCode = ErrorCode {
+        code: "ab.cmd.connect_no_goal",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-connect-no-goal",
+    };
+    /// No room lacks a radiator, or every radiator has its pipes.
+    pub const RADIATOR_NOTHING: ErrorCode = ErrorCode {
+        code: "ab.cmd.radiator_nothing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-radiator-nothing",
+    };
+    /// The rooms that lack heat have no free place for a radiator.
+    pub const RADIATOR_NO_SPACE: ErrorCode = ErrorCode {
+        code: "ab.cmd.radiator_no_space",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-radiator-no-space",
+    };
+    /// There is nothing that gives heating water.
+    pub const RADIATOR_NO_BOILER: ErrorCode = ErrorCode {
+        code: "ab.cmd.radiator_no_boiler",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-radiator-no-boiler",
+    };
     /// Nothing of the gas installation can be added.
     pub const GAS_NOTHING: ErrorCode = ErrorCode {
         code: "ab.cmd.gas_nothing",

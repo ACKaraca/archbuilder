@@ -92,6 +92,7 @@ pub mod extract_wall;
 pub mod family_editor;
 mod film_window;
 mod filter_editor;
+pub mod find_window;
 pub mod fire_water_window;
 pub mod floor_sketch;
 pub mod floor_tool;
@@ -147,6 +148,7 @@ mod printer;
 mod programme_window;
 pub mod properties;
 mod publish_window;
+mod radiator_window;
 pub mod ramp_view;
 mod rebar_window;
 mod register_window;
@@ -1812,6 +1814,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             binding("Ctrl+W", arc_app::commands::FILE_CLOSE),
             binding("Ctrl+Q", arc_app::commands::APP_QUIT),
             binding("Ctrl+P", shortcuts::ui::PUBLISH),
+            binding("Ctrl+F", shortcuts::ui::FIND_TOOL),
             binding("F11", arc_app::commands::FULL_SCREEN),
             // Ctrl+Z and Ctrl+Y are the shell's: the command line handles them once.
             // Delete removes the selected walls, else the selected storey.

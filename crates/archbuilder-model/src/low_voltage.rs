@@ -132,7 +132,7 @@ pub fn devices(snapshot: &Snapshot, storey: ObjectId, level: f64) -> Vec<Device>
 
 /// What a room is used for, as far as outlets and detectors go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Use {
+pub(crate) enum Use {
     Wet,
     Kitchen,
     Garage,
@@ -143,7 +143,7 @@ enum Use {
     Other,
 }
 
-fn use_of(room: &Entry) -> Use {
+pub(crate) fn use_of(room: &Entry) -> Use {
     const WORDS: [(Use, &[&str]); 6] = [
         (
             Use::Wet,
@@ -190,7 +190,7 @@ fn use_of(room: &Entry) -> Use {
             ],
         ),
     ];
-    let name = names::fold(&room.room.name);
+    let name = names::plain(&room.room.name);
     WORDS
         .iter()
         .find(|(_, words)| words.iter().any(|w| name.contains(w)))

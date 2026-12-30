@@ -22,6 +22,25 @@ pub fn fold(name: &str) -> String {
     out
 }
 
+/// `text` in small letters without the marks of Turkish letters.
+#[must_use]
+pub fn plain(text: &str) -> String {
+    fold(text)
+        .chars()
+        .filter_map(|c| match c {
+            'ç' => Some('c'),
+            'ğ' => Some('g'),
+            'ö' => Some('o'),
+            'ş' => Some('s'),
+            'ü' => Some('u'),
+            'â' => Some('a'),
+            // The dot a capital İ may leave behind.
+            '\u{307}' => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
 /// Whether `name` folds to the key `folded` of [`fold`], without building its own key: the
 /// comparison of one name with the many of a storey stops at the first letter that differs.
 #[must_use]

@@ -165,6 +165,10 @@ pub mod ui {
     pub const LETTERING: &str = "archbuilder.view.lettering_window";
     /// Opens or closes the window of the fireplace and the pool.
     pub const HEARTH: &str = "archbuilder.view.hearth_window";
+    /// Opens or closes the window of the radiators.
+    pub const RADIATORS: &str = "archbuilder.view.radiator_window";
+    /// Opens or closes the window that finds a tool by its name.
+    pub const FIND_TOOL: &str = "archbuilder.view.find_tool";
     /// Opens or closes the window of the escape lighting.
     pub const ESCAPE_LIGHTING: &str = "archbuilder.view.escape_window";
     /// Opens or closes the window of the thermal bridges.

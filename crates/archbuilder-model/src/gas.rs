@@ -696,7 +696,7 @@ fn to_edge(p: P, a: P, b: P) -> f64 {
 }
 
 /// The least distance between two segments.
-fn segments([a, b]: [P3; 2], [c, d]: [P3; 2]) -> f64 {
+pub(crate) fn segments([a, b]: [P3; 2], [c, d]: [P3; 2]) -> f64 {
     let sub = |p: P3, q: P3| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
     let dot = |p: P3, q: P3| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
     let at = |p: P3, v: P3, t: f64| [p[0] + v[0] * t, p[1] + v[1] * t, p[2] + v[2] * t];
