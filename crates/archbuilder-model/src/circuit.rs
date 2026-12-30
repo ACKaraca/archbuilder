@@ -150,7 +150,7 @@ pub(crate) fn placed(snapshot: &Snapshot, id: ObjectId) -> Option<Placed> {
             [
                 component.origin[0],
                 component.origin[1],
-                level + component.offset,
+                level + loaded::height_above_storey(snapshot, &component),
             ]
         },
         |c| c.point,

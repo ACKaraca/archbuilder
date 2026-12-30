@@ -1073,10 +1073,12 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
     let mut out_solids = Vec::new();
     for (key, mut solid, forward, form) in solids {
         for (n, v) in voids.iter().enumerate() {
-            let beside = match (outlines.get(&key), outlines.get(&v.key)) {
-                (Some((a, p)), Some((b, q))) => a == b && loops_apart(p, q),
-                _ => false,
-            };
+            // The outline kept for a joined body is that of its first form only.
+            let beside = form.joined.is_none()
+                && match (outlines.get(&key), outlines.get(&v.key)) {
+                    (Some((a, p)), Some((b, q))) => a == b && loops_apart(p, q),
+                    _ => false,
+                };
             if beside
                 || v.form.spares.contains(&form.key)
                 || !overlap(&solid, &v.body, tolerance.linear)

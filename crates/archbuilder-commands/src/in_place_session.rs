@@ -363,11 +363,15 @@ pub fn begin(snapshot: &arc_doc::Snapshot, component: &Component) -> Result<Defi
 /// Where a component lies: the frame of its family in the project's plan, heights above the
 /// storey.
 #[must_use]
-pub fn frame_of(component: &Component) -> FormFrame {
+pub fn frame_of(snapshot: &arc_doc::Snapshot, component: &Component) -> FormFrame {
     let (s, c) = component.rotation.sin_cos();
     let m = if component.mirror { -1.0 } else { 1.0 };
     FormFrame {
-        at: [component.origin[0], component.origin[1], component.offset],
+        at: [
+            component.origin[0],
+            component.origin[1],
+            archbuilder_model::family::loaded::height_above_storey(snapshot, component),
+        ],
         x: [m * c, m * s, 0.0],
         y: [-s, c, 0.0],
         z: [0.0, 0.0, 1.0],

@@ -355,3 +355,48 @@ fn a_mass_modeled_in_place_moves_and_is_built_on() {
     again.header.category = Category::Furniture;
     assert!(finish(&env, &again, json!({"element": mass.to_string()})).is_err());
 }
+
+#[test]
+fn a_ring_of_wall_bounds_its_room_by_the_inside() {
+    let env = Env::new();
+    let mut def = block(Category::Wall, rect(0.0, 0.0, 4.0, 3.0), 3.0);
+    add(
+        &mut def,
+        rect(0.2, 0.2, 3.6, 2.6),
+        (-1.0, 9.0),
+        FormKind::Void,
+    );
+    finish(&env, &def, json!({})).unwrap();
+    env.run("archbuilder.room.place", json!({"points": [[2.0, 1.5]]}))
+        .unwrap();
+    let storey = spatial::objects(&env.snapshot(), STOREY)[0].id;
+    let area = room::of_storey(&env.snapshot(), storey).remove(0).area();
+    assert!((area.unwrap() - 3.6 * 2.6).abs() < 1.0e-3, "{area:?}");
+}
+
+#[test]
+fn a_side_of_a_mass_modeled_in_place_is_built_from_its_slice() {
+    let env = Env::new();
+    // A low box with a diamond on top: the outline around both has more corners than the slice.
+    let mut def = block(Category::Mass, rect(0.0, 0.0, 10.0, 8.0), 3.0);
+    let diamond = Outline {
+        points: vec![[5.0, -2.0], [12.0, 4.0], [5.0, 10.0], [-2.0, 4.0]],
+        bulges: vec![0.0; 4],
+        open: false,
+    };
+    add(&mut def, diamond, (3.0, 6.0), FormKind::Solid);
+    let mass = id(&finish(&env, &def, json!({})).unwrap()["element"]);
+    for at in [
+        [5.0, -2.0],
+        [12.0, 4.0],
+        [5.0, 10.0],
+        [-2.0, 4.0],
+        [5.0, 0.0],
+    ] {
+        // Refused or built, and no panic.
+        let _ = env.run(
+            "archbuilder.mass.wall",
+            json!({"at": at, "mass": mass.to_string()}),
+        );
+    }
+}

@@ -3252,6 +3252,7 @@ ab-notice-in-place-opened = Yerinde model: Bitir denene kadar projede hiçbir ş
 ab-notice-in-place-finished = Eleman projeye kondu.
 ab-notice-in-place-cancelled = Yerinde modelden vazgeçildi; proje olduğu gibi.
 ab-notice-in-place-busy = Önce yerinde modeli bitirin ya da ondan vazgeçin.
+ab-dialog-in-place-unfinished = Yerinde modellenen eleman bitmedi; sekme kapanınca kaybolur. Proje o olmadan kaydedilsin mi?
 ab-notice-in-place-none = Seçili bir yerinde model ya da modellenecek bir kat yok.
 ab-notice-in-place-unknown = { $word } bu adımda bir şey yapmaz.
 ab-keyword-in-place-finish = Bitir

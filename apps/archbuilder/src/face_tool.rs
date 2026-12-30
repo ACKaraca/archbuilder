@@ -122,6 +122,7 @@ pub fn pointer(
     ray: Option<([f64; 3], [f64; 3])>,
     selected: Option<ObjectId>,
     in_plan: bool,
+    hidden: &[ObjectId],
 ) -> Option<(bool, Option<Intent>)> {
     TOOL.with_borrow_mut(|t| {
         let take = t.take?;
@@ -141,7 +142,10 @@ pub fn pointer(
                 solids
             }
         };
-        let hit = ray.and_then(|(o, d)| face_pick::ray_face(&solids, o, d));
+        let hit = ray.and_then(|(o, d)| {
+            let seen = solids.iter().filter(|s| !hidden.contains(&s.0));
+            face_pick::ray_face(seen, o, d)
+        });
         if event.kind == PointerKind::Move {
             t.hover = hit.map(|h| h.outline);
             return Some((true, None));

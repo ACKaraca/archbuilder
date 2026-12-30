@@ -563,7 +563,7 @@ pub(super) fn in_place_tab() -> CommandTab {
                 Message {
                     message_id: "ab-group-in-place-end",
                 },
-                &[("finish", "success"), ("cancel", "close")],
+                &[("finish", "session-finish"), ("cancel", "session-cancel")],
                 ButtonSize::Large,
             ),
             of(

@@ -51,8 +51,8 @@ fn inside(ring: &[[f64; 3]], normal: [f64; 3], p: [f64; 3]) -> bool {
 
 /// The nearest face of `solids` that the ray from `origin` along `direction` meets from outside.
 #[must_use]
-pub fn ray_face(
-    solids: &[(ObjectId, Polyhedron)],
+pub fn ray_face<'a>(
+    solids: impl IntoIterator<Item = &'a (ObjectId, Polyhedron)>,
     origin: [f64; 3],
     direction: [f64; 3],
 ) -> Option<FaceHit> {

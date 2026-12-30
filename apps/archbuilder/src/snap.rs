@@ -537,6 +537,9 @@ pub struct Input<'a> {
     pub datums: &'a [[P; 2]],
     /// The ends and crossings of those lines, which attract like end points.
     pub datum_points: &'a [P],
+    /// A grid crossing of the shown work plane near the pointer: where it lands when no object
+    /// and no direction holds it.
+    pub crossing: Option<P>,
 }
 
 impl<'a> Input<'a> {
@@ -571,6 +574,7 @@ impl<'a> Input<'a> {
             object_snaps: true,
             datums: &[],
             datum_points: &[],
+            crossing: None,
         }
     }
 }
@@ -1178,10 +1182,12 @@ pub fn snap(input: &Input<'_>) -> Option<Snapped> {
             }
         }
         None => Snapped {
-            point: [
-                round_coordinate(p[0], step, reach, grid),
-                round_coordinate(p[1], step, reach, grid),
-            ],
+            point: input.crossing.unwrap_or_else(|| {
+                [
+                    round_coordinate(p[0], step, reach, grid),
+                    round_coordinate(p[1], step, reach, grid),
+                ]
+            }),
             kind: Kind::Grid,
             guides: Vec::new(),
             degrees: None,
@@ -1306,6 +1312,15 @@ mod tests {
 
     fn at(pointer: P, ends: &[P], walls: &[[P; 2]], from: Option<P>) -> Snapped {
         snap(&Input::new(pointer, Some(PPU), ends, walls, from)).unwrap()
+    }
+
+    #[test]
+    fn a_crossing_of_the_work_plane_grid_gives_way_to_an_object() {
+        let mut input = Input::new([1.1, 0.0], Some(PPU), &[], &[], None);
+        input.crossing = Some([1.0, 0.0]);
+        assert_eq!(snap(&input).unwrap().point, [1.0, 0.0]);
+        input.ends = &[[1.3, 0.0]];
+        assert_eq!(snap(&input).unwrap().point, [1.3, 0.0]);
     }
 
     #[test]

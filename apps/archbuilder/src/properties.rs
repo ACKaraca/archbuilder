@@ -7411,7 +7411,7 @@ impl Panel for PropertiesPanel {
             })
             .inner;
         cx.actions
-            .extend(restore.into_iter().chain(row).map(Action::Intent));
+            .extend(restore.into_iter().chain(row).map(crate::shortcuts::action));
         if let Some(intent) = retyped.or(intent) {
             // An edit of a storey's default view sets the view, made by the same step.
             let intent = match default_view {

@@ -730,7 +730,8 @@ fn walls_of_side(ctx: &mut Context<'_>, p: &WallSide, curtain: bool) -> Result<S
     }
     let inside_right = archbuilder_model::floor::signed_area(&mass.points) < 0.0;
     let line = |z: f64| -> Option<[P; 2]> {
-        let ring: Vec<P> = if mass.pulls.is_empty() {
+        // A body modeled in place has a slice of its own, whose corners `side` does not count.
+        let ring: Vec<P> = if mass.pulls.is_empty() && mass.body.is_none() {
             mass.section(z - low)?
         } else {
             // A bent side is followed by straight walls from corner to corner.

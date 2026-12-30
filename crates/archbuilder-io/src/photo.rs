@@ -94,6 +94,37 @@ fn fresnel(level: V, slope: f64) -> V {
     level.map(|v| v + (1.0 - v) * k)
 }
 
+/// Smith's measure of how much a rough face hides itself from the way `w`, in its own frame.
+fn hidden(alpha: f64, w: V) -> f64 {
+    let flat = alpha * alpha * (w[0] * w[0] + w[1] * w[1]) / (w[2] * w[2]);
+    0.5 * ((1.0 + flat).sqrt() - 1.0)
+}
+
+/// The least roughness whose sheen of the sun and the lamps is added: a smoother one would only
+/// throw sparks, and mirrors its surroundings anyway.
+const ROUGH: f64 = 0.1;
+
+/// The part of a light from `to` that a rough face with the normal `n` sends back along `d`,
+/// against the light it receives (GGX, as [`glossy`] samples it).
+fn sheen(n: V, d: V, to: V, roughness: f64, level: V) -> V {
+    let alpha = (roughness * roughness).clamp(1.0e-3, 1.0);
+    let (a, b) = frame(n);
+    let v = [-dot(d, a), -dot(d, b), -dot(d, n)];
+    let l = [dot(to, a), dot(to, b), dot(to, n)];
+    if l[2] <= 0.0 || v[2] <= 0.0 {
+        return [0.0; 3];
+    }
+    let m = unit(add(v, l));
+    let square = alpha * alpha;
+    let below = m[2] * m[2] * (square - 1.0) + 1.0;
+    let spread = square / (PI * below * below);
+    let open = 1.0 / (1.0 + hidden(alpha, v) + hidden(alpha, l));
+    mul(
+        fresnel(level, dot(v, m)),
+        spread * open / (4.0 * v[2] * l[2]),
+    )
+}
+
 /// A reflection off a rough face with the normal `n` of the light that goes on along `d`: the new
 /// way back, and the part of the light it keeps. The normals of the GGX distribution are chosen as
 /// seen from the eye (Heitz 2018), so the part is never more than one.
@@ -119,11 +150,7 @@ fn glossy(n: V, d: V, roughness: f64, level: V, dice: &mut Dice) -> Option<(V, V
     if l[2] <= 0.0 || v[2] <= 0.0 {
         return None;
     }
-    let hidden = |w: V| {
-        let flat = alpha * alpha * (w[0] * w[0] + w[1] * w[1]) / (w[2] * w[2]);
-        0.5 * ((1.0 + flat).sqrt() - 1.0)
-    };
-    let seen = (1.0 + hidden(v)) / (1.0 + hidden(v) + hidden(l));
+    let seen = (1.0 + hidden(alpha, v)) / (1.0 + hidden(alpha, v) + hidden(alpha, l));
     let way = add(add(mul(a, l[0]), mul(b, l[1])), mul(n, l[2]));
     Some((unit(way), mul(fresnel(level, dot(v, m)), seen)))
 }
@@ -627,10 +654,11 @@ impl<'a> Tracer<'a> {
         [0.0; 3]
     }
 
-    /// The light of the sun and of one lamp on the face at `hit`.
-    fn direct(&self, hit: &Hit<'_>, dice: &mut Dice) -> V {
+    /// The light of the sun and of one lamp on the face at `hit`, and what of them `gloss` sends
+    /// on to the eye by the way they come.
+    fn direct(&self, hit: &Hit<'_>, dice: &mut Dice, gloss: impl Fn(V) -> V) -> (V, V) {
         let from = add(hit.at, mul(hit.n, LIFT));
-        let mut light = [0.0; 3];
+        let (mut light, mut glint) = ([0.0; 3], [0.0; 3]);
         let (a, b) = frame(self.heaven.sun);
         let (r, turn) = (SUN_RADIUS * dice.roll().sqrt(), dice.roll() * TAU);
         let to = unit(add(
@@ -644,6 +672,7 @@ impl<'a> Tracer<'a> {
                 self.passes(from, to, f64::INFINITY, false),
             );
             light = mul(shine, slope);
+            glint = by(light, gloss(to));
         }
         light = add(light, self.daylight(from, hit.n, dice));
         // A lamp by chance, the more often the more it gives here.
@@ -659,12 +688,14 @@ impl<'a> Tracer<'a> {
                     let long = dot(way, way).sqrt();
                     let seen = self.passes(from, unit(way), long - SUNK, true);
                     // Its light over its chance.
-                    light = add(light, mul(by(glow(lamp.kelvin), seen), all));
+                    let cast = mul(by(glow(lamp.kelvin), seen), all);
+                    light = add(light, cast);
+                    glint = add(glint, by(cast, gloss(unit(way))));
                     break;
                 }
             }
         }
-        light
+        (light, glint)
     }
 
     /// The light of the sky that falls through one of the panes on a face at `at` with the normal
@@ -805,8 +836,16 @@ impl<'a> Tracer<'a> {
                 } else {
                     bright(mirrors).clamp(0.1, 0.9)
                 };
-                if metal < 1.0 {
-                    let shone = by(by(kept, dull), mul(self.direct(&hit, dice), 1.0 / PI));
+                let rough = metal > 0.0 && surface.roughness >= ROUGH;
+                if metal < 1.0 || rough {
+                    let (cast, glint) = self.direct(&hit, dice, |to| {
+                        if rough {
+                            sheen(hit.n, d, to, surface.roughness, level)
+                        } else {
+                            [0.0; 3]
+                        }
+                    });
+                    let shone = by(kept, add(by(dull, mul(cast, 1.0 / PI)), glint));
                     light = add(light, if bounces > 1 { calm(shone) } else { shone });
                 }
                 mirrored = dice.roll() < often;
@@ -842,7 +881,8 @@ impl<'a> Tracer<'a> {
                 continue;
             }
             kept = by(kept, hit.color.map(|c| c.min(0.9)));
-            let shone = by(kept, mul(self.direct(&hit, dice), 1.0 / PI));
+            let (cast, _) = self.direct(&hit, dice, |_| [0.0; 3]);
+            let shone = by(kept, mul(cast, 1.0 / PI));
             light = add(light, if bounces > 1 { calm(shone) } else { shone });
             if bounces > 2 {
                 let lives = bright(kept).clamp(0.05, 0.95);
@@ -1588,6 +1628,18 @@ mod tests {
         let metal = floor(&mut scene, surface(0.05, 1.0));
         let plaster = floor(&mut scene, surface(0.9, 0.0));
         assert!(metal > 2.0 * plaster, "{metal} {plaster}");
+    }
+
+    #[test]
+    fn a_rough_metal_is_brighter_in_the_sun_than_in_its_shade() {
+        let mut scene = room(Vec::new(), [0.0, -0.5, 0.866]);
+        scene.skins[0].surface = surface(0.5, 1.0);
+        let look = |scene: &Scene| bright(seen(scene, [2.0, -2.0, 2.5], [2.0, 0.5, 0.0]));
+        // The floor by the open front, with the sun over the eye and then behind the back wall.
+        let lit = look(&scene);
+        scene.sun = [0.0, 0.894, 0.447];
+        let shade = look(&scene);
+        assert!(lit > 1.3 * shade, "{lit} {shade}");
     }
 
     #[test]

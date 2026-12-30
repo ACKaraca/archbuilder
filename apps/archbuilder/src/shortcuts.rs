@@ -350,6 +350,23 @@ pub fn defaults() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
+/// The action that carries `intent` out. A command of the window alone is not registered: only a
+/// start reaches the controller, an intent ends on the command line as unknown.
+pub(crate) fn action(intent: arc_ui::Intent) -> arc_app::shell::Action {
+    let window = [
+        ui::PLAN_RANGE,
+        ui::PICK_FACE,
+        ui::PICK_ELEMENT,
+        ui::OPEN_VIEW,
+        ui::CLASH_RULES,
+    ];
+    if window.contains(&intent.command.as_str()) {
+        arc_app::shell::Action::Start(intent)
+    } else {
+        arc_app::shell::Action::Intent(intent)
+    }
+}
+
 /// A table of bindings, by upper-case letter pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Table {
