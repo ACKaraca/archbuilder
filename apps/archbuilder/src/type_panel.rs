@@ -1857,6 +1857,10 @@ fn thermal(
 
 /// The layers from the outside in: the section to scale, then each layer on two lines, its
 /// material and thickness over its function and what moves and removes it.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one row of the layers table after another"
+)]
 fn layers(
     ui: &mut Ui,
     localize: &dyn Localize,

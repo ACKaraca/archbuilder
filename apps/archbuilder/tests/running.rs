@@ -141,7 +141,11 @@ fn the_type_window_outlives_the_properties_panel_and_applies_layers_in_one_step(
         let snapshot = ui.snapshot();
         let object = spatial::get(&snapshot, wall).unwrap();
         let (_, kind) = et::type_of_object(&snapshot, &object).unwrap();
-        assert!(et::of_kind(&snapshot, TypeKind::Wall).iter().any(|t| t.id == kind.id));
+        assert!(
+            et::of_kind(&snapshot, TypeKind::Wall)
+                .iter()
+                .any(|t| t.id == kind.id)
+        );
         Layers::from_values(&kind.values).unwrap().total()
     };
     let before = total(&ui);

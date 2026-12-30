@@ -7178,10 +7178,10 @@ impl Panel for PropertiesPanel {
             });
         });
         if let Some(run) = running.filter(|_| !self.switched.1) {
-            if let Some((kind, id)) = running_view::show(ui, cx, &mut self.grid, &snapshot, &run) {
-                if let Some(tab) = cx.tab {
-                    crate::type_panel::open_window(tab, kind, id);
-                }
+            if let Some((kind, id)) = running_view::show(ui, cx, &mut self.grid, &snapshot, &run)
+                && let Some(tab) = cx.tab
+            {
+                crate::type_panel::open_window(tab, kind, id);
             }
             return;
         }
@@ -7283,10 +7283,10 @@ impl Panel for PropertiesPanel {
                     let row = arc_ui::theme::tokens(ui).metrics.row_height;
                     let size = arc_ui::egui::Vec2::new(row * 2.0, row * 1.5);
                     picture::picture(ui, size, kind, &object, &snapshot);
-                    if ui.button(edit).clicked() {
-                        if let Some(tab) = cx.tab {
-                            crate::type_panel::open_window(tab, kind, id);
-                        }
+                    if ui.button(edit).clicked()
+                        && let Some(tab) = cx.tab
+                    {
+                        crate::type_panel::open_window(tab, kind, id);
                     }
                 });
             });

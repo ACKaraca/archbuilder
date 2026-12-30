@@ -519,6 +519,7 @@ pub(crate) fn tool_heading(localize: &dyn Localize, command: &str) -> Option<Str
 }
 
 /// Draws the storey and the parameters of a one-command tool.
+#[allow(clippy::too_many_lines, reason = "one pass over the rows of a tool")]
 pub(crate) fn show_tool(
     ui: &mut Ui,
     cx: &mut PanelContext<'_>,

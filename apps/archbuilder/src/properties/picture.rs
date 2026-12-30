@@ -208,6 +208,7 @@ pub(crate) fn front(ui: &Ui, rect: Rect, insert: &InsertType, door: bool, theme:
 
 /// The layer pictures already made, by type, document revision, size and theme.
 #[derive(Clone, Default)]
+#[allow(clippy::type_complexity, reason = "the key of the one cache")]
 struct Pictures(Arc<BTreeMap<(ObjectId, u64, [u32; 2], bool), Vec<Shape>>>);
 
 /// The picture of the type `object` of `kind` in a box of `size`.

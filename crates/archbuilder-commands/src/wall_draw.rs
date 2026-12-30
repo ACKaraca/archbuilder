@@ -599,6 +599,10 @@ pub struct WallsDrawn {
 }
 
 /// The shape `fillet`: the two walls are cut back and an arc wall like the first joins them.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one corner of the shape, start to end"
+)]
 fn fillet(ctx: &mut Context<'_>, p: &DrawWalls) -> Result<WallsDrawn> {
     let storey = wall::storey_for(ctx, p.storey)?.id;
     let &[first, other] = p.points.as_slice() else {
