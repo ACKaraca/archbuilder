@@ -520,7 +520,13 @@ mod tests {
     #[test]
     fn what_cannot_be_read_takes_its_default() {
         for bad in ["", "101", "-1", "NaN", "yes", "1e9", "1,2,3,4", "0,100,101"] {
-            assert_eq!(Look::read(|_| Some(bad)), Look::default(), "{bad}");
+            // "101" is an exposure, so that key is asked about on its own below.
+            let read = Look::read(|key| (key != EXPOSURE).then_some(bad));
+            assert_eq!(read, Look::default(), "{bad}");
+        }
+        for bad in ["", "9", "401", "-1", "off"] {
+            let read = Look::read(|key| (key == EXPOSURE).then_some(bad));
+            assert_eq!(read.exposure, None, "{bad}");
         }
         // Far before near is no fade, though the numbers are strengths.
         assert_eq!(Look::read(|_| Some("90,10,50")).fade, None);

@@ -164,6 +164,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "style shaded",
     "style shaded_with_edges",
     "style consistent_colors",
+    "style realistic",
     "view3d",
     "savecamera",
     "addcamera",
