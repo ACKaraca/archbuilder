@@ -83,6 +83,7 @@ fn project_with_door() -> (Document, ObjectId) {
                 FamilyType::record("0900x2100", family, &values),
             )?;
             let c = Component {
+                work_plane: None,
                 id: comp,
                 storey: Some(storey),
                 name: "D1".into(),

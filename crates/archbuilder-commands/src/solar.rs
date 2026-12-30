@@ -233,6 +233,7 @@ fn place(ctx: &mut Context<'_>, p: PlaceSolar) -> Result<SolarPlaced> {
             power += watts / 1000.0;
             let lean = Stored::Literal(Evaluated::Number(seat.tilt));
             let panel = Component {
+                work_plane: None,
                 id: storey,
                 storey: Some(storey),
                 name: String::new(),

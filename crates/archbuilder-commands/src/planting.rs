@@ -160,6 +160,7 @@ fn type_of(ctx: &mut Context<'_>, given: Option<String>) -> Result<String> {
 /// a corner of it.
 fn middle(snapshot: &Snapshot, family_type: ObjectId) -> [f64; 2] {
     let component = Component {
+        work_plane: None,
         id: family_type,
         storey: None,
         name: String::new(),
@@ -230,6 +231,7 @@ fn plant(ctx: &mut Context<'_>, p: Plant) -> Result<Planted> {
         let placed = family_project::place(
             ctx,
             PlaceComponent {
+                work_plane: None,
                 storey: Some(IdParam(storey.id)),
                 family_type: family_type.clone(),
                 point: origin,

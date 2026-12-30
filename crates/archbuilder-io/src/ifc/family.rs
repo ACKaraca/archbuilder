@@ -394,6 +394,7 @@ impl Mapper<'_> {
         // The solids in the family's own frame: the origin, rotation, mirror and offset are the
         // placement of the element, never part of the body.
         let local = Component {
+            work_plane: None,
             storey: None,
             origin: [0.0, 0.0],
             rotation: 0.0,

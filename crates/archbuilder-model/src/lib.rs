@@ -105,6 +105,7 @@ pub mod escape_lighting;
 pub mod explode;
 pub mod expr;
 pub mod fabrication;
+pub mod face_pick;
 pub mod face_region;
 pub mod family;
 pub mod figures;

@@ -851,7 +851,7 @@ pub fn work_plane(app: &Application, tab: TabId, selection: &[ObjectId]) -> Opti
 }
 
 /// The upright plane through the line of the section or elevation shown in `tab`.
-fn side_plane(tab: TabId, snapshot: &arc_doc::Snapshot) -> Option<WorkPlane> {
+pub(crate) fn side_plane(tab: TabId, snapshot: &arc_doc::Snapshot) -> Option<WorkPlane> {
     let view = crate::plan_state::model_in(tab, snapshot)?;
     let object = spatial::get(snapshot, view)?;
     let settings = archbuilder_model::model_view::ModelView::from_values(&object.values)
@@ -1162,6 +1162,8 @@ pub struct WallInteraction {
     pick_hover: Vec<ProductOverlay>,
     /// The outline of the region under the pointer while the room tool runs.
     room_hover: Vec<ProductOverlay>,
+    /// The grid and fill of the work plane the open view shows.
+    plane_overlays: Vec<ProductOverlay>,
     /// The walls the wall chain had when it last changed, to say once when it ends.
     chain_walls: usize,
     /// Whether the last call said a chain ended: the shell then adds no line of its own for the
@@ -1307,6 +1309,7 @@ impl WallInteraction {
             picker: Picker::default(),
             pick_hover: Vec::new(),
             room_hover: Vec::new(),
+            plane_overlays: Vec::new(),
             chain_walls: 0,
             just_reported: false,
             copy_count: 0,
@@ -1738,6 +1741,7 @@ impl WallInteraction {
 
     /// Ends both tools.
     fn stop_all(&mut self) {
+        crate::face_tool::stop();
         self.tool.stop();
         self.inserts.stop();
         self.floors.stop();
@@ -2438,6 +2442,9 @@ fn logical(event: &PointerEvent, scale: f64) -> PointerEvent {
 impl Interaction for WallInteraction {
     fn pointer(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
         let event = &logical(event, WINDOW.get().0);
+        if let Some(taken) = self.face_pointer(cx, event) {
+            return taken;
+        }
         if event.kind == PointerKind::Press {
             self.no_menu = false;
             self.arrow_pressed = false;
@@ -2514,7 +2521,10 @@ impl Interaction for WallInteraction {
             || command == crate::shortcuts::ui::NEXT_SNAP
             // Escape during a drag or a box ends it, and closes the offer, keeping the selection.
             || command == arc_app::commands::SELECT_CLEAR
-                && (self.gesture_live() || self.outcomes.showing() || self.filming())
+                && (self.gesture_live()
+                    || self.outcomes.showing()
+                    || self.filming()
+                    || crate::face_tool::active())
             || FILE_COMMANDS.contains(&command)
     }
 
@@ -2666,6 +2676,9 @@ impl Interaction for WallInteraction {
             LineAction::Invoke(i) => i.command == arc_app::commands::SELECT_CLEAR,
             _ => false,
         };
+        if escape && crate::face_tool::stop() {
+            return Ok(());
+        }
         if escape && self.stop_filming(cx) {
             return Ok(());
         }
@@ -3133,6 +3146,8 @@ impl Interaction for WallInteraction {
                 .chain(self.floor_overlays())
                 .chain(self.sketch_overlays())
                 .chain(self.room_hover.iter().cloned())
+                .chain(self.plane_overlays.iter().cloned())
+                .chain(crate::face_tool::overlays())
                 .chain(self.stair_ghost.iter().cloned())
                 .chain(self.datum_ghost.iter().cloned())
                 .chain(self.geometry.overlays().iter().cloned())
@@ -3210,7 +3225,7 @@ impl Interaction for WallInteraction {
         InteractionOutput {
             status: LineStatus {
                 // Escape reaches the controller only while something is active.
-                active: self.line_active() || self.filming(),
+                active: self.line_active() || self.filming() || crate::face_tool::active(),
                 // The walls of a chain and the elements made count: Back (Ctrl+Z, Undo last
                 // point) takes the last one back.
                 answers: self.steps_back(),
@@ -3305,7 +3320,120 @@ impl Interaction for WallInteraction {
     }
 }
 
+/// The view the tab shows: the plan, else the model view.
+fn open_view_of(cx: &InteractionContext<'_>, snapshot: &arc_doc::Snapshot) -> Option<ObjectId> {
+    crate::plan_state::current_in(cx.tab(), snapshot)
+        .or_else(|| crate::plan_state::model_in(cx.tab(), snapshot))
+}
+
+/// The work plane the open view shows.
+fn shown_plane(cx: &InteractionContext<'_>) -> Option<archbuilder_model::datum::Plane> {
+    let snapshot = cx.document().ok()?.snapshot();
+    let view = open_view_of(cx, &snapshot)?;
+    let building = spatial::buildings(&snapshot).first()?.id;
+    archbuilder_model::datum::shown_in(&snapshot, view, building)
+}
+
+/// The light fill of the plane with its grid over it.
+fn plane_overlays(plane: &archbuilder_model::datum::Plane) -> Vec<ProductOverlay> {
+    let at = |p: &[f64; 3]| Point3::new(p[0], p[1], p[2]);
+    let mut lines = crate::extract_datum::plane_grid(plane).into_iter();
+    let Some(outline) = lines.next() else {
+        return Vec::new();
+    };
+    let fill = ProductOverlay::Fill {
+        rings: vec![outline.iter().map(at).collect()],
+    }
+    .colored(arc_ui::OverlayColor::Rgba([242, 191, 51, 28]));
+    let line = |points: Vec<Point3>| {
+        ProductOverlay::Path {
+            points,
+            dashed: false,
+        }
+        .colored(arc_ui::OverlayColor::Rgba([242, 191, 51, 140]))
+    };
+    let closed = outline.iter().chain(outline.first()).map(at).collect();
+    std::iter::once(fill)
+        .chain([line(closed)])
+        .chain(lines.map(|l| line(l.iter().map(at).collect())))
+        .collect()
+}
+
 impl WallInteraction {
+    /// A click while a face or an element is being picked.
+    fn face_pointer(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> Option<bool> {
+        if !crate::face_tool::active() {
+            return None;
+        }
+        let snapshot = cx.document().ok()?.snapshot();
+        let in_plan = crate::plan_state::current_in(cx.tab(), &snapshot).is_some();
+        let ray = event.model.and_then(|m| view_ray(cx, m));
+        let selected = cx.selection().first().copied();
+        let (taken, made) = crate::face_tool::pointer(&snapshot, event, ray, selected, in_plan)?;
+        if let Some(made) = made {
+            let made = match open_view_of(cx, &snapshot) {
+                Some(view) => made.with("view", view.to_string()),
+                None => made,
+            };
+            let result = self.intent(cx, &made);
+            self.note_result(cx, result);
+            // The window says where the plane can be seen when this view sees it edge-on.
+            crate::plane_window::offer_views();
+        }
+        Some(taken)
+    }
+
+    /// A tool clicked into a section or elevation that has no work plane: the window asks for one.
+    fn ask_for_plane(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
+        if event.kind != PointerKind::Click || self.side_point.is_none() || !self.line_active() {
+            return false;
+        }
+        let unset = cx.document().ok().is_some_and(|d| {
+            let snapshot = d.snapshot();
+            open_view_of(cx, &snapshot)
+                .is_some_and(|v| archbuilder_model::datum::of_view(&snapshot, v).is_none())
+        });
+        if unset {
+            crate::plane_window::ask();
+        }
+        unset
+    }
+
+    /// The event with its point on the grid of the shown plane, when a tool runs and the grid
+    /// crossing is near.
+    // shortcut: a near grid crossing wins over object snaps; rank them together if it gets in
+    // the way.
+    fn on_plane_grid(&self, cx: &InteractionContext<'_>, event: &PointerEvent) -> PointerEvent {
+        let snapped = || {
+            let (at, ppu) = (event.model?, event.pixels_per_unit.filter(|p| *p > 0.0)?);
+            if !self.line_active() {
+                return None;
+            }
+            let plane = shown_plane(cx)?;
+            let (n, u, o) = (plane.normal, plane.u, plane.origin);
+            let v = [
+                n[1] * u[2] - n[2] * u[1],
+                n[2] * u[0] - n[0] * u[2],
+                n[0] * u[1] - n[1] * u[0],
+            ];
+            let d = [at.x - o[0], at.y - o[1], at.z - o[2]];
+            let along = |a: [f64; 3]| d[0] * a[0] + d[1] * a[1] + d[2] * a[2];
+            let (s, t) = (along(u), along(v));
+            let (ds, dt) = (s.round() - s, t.round() - t);
+            (ds.hypot(dt) * ppu < 10.0).then(|| {
+                Point3::new(
+                    at.x + u[0] * ds + v[0] * dt,
+                    at.y + u[1] * ds + v[1] * dt,
+                    at.z + u[2] * ds + v[2] * dt,
+                )
+            })
+        };
+        PointerEvent {
+            model: snapped().or(event.model),
+            ..*event
+        }
+    }
+
     #[allow(clippy::too_many_lines, reason = "one branch per tool in use")]
     fn pointer_inner(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
         // The tools place on levels: a point on the plane of a section or elevation is for the
@@ -3320,6 +3448,10 @@ impl WallInteraction {
         if let Some(taken) = self.side_annotate(cx, event) {
             return taken;
         }
+        if self.ask_for_plane(cx, event) {
+            return true;
+        }
+        let event = &self.on_plane_grid(cx, event);
         let level_event = PointerEvent {
             model: event.model.filter(|_| self.side_point.is_none()),
             ..*event
@@ -5183,6 +5315,13 @@ impl WallInteraction {
         }
         let mut preset = serde_json::Map::new();
         preset.insert("type".into(), family.into());
+        // A component placed in a view with a work plane of its own stands on it.
+        let snapshot = cx.document()?.snapshot();
+        if let Some((plane, _)) = open_view_of(cx, &snapshot)
+            .and_then(|v| archbuilder_model::datum::of_view(&snapshot, v))
+        {
+            preset.insert("work_plane".into(), plane.id.to_string().into());
+        }
         self.with_stairs(cx, |tool, env, run| {
             tool.begin_once(env, run, COMPONENT_PLACE, preset)
         })
@@ -7401,6 +7540,7 @@ impl WallInteraction {
     /// pointer event (the pointer's pixel and model point fix the image's middle), the scale and
     /// middle come from the camera each time. Other views clear it.
     fn update_view(&mut self, cx: &InteractionContext<'_>, event: Option<&PointerEvent>) {
+        self.plane_overlays = shown_plane(cx).map_or_else(Vec::new, |p| plane_overlays(&p));
         let camera = cx.camera();
         crate::comfort_window::seen_along(camera.forward());
         let arc_geom::Projection::Orthographic { height } = camera.projection() else {

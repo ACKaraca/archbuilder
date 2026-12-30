@@ -1156,6 +1156,9 @@ pub(crate) fn commit(ctx: &mut Context<'_>, p: CommitFamily) -> Result<UpdateRep
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlaceComponent {
+    /// The work plane it stands on; its offset is then measured from the plane.
+    #[serde(default)]
+    pub work_plane: Option<IdParam>,
     /// The storey; else the storey of the selection, else the lowest storey.
     #[serde(default)]
     pub storey: Option<IdParam>,
@@ -1294,12 +1297,14 @@ pub(crate) fn place(ctx: &mut Context<'_>, p: PlaceComponent) -> Result<Componen
         rotation,
         mirror: p.mirror,
         values,
+        work_plane: p.work_plane.as_ref().map(|w| w.0),
     };
     // An accessory placed on a run goes into it.
     let id = match crate::run_accessory::place(ctx, &def, c.clone())? {
         Some(id) => id,
         None => create(ctx, COMPONENT, Some(storey.id), c.record())?,
     };
+    crate::datum::store_work_plane(ctx, id, p.work_plane)?;
     ensure_valid(ctx)?;
     loaded::check_components(ctx.txn()?.snapshot(), Some(&[id]))?;
     Ok(ComponentPlaced {

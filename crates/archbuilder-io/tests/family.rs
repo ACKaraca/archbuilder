@@ -98,6 +98,7 @@ fn place_families(
                     FamilyType::record(type_name, family, &std::collections::BTreeMap::new()),
                 )?;
                 let c = Component {
+                    work_plane: None,
                     id: comp,
                     storey: Some(storey),
                     name: "T1".into(),

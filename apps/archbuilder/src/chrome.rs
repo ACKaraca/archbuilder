@@ -20,7 +20,7 @@ use arc_base::ObjectId;
 use arc_base::error::Value;
 use arc_ui::Intent;
 use archbuilder_commands::coordinates::{COORDINATES_QUERY, COORDINATES_RECENTER, COORDINATES_SET};
-use archbuilder_commands::datum::{GRID_CREATE, REFERENCE_PLANE_CREATE, WORK_PLANE_SHOW};
+use archbuilder_commands::datum::{GRID_CREATE, REFERENCE_PLANE_CREATE};
 use archbuilder_commands::edit;
 use archbuilder_commands::floor::{FLOOR_CREATE, FLOOR_EDIT_BOUNDARY};
 use archbuilder_commands::insert::{
@@ -73,6 +73,9 @@ pub(crate) fn running_prompt() -> &'static str {
 /// The words of the command line that the buttons of the application start besides registered
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
+    "pickface",
+    "pickelement",
+    "showplane",
     "stairframe",
     "roomsurvey",
     "floorheating",
@@ -527,7 +530,27 @@ fn work_plane_group() -> CommandGroup {
                     message_id: "ab-tool-work-plane-show",
                 },
                 None,
-                WORK_PLANE_SHOW,
+                "showplane",
+                "work-plane",
+                ButtonSize::Small,
+            ),
+            icon_button(
+                Message {
+                    message_id: "ab-tool-pick-face",
+                },
+                Some(Message {
+                    message_id: "ab-tool-pick-face-hint",
+                }),
+                "pickface",
+                "work-plane",
+                ButtonSize::Small,
+            ),
+            icon_button(
+                Message {
+                    message_id: "ab-tool-pick-element",
+                },
+                None,
+                "pickelement",
                 "work-plane",
                 ButtonSize::Small,
             ),

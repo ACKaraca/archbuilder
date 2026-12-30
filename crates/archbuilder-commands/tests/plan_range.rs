@@ -8,7 +8,7 @@ use arc_base::{Cancel, ObjectId};
 use arc_draft::display::Shape;
 use archbuilder_model::plan::{self, Filter};
 use archbuilder_model::types::{STOREY, WORK_PLANE};
-use archbuilder_model::{datum, spatial, view};
+use archbuilder_model::{datum, face_pick, spatial, view};
 use common::Env;
 use serde_json::{Value as Json, json};
 
@@ -242,6 +242,9 @@ fn a_view_keeps_its_work_plane_also_on_a_sloped_face() {
         "{plane:?}"
     );
     assert!(datum::of_view(&env.snapshot(), other).is_none());
+    let building = spatial::buildings(&env.snapshot())[0].id;
+    let shown = |env: &Env, view| datum::shown_in(&env.snapshot(), view, building).is_some();
+    assert!(shown(&env, view) && !shown(&env, other));
     // Named again, the same plane is taken for the other view.
     let name = spatial::objects(&env.snapshot(), WORK_PLANE)[0]
         .id
@@ -256,4 +259,83 @@ fn a_view_keeps_its_work_plane_also_on_a_sloped_face() {
     assert!(env.document.undo().wait().unwrap().value);
     assert!(env.document.undo().wait().unwrap().value);
     assert_eq!(env.dump(), before);
+}
+
+#[test]
+fn a_component_on_a_work_plane_follows_it_and_undo_takes_it_back() {
+    let env = Env::new();
+    let storey = storeys(&env)[0];
+    let upper = storeys(&env)[1];
+    env.run(
+        "archbuilder.family.load_library",
+        json!({"category": "furniture"}),
+    )
+    .unwrap();
+    let snapshot = env.snapshot();
+    let level = spatial::level_of(&snapshot, &spatial::get(&snapshot, upper).unwrap())
+        .unwrap()
+        .id;
+    let plane = env
+        .run(
+            "archbuilder.work_plane.set",
+            json!({"target": level.to_string()}),
+        )
+        .unwrap()
+        .value["work_plane"]
+        .clone();
+    let kind = spatial::objects(&env.snapshot(), archbuilder_model::types::FAMILY_TYPE)[0].id;
+    let placed = env
+        .run(
+            "archbuilder.component.place",
+            json!({"storey": storey.to_string(), "type": kind.to_string(), "point": [1.0, 1.0],
+                   "work_plane": plane}),
+        )
+        .unwrap();
+    let placed = id_of(&placed.value, "component");
+    let lowest = |env: &Env| {
+        plan::element_solids(&env.snapshot())
+            .iter()
+            .filter(|(id, _)| *id == placed)
+            .map(|(_, s)| s.bounding_box().min().z)
+            .fold(f64::INFINITY, f64::min)
+    };
+    assert!((lowest(&env) - 3.0).abs() < 1e-6, "{}", lowest(&env));
+    env.run(
+        "archbuilder.level.set_elevation",
+        json!({"level": upper.to_string(), "elevation": 4.0}),
+    )
+    .unwrap();
+    assert!((lowest(&env) - 4.0).abs() < 1e-6, "{}", lowest(&env));
+    assert!(env.document.undo().wait().unwrap().value);
+    assert!((lowest(&env) - 3.0).abs() < 1e-6, "{}", lowest(&env));
+}
+
+#[test]
+fn a_ray_picks_a_sloped_face() {
+    let env = Env::new();
+    let storey = storeys(&env)[0];
+    let floor = env
+        .run(
+            "archbuilder.floor.create",
+            json!({"storey": storey.to_string(),
+                   "points": [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]}),
+        )
+        .unwrap();
+    let floor = id_of(&floor.value, "floor");
+    env.run(
+        "archbuilder.floor.set_slope",
+        json!({"floor": floor.to_string(), "from": [0.0, 0.0], "to": [4.0, 0.0], "slope": "10°"}),
+    )
+    .unwrap();
+    let snapshot = env.snapshot();
+    let solids = plan::element_solids(&snapshot);
+    let hit = face_pick::ray_face(&solids, [2.0, 1.5, 50.0], [0.0, 0.0, -1.0]).unwrap();
+    assert_eq!(hit.element, floor);
+    assert!(hit.normal[2] < 0.999 && hit.normal[2] > 0.9, "{hit:?}");
+    assert_eq!(
+        face_pick::side_of(&snapshot, &hit),
+        Some(datum::FaceSide::Top)
+    );
+    assert!(face_pick::three_points(&hit.outline).is_some());
+    assert!(face_pick::ray_face(&solids, [20.0, 1.5, 50.0], [0.0, 0.0, -1.0]).is_none());
 }

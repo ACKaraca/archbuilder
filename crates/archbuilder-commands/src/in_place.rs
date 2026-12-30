@@ -516,6 +516,7 @@ pub(crate) fn load(ctx: &mut Context<'_>, def: &Definition) -> Result<(ObjectId,
 
 fn component(storey: ObjectId, family_type: ObjectId, origin: P, offset: f64) -> Component {
     Component {
+        work_plane: None,
         id: storey,
         storey: Some(storey),
         name: String::new(),

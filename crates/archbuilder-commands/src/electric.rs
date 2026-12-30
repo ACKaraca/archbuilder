@@ -597,6 +597,7 @@ struct Sample {
 
 fn sample(snapshot: &Snapshot, family_type: ObjectId) -> Option<Sample> {
     let component = Component {
+        work_plane: None,
         id: family_type,
         storey: None,
         name: String::new(),
@@ -703,6 +704,7 @@ fn lay_out(ctx: &mut Context<'_>, p: &LayOutLight) -> Result<LightLaidOut> {
         let mut made = Vec::new();
         for at in at {
             let c = Component {
+                work_plane: None,
                 id: place.storey,
                 storey: Some(place.storey),
                 name: String::new(),
