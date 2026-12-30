@@ -523,6 +523,7 @@ where
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one entry per command")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     for s in [
         spec(

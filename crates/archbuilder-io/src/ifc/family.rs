@@ -819,7 +819,12 @@ mod tests {
             vec![
                 Category::GenericModel,
                 Category::SpecialtyEquipment,
-                Category::Profile
+                Category::Profile,
+                Category::Mass,
+                Category::Parking,
+                Category::Signage,
+                Category::StructuralConnection,
+                Category::TemporaryWork
             ]
         );
     }

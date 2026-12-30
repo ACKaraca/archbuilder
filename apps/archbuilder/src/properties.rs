@@ -4554,10 +4554,6 @@ fn shown(
         }
         // A grid's extent levels are set by `archbuilder.datum.set_extent`; a work plane shows
         // where it comes from and whether it is active and shown.
-        // The plane a component was placed on is not picked here.
-        types::COMPONENT if fields.len() > types::component::WORK_PLANE => {
-            read_only.push("work_plane".to_owned());
-        }
         types::GRID | types::WORK_PLANE => {
             let hidden: &[usize] = if key == types::GRID {
                 &[
@@ -5799,6 +5795,8 @@ fn shown(
         }
         // A placed component or hosted instance: the family's parameters, one row each.
         archbuilder_model::types::COMPONENT | archbuilder_model::types::FAMILY_INSERT => {
+            // The plane a component was placed on is not picked here.
+            read_only.push("work_plane".to_owned());
             family_value_rows(snapshot, object, &mut fields, &mut values, &mut read_only)
         }
         // The slope unit of a file from before it is degrees, shown as such.

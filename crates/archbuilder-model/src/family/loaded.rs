@@ -317,6 +317,7 @@ impl Component {
             None,
             // Its upkeep.
             None,
+            self.work_plane.map(Value::Reference),
         ]
     }
 }

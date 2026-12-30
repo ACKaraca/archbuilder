@@ -2489,6 +2489,10 @@ ab-choice-messages = Mesajlar
 cmd-prompt-param =
     { $name ->
         [sides] Duvar boylarını girin.
+        [top] Üst sınırı girin.
+        [cut] Kesme yüksekliğini girin.
+        [bottom] Alt sınırı girin.
+        [depth] Görünüm derinliğini girin.
         [anchor] Bağlanacağı noktayı girin.
         [anchors] Bağlanacağı noktaları girin.
         [angle] Açıyı girin.
