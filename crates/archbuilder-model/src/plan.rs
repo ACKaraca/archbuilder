@@ -45,7 +45,7 @@ use crate::types::{
 };
 use crate::view::{Category, Detail, PlanView};
 use crate::wall::Wall;
-use crate::{cleanup, occluded, spatial};
+use crate::{cleanup, occluded, plan_range, spatial};
 
 /// The first part key of the pieces of a skin, past those of the layers of a wall.
 const SKIN_KEY: u32 = 0x4000_0000;
@@ -448,6 +448,8 @@ struct PlanSource<'a> {
     cut: f64,
     /// The top of the overhead range.
     top: Option<f64>,
+    /// The bottom and the view depth of a range set plane by plane; `None` draws as before.
+    rules: Option<(f64, f64)>,
     scale: f64,
     tone: f32,
     pass: Pass,
@@ -1683,11 +1685,96 @@ impl ViewSource for PlanSource<'_> {
     fn object(&self, id: ObjectId, def: &ViewDef) -> Result<Option<SourceObject>> {
         Ok(self
             .made(id, def)
-            .map(|o| apart(without_own_overhead(o, self.cut), self.phased.get(&id))))
+            .map(|o| without_own_overhead(o, self.cut))
+            .and_then(|o| self.ranged(id, o))
+            .map(|o| apart(o, self.phased.get(&id))))
     }
 }
 
 impl PlanSource<'_> {
+    /// `object` drawn by the rules of a range set plane by plane; `None` when it lies outside.
+    fn ranged(&self, id: ObjectId, mut object: SourceObject) -> Option<SourceObject> {
+        let Some((bottom, depth)) = self.rules else {
+            return Some(object);
+        };
+        let span = object
+            .parts
+            .iter()
+            .filter_map(|p| match &p.geometry {
+                Geometry::Solid(solid) => Some(solid.bounding_box()),
+                _ => None,
+            })
+            .fold(None, |all: Option<(f64, f64)>, b| {
+                let (lo, hi) = (b.min().z, b.max().z);
+                Some(all.map_or((lo, hi), |(a, z)| (a.min(lo), z.max(hi))))
+            });
+        let Some((low, high)) = span else {
+            return Some(object);
+        };
+        let category = object.category.clone();
+        let is = |c: Category| c.key() == category;
+        let line = |v: f32, w: f64| {
+            LineStyle::solid(gray(v * self.tone)).with_lineweight(Some(weight(w, self.scale)))
+        };
+        let projection = line(0.8, 0.25);
+        if low >= self.cut {
+            // Between the cut and the top only these are seen, from above.
+            if !(is(Category::Window) || is(Category::Component)) {
+                return None;
+            }
+            object.styles = object
+                .styles
+                .with(VisibilityClass::Overhead, Some(projection));
+        } else if high < self.cut {
+            let floorish = is(Category::Floor) || is(Category::Stair) || is(Category::Ramp);
+            let reach = if floorish {
+                plan_range::FLOOR_REACH
+            } else {
+                0.0
+            };
+            let style = if high >= bottom - reach {
+                projection
+            } else if high >= depth {
+                line(0.4, 0.13)
+            } else {
+                return None;
+            };
+            object.styles = object.styles.with(VisibilityClass::Beyond, Some(style));
+        } else {
+            let low_wall = is(Category::Wall)
+                && high - bottom < plan_range::LOW_WALL
+                && spatial::get(self.snapshot, id)
+                    .is_some_and(|w| crate::wall::Wall::top_level(&w.values).is_none());
+            let cuttable = !(is(Category::Component)
+                || is(Category::Railing)
+                || is(Category::Duct)
+                || is(Category::Pipe)
+                || is(Category::Electrical));
+            if low_wall || !cuttable {
+                // Seen from above: the solids are drawn as if they ended just under the cut.
+                let down = arc_base::math::Transform3::from_matrix_unchecked(
+                    arc_base::math::Matrix4::new_translation(&arc_base::math::Vector3::new(
+                        0.0,
+                        0.0,
+                        self.cut - 1.0e-3 - high,
+                    )),
+                );
+                for part in &mut object.parts {
+                    if let Geometry::Solid(solid) = &part.geometry
+                        && let Ok(under) =
+                            solid.transformed(&down, &Tolerance::DEFAULT, &Limits::DEFAULT)
+                    {
+                        part.geometry = Geometry::Solid(under);
+                    }
+                }
+                object.styles = object
+                    .styles
+                    .with(VisibilityClass::Beyond, Some(projection));
+            }
+        }
+        Some(object)
+    }
+
     /// What `id` gives the drawing, before the parts of a cut element above the cut are dropped.
     fn made(&self, id: ObjectId, def: &ViewDef) -> Option<SourceObject> {
         let object = spatial::get(self.snapshot, id)?;
@@ -2170,6 +2257,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::FAMILY_TYPE,
             crate::types::VARIABLE,
             crate::types::MATERIAL,
+            crate::types::WORK_PLANE,
         ],
     };
     for key in keys {
@@ -2291,6 +2379,7 @@ fn build_or_report(
 struct Zone {
     crop: Region,
     range: (f64, f64, Option<f64>),
+    rules: Option<(f64, f64)>,
 }
 
 /// The plan regions of `view` (a dependent view has those of its parent), each without what an
@@ -2300,7 +2389,7 @@ fn zones(
     snapshot: &Snapshot,
     view: &Object,
     settings: &PlanView,
-    (level, above): (f64, Option<f64>),
+    (storey, level, above): (ObjectId, f64, Option<f64>),
 ) -> Option<(Option<Region>, Vec<Zone>)> {
     use arc_geom::{BooleanOp, boolean};
     let regions = crate::annotation::plan_regions(snapshot, view.id);
@@ -2338,15 +2427,26 @@ fn zones(
             continue;
         };
         if let Some(crop) = inside {
-            let mut own = settings.clone();
-            own.cut = region.cut;
-            if let Some(below) = region.below {
-                (own.bottom, own.depth) = (region.cut - below, region.cut - below);
-            }
-            out.push(Zone {
-                crop,
-                range: own.range(level, above),
-            });
+            let shown = crate::crop::effective(snapshot, view);
+            let (range, rules) = if plan_range::is_set(&shown) {
+                let mut planes = plan_range::bounds(&shown, settings);
+                if let Some(below) = region.below {
+                    let under = plan_range::Bound {
+                        anchor: plan_range::Anchor::Associated,
+                        offset: region.cut - below,
+                    };
+                    [planes[1], planes[2]] = [under, under];
+                }
+                drawn_range(snapshot, storey, (region.cut, planes), settings.overhead)
+            } else {
+                let mut own = settings.clone();
+                own.cut = region.cut;
+                if let Some(below) = region.below {
+                    (own.bottom, own.depth) = (region.cut - below, region.cut - below);
+                }
+                (own.range(level, above), None)
+            };
+            out.push(Zone { crop, range, rules });
         }
         rest = outside;
     }
@@ -2443,6 +2543,14 @@ fn draw_pass(
         colors: &filter.colors,
     };
     let mut result = build_or_report(view.id, &def, &tinted, cancel);
+    if source.rules.is_some() {
+        // What a set range keeps above the cut is seen from above, not an overhead outline.
+        for link in &mut result.links {
+            if link.class == VisibilityClass::Overhead {
+                link.class = VisibilityClass::Visible;
+            }
+        }
+    }
     dash(&mut result, &source.phased);
     if pass == Pass::Sheets {
         crate::underlay::fill(snapshot, &mut result);
@@ -2459,10 +2567,97 @@ fn draw_pass(
     result
 }
 
+/// A range as `(lowest, cut, top)` and, when it was set plane by plane, its bottom and depth.
+type Drawn = ((f64, f64, Option<f64>), Option<(f64, f64)>);
+
+/// What is drawn of the range with the cut `cut` above the level and the `planes`.
+fn drawn_range(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    (cut, planes): (f64, [plan_range::Bound; 3]),
+    overhead: bool,
+) -> Drawn {
+    let set = plan_range::Range::of(snapshot, storey, cut, planes);
+    let lowest = set
+        .depth
+        .min(set.bottom - plan_range::FLOOR_REACH)
+        .min(set.cut - crate::view::MIN_BAND);
+    let top = set.top.max(set.cut + crate::view::MIN_BAND);
+    (
+        (lowest, set.cut, Some(top).filter(|_| overhead)),
+        Some((set.bottom, set.depth)),
+    )
+}
+
+/// The other storeys a set range reaches into, with their elevations.
+fn reached(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    level: f64,
+    ((lowest, _, top), rules): Drawn,
+) -> Vec<(ObjectId, f64)> {
+    let Some((bottom, depth)) = rules else {
+        return Vec::new();
+    };
+    let top = top.unwrap_or(lowest);
+    spatial::get(snapshot, storey)
+        .and_then(|s| s.header.owner)
+        .map(|building| spatial::storeys(snapshot, building))
+        .unwrap_or_default()
+        .iter()
+        .filter(|s| s.storey.id != storey)
+        .map(|s| (s.storey.id, s.elevation()))
+        .filter(|(_, at)| {
+            if *at < level {
+                depth.min(bottom) <= *at + 1.0e-6
+            } else {
+                top > *at + crate::view::MIN_BAND
+            }
+        })
+        .collect()
+}
+
+/// What of `crop` (everything when `None`) the floors of `storey` leave open: what lies below the
+/// storey shows only there. `None` when they cover it all.
+fn uncovered(snapshot: &Snapshot, storey: ObjectId, crop: Option<Region>) -> Option<Region> {
+    let far = VERTICAL_REACH;
+    let mut left = match crop {
+        Some(crop) => crop,
+        None => arc_view::crop_rectangle(
+            arc_base::math::Point2::new(-far, -far),
+            arc_base::math::Point2::new(far, far),
+            &Tolerance::DEFAULT,
+        )
+        .ok()?,
+    };
+    for floor in spatial::children(snapshot, FLOOR, storey) {
+        let Some(area) =
+            crate::floor::Derived::of(snapshot, &floor).and_then(|d| d.boundary.region().ok())
+        else {
+            continue;
+        };
+        // A floor that cannot be cut out leaves the view as it is.
+        if let Ok(outside) = arc_geom::boolean(
+            &left,
+            &area,
+            arc_geom::BooleanOp::Difference,
+            &Tolerance::DEFAULT,
+            &Limits::DEFAULT,
+        ) {
+            left = outside?;
+        }
+    }
+    Some(left)
+}
+
 /// The drawing of the plan view record `view` with the temporary `filter` laid over it: both
 /// passes, rebuilt only when what they read or the filter changed. `None` when the record or its
 /// storey cannot be read or the build was cancelled. A build that fails gives an empty pass whose
 /// diagnostic says why ([`Built::diagnostics`]).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one source per pass, range and storey"
+)]
 #[must_use]
 pub fn build(
     snapshot: &Snapshot,
@@ -2479,7 +2674,16 @@ pub fn build(
     }
     let settings = crate::view::settings_of(snapshot, view)?;
     let (storey, level, above) = crate::view::levels_of(snapshot, view)?;
-    let range = settings.range(level, above);
+    // A dependent view shows its parent's range.
+    let shown = crate::crop::effective(snapshot, view);
+    let drawn_as = if plan_range::is_set(&shown) {
+        let planes = plan_range::bounds(&shown, &settings);
+        drawn_range(snapshot, storey, (settings.cut, planes), settings.overhead)
+    } else {
+        (settings.range(level, above), None)
+    };
+    let range = drawn_as.0;
+    let others = reached(snapshot, storey, level, drawn_as);
     let level_id = spatial::get(snapshot, storey)
         .and_then(|s| spatial::level_of(snapshot, &s))
         .map(|l| l.id);
@@ -2493,6 +2697,7 @@ pub fn build(
         top: range.2,
         scale: settings.scale,
         tone: 1.0,
+        rules: None,
         pass,
         rooms: std::cell::OnceCell::new(),
         materials: std::cell::OnceCell::new(),
@@ -2510,8 +2715,9 @@ pub fn build(
         view: Some(view.id),
         signs: std::cell::OnceCell::new(),
     };
-    let source = |pass, range| {
+    let source = |pass, (range, rules): Drawn| {
         let mut made = source(pass, range);
+        made.rules = rules;
         made.phased = phased(
             snapshot,
             &crate::crop::effective(snapshot, view),
@@ -2519,21 +2725,41 @@ pub fn build(
         );
         made
     };
-    let zones = zones(snapshot, view, &settings, (level, above));
+    let zones = zones(snapshot, view, &settings, (storey, level, above));
     let drawn = |pass| {
-        let sources = match &zones {
+        let mut sources: Vec<(Option<Region>, PlanSource<'_>)> = match &zones {
             // Only the model is cut: images and notes lie in the plan.
             Some((rest, zones)) if matches!(pass, Pass::Floors | Pass::Geometry) => rest
                 .iter()
-                .map(|crop| (crop, range))
-                .chain(zones.iter().map(|z| (&z.crop, z.range)))
-                .map(|(crop, range)| (Some(crop.clone()), source(pass, range)))
+                .map(|crop| (crop, drawn_as))
+                .chain(zones.iter().map(|z| (&z.crop, (z.range, z.rules))))
+                .map(|(crop, drawn)| (Some(crop.clone()), source(pass, drawn)))
                 .collect(),
             _ => vec![(
                 crate::crop::of(&view.values).and_then(|c| c.region()),
-                source(pass, range),
+                source(pass, drawn_as),
             )],
         };
+        if matches!(pass, Pass::Floors | Pass::Geometry) {
+            for (other, at) in &others {
+                let mut crop = crate::crop::of(&view.values).and_then(|c| c.region());
+                if *at < level {
+                    let Some(open) = uncovered(snapshot, storey, crop) else {
+                        continue;
+                    };
+                    crop = Some(open);
+                }
+                let mut made = source(pass, drawn_as);
+                made.storey = *other;
+                made.level = *at;
+                made.level_id = spatial::get(snapshot, *other)
+                    .and_then(|s| spatial::level_of(snapshot, &s))
+                    .map(|l| l.id);
+                made.view = None;
+                made.phased = phased(snapshot, &shown, made.ids());
+                sources.push((crop, made));
+            }
+        }
         pass_result(
             snapshot,
             view,
@@ -2559,10 +2785,62 @@ pub fn build(
     }))
 }
 
+/// The solids of every element of every storey as a plan draws them, at their place, for
+/// picking a face.
+#[must_use]
+pub fn element_solids(snapshot: &Snapshot) -> Vec<(ObjectId, arc_geom::Polyhedron)> {
+    let mut out = Vec::new();
+    let def = ViewDef::plan(PlanRange::new(VERTICAL_REACH, -VERTICAL_REACH, None));
+    for building in spatial::buildings(snapshot) {
+        for storey in spatial::storeys(snapshot, building.id) {
+            let source = PlanSource {
+                snapshot,
+                storey: storey.storey.id,
+                level: storey.elevation(),
+                level_id: storey.level.as_ref().map(|l| l.id),
+                bottom: -VERTICAL_REACH,
+                cut: VERTICAL_REACH,
+                top: None,
+                rules: None,
+                scale: crate::view::DEFAULT_SCALE,
+                tone: 1.0,
+                pass: Pass::Geometry,
+                rooms: std::cell::OnceCell::new(),
+                materials: std::cell::OnceCell::new(),
+                scheme: None,
+                areas: std::cell::OnceCell::new(),
+                sun: None,
+                colors: BTreeMap::new(),
+                phased: BTreeMap::new(),
+                view: None,
+                signs: std::cell::OnceCell::new(),
+            };
+            for id in source.ids() {
+                // A plan draws a slab flat; its slope is in the solid the 3D view shows.
+                if spatial::type_of(snapshot, id).as_deref() == Some(FLOOR)
+                    && let Some(Ok(solid)) =
+                        spatial::get(snapshot, id).and_then(|o| cleanup::floor_solid(snapshot, &o))
+                {
+                    out.push((id, solid));
+                    continue;
+                }
+                let parts = source.made(id, &def).map(|o| o.parts).unwrap_or_default();
+                out.extend(parts.into_iter().filter_map(|p| match p.geometry {
+                    Geometry::Solid(solid) => Some((id, solid)),
+                    _ => None,
+                }));
+            }
+        }
+    }
+    out
+}
+
 static UNDER: Store<ViewResult> = Mutex::new(Vec::new());
 
-/// The storey below the one `view` is of, drawn faint: its walls, floors and the rest through
-/// its own default range. `None` when there is no storey below or the build was cancelled.
+/// The underlay of the plan view `view`, drawn faint: the storeys of its settings
+/// ([`plan_range::underlay`]), else the storey below, each through its own default range.
+/// Looking up shows ceilings in place of floors. `None` when there is no such storey or the build
+/// was cancelled.
 #[must_use]
 pub fn underlay(
     snapshot: &Snapshot,
@@ -2573,49 +2851,63 @@ pub fn underlay(
         return underlay(&seen, view, cancel);
     }
     let settings = crate::view::settings_of(snapshot, view)?;
-    let (storey, level, _) = crate::view::levels_of(snapshot, view)?;
-    let building = spatial::get(snapshot, storey)?.header.owner?;
-    let below = spatial::storeys(snapshot, building)
-        .into_iter()
-        .rfind(|s| s.elevation() < level - crate::types::HEIGHT_RANGE.0)?;
-    let below_level = below.elevation();
-    let own = PlanView::new("underlay");
-    let range = own.range(below_level, Some(level));
-    let mut def = definition(&own, range, true, &[]);
-    let mut source = PlanSource {
-        snapshot,
-        storey: below.storey.id,
-        level: below_level,
-        level_id: below.level.as_ref().map(|l| l.id),
-        bottom: range.0,
-        cut: range.1,
-        top: range.2,
-        scale: settings.scale,
-        tone: 0.7,
-        pass: Pass::Geometry,
-        rooms: std::cell::OnceCell::new(),
-        materials: std::cell::OnceCell::new(),
-        scheme: None,
-        areas: std::cell::OnceCell::new(),
-        sun: None,
-        colors: BTreeMap::new(),
-        phased: BTreeMap::new(),
-        view: None,
-        signs: std::cell::OnceCell::new(),
-    };
-    def.crop = crate::crop::of(&view.values).and_then(|c| c.region());
-    source.phased = phased(
-        snapshot,
-        &crate::crop::effective(snapshot, view),
-        source.ids(),
-    );
-    phase_overrides(&mut def, &source.phased);
+    let (storey, ..) = crate::view::levels_of(snapshot, view)?;
+    let shown = crate::crop::effective(snapshot, view);
+    let (storeys, up) = plan_range::underlay(snapshot, &shown, storey);
+    if storeys.is_empty() {
+        return None;
+    }
+    let mut own = PlanView::new("underlay");
+    for (shows, category) in own.shown.iter_mut().zip(Category::ALL) {
+        match category {
+            Category::Ceiling => *shows = up,
+            Category::Floor => *shows = !up,
+            _ => {}
+        }
+    }
     let mut keep = deps(snapshot, view, Pass::Geometry);
-    keep.extend(spatial::get(snapshot, below.storey.id));
+    keep.extend(storeys.iter().filter_map(|s| spatial::get(snapshot, *s)));
     let stored = cached(&UNDER, view.id, 1, keep, || {
-        let mut result = build_or_report(view.id, &def, &source, cancel);
-        dash(&mut result, &source.phased);
-        result
+        let mut whole = ViewResult::default();
+        for below in &storeys {
+            let Some(object) = spatial::get(snapshot, *below) else {
+                continue;
+            };
+            let at = spatial::storey_elevation(snapshot, &object);
+            let above = spatial::level_above(snapshot, &object)
+                .and_then(|l| crate::types::meters(&l.values, crate::types::level::ELEVATION));
+            let range = own.range(at, above);
+            let mut def = definition(&own, range, true, &[]);
+            let mut source = PlanSource {
+                snapshot,
+                storey: *below,
+                level: at,
+                level_id: spatial::level_of(snapshot, &object).map(|l| l.id),
+                bottom: range.0,
+                cut: range.1,
+                top: range.2,
+                rules: None,
+                scale: settings.scale,
+                tone: 0.7,
+                pass: Pass::Geometry,
+                rooms: std::cell::OnceCell::new(),
+                materials: std::cell::OnceCell::new(),
+                scheme: None,
+                areas: std::cell::OnceCell::new(),
+                sun: None,
+                colors: BTreeMap::new(),
+                phased: BTreeMap::new(),
+                view: None,
+                signs: std::cell::OnceCell::new(),
+            };
+            def.crop = crate::crop::of(&view.values).and_then(|c| c.region());
+            source.phased = phased(snapshot, &shown, source.ids());
+            phase_overrides(&mut def, &source.phased);
+            let mut result = build_or_report(view.id, &def, &source, cancel);
+            dash(&mut result, &source.phased);
+            append(&mut whole, result);
+        }
+        whole
     });
     if cancel.is_cancelled() {
         cleanup::forget(&UNDER, view.id, 1);
@@ -2669,6 +2961,7 @@ impl VerticalSource<'_> {
             top: Some(level + crate::view::DEFAULT_TOP),
             scale: self.scale,
             tone: 1.0,
+            rules: None,
             pass: Pass::Geometry,
             rooms: std::cell::OnceCell::new(),
             materials: std::cell::OnceCell::from(Arc::clone(
@@ -3581,6 +3874,7 @@ mod tests {
             top: Some(3.0),
             scale: 100.0,
             tone: 1.0,
+            rules: None,
             pass: Pass::Geometry,
             rooms: std::cell::OnceCell::new(),
             materials: std::cell::OnceCell::new(),

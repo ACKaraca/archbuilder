@@ -237,6 +237,8 @@ pub struct Component {
     pub mirror: bool,
     /// The instance's own values, by parameter key.
     pub values: BTreeMap<String, Stored>,
+    /// The work plane it stands on, when it was placed on one.
+    pub work_plane: Option<ObjectId>,
 }
 
 impl Component {
@@ -256,6 +258,10 @@ impl Component {
                 .to_owned(),
             family_type: *ty,
             offset: m(component::OFFSET),
+            work_plane: match object.values.get(component::WORK_PLANE) {
+                Some(Some(Value::Reference(id))) => Some(*id),
+                _ => None,
+            },
             origin: [m(component::X), m(component::Y)],
             rotation: match v.get(component::ROTATION) {
                 Some(Some(Value::Quantity(q))) => q.value(),
@@ -515,6 +521,20 @@ pub fn evaluation(
     Ok(made)
 }
 
+/// The height a component's offset is measured from: its work plane above its insertion point,
+/// else `elevation`, the storey's level. A plane that stands upright gives no height.
+fn base(snapshot: &Snapshot, component: &Component, elevation: f64) -> f64 {
+    component
+        .work_plane
+        .and_then(|id| spatial::get(snapshot, id))
+        .and_then(|wp| crate::datum::resolve(snapshot, &wp))
+        .filter(|p| p.normal[2].abs() > 0.1)
+        .map_or(elevation, |p| {
+            let [dx, dy] = [0, 1].map(|k| component.origin[k] - p.origin[k]);
+            p.origin[2] - (p.normal[0] * dx + p.normal[1] * dy) / p.normal[2]
+        })
+}
+
 /// The rows of the matrix that takes the frame of a component's family to the project.
 fn placement(snapshot: &Snapshot, component: &Component) -> [[f64; 4]; 4] {
     let elevation = component
@@ -526,7 +546,12 @@ fn placement(snapshot: &Snapshot, component: &Component) -> [[f64; 4]; 4] {
     [
         [m * c, -s, 0.0, component.origin[0]],
         [m * s, c, 0.0, component.origin[1]],
-        [0.0, 0.0, 1.0, elevation + component.offset],
+        [
+            0.0,
+            0.0,
+            1.0,
+            base(snapshot, component, elevation) + component.offset,
+        ],
         [0.0, 0.0, 0.0, 1.0],
     ]
 }
@@ -839,7 +864,7 @@ pub fn connectors(
                 point: [
                     component.origin[0] + at[0],
                     component.origin[1] + at[1],
-                    elevation + component.offset + z,
+                    base(snapshot, component, elevation) + component.offset + z,
                 ],
                 direction: [d[0], d[1], local[2]],
                 size: length(&c.size)?,
@@ -982,6 +1007,7 @@ impl FamilyInsert {
 /// `ab.family.evaluation_failed` when the type or family is missing or the text no longer reads.
 pub fn resolve_insert(snapshot: &Snapshot, insert: &FamilyInsert) -> Result<Resolved> {
     let component = Component {
+        work_plane: None,
         id: insert.id,
         storey: None,
         name: insert.name.clone(),

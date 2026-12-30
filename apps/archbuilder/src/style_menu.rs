@@ -120,6 +120,8 @@ fn windows(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::kitchen_window::show(ui, cx);
     crate::bilingual_window::show(ui, cx);
     crate::typical_window::show(ui, cx);
+    crate::range_window::show(ui, cx);
+    crate::plane_window::show(ui, cx);
     crate::clash_window::show(ui, cx);
     crate::programme_window::show(ui, cx);
     crate::key_table_window::show(ui, cx);

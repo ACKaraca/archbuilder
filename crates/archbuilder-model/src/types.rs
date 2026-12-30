@@ -675,6 +675,8 @@ pub mod component {
     pub const PART_MATERIALS: usize = 13;
     /// Its upkeep as a text ([`crate::maintenance::Upkeep`]); a late field.
     pub const UPKEEP: usize = 14;
+    /// The work plane it stands on; a late field.
+    pub const WORK_PLANE: usize = 15;
 }
 
 /// Field positions of `archbuilder.family_insert`; the host is the header owner.
@@ -4693,6 +4695,16 @@ fn work_plane_ref(fields: &[FieldDecl]) -> FieldDecl {
         .since_minor(minor)
 }
 
+/// The work plane a component stands on; its offset is then measured from the plane.
+fn component_plane_field() -> FieldDecl {
+    let mut target = reference_to(WORK_PLANE);
+    target.rule.on_delete = OnDelete::Clear;
+    target.rule.cardinality = Cardinality::Optional;
+    FieldDecl::new("work_plane", ValueType::Reference(target))
+        .optional()
+        .in_aspect("geometry")
+}
+
 /// A reference of a physical element to a phase, appended after the latest field of `fields`;
 /// optional, so older files load unchanged. Deleting the phase clears it.
 fn phase_ref(name: &str, fields: &[FieldDecl]) -> FieldDecl {
@@ -5405,6 +5417,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             material_field(),
             vec![text_field("part_materials", crate::material::PARTS_BYTES)],
             vec![text_field("upkeep", crate::maintenance::MAX_BYTES)],
+            vec![component_plane_field()],
         ],
         COLUMN => vec![
             vec![

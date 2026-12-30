@@ -593,6 +593,11 @@ ab-keyword-shaft-offset = Top offset
 ab-cmd-last-view = The last plan view of a storey cannot be deleted. A storey keeps at least one view.
 ab-cmd-view-setting = The view setting "{ $name }" is not valid: a key is up to 64 letters, digits, dots, hyphens and underscores, a value up to 4096 bytes, a view up to 64 settings.
 ab-cmd-view-controlled = The view takes "{ $field }" from its view template. Change the template, or free the view from it.
+ab-cmd-range-order = { $plane ->
+    [top] The top of the range is below the cut plane.
+    [bottom] The bottom of the range is above the cut plane.
+   *[depth] The view depth is above the bottom of the range.
+ }
 ab-cmd-view-duplicate-label = Duplicate Plan View
 ab-cmd-view-duplicate-description = Copies a plan view with its range, scale, detail level, category flags and hidden elements, under a new name.
 ab-cmd-view-rename-label = Rename Plan View
@@ -609,6 +614,8 @@ ab-cmd-view-set-label = Change View Setting
 ab-cmd-view-set-description = Sets one setting of a plan view; for a storey without a view, makes its view first.
 ab-cmd-view-set-setting-label = Set Named View Setting
 ab-cmd-view-set-setting-description = Sets or unsets one named setting of a view; for a storey without a view, makes its view first.
+ab-cmd-view-set-range-label = Set Plan Range
+ab-cmd-view-set-range-description = Sets the planes of a plan view’s range and its underlay in one step.
 ab-cmd-view-override-label = Set Category Graphics
 ab-cmd-view-override-description = Sets or removes the graphics of one category in a view or view template: visibility, color, line weight, halftone.
 ab-cmd-view-filter-apply-label = Set View Filter

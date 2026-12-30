@@ -12,7 +12,10 @@ use arc_doc::{Object, Snapshot};
 use arc_gpu::{Extraction, LineItem, LinePath, LineStyle, LineWidth, RenderItem};
 use archbuilder_model::datum::{self, Grid, RefPlane};
 use archbuilder_model::spatial;
-use archbuilder_model::types::{GRID, LEVEL, REFERENCE_PLANE, STOREY, WORK_PLANE, work_plane};
+use archbuilder_model::types::{
+    CEILING, COMPONENT, FLOOR, GRID, LEVEL, REFERENCE_PLANE, STOREY, WALL, WORK_PLANE, component,
+    work_plane,
+};
 
 /// The color of a grid line: the muted blue of datums, as the theme has it on dark.
 pub const GRID_COLOR: Color = Color {
@@ -130,6 +133,12 @@ pub fn extract_work_plane(
     let Some(plane) = datum::resolve(snapshot, object) else {
         return Ok(Extraction::default());
     };
+    Ok(item(plane_grid(&plane), true, WORK_COLOR, 2.0))
+}
+
+/// The rectangle a work plane is shown as and its grid of one meter; the rectangle comes first.
+#[must_use]
+pub fn plane_grid(plane: &datum::Plane) -> Vec<Vec<[f64; 3]>> {
     let (n, u) = (plane.normal, plane.u);
     let v = [
         n[1] * u[2] - n[2] * u[1],
@@ -155,7 +164,15 @@ pub fn extract_work_plane(
         corner(s1, t1),
         corner(s0, t1),
     ];
-    Ok(item(vec![outline], true, WORK_COLOR, 2.0))
+    let mut lines = vec![outline];
+    // A grid of one meter.
+    for s in std::iter::successors(Some(s0 + 1.0), |s| Some(s + 1.0)).take_while(|s| *s < s1) {
+        lines.push(vec![corner(s, t0), corner(s, t1)]);
+    }
+    for t in std::iter::successors(Some(t0 + 1.0), |t| Some(t + 1.0)).take_while(|t| *t < t1) {
+        lines.push(vec![corner(s0, t), corner(s1, t)]);
+    }
+    lines
 }
 
 /// The datums to extract again after a change: grids and reference planes when a level or storey
@@ -165,7 +182,7 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
     let Changes::Listed(by_type) = changes else {
         return Vec::new();
     };
-    let (mut levels, mut datums) = (false, false);
+    let (mut levels, mut datums, mut hosts) = (false, false, false);
     for (key, group) in by_type {
         let any = !(group.created.is_empty()
             && group.modified.is_empty()
@@ -173,7 +190,8 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
             && group.deleted.is_empty());
         match key.as_str() {
             LEVEL | STOREY => levels |= any,
-            GRID | REFERENCE_PLANE => datums |= any,
+            GRID | REFERENCE_PLANE | WORK_PLANE => datums |= any,
+            WALL | FLOOR | CEILING => hosts |= any,
             _ => {}
         }
     }
@@ -185,6 +203,14 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
     }
     if levels || datums {
         out.extend(spatial::objects(snapshot, WORK_PLANE).iter().map(|o| o.id));
+    }
+    if levels || datums || hosts {
+        out.extend(
+            spatial::objects(snapshot, COMPONENT)
+                .iter()
+                .filter(|o| matches!(o.values.get(component::WORK_PLANE), Some(Some(_))))
+                .map(|o| o.id),
+        );
     }
     out
 }

@@ -337,6 +337,12 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("bridges" | "isikoprusu" | "ısıköprüsü", []) => Intent::new(ui::BRIDGES),
         ("lowvoltage" | "zayifakim" | "zayıfakım", []) => Intent::new(ui::LOW_VOLTAGE),
         ("typical" | "tipikkat", []) => Intent::new(ui::TYPICAL),
+        ("workplane" | "calismaduzlemi" | "çalışmadüzlemi", []) => {
+            Intent::new(ui::WORK_PLANE_WINDOW)
+        }
+        ("pickface" | "yuzsec" | "yüzseç", []) => Intent::new(ui::PICK_FACE),
+        ("pickelement" | "ogesec" | "öğeseç", []) => Intent::new(ui::PICK_ELEMENT),
+        ("showplane" | "duzlemgoster" | "düzlemgöster", []) => Intent::new(ui::SHOW_PLANE),
         ("clashrules" | "çakışmakuralları" | "cakismakurallari", []) => {
             Intent::new(ui::CLASH_RULES)
         }
@@ -563,7 +569,7 @@ impl WallInteraction {
         }
     }
 
-    fn note_result(&mut self, cx: &InteractionContext<'_>, result: Result<()>) {
+    pub(super) fn note_result(&mut self, cx: &InteractionContext<'_>, result: Result<()>) {
         if let Err(error) = result {
             self.notice_error(cx, &error);
         }
@@ -1810,6 +1816,44 @@ impl WallInteraction {
             }
             ui::CLASH_RULES => {
                 crate::clash_window::toggle();
+                Ok(())
+            }
+            ui::PLAN_RANGE => {
+                crate::range_window::open(
+                    intent
+                        .params
+                        .get("view")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|v| v.parse().ok()),
+                );
+                Ok(())
+            }
+            ui::PICK_FACE | ui::PICK_ELEMENT => {
+                self.stop_all();
+                crate::face_tool::start(if intent.command == ui::PICK_FACE {
+                    crate::face_tool::Take::Face
+                } else {
+                    crate::face_tool::Take::Element
+                });
+                Ok(())
+            }
+            ui::SHOW_PLANE => {
+                let shown = cx.document().ok().and_then(|d| {
+                    let snapshot = d.snapshot();
+                    crate::plan_state::current_in(cx.tab(), &snapshot)
+                        .or_else(|| crate::plan_state::model_in(cx.tab(), &snapshot))
+                });
+                let made = Intent::new(archbuilder_commands::datum::WORK_PLANE_SHOW);
+                self.intent(
+                    cx,
+                    &match shown {
+                        Some(view) => made.with("view", view.to_string()),
+                        None => made,
+                    },
+                )
+            }
+            ui::WORK_PLANE_WINDOW => {
+                crate::plane_window::toggle();
                 Ok(())
             }
             ui::TYPICAL => {

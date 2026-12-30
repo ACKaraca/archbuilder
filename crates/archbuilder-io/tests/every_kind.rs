@@ -390,6 +390,7 @@ fn a_document_with_every_element_kind_exports_and_validates() {
                     FamilyType::record("1400x800", f, &values),
                 )?;
                 let comp = Component {
+                    work_plane: None,
                     id: c,
                     storey: Some(storey),
                     name: String::new(),

@@ -465,6 +465,7 @@ fn fit(
                 continue;
             };
             let component = Component {
+                work_plane: None,
                 id: storey,
                 storey: Some(storey),
                 name: String::new(),

@@ -1107,6 +1107,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-error-room-not-enclosed",
     };
+    /// A plane of a view's range is out of order.
+    pub const RANGE_ORDER: ErrorCode = ErrorCode {
+        code: "ab.cmd.range_order",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-range-order",
+    };
     /// A named view setting is out of bounds.
     pub const VIEW_SETTING: ErrorCode = ErrorCode {
         code: "ab.cmd.view_setting",

@@ -166,6 +166,9 @@ pub struct SetWorkPlane {
     /// The building; else the one of the selection, else the first.
     #[serde(default)]
     pub building: Option<IdParam>,
+    /// A view that keeps this plane as its own.
+    #[serde(default)]
+    pub view: Option<IdParam>,
 }
 
 /// What `archbuilder.work_plane.set` returns.
@@ -187,6 +190,9 @@ pub struct ShowWorkPlane {
     /// The building; else the one of the selection, else the first.
     #[serde(default)]
     pub building: Option<IdParam>,
+    /// The view whose display of its work plane is set; else the plane's own.
+    #[serde(default)]
+    pub view: Option<IdParam>,
 }
 
 /// Parameters of `archbuilder.datum.set_extent`.
@@ -692,11 +698,51 @@ fn resolve_target(
     Ok((source, Some(id)))
 }
 
+/// Keeps the plane of `made` as the plane of the view `view`.
+fn keep_in_view(
+    ctx: &mut Context<'_>,
+    view: Option<IdParam>,
+    made: WorkPlaneSet,
+) -> Result<WorkPlaneSet> {
+    if let Some(IdParam(view)) = view {
+        let id = made.work_plane.0.to_string();
+        let view = crate::view::set_setting(ctx, view, datum::VIEW_SETTING, Some(&id))?;
+        crate::view::set_setting(ctx, view, datum::SHOW_SETTING, Some("true"))?;
+    }
+    Ok(made)
+}
+
+#[allow(clippy::too_many_lines, reason = "one record, field by field")]
 fn set_work_plane(ctx: &mut Context<'_>, p: SetWorkPlane) -> Result<WorkPlaneSet> {
     let building = building_for(ctx, p.building)?;
+    // A work plane named as the target is taken as it is.
+    let named_plane = p.target.as_deref().map(str::trim).and_then(|text| {
+        spatial::children(ctx.snapshot(), WORK_PLANE, building)
+            .into_iter()
+            .find(|o| {
+                o.id.to_string() == text
+                    || types::text(&o.values, 0).is_some_and(|n| names::same(n, text))
+            })
+    });
+    if let Some(found) = named_plane {
+        let shown = p.shown.unwrap_or(p.view.is_none());
+        for other in spatial::children(ctx.snapshot(), WORK_PLANE, building) {
+            let active = Some(Value::Bool(other.id == found.id));
+            ctx.txn()?
+                .modify(other.id, FieldPath::new("active"), active)?;
+        }
+        ctx.txn()?
+            .modify(found.id, FieldPath::new("shown"), Some(Value::Bool(shown)))?;
+        ensure_valid(ctx)?;
+        let made = WorkPlaneSet {
+            work_plane: IdParam(found.id),
+            name: types::text(&found.values, 0).unwrap_or_default().to_owned(),
+        };
+        return keep_in_view(ctx, p.view, made);
+    }
     let (source, target) = resolve_target(ctx, building, &p)?;
     let snapshot = ctx.snapshot().clone();
-    let shown = p.shown.unwrap_or(true);
+    let shown = p.shown.unwrap_or(p.view.is_none());
     // The face of an element the plane lies on.
     let side = if source == Source::Face {
         let key = target
@@ -785,14 +831,33 @@ fn set_work_plane(ctx: &mut Context<'_>, p: SetWorkPlane) -> Result<WorkPlaneSet
         (create(ctx, WORK_PLANE, Some(building), values)?, name)
     };
     ensure_valid(ctx)?;
-    Ok(WorkPlaneSet {
+    let made = WorkPlaneSet {
         work_plane: IdParam(id),
         name,
-    })
+    };
+    keep_in_view(ctx, p.view, made)
 }
 
 fn show_work_plane(ctx: &mut Context<'_>, p: ShowWorkPlane) -> Result<WorkPlaneSet> {
     let building = building_for(ctx, p.building)?;
+    if let Some(IdParam(view)) = p.view {
+        let kept = datum::of_view(ctx.snapshot(), view).map(|(object, _)| object);
+        let object = kept
+            .or_else(|| datum::active(ctx.snapshot(), building).map(|(object, _)| object))
+            .ok_or_else(|| Error::new(codes::NO_WORK_PLANE))?;
+        let shows =
+            archbuilder_model::view_settings::of_view(ctx.snapshot(), view, datum::SHOW_SETTING)
+                .as_deref()
+                == Some("true");
+        let value = p.shown.unwrap_or(!shows).then_some("true");
+        crate::view::set_setting(ctx, view, datum::SHOW_SETTING, value)?;
+        return Ok(WorkPlaneSet {
+            work_plane: IdParam(object.id),
+            name: types::text(&object.values, 0)
+                .unwrap_or_default()
+                .to_owned(),
+        });
+    }
     let (object, _) =
         datum::active(ctx.snapshot(), building).ok_or_else(|| Error::new(codes::NO_WORK_PLANE))?;
     let now = matches!(

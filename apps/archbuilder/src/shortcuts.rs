@@ -201,6 +201,16 @@ pub mod ui {
     pub const CLASH_RULES: &str = "archbuilder.view.clash_rules_window";
     /// Opens or closes the window of the typical storeys.
     pub const TYPICAL: &str = "archbuilder.storey.typical_window";
+    /// Opens the window of a plan view's range and underlay (`view`, else the open plan).
+    pub const PLAN_RANGE: &str = "archbuilder.view.range_window";
+    /// Opens or closes the window of the work plane.
+    pub const WORK_PLANE_WINDOW: &str = "archbuilder.work_plane.window";
+    /// Waits for a click on a face to set the work plane.
+    pub const PICK_FACE: &str = "archbuilder.work_plane.pick_face";
+    /// Waits for a click on an element to take the work plane it keeps.
+    pub const PICK_ELEMENT: &str = "archbuilder.work_plane.pick_element";
+    /// Shows or hides the work plane in the open view.
+    pub const SHOW_PLANE: &str = "archbuilder.work_plane.show_here";
     /// Steps through the maps of the ground of the open view.
     pub const GROUND_MAP: &str = "archbuilder.view.ground_map_next";
     /// Opens or closes the window of the colours of the rooms of a plan.
@@ -311,6 +321,7 @@ pub fn defaults() -> Vec<(&'static str, &'static str)> {
         ("RR", ui::REPEAT),
         ("SA", ui::SELECT_ALL),
         ("SK", ui::SELECT_KIND),
+        ("WP", ui::PICK_FACE),
         ("SP", ui::SELECT_PREVIOUS),
         ("HD", ui::HIDE),
         ("IS", ui::ISOLATE),

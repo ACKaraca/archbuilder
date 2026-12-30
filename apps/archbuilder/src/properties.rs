@@ -459,6 +459,12 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "work_plane",
+        Message {
+            message_id: "ab-prop-work-plane",
+        },
+    ),
+    (
         "parameters",
         Message {
             message_id: "ab-prop-parameters",
@@ -4538,6 +4544,10 @@ fn shown(
         }
         // A grid's extent levels are set by `archbuilder.datum.set_extent`; a work plane shows
         // where it comes from and whether it is active and shown.
+        // The plane a component was placed on is not picked here.
+        types::COMPONENT if fields.len() > types::component::WORK_PLANE => {
+            read_only.push("work_plane".to_owned());
+        }
         types::GRID | types::WORK_PLANE => {
             let hidden: &[usize] = if key == types::GRID {
                 &[
@@ -7172,11 +7182,16 @@ impl Panel for PropertiesPanel {
                     .is_some_and(|a| archbuilder_model::hold::is_broken(&snapshot, &a))
             });
         let mut restore = None;
+        let mut row = None;
         let intent = ScrollArea::vertical()
             .id_salt("archbuilder-properties")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let intent = grid.show(ui, model, &context);
+                let shown = default_view.or_else(|| shown_ids.first().copied());
+                if let Some(id) = shown.filter(|_| count == 1) {
+                    row = crate::view_rows::show(ui, &snapshot, id, localize);
+                }
                 // Why some fields cannot be edited, under the grid and inside its scroll area.
                 if let Some(note) = note {
                     kit::padded(ui, |ui| kit::muted(ui, note));
@@ -7195,7 +7210,8 @@ impl Panel for PropertiesPanel {
                 intent
             })
             .inner;
-        cx.actions.extend(restore.map(Action::Intent));
+        cx.actions
+            .extend(restore.into_iter().chain(row).map(Action::Intent));
         if let Some(intent) = retyped.or(intent) {
             // An edit of a storey's default view sets the view, made by the same step.
             let intent = match default_view {

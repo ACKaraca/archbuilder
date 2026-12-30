@@ -87,6 +87,9 @@ const VIEW_3D: Message = Message {
 const VIEW_OPEN: Message = Message {
     message_id: "ab-view-open",
 };
+const VIEW_RANGE: Message = Message {
+    message_id: "ab-view-plan-range",
+};
 const VIEW_DUPLICATE: Message = Message {
     message_id: "ab-view-duplicate",
 };
@@ -543,6 +546,12 @@ impl OutlinerPanel {
                     }
                     if ui.button(say(cx.localize, &VIEW_RENAME)).clicked() {
                         self.renaming = Some((v.id, name.clone()));
+                        ui.close();
+                    }
+                    if ui.button(say(cx.localize, &VIEW_RANGE)).clicked() {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(crate::shortcuts::ui::PLAN_RANGE).with("view", id.clone()),
+                        ));
                         ui.close();
                     }
                     // A view that is on no sheet goes onto one.
