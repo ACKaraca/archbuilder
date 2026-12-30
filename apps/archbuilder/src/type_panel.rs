@@ -509,6 +509,52 @@ const DATA_SEARCH: Message = Message {
 const DATA_SORTED: Message = Message {
     message_id: "ab-types-data-az",
 };
+const JOINS: Message = Message {
+    message_id: "ab-types-layer-joins",
+};
+const JOINS_ENDS: Message = Message {
+    message_id: "ab-types-layer-wraps-ends",
+};
+const JOINS_INSERTS: Message = Message {
+    message_id: "ab-types-layer-wraps-inserts",
+};
+const JOINS_BOTH: Message = Message {
+    message_id: "ab-types-layer-wraps-both",
+};
+
+/// What a wall layer does at joins and edges: its priority follows its function, and a layer
+/// outside the core wraps where the type wraps its side.
+fn layer_note(localize: &dyn Localize, draft: &Draft, k: usize) -> String {
+    let core: Vec<usize> = (0..draft.rows.len())
+        .filter(|i| draft.rows[*i].core)
+        .collect();
+    let exterior = core.first().is_some_and(|first| k < *first);
+    let interior = core.last().is_some_and(|last| k > *last);
+    let wraps = |wrap: Wrap| match wrap {
+        Wrap::None => false,
+        Wrap::Exterior => exterior,
+        Wrap::Interior => interior,
+        Wrap::Both => exterior || interior,
+    };
+    let row = draft.rows.get(k);
+    let thick = row.is_some_and(|r| r.function != Function::Membrane);
+    let message = match (
+        thick && wraps(draft.wrap_ends),
+        thick && wraps(draft.wrap_inserts),
+    ) {
+        (true, true) => &JOINS_BOTH,
+        (true, false) => &JOINS_ENDS,
+        (false, true) => &JOINS_INSERTS,
+        (false, false) => &JOINS,
+    };
+    let priority = row.map_or(0, |r| archbuilder_model::layered::rank(r.function));
+    say(
+        localize,
+        message,
+        &[("n", arc_base::error::Value::Int(i64::from(priority) + 1))],
+    )
+}
+
 const ASSEMBLY_CODE: Message = Message {
     message_id: "ab-type-data-assembly-code",
 };
@@ -1592,6 +1638,9 @@ impl TypePanel {
                                 picture::layered(ui, rect, &shown, standing, &tokens(ui));
                             }
                             thermal(ui, &snapshot, localize, draft, kind);
+                            if kind == TypeKind::Wall {
+                                wraps(ui, localize, draft);
+                            }
                         });
                         ui.separator();
                         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1723,6 +1772,11 @@ fn behavior(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft) {
     });
     ui.checkbox(&mut draft.load_bearing, say(localize, &LOAD_BEARING, &[]));
     ui.checkbox(&mut draft.room_bounding, say(localize, &ROOM_BOUNDING, &[]));
+    wraps(ui, localize, draft);
+}
+
+/// How the layers outside the core wrap at free ends and at openings.
+fn wraps(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft) {
     choice(ui, localize, &WRAP_ENDS, &WRAP_LABELS, &mut draft.wrap_ends);
     choice(
         ui,
@@ -1776,6 +1830,11 @@ fn layers(
     let mut swap: Option<(usize, usize)> = None;
     let mut remove: Option<usize> = None;
     let count = draft.rows.len();
+    let notes: Vec<String> = if kind == TypeKind::Wall {
+        (0..count).map(|k| layer_note(localize, draft, k)).collect()
+    } else {
+        Vec::new()
+    };
     for (k, row) in draft.rows.iter_mut().enumerate() {
         ui.push_id(("archbuilder-types-layer", k), |ui| {
             let (thickness, material) = (&mut row.thickness, &mut row.material);
@@ -1849,6 +1908,9 @@ fn layers(
                 },
             );
             swap = swap.or(order);
+            if let Some(note) = notes.get(k) {
+                kit::muted(ui, note.as_str());
+            }
         });
         ui.add_space(m.spacing);
     }
