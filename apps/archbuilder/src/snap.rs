@@ -1101,6 +1101,10 @@ fn round_coordinate(v: f64, step: Option<f64>, reach: f64, grid: f64) -> f64 {
 
 /// Where the pointer lands; `None` for a pointer that is not a finite point.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the kinds of snaps, one after another"
+)]
 pub fn snap(input: &Input<'_>) -> Option<Snapped> {
     let p = input.pointer;
     if !(p[0].is_finite() && p[1].is_finite()) {

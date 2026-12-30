@@ -186,7 +186,7 @@ fn column(ui: &mut Ui, strip: &Strip, name: &str, add: impl FnOnce(&mut Ui)) {
         let gap = ui.spacing().item_spacing.y;
         let used = ui
             .vertical(|ui| {
-                ui.set_min_height(row * 2.0 + gap * 2.0);
+                ui.set_min_height(row * 2.0 + gap);
                 add(ui);
             })
             .response
@@ -195,7 +195,11 @@ fn column(ui: &mut Ui, strip: &Strip, name: &str, add: impl FnOnce(&mut Ui)) {
         ui.allocate_ui_with_layout(
             Vec2::new(used.width(), row * 0.75),
             egui::Layout::top_down(egui::Align::Center),
-            |ui| kit::muted(ui, word(strip, name)),
+            |ui| {
+                // A name on two lines would make the ribbon taller and move the drawing.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                kit::muted(ui, word(strip, name))
+            },
         );
     });
 }
@@ -204,7 +208,8 @@ fn column(ui: &mut Ui, strip: &Strip, name: &str, add: impl FnOnce(&mut Ui)) {
 fn length(ui: &mut Ui, tab: TabId, strip: &Strip, name: &str, entry: Entry, value: &str, on: bool) {
     ui.horizontal(|ui| {
         // The fields under each other start at one line.
-        let size = Vec2::new(tokens(ui).metrics.row_height * 2.25, ui.available_height());
+        let row = tokens(ui).metrics.row_height;
+        let size = Vec2::new(row * 2.25, row);
         let label = ui
             .allocate_ui_with_layout(
                 size,
