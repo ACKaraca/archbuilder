@@ -74,6 +74,7 @@ fn scene(snapshot: &Snapshot, seen: &Seen) -> Option<Scene> {
                 origin: [by.x, by.y, by.z],
             }),
             lamp: false,
+            surface: None,
         });
     };
     for id in &seen.shown {
@@ -315,6 +316,7 @@ impl Places {
                     opacity: f64::from(look.opacity) * PLACE_CLEAR,
                     cover: None,
                     lamp: false,
+                    surface: None,
                 });
                 of.push(id);
             }

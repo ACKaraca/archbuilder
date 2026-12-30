@@ -293,6 +293,7 @@ pub(crate) fn add(
             opacity,
             cover: None,
             lamp: false,
+            surface: None,
         });
     }
     // A model too large for its figures is shown without them.

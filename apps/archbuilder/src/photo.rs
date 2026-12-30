@@ -13,7 +13,7 @@ use arc_geom::view::{Projection, ViewFrame};
 use arc_gpu::extract::{Extraction, Extractor};
 use arc_gpu::{MeshItem, RenderItem};
 use arc_mesh::TriMesh;
-use archbuilder_io::photo::{Air, Cover, Lamp, Scene, Skin, View};
+use archbuilder_io::photo::{Air, Cover, Lamp, Scene, Skin, Surface, View};
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{COMPONENT, ROOM, is_element};
@@ -107,6 +107,11 @@ impl Faces {
                 opacity: if pane { 0.2 } else { f64::from(c.a) },
                 cover: cover.cloned(),
                 lamp,
+                surface: Some(Surface {
+                    roughness: f64::from(instance.finish.roughness),
+                    metallic: f64::from(instance.finish.metallic),
+                    emission: f64::from(instance.finish.emission),
+                }),
             });
             let rows = instance.transform.map(|r| r.map(f64::from));
             self.positions.extend(mesh.positions().iter().map(|p| {

@@ -72,6 +72,60 @@ pub struct Skin {
     pub cover: Option<Cover>,
     /// Whether the face belongs to a lamp: it glows, and does not stop the light of lamps.
     pub lamp: bool,
+    /// How the face takes light; `None` has the dull sheen of paint.
+    pub surface: Option<Surface>,
+}
+
+/// The surface of a face, each value from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Surface {
+    /// From a mirror to fully dull.
+    pub roughness: f64,
+    /// A metal gives all its light back as a reflection in its own color.
+    pub metallic: f64,
+    /// The face's own light; 1 is as bright as white in the full sun. Only paths that hit the
+    /// face find it.
+    pub emission: f64,
+}
+
+/// What `color` reflects at the cosine `slope` to the surface, from `level` head on (Schlick).
+fn fresnel(level: V, slope: f64) -> V {
+    let k = (1.0 - slope.clamp(0.0, 1.0)).powi(5);
+    level.map(|v| v + (1.0 - v) * k)
+}
+
+/// A reflection off a rough face with the normal `n` of the light that goes on along `d`: the new
+/// way back, and the part of the light it keeps. The normals of the GGX distribution are chosen as
+/// seen from the eye (Heitz 2018), so the part is never more than one.
+fn glossy(n: V, d: V, roughness: f64, level: V, dice: &mut Dice) -> Option<(V, V)> {
+    let alpha = (roughness * roughness).clamp(1.0e-3, 1.0);
+    let (a, b) = frame(n);
+    let v = [-dot(d, a), -dot(d, b), -dot(d, n)];
+    let stretched = unit([alpha * v[0], alpha * v[1], v[2]]);
+    let t1 = if stretched[0].hypot(stretched[1]) > 1.0e-9 {
+        unit([-stretched[1], stretched[0], 0.0])
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let t2 = cross(stretched, t1);
+    let (r, turn) = (dice.roll().sqrt(), dice.roll() * TAU);
+    let x = r * turn.cos();
+    let s = 0.5 * (1.0 + stretched[2]);
+    let y = (1.0 - s) * (1.0 - x * x).max(0.0).sqrt() + s * r * turn.sin();
+    let z = (1.0 - x * x - y * y).max(0.0).sqrt();
+    let m = add(add(mul(t1, x), mul(t2, y)), mul(stretched, z));
+    let m = unit([alpha * m[0], alpha * m[1], m[2].max(0.0)]);
+    let l = sub(mul(m, 2.0 * dot(v, m)), v);
+    if l[2] <= 0.0 || v[2] <= 0.0 {
+        return None;
+    }
+    let hidden = |w: V| {
+        let flat = alpha * alpha * (w[0] * w[0] + w[1] * w[1]) / (w[2] * w[2]);
+        0.5 * ((1.0 + flat).sqrt() - 1.0)
+    };
+    let seen = (1.0 + hidden(v)) / (1.0 + hidden(v) + hidden(l));
+    let way = add(add(mul(a, l[0]), mul(b, l[1])), mul(n, l[2]));
+    Some((unit(way), mul(fresnel(level, dot(v, m)), seen)))
 }
 
 /// A lamp.
@@ -666,6 +720,7 @@ impl<'a> Tracer<'a> {
 
     /// The light one path brings to the eye, and what it saw first. `behind` is where the sky is
     /// looked at behind the model when not straight on.
+    #[allow(clippy::too_many_lines, reason = "one path, one loop")]
     fn path(&self, mut from: V, mut d: V, behind: Option<V>, dice: &mut Dice) -> (V, First) {
         let mut light = [0.0; 3];
         let mut kept = [1.0; 3];
@@ -735,6 +790,46 @@ impl<'a> Tracer<'a> {
             }
             from = add(hit.at, mul(hit.n, LIFT));
             bounces += 1;
+            if let Some(surface) = hit.skin.surface {
+                let own = mul(hit.color, surface.emission * SUN / PI);
+                let own = by(kept, own);
+                light = add(light, if bounces > 1 { calm(own) } else { own });
+                let metal = surface.metallic.clamp(0.0, 1.0);
+                let level = mix([0.04; 3], hit.color, metal);
+                let mirrors = fresnel(level, slope);
+                // What is not reflected at the surface gets in and comes out in the color.
+                let color = hit.color.map(|c| c.min(0.9));
+                let dull = [0, 1, 2].map(|k| color[k] * (1.0 - metal) * (1.0 - mirrors[k]));
+                let often = if metal >= 1.0 {
+                    1.0
+                } else {
+                    bright(mirrors).clamp(0.1, 0.9)
+                };
+                if metal < 1.0 {
+                    let shone = by(by(kept, dull), mul(self.direct(&hit, dice), 1.0 / PI));
+                    light = add(light, if bounces > 1 { calm(shone) } else { shone });
+                }
+                mirrored = dice.roll() < often;
+                (left, chance, gone) = (None, 0.0, 0.0);
+                if mirrored {
+                    let Some((way, part)) = glossy(hit.n, d, surface.roughness, level, dice) else {
+                        break;
+                    };
+                    (d, kept) = (way, mul(by(kept, part), 1.0 / often));
+                } else {
+                    kept = mul(by(kept, dull), 1.0 / (1.0 - often));
+                    d = dice.about(hit.n);
+                    left = Some((from, self.panes.whole(from), dot(d, hit.n).max(1.0e-9) / PI));
+                }
+                if bounces > 2 {
+                    let lives = bright(kept).clamp(0.05, 0.95);
+                    if dice.roll() > lives {
+                        break;
+                    }
+                    kept = mul(kept, 1.0 / lives);
+                }
+                continue;
+            }
             // A dull sheen: seldom a blurred mirror, else the color of the face.
             mirrored = dice.roll() < 0.35 * gloss;
             (left, chance, gone) = (None, 0.0, 0.0);
@@ -1291,6 +1386,7 @@ mod tests {
             opacity: 1.0,
             cover: None,
             lamp: false,
+            surface: None,
         };
         Scene {
             mesh: TriMesh::new(positions, triangles, &Limits::DEFAULT).unwrap(),
@@ -1427,6 +1523,7 @@ mod tests {
             opacity: 0.0,
             cover: None,
             lamp: false,
+            surface: None,
         });
         let share = light(&glazed) / light(&open);
         // Counted twice, the light of the sky would nearly double.
@@ -1445,6 +1542,85 @@ mod tests {
         let floor = at(&picture(&scene), 20, 36);
         assert!(floor[1] > floor[0] + 40, "{floor:?}");
         assert!(Backdrop::read(&file).is_err());
+    }
+
+    /// The mean light of many paths along one ray.
+    fn seen(scene: &Scene, from: V, to: V) -> V {
+        let tracer = Tracer {
+            scene,
+            tree: Tree::new(&scene.mesh),
+            panes: Panes::new(scene),
+            heaven: Heaven::new(unit(scene.sun), &scene.air),
+        };
+        (0..4000).fold([0.0; 3], |sum, path| {
+            let (light, _) = tracer.path(from, unit(sub(to, from)), None, &mut Dice::new(1, path));
+            add(sum, mul(light, 1.0 / 4000.0))
+        })
+    }
+
+    fn surface(roughness: f64, metallic: f64) -> Option<Surface> {
+        Some(Surface {
+            roughness,
+            metallic,
+            emission: 0.0,
+        })
+    }
+
+    #[test]
+    fn a_smooth_metal_mirrors_a_bright_patch_where_plaster_does_not() {
+        // Night, and a glowing back wall; the eye looks down at the floor in front of it.
+        let mut scene = room(Vec::new(), [0.0, 0.0, -1.0]);
+        let mut glowing = scene.skins[0].clone();
+        glowing.surface = Some(Surface {
+            roughness: 1.0,
+            metallic: 0.0,
+            emission: 1.0,
+        });
+        scene.skins.push(glowing);
+        scene.skin_of[4..6].fill(2);
+        let floor = |scene: &mut Scene, skin| {
+            scene.skins.push(scene.skins[0].clone());
+            let own = scene.skins.len() - 1;
+            scene.skins[own].surface = skin;
+            scene.skin_of[0..2].fill(u32::try_from(own).unwrap());
+            bright(seen(scene, [2.0, 0.5, 1.5], [2.0, 2.5, 0.0]))
+        };
+        let metal = floor(&mut scene, surface(0.05, 1.0));
+        let plaster = floor(&mut scene, surface(0.9, 0.0));
+        assert!(metal > 2.0 * plaster, "{metal} {plaster}");
+    }
+
+    #[test]
+    fn a_white_face_in_even_light_gives_back_no_more_than_it_gets() {
+        let c = Point3::new;
+        let floor = [
+            c(-9.0, -9.0, 0.0),
+            c(9.0, -9.0, 0.0),
+            c(9.0, 9.0, 0.0),
+            c(-9.0, 9.0, 0.0),
+        ];
+        let mut scene = room(Vec::new(), [0.0, 0.0, -1.0]);
+        scene.mesh =
+            TriMesh::new(floor.to_vec(), vec![[0, 1, 2], [0, 2, 3]], &Limits::DEFAULT).unwrap();
+        scene.skin_of = vec![0, 0];
+        scene.skins[0].color = [1.0; 3];
+        let file = std::env::temp_dir().join(format!("ab-furnace-{}.png", std::process::id()));
+        let even = image::RgbImage::from_pixel(64, 32, image::Rgb([180, 180, 180]));
+        even.save(&file).unwrap();
+        scene.air.picture = Some(Arc::new(Backdrop::read(&file).unwrap()));
+        std::fs::remove_file(&file).unwrap();
+        let sky = bright(Heaven::new(unit(scene.sun), &scene.air).from([0.0, 0.0, 1.0]));
+        for (roughness, metallic) in [(0.05, 0.0), (0.9, 0.0), (0.05, 1.0), (0.9, 1.0)] {
+            scene.skins[0].surface = surface(roughness, metallic);
+            // Looked at from above and at a flat angle.
+            for to in [[0.1, 0.0, 0.0], [5.0, 0.0, 0.0]] {
+                let back = bright(seen(&scene, [0.0, 0.0, 1.0], to)) / sky;
+                assert!(
+                    (0.3..1.02).contains(&back),
+                    "{roughness} {metallic} {to:?} {back}"
+                );
+            }
+        }
     }
 
     #[test]
