@@ -308,7 +308,7 @@ fn each_plan_of_a_renovation_sees_the_walls_of_its_time() {
         .collect();
     assert_eq!(copies.len(), 2);
     for copy in copies.iter().chain([&s]) {
-        archbuilder_model::room::of_storey(copy, storey);
+        let _ = archbuilder_model::room::of_storey(copy, storey);
     }
     for copy in copies.iter().chain([&s]) {
         assert!(archbuilder_model::room::of_storey_ready(copy, storey).is_some());
