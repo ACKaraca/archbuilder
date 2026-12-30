@@ -149,7 +149,13 @@ fn every_label_of_the_toolbar_and_the_commands_is_in_both_catalogs() {
     }
     for tab in archbuilder::chrome::command_tabs() {
         ids.push(tab.label);
-        ids.extend(tab.groups.into_iter().map(|g| g.label));
+        // The group of a drawing tab has no name: each part of its panel has its own.
+        ids.extend(
+            tab.groups
+                .into_iter()
+                .map(|g| g.label)
+                .filter(|label| !label.is_empty()),
+        );
     }
     ids.extend(
         [

@@ -360,19 +360,22 @@ fn sketch(ui: &mut Ui, r: &Range, say: &Say<'_>) {
     let accent = t.colors.accent;
     band(r.top, r.bottom, accent.gamma_multiply(0.25));
     band(r.bottom, r.depth, accent.gamma_multiply(0.1));
+    // From the lowest plane up: a name that would lie on the one below it goes above that.
+    let mut below = f32::INFINITY;
     for (z, label, width) in [
-        (r.top, &TOP, 1.0),
-        (r.cut, &CUT, 2.5),
-        (r.bottom, &BOTTOM, 1.0),
         (r.depth, &DEPTH, 1.0),
+        (r.bottom, &BOTTOM, 1.0),
+        (r.cut, &CUT, 2.5),
+        (r.top, &TOP, 1.0),
     ] {
+        below = y(z).min(below - row * 0.5);
         painter.hline(
             rect.left()..=right,
             y(z),
             egui::Stroke::new(width, t.colors.text_muted),
         );
         painter.text(
-            egui::pos2(right + 6.0, y(z)),
+            egui::pos2(right + 6.0, below),
             egui::Align2::LEFT_CENTER,
             say.text(label),
             egui::TextStyle::Small.resolve(ui.style()),

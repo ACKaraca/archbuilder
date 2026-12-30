@@ -1947,7 +1947,7 @@ what is missing**. **Expect:** signs over the exits, lights along the corridor, 
 10. Choose the style **Realistic**. **Expect:** metal, glass and wood look like themselves. Press **Render**.
 11. Start the wall tool. **Expect:** Properties says **New walls**; change the height there and draw. Choose the plan in the list at the top.
     **Expect:** the settings of the plan. Try each shape of the tab.
-12. Press **Edit Type**, open the layers, add one and press **Apply**. **Expect:** all walls of the type change; one undo.
+12. Press **Edit Type**, open the layers, add one, go **Back to the Type** and press **Apply**. **Expect:** all walls of the type change; one undo.
 
 ### 5.136 An element made in place
 
