@@ -72,8 +72,8 @@ fn a_plant_room_takes_its_machines() {
         one.map_or(0, |p| p["count"].as_u64().unwrap())
     };
     let boilers = report["heating"]["boilers"].as_u64().unwrap();
-    let pumps = count("fittings", "circulator") + count("fittings_left_out", "circulator");
-    assert_eq!(pumps, boilers, "{made}");
+    assert_eq!(count("fittings", "circulator"), boilers, "{made}");
+    assert_eq!(count("fittings", "strainer"), boilers, "{made}");
     assert!(count("fittings", "ball_valve") >= 3, "{made}");
     // The chimney goes up outside and ends a meter over the building.
     let chimney = &made["chimney"];

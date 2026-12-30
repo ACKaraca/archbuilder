@@ -310,10 +310,7 @@ fn plumb(ctx: &mut Context<'_>, storey: ObjectId, machines: &[Standing]) -> Resu
         }
     };
     let (cold, supply, back) = (Class::ColdWater, Class::HeatingSupply, Class::HeatingReturn);
-    group(of("water_tank", cold, "out"), of("booster_set", cold, "in"));
-    let mut takers = of("hot_water_store", cold, "in");
-    takers.extend(of("boiler", cold, "in"));
-    group(takers, of("booster_set", cold, "out"));
+    // The heating pipes first, side by side over the machines; the cold water finds its way after.
     let mut stores = of("hot_water_store", supply, "in");
     let mut boilers = of("boiler", supply, "out");
     boilers.extend(stores.drain(1.min(stores.len())..));
@@ -323,6 +320,10 @@ fn plumb(ctx: &mut Context<'_>, storey: ObjectId, machines: &[Standing]) -> Resu
     boilers.extend(of("expansion_vessel", back, "both"));
     boilers.extend(stores.drain(1.min(stores.len())..));
     group(boilers, stores);
+    group(of("water_tank", cold, "out"), of("booster_set", cold, "in"));
+    let mut takers = of("hot_water_store", cold, "in");
+    takers.extend(of("boiler", cold, "in"));
+    group(takers, of("booster_set", cold, "out"));
 
     let mut router = Router::new(&snapshot, &Network::of(&snapshot));
     for m in machines {

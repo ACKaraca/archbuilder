@@ -400,6 +400,10 @@ fn tanks(store: f64, high: f64) -> Vec<Vec<Machine>> {
     out
 }
 
+/// The space beside a boiler, in meters: for the valves, the strainer and the pump in the pipes to
+/// the next machine, and where that does not fit just enough to stand.
+const BESIDE_BOILER: [f64; 2] = [0.8, 0.1];
+
 /// The machines of `plant` with their places in `room` on `storey`: the first set of tanks that
 /// fits with all the rest, else the set that leaves the least out.
 #[must_use]
@@ -431,7 +435,10 @@ pub fn lay(snapshot: &Snapshot, storey: ObjectId, room: &Entry, plant: &Plant) -
         sets
     };
     let mut best: Option<(usize, Vec<Machine>)> = None;
-    for tanks in sets {
+    let tries = BESIDE_BOILER
+        .iter()
+        .flat_map(|beside| sets.iter().map(move |tanks| (*beside, tanks.clone())));
+    for (beside, tanks) in tries {
         let mut all: Vec<Machine> = tanks.into_iter().chain(rest.iter().copied()).collect();
         let things: Vec<Thing> = all
             .iter()
@@ -439,7 +446,11 @@ pub fn lay(snapshot: &Snapshot, storey: ObjectId, room: &Entry, plant: &Plant) -
                 width: m.size[0],
                 depth: m.size[1],
                 front: if m.family == "boiler" { 0.8 } else { 0.6 },
-                side: if m.family == "water_tank" { 0.3 } else { 0.1 },
+                side: match m.family {
+                    "water_tank" => 0.3,
+                    "boiler" => beside,
+                    _ => 0.1,
+                },
             })
             .collect();
         let seats = along_walls(snapshot, storey, room, &things);
