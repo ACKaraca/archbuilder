@@ -10,6 +10,7 @@
 //! change, and become one `archbuilder.type.set` on Apply, so every object of the type changes
 //! with it in one undo step.
 
+use arc_app::application::TabId;
 use arc_app::shell::{Action, Panel, PanelContext};
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
@@ -220,6 +221,9 @@ const NAME: Message = Message {
 };
 const RENAME: Message = Message {
     message_id: "ab-types-rename",
+};
+const AT_ONCE: Message = Message {
+    message_id: "ab-types-at-once",
 };
 const DUPLICATE: Message = Message {
     message_id: "ab-types-duplicate",
@@ -978,13 +982,39 @@ pub struct TypePanel {
     layers_open: bool,
 }
 
+thread_local! {
+    /// The type window asked for, and the tab whose document it edits. The viewport draws it, so
+    /// it stays while the Properties panel is closed.
+    static OPEN: std::cell::RefCell<Option<(TabId, TypeWindow)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Opens the type window of `tab` on the type `id`.
+pub(crate) fn open_window(tab: TabId, kind: TypeKind, id: ObjectId) {
+    OPEN.set(Some((tab, TypeWindow::new(kind, id))));
+}
+
+/// Draws the type window while it is open and its tab is shown.
+pub(crate) fn show_window(ui: &Ui, cx: &mut PanelContext<'_>) {
+    let Some((tab, mut window)) = OPEN.take() else {
+        return;
+    };
+    let open = cx.tab != Some(tab) || window.show(ui, cx);
+    // An opening asked for while it drew wins over the window just drawn.
+    OPEN.with_borrow_mut(|slot| {
+        if open && slot.is_none() {
+            *slot = Some((tab, window));
+        }
+    });
+}
+
 /// The window that edits a type: the type panel beside a large preview of the type as edited.
-pub(crate) struct TypeWindow {
+struct TypeWindow {
     panel: TypePanel,
 }
 
 impl TypeWindow {
-    pub(crate) fn new(kind: TypeKind, id: ObjectId) -> Self {
+    fn new(kind: TypeKind, id: ObjectId) -> Self {
         Self {
             panel: TypePanel {
                 kind: Some(kind),
@@ -996,7 +1026,7 @@ impl TypeWindow {
     }
 
     /// Draws the window; false once it was closed.
-    pub(crate) fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) -> bool {
+    fn show(&mut self, ui: &Ui, cx: &mut PanelContext<'_>) -> bool {
         let Some(tab) = cx.tab.and_then(|t| cx.app.tab(t).ok()) else {
             return false;
         };
@@ -1009,6 +1039,7 @@ impl TypeWindow {
             .resizable(true)
             .default_size([720.0, 520.0])
             .show(ui.ctx(), |ui| {
+                kit::muted(ui, say(cx.localize, &AT_ONCE, &[]));
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(240.0);

@@ -4,11 +4,11 @@
 //! values its type decides read-only. An edit becomes an
 //! intent for `archbuilder.property.set`.
 
-use arc_app::shell::{Action, Panel, PanelContext};
+use arc_app::shell::{Action, Panel, PanelContext, ShellAction};
 use arc_base::Dimension;
 use arc_doc::schema::FieldDecl;
 use arc_doc::{Bound, Object, Snapshot, Value, ValueType};
-use arc_ui::egui::{ScrollArea, Ui};
+use arc_ui::egui::{Align, Layout, ScrollArea, Ui};
 use arc_ui::{
     GridContext, Intent, Localize, PropertyGrid, PropertyModel, PropertyObject, PropertyRow,
     Shown as Mixture,
@@ -6960,17 +6960,20 @@ fn view_name(snapshot: &Snapshot, localize: &dyn Localize, id: arc_base::ObjectI
 
 /// The choice between what the palette follows and the open view.
 fn view_switch(ui: &mut Ui, first: &str, second: &str, view: &mut bool) {
-    kit::padded(ui, |ui| {
-        kit::combo("archbuilder-properties-shows")
-            .width(ui.available_width())
-            .selected_text(if *view { second } else { first })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(view, false, first);
-                ui.selectable_value(view, true, second);
-            });
-    });
+    kit::combo("archbuilder-properties-shows")
+        .width(ui.available_width())
+        .selected_text(if *view { second } else { first })
+        .show_ui(ui, |ui| {
+            ui.selectable_value(view, false, first);
+            ui.selectable_value(view, true, second);
+        });
 }
 
+const OWN_WINDOW: Message = Message {
+    message_id: "ab-prop-own-window",
+};
+/// Where the palette opens in a window of its own: larger than its place beside the drawing.
+const OWN_WINDOW_RECT: [f32; 4] = [120.0, 60.0, 640.0, 760.0];
 const EDIT_TYPE: Message = Message {
     message_id: "ab-types-edit",
 };
@@ -6983,8 +6986,6 @@ pub struct PropertiesPanel {
     /// The running tool and the selection the choice at the top belongs to, and whether it asks
     /// for the open view instead.
     switched: (Switch, bool),
-    /// The type window opened from the heading.
-    window: Option<crate::type_panel::TypeWindow>,
 }
 
 /// What the choice at the top of the palette stands for.
@@ -7121,12 +7122,6 @@ impl Panel for PropertiesPanel {
         };
         let snapshot = tab.document().snapshot();
         let mut selected = view.selection().to_vec();
-        // The window shows over everything, so it is drawn whatever the palette shows.
-        if let Some(window) = &mut self.window
-            && !window.show(ui, cx)
-        {
-            self.window = None;
-        }
         let running = cx.tab.and_then(crate::running::read);
         // A tool of one command, unless an element tool runs.
         let one = cx
@@ -7147,26 +7142,46 @@ impl Panel for PropertiesPanel {
             })
             .into_iter()
             .collect();
-        if running.is_some() || one.is_some() || !selected.is_empty() {
-            let first = match (&running, &one) {
-                (Some(run), _) => running_view::heading(cx.localize, run.kind),
-                (None, Some((heading, _))) => heading.clone(),
-                (None, None) => selection_name(&snapshot, cx.localize, &selected),
-            };
-            let second = storey_view
-                .first()
-                .map(|id| view_name(&snapshot, cx.localize, *id));
-            match second {
-                Some(second) => view_switch(ui, &first, &second, &mut self.switched.1),
-                None if running.is_some() || one.is_some() => kit::padded(ui, |ui| {
-                    ui.label(arc_ui::fonts::title(first));
-                }),
-                None => {}
+        // What is shown, and the button that gives the palette a larger window of its own.
+        let first = match (&running, &one) {
+            (Some(run), _) => Some(running_view::heading(cx.localize, run.kind)),
+            (None, Some((heading, _))) => Some(heading.clone()),
+            (None, None) if !selected.is_empty() => {
+                Some(selection_name(&snapshot, cx.localize, &selected))
             }
-        }
+            (None, None) => None,
+        };
+        let second = storey_view
+            .first()
+            .map(|id| view_name(&snapshot, cx.localize, *id));
+        let own_window = say(cx.localize, &OWN_WINDOW);
+        let tooled = running.is_some() || one.is_some();
+        kit::padded(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if kit::tool(ui, "external-link", &own_window, true).clicked() {
+                        cx.actions.push(Action::Shell(ShellAction::FloatPanel(
+                            crate::PROPERTIES.to_owned(),
+                            OWN_WINDOW_RECT,
+                        )));
+                    }
+                    match (&first, &second) {
+                        (Some(first), Some(second)) => {
+                            view_switch(ui, first, second, &mut self.switched.1);
+                        }
+                        (Some(first), None) if tooled => {
+                            ui.label(arc_ui::fonts::title(first.clone()));
+                        }
+                        _ => {}
+                    }
+                });
+            });
+        });
         if let Some(run) = running.filter(|_| !self.switched.1) {
             if let Some((kind, id)) = running_view::show(ui, cx, &mut self.grid, &snapshot, &run) {
-                self.window = Some(crate::type_panel::TypeWindow::new(kind, id));
+                if let Some(tab) = cx.tab {
+                    crate::type_panel::open_window(tab, kind, id);
+                }
             }
             return;
         }
@@ -7269,7 +7284,9 @@ impl Panel for PropertiesPanel {
                     let size = arc_ui::egui::Vec2::new(row * 2.0, row * 1.5);
                     picture::picture(ui, size, kind, &object, &snapshot);
                     if ui.button(edit).clicked() {
-                        self.window = Some(crate::type_panel::TypeWindow::new(kind, id));
+                        if let Some(tab) = cx.tab {
+                            crate::type_panel::open_window(tab, kind, id);
+                        }
                     }
                 });
             });

@@ -325,6 +325,11 @@ impl Ui {
     }
 
     /// A rectangle of four walls, typed, ending the chain with Escape.
+    /// Takes a panel out of the window.
+    pub fn close_panel(&mut self, id: &str) {
+        self.shell.layout_mut().close(id).unwrap();
+    }
+
     pub fn draw_walls(&mut self) {
         self.line("wall");
         for point in ["0,0", "4,0", "4,3", "0,3", "0,0"] {
