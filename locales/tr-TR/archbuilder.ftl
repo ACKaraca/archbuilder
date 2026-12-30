@@ -528,6 +528,7 @@ ab-types-eave-square = Eğime dik
 ab-types-eave-two-cut-plumb = Çift kesim, çekül
 ab-types-eave-two-cut-square = Çift kesim, dik
 ab-types-layers = Katmanlar
+ab-types-layers-back = Tipe dön
 ab-types-core = Çekirdek
 ab-types-function = İşlev
 ab-types-material = Malzeme

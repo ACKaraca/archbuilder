@@ -111,6 +111,7 @@ fn a_library_material_of_a_layer_comes_in_with_apply_and_not_with_cancel() {
             ui.frame(vec![wheel(-40.0)], Vec::new());
         }
         click_text(ui, new);
+        ui.choose("Back to the Type");
     };
     take(&mut ui);
     assert_eq!(count(&ui), before, "a draft adds nothing");

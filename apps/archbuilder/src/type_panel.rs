@@ -313,6 +313,9 @@ const EAVE_LABELS: [(RafterCut, Message); 4] = [
         },
     ),
 ];
+const LAYERS_BACK: Message = Message {
+    message_id: "ab-types-layers-back",
+};
 const LAYERS_HEADING: Message = Message {
     message_id: "ab-types-layers",
 };
@@ -1017,6 +1020,8 @@ pub struct TypePanel {
     /// The window was closed by OK or Cancel.
     close: bool,
     layers_open: bool,
+    /// The frames in which it still has to come to the front.
+    layers_rise: u8,
 }
 
 thread_local! {
@@ -1642,6 +1647,7 @@ impl TypePanel {
                         if self.window {
                             if ui.button(say(localize, &EDIT_LAYERS, &[])).clicked() {
                                 self.layers_open = true;
+                                self.layers_rise = 2;
                             }
                         } else {
                             layers(ui, localize, &snapshot, draft, kind);
@@ -1687,13 +1693,24 @@ impl TypePanel {
             });
         if self.layers_open && kind.layered() {
             // The same draft as the type window's: closing returns to it.
-            let mut open = true;
+            let (mut open, mut back) = (true, false);
+            // Opened again, it would stand behind the window just clicked, which rises in the
+            // frame of the click: this one rises in the next.
+            if self.layers_rise > 0 {
+                self.layers_rise -= 1;
+                let layer = egui::LayerId::new(egui::Order::Middle, layers_window());
+                ui.ctx().move_to_top(layer);
+                ui.ctx().request_repaint();
+            }
             egui::Window::new(say(localize, &LAYERS_HEADING, &[]))
-                .id(egui::Id::unique("archbuilder-layers-window"))
+                .id(layers_window())
                 .open(&mut open)
                 .resizable(true)
                 .default_size([640.0, 460.0])
+                .default_pos(ui.ctx().content_rect().center() - egui::vec2(320.0, 230.0))
                 .show(ui.ctx(), |ui| {
+                    // It lies over the type window, whose buttons apply what is changed here.
+                    back = kit::primary(ui, &say(localize, &LAYERS_BACK, &[]), true).clicked();
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(220.0);
@@ -1722,7 +1739,7 @@ impl TypePanel {
                         });
                     });
                 });
-            self.layers_open = open;
+            self.layers_open = open && !back;
         }
         match order {
             Some(Order::Duplicate) => {
@@ -1738,6 +1755,11 @@ impl TypePanel {
         }
         cx.actions.extend(actions.into_iter().map(Action::Intent));
     }
+}
+
+/// The identifier of the window of the layers.
+fn layers_window() -> egui::Id {
+    egui::Id::unique("archbuilder-layers-window")
 }
 
 /// The kind of types the panel shows.

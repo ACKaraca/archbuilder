@@ -167,6 +167,7 @@ fn the_type_window_outlives_the_properties_panel_and_applies_layers_in_one_step(
     ui.frame(vec![select_all], Vec::new());
     ui.frame(vec![egui::Event::Text("320".into())], Vec::new());
     ui.key(egui::Key::Enter);
+    ui.choose("Back to the Type");
     ui.choose("Apply");
     assert!((total(&ui) - 0.32).abs() < 1.0e-9, "{}", total(&ui));
     ui.menu("app.edit.undo");
