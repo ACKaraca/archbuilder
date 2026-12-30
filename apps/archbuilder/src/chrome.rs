@@ -1231,12 +1231,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
-                        message_id: "ab-group-site",
-                    },
-                    vec![],
-                ),
-                group(
-                    Message {
                         message_id: "ab-group-datum",
                     },
                     vec![

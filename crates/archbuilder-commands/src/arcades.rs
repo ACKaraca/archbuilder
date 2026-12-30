@@ -221,7 +221,7 @@ fn shape(arcade: &Arcade, def: &mut Definition) -> Result<()> {
         let slot = match body.part {
             Part::Column => "Columns",
             Part::Wall => "Masonry",
-            Part::Roof => "Roof",
+            Part::Roof => "Slab",
         };
         if body.flat {
             prism(def, body.outline, body.span, slot);

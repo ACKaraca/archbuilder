@@ -29,6 +29,20 @@ pub fn color(slot: &str) -> Color {
             a: 0.35,
         };
     }
+    // What is built of stone or concrete looks like it.
+    let stone = match slot {
+        "Masonry" | "Columns" => Some(0.72),
+        "Concrete" | "Slab" => Some(0.55),
+        _ => None,
+    };
+    if let Some(v) = stone {
+        return Color {
+            r: v,
+            g: v * 0.97,
+            b: v * 0.9,
+            a: 1.0,
+        };
+    }
     let h = slot
         .bytes()
         .fold(7_u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
