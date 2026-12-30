@@ -10,7 +10,7 @@ use arc_mesh::TriMesh;
 use arc_view::{Geometry, Part, ViewDirection, ViewResult};
 
 use super::join_key;
-use crate::material::Library;
+use crate::material::{Library, Pattern};
 use crate::texture::Texture;
 
 /// The sub-object keys of the parts that carry the joints of an element, one for each part.
@@ -114,6 +114,21 @@ impl Bond {
             | Texture::Grass
             | Texture::Picture => return None,
         })
+    }
+}
+
+impl Bond {
+    /// The lines of a surface pattern and the size of one repeat in meters; `None` for a
+    /// pattern that draws none on a face.
+    fn of_pattern(pattern: Pattern) -> Option<(Self, P2)> {
+        let texture = match pattern {
+            Pattern::Brick => Texture::Brick,
+            Pattern::Tile => Texture::Tile,
+            Pattern::Wood => Texture::Planks,
+            Pattern::Steel => Texture::Seam,
+            _ => return None,
+        };
+        Some((Self::of(texture)?, texture.size()))
     }
 }
 
@@ -227,7 +242,11 @@ impl Surfaces {
         let by_key = library
             .iter()
             .filter_map(|(_, m)| {
-                let [wide, high] = m.texture.size();
+                // The joints of the texture lie where 3D has them; a material without any
+                // shows those of its surface pattern.
+                let (bond, [wide, high]) = Bond::of(m.texture)
+                    .map(|b| (b, m.texture.size()))
+                    .or_else(|| Bond::of_pattern(m.extra.surface_pattern))?;
                 let factor = if m.texture_size > 0.0 {
                     m.texture_size / wide
                 } else {
@@ -236,7 +255,7 @@ impl Surfaces {
                 Some((
                     join_key(&m.name),
                     Joints {
-                        bond: Bond::of(m.texture)?,
+                        bond,
                         size: [wide * factor, high * factor],
                         turn: m.texture_angle.sin_cos(),
                     },

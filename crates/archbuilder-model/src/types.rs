@@ -5367,6 +5367,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         MATERIAL => vec![
             crate::material::texture_fields(),
             vec![crate::material::vapor_field()],
+            crate::material::library_fields(),
         ],
         SCHEDULE => vec![
             crate::schedule::rule_fields(),

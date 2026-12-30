@@ -67,6 +67,7 @@ fn windows(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::publish_window::show(ui, cx);
     crate::macro_window::show(ui, cx);
     crate::library_window::show(ui, cx);
+    crate::material_browser::show(ui, cx);
     crate::targets_window::show(ui, cx);
     crate::permit_window::show(ui, cx);
     crate::numbering_window::show(ui, cx);

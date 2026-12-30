@@ -3142,6 +3142,17 @@ fn built_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-materials-browser",
+                            },
+                            Some(Message {
+                                message_id: "ab-materials-browser-hint",
+                            }),
+                            crate::shortcuts::ui::MATERIAL_BROWSER,
+                            "materials",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-materials-from-types",
                             },
                             None,

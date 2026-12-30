@@ -1,20 +1,24 @@
-//! The commands of materials: `archbuilder.material.create`, `set`, `delete`, `create_missing`
-//! (a material for every layer material that has none, its graphics guessed from the name) and
-//! `list` (read-only). A layer refers to a material by name, so renaming a material also renames
-//! it in every type that uses it, and a material that a type uses is not deleted. Each change is
-//! one transaction.
+//! The commands of materials: `archbuilder.material.create`, `set`, `duplicate`, `delete`,
+//! `add_from_library`, `create_missing` (a material for every layer material that has none, its
+//! graphics guessed from the name) and `list` (read-only). A layer refers to a material by name,
+//! so renaming a material also renames it in every type that uses it, and a material that is used
+//! is deleted only with another to take its place. Each change is one transaction.
 
 use arc_base::{Color, Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::element_type::Layers;
-use archbuilder_model::material::{self, Class, Library, Material, Pattern};
+use archbuilder_model::material::{
+    self, Class, EXTRA_NUMBERS, EXTRA_TEXTS, Library, Material, Pattern,
+};
+use archbuilder_model::materials;
 use archbuilder_model::names;
 use archbuilder_model::spatial;
 use archbuilder_model::texture::{self, Texture};
 use archbuilder_model::types::{self, MATERIAL};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as Json, json};
 
 use crate::error::codes;
 use crate::structure::{create, ensure_valid, expect};
@@ -32,6 +36,12 @@ pub const MATERIAL_SET: &str = "archbuilder.material.set";
 pub const MATERIAL_DELETE: &str = "archbuilder.material.delete";
 /// The identifier of the command that makes the materials that layers name.
 pub const MATERIAL_CREATE_MISSING: &str = "archbuilder.material.create_missing";
+/// The identifier of the command that copies a material.
+pub const MATERIAL_DUPLICATE: &str = "archbuilder.material.duplicate";
+/// The identifier of the command that takes materials of the library into the project.
+pub const MATERIAL_ADD_FROM_LIBRARY: &str = "archbuilder.material.add_from_library";
+/// The most library materials taken at once.
+const MAX_ADDED: usize = 500;
 /// The identifier of the list-materials command.
 pub const MATERIAL_LIST: &str = "archbuilder.material.list";
 
@@ -45,8 +55,10 @@ macro_rules! with_values {
         #[serde(deny_unknown_fields)]
         pub struct $name {
             $($(#[$own_meta])* pub $own: $own_type,)*
-            /// The class: generic, concrete, masonry, metal, wood, insulation, gypsum, glass, earth or
-            /// finish. Its usual graphics and physical values are the start of a new material.
+            /// The class: generic, concrete, masonry, metal, wood, insulation, gypsum, glass, earth,
+            /// finish, ceiling, ceramic, textile, flooring, gas, liquid, misc, paint, plaster,
+            /// plastic, stone, tile or membrane. Its usual graphics and physical values are the start
+            /// of a new material.
             #[serde(default)]
             pub class: Option<String>,
             /// The shading color, `#rrggbb`.
@@ -102,6 +114,71 @@ macro_rules! with_values {
             /// its class and name.
             #[serde(default)]
             pub vapor_resistance: Option<f64>,
+            /// The color of shaded views, `#rrggbb`; empty text takes the color of the appearance.
+            #[serde(default)]
+            pub shading_color: Option<String>,
+            /// The pattern on the faces that are seen, named like a cut pattern.
+            #[serde(default)]
+            pub surface_pattern: Option<String>,
+            /// The color of the surface pattern, `#rrggbb`; empty text takes none.
+            #[serde(default)]
+            pub surface_color: Option<String>,
+            /// Whether it shines as a metal.
+            #[serde(default)]
+            pub metallic: Option<bool>,
+            /// The strength of the relief, 0 to 1.
+            #[serde(default)]
+            pub bump: Option<f64>,
+            /// The light it gives off, cd per square meter.
+            #[serde(default)]
+            pub emission: Option<f64>,
+            /// The thermal emissivity, 0 to 1.
+            #[serde(default)]
+            pub emissivity: Option<f64>,
+            /// The porosity, 0 to 1.
+            #[serde(default)]
+            pub porosity: Option<f64>,
+            /// The elastic modulus in MPa.
+            #[serde(default)]
+            pub elastic_modulus: Option<f64>,
+            /// The characteristic strength in MPa.
+            #[serde(default)]
+            pub strength: Option<f64>,
+            /// The thermal expansion in millionths per kelvin.
+            #[serde(default)]
+            pub thermal_expansion: Option<f64>,
+            /// Who makes it.
+            #[serde(default)]
+            #[schemars(length(max = 256))]
+            pub manufacturer: Option<String>,
+            /// The model of the product.
+            #[serde(default)]
+            #[schemars(length(max = 256))]
+            pub product_model: Option<String>,
+            /// A web address.
+            #[serde(default)]
+            #[schemars(length(max = 512))]
+            pub url: Option<String>,
+            /// The mark in drawings and schedules.
+            #[serde(default)]
+            #[schemars(length(max = 64))]
+            pub mark: Option<String>,
+            /// Comments.
+            #[serde(default)]
+            #[schemars(length(max = 2048))]
+            pub comments: Option<String>,
+            /// Words it is found by.
+            #[serde(default)]
+            #[schemars(length(max = 512))]
+            pub keywords: Option<String>,
+            /// Where its values come from.
+            #[serde(default)]
+            #[schemars(length(max = 256))]
+            pub source: Option<String>,
+            /// The key of the library material it was copied from.
+            #[serde(default)]
+            #[schemars(length(max = 64))]
+            pub library_key: Option<String>,
         }
 
         impl $name {
@@ -124,6 +201,31 @@ macro_rules! with_values {
                     texture_size: self.texture_size,
                     texture_angle: self.texture_angle,
                     vapor_resistance: self.vapor_resistance,
+                    shading_color: self.shading_color.as_deref(),
+                    surface_pattern: self.surface_pattern.as_deref(),
+                    surface_color: self.surface_color.as_deref(),
+                    metallic: self.metallic,
+                    // In the order of `EXTRA_NUMBERS`.
+                    numbers: [
+                        self.bump,
+                        self.emission,
+                        self.emissivity,
+                        self.porosity,
+                        self.elastic_modulus,
+                        self.strength,
+                        self.thermal_expansion,
+                    ],
+                    // In the order of `EXTRA_TEXTS`.
+                    texts: [
+                        self.manufacturer.as_deref(),
+                        self.product_model.as_deref(),
+                        self.url.as_deref(),
+                        self.mark.as_deref(),
+                        self.comments.as_deref(),
+                        self.keywords.as_deref(),
+                        self.source.as_deref(),
+                        self.library_key.as_deref(),
+                    ],
                 }
             }
         }
@@ -149,6 +251,12 @@ struct Values<'a> {
     texture_size: Option<f64>,
     texture_angle: Option<f64>,
     vapor_resistance: Option<f64>,
+    shading_color: Option<&'a str>,
+    surface_pattern: Option<&'a str>,
+    surface_color: Option<&'a str>,
+    metallic: Option<bool>,
+    numbers: [Option<f64>; EXTRA_NUMBERS.len()],
+    texts: [Option<&'a str>; EXTRA_TEXTS.len()],
 }
 
 with_values!(
@@ -180,6 +288,43 @@ pub struct DeleteMaterial {
     /// The material: its identifier or its name.
     #[schemars(length(min = 1, max = 256))]
     pub material: String,
+    /// The material that takes its place where it is used; needed when it is used.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub replacement: Option<String>,
+}
+
+/// Parameters of `archbuilder.material.duplicate`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DuplicateMaterial {
+    /// The material: its identifier or its name.
+    #[schemars(length(min = 1, max = 256))]
+    pub material: String,
+    /// The name of the copy; absent is a free one after the material.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub name: Option<String>,
+}
+
+/// Parameters of `archbuilder.material.add_from_library`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddFromLibrary {
+    /// The keys of the library materials.
+    pub keys: Vec<String>,
+    /// The language of the names: `en` (default) or `tr`.
+    #[serde(default)]
+    pub language: String,
+}
+
+/// The materials of the project that stand for the library materials asked for.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MaterialsAdded {
+    /// The materials, in the order of the keys.
+    pub materials: Vec<IdParam>,
+    /// How many of them were made now.
+    pub created: usize,
 }
 
 /// Parameters of the material commands that take none.
@@ -311,11 +456,39 @@ fn apply(out: &mut Material, v: &Values<'_>) -> Result<()> {
             .find(|p| p.name() == pattern)
             .ok_or_else(|| Error::new(codes::MATERIAL_VALUE).with_arg("field", "cut_pattern"))?;
     }
-    if let Some(color) = v.cut_color {
-        out.cut_color = match color.trim() {
-            "" => None,
-            c => Some(parse_color(c)?),
-        };
+    for (given, color) in [
+        (v.cut_color, &mut out.cut_color),
+        (v.shading_color, &mut out.extra.shading_color),
+        (v.surface_color, &mut out.extra.surface_color),
+    ] {
+        if let Some(text) = given {
+            *color = match text.trim() {
+                "" => None,
+                c => Some(parse_color(c)?),
+            };
+        }
+    }
+    if let Some(pattern) = v.surface_pattern {
+        out.extra.surface_pattern = Pattern::ALL
+            .into_iter()
+            .find(|p| p.name() == pattern)
+            .ok_or_else(|| {
+                Error::new(codes::MATERIAL_VALUE).with_arg("field", "surface_pattern")
+            })?;
+    }
+    if let Some(metallic) = v.metallic {
+        out.extra.metallic = metallic;
+    }
+    for ((name, range, at), given) in EXTRA_NUMBERS.into_iter().zip(v.numbers) {
+        number(name, range, given, at(&mut out.extra))?;
+    }
+    for ((name, most, at), given) in EXTRA_TEXTS.into_iter().zip(v.texts) {
+        if let Some(text) = given {
+            if text.len() as u64 > most {
+                return Err(Error::new(codes::MATERIAL_VALUE).with_arg("field", name));
+            }
+            text.trim().clone_into(at(&mut out.extra));
+        }
     }
     number(
         "transparency",
@@ -411,33 +584,154 @@ pub fn find(snapshot: &Snapshot, text: &str) -> Result<ObjectId> {
         .ok_or_else(|| Error::new(codes::KIND_MISMATCH).with_arg("expected", MATERIAL))
 }
 
-pub(crate) fn add(ctx: &mut Context<'_>, material: &Material) -> Result<ObjectId> {
+/// Makes the record of `material` in the project.
+///
+/// # Errors
+/// The errors of the transaction.
+pub fn add(ctx: &mut Context<'_>, material: &Material) -> Result<ObjectId> {
     let owner = crate::element_type::project(ctx.snapshot())?;
     let id = create(ctx, MATERIAL, Some(owner), material.values())?;
-    if material.vapor_resistance > 0.0 {
-        hold_vapor(ctx, id, material.vapor_resistance)?;
+    for (field, value) in material.late_values() {
+        if value.is_some() {
+            ctx.txn()?.modify(id, FieldPath::new(field), value)?;
+        }
     }
     Ok(id)
 }
 
-/// Writes what holds vapor back, which stands behind the picture in the record.
-fn hold_vapor(ctx: &mut Context<'_>, id: ObjectId, factor: f64) -> Result<()> {
-    let value = Some(Value::F64(factor));
-    ctx.txn()?
-        .modify(id, FieldPath::new("vapor_resistance"), value)?;
+/// Writes `new` over the material `id`, but for its picture and its uses; only what differs.
+///
+/// # Errors
+/// The errors of the transaction.
+pub fn write(ctx: &mut Context<'_>, id: ObjectId, new: &Material) -> Result<()> {
+    let object = expect(ctx.snapshot(), id, MATERIAL)?;
+    let names: Vec<String> = ctx
+        .snapshot()
+        .registry()
+        .get(MATERIAL)
+        .map(|d| d.schema.fields.iter().map(|f| f.name.to_string()).collect())
+        .unwrap_or_default();
+    let early = new.values().into_iter().zip(&names);
+    let early = early.map(|(value, name)| (name.as_str(), value));
+    for (field, value) in early.chain(new.late_values()) {
+        let before = names
+            .iter()
+            .position(|n| n == field)
+            .and_then(|at| object.values.get(at).cloned().flatten());
+        if before != value {
+            ctx.txn()?.modify(id, FieldPath::new(field), value)?;
+        }
+    }
     Ok(())
 }
 
-fn make(ctx: &mut Context<'_>, p: CreateMaterial) -> Result<MaterialMade> {
+/// The material that `p` describes: the usual values of its class, or of its name, with the
+/// given ones over them.
+///
+/// # Errors
+/// `ab.cmd.material_value` or the color error for a value out of range.
+pub fn material_from(p: &CreateMaterial) -> Result<Material> {
     let mut material = match &p.class {
         Some(class) => Material::of_class(&p.name, class_of(class)?),
         None => Material::guess(&p.name),
     };
     apply(&mut material, &p.values())?;
+    Ok(material)
+}
+
+/// The values of `m` as the parameters of `archbuilder.material.create`, all of them.
+#[must_use]
+pub fn params_of(m: &Material) -> Map<String, Json> {
+    let color = |c: Option<Color>| c.map(color_text).unwrap_or_default();
+    let mut extra = m.extra.clone();
+    let Json::Object(mut out) = json!({
+        "name": m.name, "class": m.class.name(), "color": color_text(m.color),
+        "transparency": m.transparency, "cut_pattern": m.cut_pattern.name(),
+        "cut_color": color(m.cut_color), "roughness": m.roughness, "density": m.density,
+        "conductivity": m.conductivity, "heat_capacity": m.heat_capacity,
+        "carbon_factor": m.carbon_factor, "unit_cost": m.unit_cost,
+        "description": m.description, "keynote": m.keynote, "texture": m.texture.name(),
+        "texture_size": m.texture_size, "texture_angle": m.texture_angle.to_degrees(),
+        "vapor_resistance": m.vapor_resistance,
+        "shading_color": color(extra.shading_color),
+        "surface_pattern": extra.surface_pattern.name(),
+        "surface_color": color(extra.surface_color), "metallic": extra.metallic,
+    }) else {
+        return Map::new();
+    };
+    for (name, _, at) in EXTRA_TEXTS {
+        out.insert(name.to_owned(), json!(at(&mut extra)));
+    }
+    for (name, _, at) in EXTRA_NUMBERS {
+        out.insert(name.to_owned(), json!(*at(&mut extra)));
+    }
+    out
+}
+
+fn make(ctx: &mut Context<'_>, p: CreateMaterial) -> Result<MaterialMade> {
+    let material = material_from(&p)?;
     let id = add(ctx, &material)?;
     ensure_valid(ctx)?;
     Ok(MaterialMade {
         material: IdParam(id),
+    })
+}
+
+fn duplicate(ctx: &mut Context<'_>, p: DuplicateMaterial) -> Result<MaterialMade> {
+    let id = find(ctx.snapshot(), &p.material)?;
+    let object = expect(ctx.snapshot(), id, MATERIAL)?;
+    let taken: Vec<String> = Library::of(ctx.snapshot())
+        .iter()
+        .map(|(_, m)| m.name.clone())
+        .collect();
+    let wanted = p.name.as_deref().map(str::trim);
+    let name = match wanted {
+        Some(name) if !taken.iter().any(|t| names::same(t, name)) => name.to_owned(),
+        _ => crate::transfer::free_name(&taken, wanted.unwrap_or(&Material::of(&object).name)),
+    };
+    let mut values = object.values.clone();
+    if let Some(first) = values.first_mut() {
+        *first = Some(Value::String(name));
+    }
+    // The copy is a material of its own, not the one of the library.
+    if let Some(key) = values.get_mut(material::field::TEXTS + EXTRA_TEXTS.len() - 1) {
+        *key = None;
+    }
+    let owner = crate::element_type::project(ctx.snapshot())?;
+    let id = create(ctx, MATERIAL, Some(owner), values)?;
+    ensure_valid(ctx)?;
+    Ok(MaterialMade {
+        material: IdParam(id),
+    })
+}
+
+fn add_from_library(ctx: &mut Context<'_>, p: AddFromLibrary) -> Result<MaterialsAdded> {
+    let unknown = || Error::new(codes::MATERIAL_VALUE).with_arg("field", "keys");
+    if p.keys.is_empty() || p.keys.len() > MAX_ADDED {
+        return Err(unknown());
+    }
+    let (mut made, mut created) = (Vec::new(), 0);
+    for key in &p.keys {
+        let entry = materials::find(key).ok_or_else(unknown)?;
+        let new = entry.material(&p.language);
+        // What the project took before, or has under the same name, is used.
+        let there = Library::of(ctx.snapshot());
+        let id = match there
+            .iter()
+            .find(|(_, m)| m.extra.library_key == *key || names::same(&m.name, &new.name))
+        {
+            Some((id, _)) => id,
+            None => {
+                created += 1;
+                add(ctx, &new)?
+            }
+        };
+        made.push(IdParam(id));
+    }
+    ensure_valid(ctx)?;
+    Ok(MaterialsAdded {
+        materials: made,
+        created,
     })
 }
 
@@ -504,20 +798,7 @@ fn set(ctx: &mut Context<'_>, p: SetMaterial) -> Result<MaterialMade> {
     if let Some(name) = &p.name {
         name.trim().clone_into(&mut new.name);
     }
-    let names: Vec<String> = ctx
-        .snapshot()
-        .registry()
-        .get(MATERIAL)
-        .map(|d| d.schema.fields.iter().map(|f| f.name.to_string()).collect())
-        .unwrap_or_default();
-    for ((value, before), field) in new.values().into_iter().zip(&object.values).zip(&names) {
-        if *before != value {
-            ctx.txn()?.modify(id, FieldPath::new(field), value)?;
-        }
-    }
-    if (new.vapor_resistance - old.vapor_resistance).abs() > 0.0 {
-        hold_vapor(ctx, id, new.vapor_resistance)?;
-    }
+    write(ctx, id, &new)?;
     if new.name != old.name {
         rename_uses(ctx, &old.name, &new.name)?;
     }
@@ -535,7 +816,13 @@ fn delete(ctx: &mut Context<'_>, p: DeleteMaterial) -> Result<MaterialMade> {
         .iter()
         .any(|n| names::same(n, &name))
     {
-        return Err(Error::new(codes::MATERIAL_IN_USE).with_arg("name", name));
+        let other = p.replacement.as_deref().map(|r| find(ctx.snapshot(), r));
+        let other = other.transpose()?.filter(|other| *other != id);
+        let Some(other) = other else {
+            return Err(Error::new(codes::MATERIAL_IN_USE).with_arg("name", name));
+        };
+        let other = Material::of(&expect(ctx.snapshot(), other, MATERIAL)?).name;
+        rename_uses(ctx, &name, &other)?;
     }
     ctx.txn()?.delete(id)?;
     ensure_valid(ctx)?;
@@ -632,6 +919,26 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-material-delete-description",
         },
         delete
+    ))?;
+    registry.register(spec!(
+        MATERIAL_DUPLICATE,
+        MessageId {
+            message_id: "ab-cmd-material-duplicate-label",
+        },
+        MessageId {
+            message_id: "ab-cmd-material-duplicate-description",
+        },
+        duplicate
+    ))?;
+    registry.register(spec!(
+        MATERIAL_ADD_FROM_LIBRARY,
+        MessageId {
+            message_id: "ab-cmd-material-add-from-library-label",
+        },
+        MessageId {
+            message_id: "ab-cmd-material-add-from-library-description",
+        },
+        add_from_library
     ))?;
     registry.register(spec!(
         MATERIAL_CREATE_MISSING,

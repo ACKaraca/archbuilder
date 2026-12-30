@@ -1514,10 +1514,6 @@ impl TypePanel {
             return;
         };
         let base = base.clone();
-        let materials: Vec<String> = Library::of(&snapshot)
-            .iter()
-            .map(|(_, m)| m.name.clone())
-            .collect();
         // Checked on the draft as edited so far; the decision stays in view under the details.
         let params = draft.params(kind, localize);
         problem(ui, params.as_ref().err().map(String::as_str));
@@ -1610,7 +1606,7 @@ impl TypePanel {
                                 self.layers_open = true;
                             }
                         } else {
-                            layers(ui, localize, draft, kind, &materials);
+                            layers(ui, localize, &snapshot, draft, kind);
                         }
                     });
                 } else {
@@ -1684,7 +1680,7 @@ impl TypePanel {
                         });
                         ui.separator();
                         egui::ScrollArea::vertical().show(ui, |ui| {
-                            ui.vertical(|ui| layers(ui, localize, draft, kind, &materials));
+                            ui.vertical(|ui| layers(ui, localize, &snapshot, draft, kind));
                         });
                     });
                 });
@@ -1864,9 +1860,9 @@ fn thermal(
 fn layers(
     ui: &mut Ui,
     localize: &dyn Localize,
+    snapshot: &Snapshot,
     draft: &mut Draft,
     kind: TypeKind,
-    materials: &[String],
 ) {
     let t = tokens(ui);
     let m = &t.metrics;
@@ -1895,21 +1891,9 @@ fn layers(
                         ui.allocate_exact_size(Vec2::splat(m.icon * 0.75), Sense::hover());
                     let color = picture::layer_color(row.function, &t.colors);
                     ui.painter().rect_filled(mark, m.radius_small, color);
-                    let room = ui.available_width() - ui.spacing().interact_size.x;
-                    let field = kit::edit(material).desired_width(room);
+                    crate::material_browser::choice(ui, localize, snapshot, material);
+                    let field = kit::edit(material).desired_width(ui.available_width());
                     ui.add(field).on_hover_text(say(localize, &MATERIAL, &[]));
-                    let _ = kit::combo("archbuilder-types-material")
-                        .width(ui.available_width())
-                        .selected_text("")
-                        .show_ui(ui, |ui| {
-                            for name in materials.iter().take(500) {
-                                if ui.selectable_label(name == material, name).clicked() {
-                                    material.clone_from(name);
-                                }
-                            }
-                        })
-                        .response
-                        .on_hover_text(say(localize, &MATERIAL, &[]));
                 },
             );
             let mut order = None;
