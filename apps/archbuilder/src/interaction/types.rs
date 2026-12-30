@@ -21,7 +21,7 @@ use archbuilder_model::spatial;
 
 use super::{PICK_PIXELS, WallInteraction, keyword_controls, view_ray};
 use crate::circ_types::CircKind;
-use crate::running::{self, Change, Drawing, Entry, Strip};
+use crate::running::{self, Change, Drawing, Strip};
 use crate::shortcuts::ui;
 use crate::tool_type;
 
@@ -179,22 +179,26 @@ impl WallInteraction {
             self.stop_all();
             changes.clear();
         }
-        let session = Self::session(cx);
-        for change in &mut changes {
-            if let Change::Typed(entry, text) = change {
-                match arc_command::prompt::parse_length(text, &session) {
-                    Ok(v) => {
-                        *change = match entry {
-                            Entry::Offset => Change::ShapeOffset(v),
-                            Entry::Radius => Change::Radius(v.max(0.0)),
-                            Entry::Height => Change::Height(v),
-                        };
-                    }
-                    Err(error) => self.notice_error(cx, &error),
+        // A wall takes a typed value, the location line and the join as the words the command
+        // line takes: the points clicked and the value being typed stay.
+        if self.tool.active() {
+            changes.retain(|change| {
+                let (word, value) = match change {
+                    Change::Typed(entry, text) => (entry.word(), Some(text.as_str())),
+                    Change::Location(line) => ("location", Some(*line)),
+                    Change::Join(_) => ("join", None),
+                    _ => return true,
+                };
+                let result = self.with_tool(cx, |tool, env, run| {
+                    tool.text(env, &mut *run, word)?;
+                    value.map_or(Ok(()), |value| tool.text(env, run, value))
+                });
+                if let Err(error) = result {
+                    self.notice_error(cx, &error);
                 }
-            }
+                false
+            });
         }
-        changes.retain(|c| !matches!(c, Change::Typed(..)));
         if !changes.is_empty() {
             let result = if self.tool.active() {
                 self.with_tool(cx, |tool, env, run| tool.adjust(env, run, &changes))
@@ -249,17 +253,19 @@ impl WallInteraction {
         // The strip offers one button for each family of wall shapes; the tab offers every one.
         if tool == Drawing::Wall {
             let used = options.parameters.first().map(|p| p.name.clone());
-            let ids: Vec<&str> = crate::wall_tool::shapes().map(|(word, _)| word).collect();
+            let ids: Vec<&str> = crate::wall_tool::shapes().map(|(word, ..)| word).collect();
             options.options.retain(|o| !ids.contains(&o.id.as_str()));
             options
                 .options
-                .extend(crate::wall_tool::shapes().map(|(word, now)| OptionControl {
-                    id: word.to_owned(),
-                    label: now.to_owned(),
-                    shortcut: None,
-                    tooltip: None,
-                    selected: used.as_deref() == Some(word),
-                }));
+                .extend(
+                    crate::wall_tool::shapes().map(|(word, now, tip)| OptionControl {
+                        id: word.to_owned(),
+                        label: now.to_owned(),
+                        shortcut: None,
+                        tooltip: Some(tip.to_owned()),
+                        selected: used.as_deref() == Some(word),
+                    }),
+                );
         }
         let mut strip = Strip {
             tool,
@@ -295,7 +301,13 @@ impl WallInteraction {
                     )
                     .collect();
             }
-            strip.height = run.height.filter(|_| strip.top.is_none()).map(text);
+            // Typing a height takes the walls off their top level, so the field is always there.
+            strip.height = Some(
+                run.height
+                    .filter(|_| strip.top.is_none())
+                    .map(text)
+                    .unwrap_or_default(),
+            );
         }
         if let Some(localizer) = self.localizer(cx.language()) {
             let prompted = strip

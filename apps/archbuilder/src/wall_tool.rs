@@ -868,7 +868,6 @@ impl Tool {
                         chain.top_level = None;
                     }
                 }
-                Change::Location(line) => chain.location = Some((*line).to_owned()),
                 Change::BaseOffset(v) => chain.base_offset = Some(*v),
                 Change::TopLevel(Some(level)) => {
                     chain.top_level = Some(level.to_string());
@@ -882,9 +881,6 @@ impl Tool {
                     chain.top_level = None;
                     chain.height = Some(*v);
                 }
-                Change::ShapeOffset(v) => chain.shape.offset = *v,
-                Change::Radius(v) => chain.shape.radius = *v,
-                Change::Join(on) => chain.shape.join = *on,
                 _ => {}
             }
         }

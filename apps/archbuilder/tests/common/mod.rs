@@ -32,6 +32,17 @@ fn texts(shape: &egui::Shape, found: &mut Vec<(String, egui::Rect)>) {
     }
 }
 
+/// The families of wall shapes and the ways of each, in the order a family goes through them.
+const FAMILIES: [(&str, &[&str]); 4] = [
+    ("Line", &["Chained lines", "Single lines", "Path"]),
+    ("Polygon", &["Polygon", "Outer polygon"]),
+    (
+        "Arc shapes",
+        &["Center arc", "Arc by ends", "Tangent arc", "Rounded corner"],
+    ),
+    ("Pick", &["Along a line", "Against a face"]),
+];
+
 pub struct Ui {
     pub app: Application,
     shell: Shell,
@@ -163,6 +174,92 @@ impl Ui {
             .accesskit_update
             .map(|u| u.nodes.into_iter().map(|(_, n)| n).collect())
             .unwrap_or_default()
+    }
+
+    /// The control of the running tool named `label`, on its ribbon tab or in the options strip.
+    /// A family of wall shapes stands for its way in use, else its first.
+    pub fn offered(&mut self, label: &str) -> Option<accesskit::Node> {
+        let nodes = self.frame(Vec::new(), Vec::new());
+        let named = |name: &str| {
+            nodes.iter().find(|n| {
+                matches!(
+                    n.role(),
+                    accesskit::Role::Button | accesskit::Role::ComboBox
+                ) && n
+                    .label()
+                    .is_some_and(|l| l == name || l.starts_with(&format!("{name} (")))
+            })
+        };
+        let Some((_, ways)) = FAMILIES.iter().find(|(family, _)| *family == label) else {
+            return named(label).cloned();
+        };
+        let used = |name: &&str| {
+            named(name).is_some_and(|n| n.toggled() == Some(accesskit::Toggled::True))
+        };
+        let at = ways.iter().position(used).unwrap_or(0);
+        ways.get(at).and_then(|name| named(name)).cloned()
+    }
+
+    /// Clicks the control named `label`. A family of wall shapes goes on to its next way while one
+    /// of them is in use.
+    pub fn choose(&mut self, label: &str) {
+        let mut found = self.offered(label);
+        if let Some((_, ways)) = FAMILIES.iter().find(|(family, _)| *family == label)
+            && let Some(node) = &found
+            && node.toggled() == Some(accesskit::Toggled::True)
+        {
+            let at = ways.iter().position(|w| node.label() == Some(w));
+            let next = ways[at.map_or(0, |at| (at + 1) % ways.len())];
+            found = self.offered(next);
+        }
+        let node = found.unwrap_or_else(|| panic!("no control {label}"));
+        let b = node.bounds().unwrap();
+        let at = egui::pos2(
+            f64::midpoint(b.x0, b.x1) as f32,
+            f64::midpoint(b.y0, b.y1) as f32,
+        );
+        self.frame(click_at(at), Vec::new());
+        self.frame(Vec::new(), Vec::new());
+    }
+
+    /// Replaces the text of the field of the ribbon labelled `label` and presses Enter; false when
+    /// the tab shows no such field.
+    pub fn fill(&mut self, label: &str, value: &str) -> bool {
+        let nodes = self.frame(Vec::new(), Vec::new());
+        // The field just after a text that reads `label`, on its row.
+        let fields: Vec<accesskit::Rect> = nodes
+            .iter()
+            .filter(|n| n.role() == accesskit::Role::TextInput)
+            .filter_map(accesskit::Node::bounds)
+            .collect();
+        let beside = nodes
+            .iter()
+            .filter(|n| n.label().or_else(|| n.value()) == Some(label))
+            .filter_map(accesskit::Node::bounds)
+            .find_map(|c| {
+                fields
+                    .iter()
+                    .find(|b| (b.y0 - c.y0).abs() < 12.0 && (0.0..40.0).contains(&(b.x0 - c.x1)))
+            });
+        let Some(b) = beside else {
+            return false;
+        };
+        let at = egui::pos2(
+            f64::midpoint(b.x0, b.x1) as f32,
+            f64::midpoint(b.y0, b.y1) as f32,
+        );
+        self.frame(click_at(at), Vec::new());
+        let select_all = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        self.frame(vec![select_all], Vec::new());
+        self.frame(vec![egui::Event::Text(value.into())], Vec::new());
+        self.key(egui::Key::Enter);
+        true
     }
 
     /// Focuses the command line and types `text` into it, without Enter.

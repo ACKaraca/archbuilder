@@ -80,10 +80,6 @@ pub enum Change {
     Width(f64),
     /// A window's sill height.
     Sill(f64),
-    /// How far walls are moved out of the drawn shape.
-    ShapeOffset(f64),
-    /// The corner radius.
-    Radius(f64),
     /// Whether walls join at their corners.
     Join(bool),
     /// A length as typed in the ribbon, which the controller reads in the project's units.
@@ -101,6 +97,18 @@ pub enum Entry {
     Radius,
     /// The free height.
     Height,
+}
+
+impl Entry {
+    /// The word of the prompt that takes the value.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Offset => "offset",
+            Self::Radius => "radius",
+            Self::Height => "height",
+        }
+    }
 }
 
 /// A tool that draws outlines, each with its own contextual ribbon tab.
