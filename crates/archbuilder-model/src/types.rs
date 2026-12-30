@@ -834,6 +834,8 @@ pub mod project {
     pub const CLASH_RULES: usize = 64;
     /// The sets of door hardware ([`crate::hardware`]), as JSON.
     pub const HARDWARE: usize = 65;
+    /// The scales of its own the project keeps, `30;150` ([`crate::view::custom_scales`]).
+    pub const VIEW_SCALES: usize = 66;
 }
 
 /// The longest project information text, in bytes.
@@ -5307,6 +5309,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 text_field("clash_rules", crate::coordination::RULE_BYTES),
                 text_field("hardware", crate::hardware::MAX_BYTES),
             ],
+            vec![text_field("view_scales", crate::view::CUSTOM_SCALES_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -6472,6 +6475,7 @@ mod tests {
                     ("second_language", project::SECOND_LANGUAGE),
                     ("clash_rules", project::CLASH_RULES),
                     ("hardware", project::HARDWARE),
+                    ("view_scales", project::VIEW_SCALES),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

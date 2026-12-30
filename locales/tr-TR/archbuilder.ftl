@@ -815,6 +815,32 @@ ab-view-plan-range = Plan Aralığı…
 ab-view-rename = Yeniden adlandır
 ab-view-delete = Sil
 ab-viewport-3d = 3B görünüm
+ab-view-tabs-close = Kapat
+ab-view-tabs-close-others = Diğerlerini kapat
+ab-view-tabs-close-all = Tümünü kapat
+ab-view-bar-scale = Görünüm ölçeği
+ab-view-bar-scale-custom = Özel...
+ab-view-bar-scale-apply = Uygula
+ab-view-bar-scale-forget = Ölçeği listeden çıkar
+ab-view-bar-detail = Detay seviyesi
+ab-view-bar-sun = Güneş
+ab-view-bar-sun-menu = Güneş seçenekleri
+ab-view-bar-sun-settings = Güneş ayarları...
+ab-view-bar-section-box = Kesit kutusu
+ab-view-bar-crop = Görünümü kırp
+ab-view-bar-crop-frame = Kırpma çerçevesini göster
+ab-view-bar-underlay = Alttaki katı göster
+ab-view-bar-rooms = Mahalleri göster
+ab-view-bar-grids = Aksları göster
+ab-view-bar-levels = Kotları göster
+ab-view-bar-temporary = Geçici gizle ve yalnız göster
+ab-view-bar-template = Şablon:
+ab-view-bar-shadows = Görünümün gölgeleri
+ab-view-bar-corners = Görünümün yumuşak köşeleri
+ab-view-bar-silhouettes = Görünümün silüet çizgileri
+ab-view-bar-edges = Görünümün kenar çizgileri
+ab-view-bar-reveal = Gizli elemanları göster
+ab-view-tabs-close-view = Görünümü kapat
 ab-viewport-plan = Plan: { $name } (1:{ $scale }, ayrıntı: { $detail })
 ab-viewport-model = { $name }  1:{ $scale }
 ab-viewport-updating = Güncelleniyor
@@ -1263,6 +1289,8 @@ ab-prompt-annotation-spot = Nokta kotu: kesitte ya da görünüşte bir noktaya 
 ab-outliner-sheets = Paftalar
 ab-sheet-new = Yeni pafta
 ab-sheet-show = Paftayı göster
+ab-sheet-open-in-area = Çizim alanında aç
+ab-sheet-open-in-window = Pencerede göster
 ab-sheet-publish = Bu paftayı PDF olarak yayımla…
 ab-sheet-place-here = Buraya görünüm yerleştir
 ab-sheet-no-views = Bütün görünümler zaten bir paftada
@@ -2419,6 +2447,7 @@ cmd-prompt-param =
         [segments] Parçaları girin.
         [set] Kümeyi girin.
         [shape] Şekli girin.
+        [scale] Ölçek paydasını girin.
         [sheet] Paftayı girin.
         [sheets] Paftaları girin.
         [span] Kemerin iki ucunu girin.

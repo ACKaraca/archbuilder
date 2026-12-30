@@ -4202,6 +4202,10 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "soft-corners",
+        "silhouettes",
+        "crop-frame",
+        "level-lines",
         "ifc-choice",
         "draw-line",
         "draw-single",

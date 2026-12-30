@@ -4456,6 +4456,7 @@ const KEPT: &[(&str, &str)] = &[
     (types::PROJECT, "publishing"),
     (types::PROJECT, "targets"),
     (types::PROJECT, "template_source"),
+    (types::PROJECT, "view_scales"),
 ];
 
 /// The rows of the object `id` that would show the name of a field instead of a label.
@@ -6988,6 +6989,30 @@ const EDIT_TYPE: Message = Message {
     message_id: "ab-types-edit",
 };
 
+/// The scale of the one view shown (or of a storey's default view).
+fn view_scale_row(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    snapshot: &Snapshot,
+    id: arc_base::ObjectId,
+) {
+    let Some(object) = spatial::get(snapshot, id) else {
+        return;
+    };
+    let scale = archbuilder_model::view::settings_of(snapshot, &object)
+        .map(|v| v.scale)
+        .or_else(|| archbuilder_model::model_view::effective(snapshot, &object).map(|v| v.scale));
+    let Some(scale) = scale else {
+        return;
+    };
+    let free = !archbuilder_model::graphics::controls(snapshot, &object, "scale");
+    let localize = cx.localize;
+    let chosen = kit::field(ui, &label_text(localize, "scale"), |ui, _| {
+        crate::view_bar::scale_choice(ui, localize, snapshot, id, scale, free)
+    });
+    cx.actions.extend(chosen.into_iter().map(Action::Intent));
+}
+
 /// The property grid panel.
 #[derive(Default)]
 pub struct PropertiesPanel {
@@ -7055,7 +7080,7 @@ fn gather(
         .filter_map(|storey| spatial::level_of(snapshot, &storey))
         .map(|level| level.id)
         .collect();
-    let items: Vec<(Shown, &arc_base::ObjectId)> = ids
+    let mut items: Vec<(Shown, &arc_base::ObjectId)> = ids
         .iter()
         .filter(|id| !covered.contains(id))
         .filter_map(|id| {
@@ -7081,6 +7106,16 @@ fn gather(
     let Some(first_key) = items.first().map(|(s, _)| s.key.clone()) else {
         return Ok(None);
     };
+    // One view's scale is a drop-down above the grid ([`view_scale_row`]).
+    if let [(only, _)] = items.as_mut_slice()
+        && matches!(only.key.as_str(), types::PLAN_VIEW | types::MODEL_VIEW)
+        && let Some(at) = only.fields.iter().position(|f| f.name == "scale")
+    {
+        only.fields.remove(at);
+        if at < only.values.len() {
+            only.values.remove(at);
+        }
+    }
     let pending = items.iter().find(|(s, _)| waits(s)).map(|(_, id)| **id);
     let objects: Vec<PropertyObject<'_>> = items
         .iter()
@@ -7335,6 +7370,13 @@ impl Panel for PropertiesPanel {
             });
         let mut restore = None;
         let mut row = None;
+        if count == 1
+            && !mixed
+            && matches!(first_key.as_str(), types::PLAN_VIEW | types::MODEL_VIEW)
+            && let Some(id) = shown_ids.first()
+        {
+            view_scale_row(ui, cx, &snapshot, *id);
+        }
         let intent = ScrollArea::vertical()
             .id_salt("archbuilder-properties")
             .auto_shrink([false, false])

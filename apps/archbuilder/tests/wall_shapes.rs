@@ -784,6 +784,8 @@ fn a_carried_flip_leaves_a_wall_against_a_face_outside_the_body() {
 #[test]
 fn a_pick_names_no_location_line_and_refuses_a_second_wall_on_the_first() {
     let (mut ui, _) = picking_faces("pick-twice");
+    ui.height = 852.0;
+    ui.frame(Vec::new(), Vec::new());
     assert!(!ui.prompt().contains(", line "), "{}", ui.prompt());
     click_model(&mut ui, 0.0, 0.0);
     assert!(says(&mut ui, "mass or column"), "{:?}", texts(&mut ui));

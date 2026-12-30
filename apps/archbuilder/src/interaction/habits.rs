@@ -1383,6 +1383,7 @@ impl WallInteraction {
             self.habits.cameras.insert(left, *cx.camera());
         }
         crate::plan_state::set(cx.tab(), view);
+        crate::view_tabs::opened(cx.tab(), crate::view_tabs::Item::View(view));
         self.habits.plan = view;
         self.habits.shown_plan = view;
         self.habits.vis.reset();

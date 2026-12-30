@@ -47,6 +47,8 @@ const HEADER_UPDATING: Message = Message {
 pub struct HeaderViewport {
     inner: ViewportPanel,
     title: Option<String>,
+    /// The sheet shown in the drawing area.
+    sheets: crate::sheet_panel::SheetsBranch,
 }
 
 impl HeaderViewport {
@@ -55,7 +57,11 @@ impl HeaderViewport {
     pub fn new(select: &str) -> Self {
         let mut inner = ViewportPanel::new();
         inner.commands.select = select.into();
-        Self { inner, title: None }
+        Self {
+            inner,
+            title: None,
+            sheets: crate::sheet_panel::SheetsBranch::default(),
+        }
     }
 }
 
@@ -119,6 +125,67 @@ impl Panel for HeaderViewport {
     }
 
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        let open = cx.tab.and_then(|tab| {
+            let snapshot = cx.app.tab(tab).ok()?.document().snapshot();
+            Some((tab, snapshot))
+        });
+        let Some((tab, snapshot)) = open else {
+            self.view(ui, cx);
+            return;
+        };
+        // A view or sheet that was deleted gives way to its neighbor.
+        if let Some(next) = crate::view_tabs::sync(tab, &snapshot) {
+            crate::view_tabs::show_item(cx, tab, next);
+        }
+        crate::view_tabs::strip(ui, cx, tab, &snapshot);
+        if let crate::view_tabs::Item::Sheet(sheet) = crate::view_tabs::list(tab).1 {
+            // The sheet covers the viewport, which is not drawn beneath it.
+            let name = crate::view_tabs::face(
+                &snapshot,
+                cx.localize,
+                crate::view_tabs::Item::Sheet(sheet),
+            )
+            .0;
+            self.retitle(ui, name);
+            crate::style_menu::show(ui, cx);
+            let area = ui.available_rect_before_wrap();
+            ui.allocate_rect(area, egui::Sense::hover());
+            self.sheets.in_area(ui, cx, &snapshot, sheet, area);
+            return;
+        }
+        // The bar stands under the viewport; its height is that of the frame before.
+        let id = ui.scope_id().with("ab-view-bar-height");
+        let row = arc_ui::theme::tokens(ui).metrics.row_height;
+        let height = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(row);
+        let mut area = ui.available_rect_before_wrap();
+        let mut bar = area;
+        area.max.y = (area.max.y - height).max(area.min.y);
+        bar.min.y = area.max.y;
+        let mut view = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        view.set_clip_rect(area.intersect(ui.clip_rect()));
+        self.view(&mut view, cx);
+        let mut below = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+        crate::view_bar::show(&mut below, cx, tab, &snapshot);
+        let used = below.min_rect().height().max(row);
+        if (used - height).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(id, used));
+            ui.ctx().request_repaint();
+        }
+        ui.allocate_rect(area.union(bar), egui::Sense::hover());
+    }
+}
+
+impl HeaderViewport {
+    fn retitle(&mut self, ui: &Ui, text: String) {
+        if self.title.as_deref() != Some(text.as_str()) {
+            // The tab was drawn before the panel: it says so in the next frame.
+            self.title = Some(text);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The viewport of the view the tab shows.
+    fn view(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         arrow_nudge(ui, cx);
         next_snap(ui, cx);
         let ground = arc_ui::theme::tokens(ui).colors.viewport;
@@ -181,11 +248,7 @@ impl Panel for HeaderViewport {
                 .message(HEADER_3D.message_id, &[])
                 .unwrap_or_else(|| HEADER_3D.message_id.to_owned())
         });
-        if self.title.as_deref() != Some(text.as_str()) {
-            // The tab was drawn before the panel: it says so in the next frame.
-            self.title = Some(text);
-            ui.ctx().request_repaint();
-        }
+        self.retitle(ui, text);
         // The viewport's pointer events carry none of these; the tab's controller reads them here.
         let size = ui.available_size();
         crate::interaction::note_window(

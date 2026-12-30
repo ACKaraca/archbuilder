@@ -31,6 +31,12 @@ const SHEETS: Message = Message {
 const SHEET_NEW: Message = Message {
     message_id: "ab-sheet-new",
 };
+const SHEET_IN_AREA: Message = Message {
+    message_id: "ab-sheet-open-in-area",
+};
+const SHEET_IN_WINDOW: Message = Message {
+    message_id: "ab-sheet-open-in-window",
+};
 const SHEET_SHOW: Message = Message {
     message_id: "ab-sheet-show",
 };
@@ -258,6 +264,8 @@ pub struct SheetsBranch {
     blocks: Option<crate::title_block_panel::Editor>,
     /// The project and its sheets when last drawn: one that joins them was just made, and opens.
     known: Option<(ObjectId, BTreeSet<ObjectId>)>,
+    /// Where the sheet fills the drawing area instead of standing in a window.
+    area: Option<egui::Rect>,
 }
 
 /// The numbers the next `count` new sheets take: `A-101`, `A-102`, those not in use.
@@ -968,16 +976,49 @@ impl SheetsBranch {
         self.window(ui, snapshot, cx);
     }
 
+    /// Draws `sheet` over `area` of the viewport panel: the window's page without its frame.
+    pub(crate) fn in_area(
+        &mut self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        snapshot: &Snapshot,
+        sheet: ObjectId,
+        area: egui::Rect,
+    ) {
+        if self.shown.as_ref().is_none_or(|s| s.sheet != sheet) {
+            self.shown = Some(Shown::new(sheet));
+            self.drag = None;
+        }
+        self.area = Some(area);
+        self.window(ui, snapshot, cx);
+    }
+
+    /// A browser's sheet goes where sheets were last: into the drawing area, or into its window.
+    fn follow_sheets(&mut self, cx: &PanelContext<'_>) {
+        let Some(tab) = cx.tab.filter(|_| self.area.is_none()) else {
+            return;
+        };
+        if let Some(sheet) = crate::view_tabs::take_window(tab) {
+            self.shown = Some(Shown::new(sheet));
+        } else if crate::view_tabs::sheets_in_area(tab)
+            && let Some(shown) = self.shown.take()
+        {
+            crate::view_tabs::open_sheet(tab, shown.sheet);
+        }
+    }
+
     /// The sheet window: the preview, drawn again when the document changed.
     #[allow(
         clippy::too_many_lines,
         reason = "one pass over the layers of the preview"
     )]
     fn window(&mut self, ui: &Ui, snapshot: &Snapshot, cx: &mut PanelContext<'_>) {
+        self.follow_sheets(cx);
         let Self {
             shown,
             drag,
             blocks,
+            area,
             ..
         } = self;
         if let Some(editor) = blocks
@@ -1027,6 +1068,8 @@ impl SheetsBranch {
         let zoom = &mut open_sheet.zoom;
         #[expect(clippy::cast_possible_truncation, reason = "paper millimeters")]
         let page = Vec2::new(data.width.max(1.0) as f32, data.height.max(1.0) as f32);
+        let docked = *area;
+        let mut moved = false;
         egui::Window::new(title)
             .open(&mut open)
             .resizable(true)
@@ -1038,7 +1081,14 @@ impl SheetsBranch {
             // Opens beside the panel that lists the sheets, whose top is below the menu bar and the
             // ribbon, not at the top left of the screen.
             .default_pos(ui.max_rect().right_top() + Vec2::splat(12.0))
+            .docked(docked)
             .show(ui.ctx(), |ui| {
+                let label = if docked.is_some() {
+                    &SHEET_IN_WINDOW
+                } else {
+                    &SHEET_IN_AREA
+                };
+                moved = ui.button(say(cx.localize, label)).clicked();
                 let room = ui.available_size();
                 let fit = (room.x / page.x).min(room.y / page.y).max(0.01);
                 let (rect, response) = ui.allocate_exact_size(room, Sense::click_and_drag());
@@ -1213,10 +1263,41 @@ impl SheetsBranch {
                     ));
                 }
             });
+        if moved && let Some(tab) = cx.tab {
+            let sheet = open_sheet.sheet;
+            *shown = None;
+            *drag = None;
+            if docked.is_none() {
+                crate::view_tabs::open_sheet(tab, sheet);
+            } else if let Some(next) = crate::view_tabs::to_window(tab, sheet) {
+                crate::view_tabs::show_item(cx, tab, next);
+            }
+            ui.ctx().request_repaint();
+        }
         if !open {
             *shown = None;
             *drag = None;
         }
+    }
+}
+
+/// The sheet window as the page of the drawing area: no frame, over `area`.
+trait Docked {
+    fn docked(self, area: Option<egui::Rect>) -> Self;
+}
+
+impl Docked for egui::Window<'_> {
+    fn docked(self, area: Option<egui::Rect>) -> Self {
+        let Some(area) = area else {
+            return self;
+        };
+        self.id(egui::Id::unique("ab-sheet-in-area"))
+            .title_bar(false)
+            .frame(egui::Frame::NONE)
+            .movable(false)
+            .fixed_pos(area.min)
+            .fixed_size(area.size())
+            .order(egui::Order::Background)
     }
 }
 
