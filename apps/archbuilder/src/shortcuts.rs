@@ -201,6 +201,10 @@ pub mod ui {
     pub const CLASH_RULES: &str = "archbuilder.view.clash_rules_window";
     /// Opens or closes the window of the typical storeys.
     pub const TYPICAL: &str = "archbuilder.storey.typical_window";
+    /// Opens the window of a plan view's range and underlay (`view`, else the open plan).
+    pub const PLAN_RANGE: &str = "archbuilder.view.range_window";
+    /// Opens or closes the window of the work plane.
+    pub const WORK_PLANE_WINDOW: &str = "archbuilder.work_plane.window";
     /// Steps through the maps of the ground of the open view.
     pub const GROUND_MAP: &str = "archbuilder.view.ground_map_next";
     /// Opens or closes the window of the colours of the rooms of a plan.

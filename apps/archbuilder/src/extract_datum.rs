@@ -155,7 +155,15 @@ pub fn extract_work_plane(
         corner(s1, t1),
         corner(s0, t1),
     ];
-    Ok(item(vec![outline], true, WORK_COLOR, 2.0))
+    let mut lines = vec![outline];
+    // A grid of one meter.
+    for s in std::iter::successors(Some(s0 + 1.0), |s| Some(s + 1.0)).take_while(|s| *s < s1) {
+        lines.push(vec![corner(s, t0), corner(s, t1)]);
+    }
+    for t in std::iter::successors(Some(t0 + 1.0), |t| Some(t + 1.0)).take_while(|t| *t < t1) {
+        lines.push(vec![corner(s0, t), corner(s1, t)]);
+    }
+    Ok(item(lines, true, WORK_COLOR, 2.0))
 }
 
 /// The datums to extract again after a change: grids and reference planes when a level or storey

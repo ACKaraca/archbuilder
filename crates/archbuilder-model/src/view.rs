@@ -451,7 +451,13 @@ impl PlanView {
             overhead: flag(plan_view::OVERHEAD, true),
             scale,
             detail: Detail::of_field(values, plan_view::DETAIL),
-            underlay: flag(plan_view::UNDERLAY, false),
+            // A base level, set or unset, replaces the older flag.
+            underlay: crate::view_settings::get(
+                values,
+                plan_view::SETTINGS,
+                crate::plan_range::UNDERLAY_BASE,
+            )
+            .map_or_else(|| flag(plan_view::UNDERLAY, false), |base| base != "none"),
             shown,
             hidden,
             bottom: crate::types::meters(values, plan_view::BOTTOM).unwrap_or(0.0),

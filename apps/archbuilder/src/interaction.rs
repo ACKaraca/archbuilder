@@ -814,6 +814,18 @@ pub fn work_plane(app: &Application, tab: TabId, selection: &[ObjectId]) -> Opti
     let rooms = crate::room_view::shared();
     rooms.set_active(Some(storey));
     rooms.set_selection(selection);
+    // A view that keeps its own work plane takes points there; a plan view only on a plane it
+    // does not see edge on.
+    let kept = planned
+        .or_else(|| crate::plan_state::model_in(tab, &snapshot))
+        .and_then(|v| archbuilder_model::datum::of_view(&snapshot, v))
+        .filter(|(_, p)| planned.is_none() || p.normal[2].abs() > 0.1);
+    if let Some((_, p)) = kept {
+        return Some(WorkPlane {
+            origin: Point3::new(p.origin[0], p.origin[1], p.origin[2]),
+            normal: Vector3::new(p.normal[0], p.normal[1], p.normal[2]),
+        });
+    }
     // In a 3D view the active work plane of the storey's building is where points land (a plan
     // view looks straight down and keeps the storey's plane).
     let active = planned.is_none().then(|| {

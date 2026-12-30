@@ -337,6 +337,9 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("bridges" | "isikoprusu" | "ısıköprüsü", []) => Intent::new(ui::BRIDGES),
         ("lowvoltage" | "zayifakim" | "zayıfakım", []) => Intent::new(ui::LOW_VOLTAGE),
         ("typical" | "tipikkat", []) => Intent::new(ui::TYPICAL),
+        ("workplane" | "calismaduzlemi" | "çalışmadüzlemi", []) => {
+            Intent::new(ui::WORK_PLANE_WINDOW)
+        }
         ("clashrules" | "çakışmakuralları" | "cakismakurallari", []) => {
             Intent::new(ui::CLASH_RULES)
         }
@@ -1810,6 +1813,20 @@ impl WallInteraction {
             }
             ui::CLASH_RULES => {
                 crate::clash_window::toggle();
+                Ok(())
+            }
+            ui::PLAN_RANGE => {
+                crate::range_window::open(
+                    intent
+                        .params
+                        .get("view")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|v| v.parse().ok()),
+                );
+                Ok(())
+            }
+            ui::WORK_PLANE_WINDOW => {
+                crate::plane_window::toggle();
                 Ok(())
             }
             ui::TYPICAL => {

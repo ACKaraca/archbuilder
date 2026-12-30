@@ -176,6 +176,7 @@ pub mod photo_match;
 pub mod photometry;
 pub mod pick;
 pub mod plan;
+pub mod plan_range;
 pub mod plant_room;
 pub mod precast;
 pub mod pressure;

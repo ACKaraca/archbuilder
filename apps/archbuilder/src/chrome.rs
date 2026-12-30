@@ -20,7 +20,7 @@ use arc_base::ObjectId;
 use arc_base::error::Value;
 use arc_ui::Intent;
 use archbuilder_commands::coordinates::{COORDINATES_QUERY, COORDINATES_RECENTER, COORDINATES_SET};
-use archbuilder_commands::datum::{GRID_CREATE, REFERENCE_PLANE_CREATE, WORK_PLANE_SET};
+use archbuilder_commands::datum::{GRID_CREATE, REFERENCE_PLANE_CREATE, WORK_PLANE_SHOW};
 use archbuilder_commands::edit;
 use archbuilder_commands::floor::{FLOOR_CREATE, FLOOR_EDIT_BOUNDARY};
 use archbuilder_commands::insert::{
@@ -99,6 +99,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "permit",
     "renumber",
     "typical",
+    "workplane",
     "programme",
     "tiling",
     "hardware",
@@ -504,6 +505,47 @@ fn group(label: Message, items: Vec<ToolItem>) -> CommandGroup {
 }
 
 /// Copying between storeys and documents, on the Modify tab.
+fn work_plane_group() -> CommandGroup {
+    group(
+        Message {
+            message_id: "ab-group-work-plane",
+        },
+        vec![
+            icon_button(
+                Message {
+                    message_id: "ab-tool-work-plane",
+                },
+                Some(Message {
+                    message_id: "ab-tool-work-plane-hint",
+                }),
+                "workplane",
+                "work-plane",
+                ButtonSize::Large,
+            ),
+            icon_button(
+                Message {
+                    message_id: "ab-tool-work-plane-show",
+                },
+                None,
+                WORK_PLANE_SHOW,
+                "work-plane",
+                ButtonSize::Small,
+            ),
+            icon_button(
+                Message {
+                    message_id: "ab-tool-reference-plane",
+                },
+                Some(Message {
+                    message_id: "ab-tool-reference-plane-hint",
+                }),
+                REFERENCE_PLANE_CREATE,
+                "reference-plane",
+                ButtonSize::Small,
+            ),
+        ],
+    )
+}
+
 fn clipboard_group() -> CommandGroup {
     let button = |label: Message, hint: Option<Message>, word, icon| {
         icon_button(label, hint, word, icon, ButtonSize::Small)
@@ -1257,19 +1299,9 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "reference-plane",
                             ButtonSize::Small,
                         ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-work-plane",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-work-plane-hint",
-                            }),
-                            WORK_PLANE_SET,
-                            "work-plane",
-                            ButtonSize::Small,
-                        ),
                     ],
                 ),
+                work_plane_group(),
                 group(
                     Message {
                         message_id: "ab-group-openings",
@@ -1352,6 +1384,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
             .message_id
             .to_owned(),
             groups: vec![
+                work_plane_group(),
                 group(
                     Message {
                         message_id: "ab-group-columns",

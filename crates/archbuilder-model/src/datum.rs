@@ -946,6 +946,18 @@ pub fn resolve(snapshot: &Snapshot, object: &Object) -> Option<Plane> {
     }
 }
 
+/// The named setting of a view that holds its own work plane.
+pub const VIEW_SETTING: &str = "work_plane";
+
+/// The work plane the view `view` keeps, while it stands for a plane.
+#[must_use]
+pub fn of_view(snapshot: &Snapshot, view: ObjectId) -> Option<(std::sync::Arc<Object>, Plane)> {
+    let id = crate::view_settings::of_view(snapshot, view, VIEW_SETTING)?;
+    let object = spatial::get(snapshot, id.parse().ok()?)?;
+    let plane = resolve(snapshot, &object)?;
+    Some((object, plane))
+}
+
 /// The active work plane of `building`: its record and the plane it stands for.
 #[must_use]
 pub fn active(
