@@ -314,6 +314,8 @@ fn stacks_and_downpipes_are_led_around_the_building_to_the_sewer() {
     assert!(laid > 40.0, "{laid}");
     let drawn = archbuilder_model::drain_section::drawing(&s, 0.0, "tr");
     assert!(drawn.texts.iter().any(|t| t.2 == "Akar kotu"));
+    let whole = |l: &[[f64; 2]]| l.windows(2).all(|w| w[0] != w[1]);
+    assert!(drawn.lines.iter().all(|(l, _)| l.len() > 1 && whole(l)));
     // They are led away now: nothing is left to do.
     assert!(
         env.run("archbuilder.drainage.site", json!({"to": [5.0, -20.0]}))

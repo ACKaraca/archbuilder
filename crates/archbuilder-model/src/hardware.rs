@@ -137,12 +137,19 @@ pub enum Need {
     Fire,
 }
 
-/// What the door `object` asks for, by its fire resistance and its wall.
+/// What the door `object` asks for: by its fire resistance, then by the rooms on its two sides, and
+/// by its wall where there are no rooms.
 #[must_use]
 pub fn need(snapshot: &Snapshot, object: &Object) -> Need {
     if matches!(object.values.get(insert::FIRE_RATING), Some(Some(arc_doc::Value::I64(m))) if *m > 0)
     {
         return Need::Fire;
+    }
+    let rooms = crate::insert::relation(snapshot, object).unwrap_or_default();
+    match (rooms.from, rooms.to) {
+        (Some(_), Some(_)) => return Need::Inside,
+        (None, None) => {}
+        _ => return Need::Entrance,
     }
     let outside = object
         .header

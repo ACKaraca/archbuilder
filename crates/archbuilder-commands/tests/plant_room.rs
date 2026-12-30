@@ -8,6 +8,26 @@ use common::Env;
 use serde_json::{Value, json};
 
 #[test]
+fn the_pump_finds_room_between_the_boiler_and_the_store() {
+    let env = Env::new();
+    let run = |id: &str, p: Value| env.run(id, p).unwrap().value;
+    let c = [[8.0, 0.0], [8.0, 4.0], [16.0, 4.0], [16.0, 0.0]];
+    for i in 0..4 {
+        let wall = json!({"start": c[i], "end": c[(i + 1) % 4], "height": 3.0, "thickness": 0.15});
+        let wall = run("archbuilder.wall.create", wall)["wall"].clone();
+        if i == 1 {
+            let door = json!({"wall": wall, "distance": 2.0, "width": 0.9, "height": 2.1});
+            run("archbuilder.door.place", door);
+        }
+    }
+    let rooms = json!({"points": [[12.0, 2.0]], "name": "Kazan dairesi"});
+    run("archbuilder.room.place", rooms);
+    let made = run("archbuilder.plant.place", json!({"people": 60}));
+    assert_eq!(made["left_out"], json!([]), "{made}");
+    assert_eq!(made["fittings_left_out"], json!([]), "{made}");
+}
+
+#[test]
 fn a_plant_room_takes_its_machines() {
     let env = Env::new();
     let run = |id: &str, p: Value| env.run(id, p).unwrap().value;

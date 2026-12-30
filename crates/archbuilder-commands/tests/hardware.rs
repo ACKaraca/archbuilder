@@ -9,6 +9,31 @@ use common::Env;
 use serde_json::{Value, json};
 
 #[test]
+fn a_door_between_two_rooms_is_no_entrance() {
+    let env = Env::new();
+    let run = |id: &str, p: Value| env.run(id, p).unwrap().value;
+    let c = [[0.0, 0.0], [0.0, 4.0], [8.0, 4.0], [8.0, 0.0]];
+    let mut lines: Vec<[[f64; 2]; 2]> = (0..4).map(|i| [c[i], c[(i + 1) % 4]]).collect();
+    lines.push([[4.0, 0.0], [4.0, 4.0]]);
+    let mut walls = Vec::new();
+    for [a, b] in lines {
+        let wall = json!({"start": a, "end": b, "height": 3.0, "thickness": 0.2});
+        walls.push(run("archbuilder.wall.create", wall)["wall"].clone());
+    }
+    let rooms = json!({"points": [[2.0, 2.0], [6.0, 2.0]]});
+    run("archbuilder.room.place", rooms);
+    let need = |wall: &Value| {
+        let door = json!({"wall": wall, "distance": 2.0});
+        let door = run("archbuilder.door.place", door)["insert"].clone();
+        let id = door.as_str().unwrap().parse().unwrap();
+        let snapshot = env.snapshot();
+        hardware::need(&snapshot, &spatial::get(&snapshot, id).unwrap())
+    };
+    assert_eq!(need(&walls[4]), hardware::Need::Inside);
+    assert_eq!(need(&walls[1]), hardware::Need::Entrance);
+}
+
+#[test]
 fn doors_get_sets_that_add_up_and_follow_a_new_name() {
     let env = Env::new();
     let run = |id: &str, p: Value| env.run(id, p).unwrap().value;

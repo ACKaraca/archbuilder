@@ -400,7 +400,7 @@ fn tanks(store: f64, high: f64) -> Vec<Vec<Machine>> {
     out
 }
 
-/// The space beside a boiler, in meters: for the valves, the strainer and the pump in the pipes to
+/// The space beside a boiler and a hot water store, in meters: for the valves, the strainer and the pump in the pipes to
 /// the next machine, and where that does not fit just enough to stand.
 const BESIDE_BOILER: [f64; 2] = [0.8, 0.1];
 
@@ -448,7 +448,7 @@ pub fn lay(snapshot: &Snapshot, storey: ObjectId, room: &Entry, plant: &Plant) -
                 front: if m.family == "boiler" { 0.8 } else { 0.6 },
                 side: match m.family {
                     "water_tank" => 0.3,
-                    "boiler" => beside,
+                    "boiler" | "hot_water_store" => beside,
                     _ => 0.1,
                 },
             })

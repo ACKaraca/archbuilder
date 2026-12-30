@@ -423,6 +423,8 @@ fn put(out: &mut Drawn, s: &Section, scale: f64, w: Words) {
         }
         ways.push(from + p.length);
     }
+    // The pipes share the points at the manholes, and no line may have a piece without a length.
+    ground.dedup_by(|b, a| apart(*a, *b) < 0.01);
     out.lines.push((ground, 0.13));
     for c in &s.crossings {
         // A ring as the cut pipe looks at the two scales, and how much room is left.

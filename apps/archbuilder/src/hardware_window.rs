@@ -251,7 +251,7 @@ fn form(
                     .char_limit(100)
                     .hint_text(say.text(hint))
                     .desired_width(row * wide);
-                ui.add(field);
+                ui.add_sized([row * wide, row], field);
             }
             if ui.small_button("×").clicked() {
                 gone = Some(at);
