@@ -289,6 +289,11 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("tiling" | "karolaj", []) => Intent::new(ui::TILING),
         ("frame" | "karkas", []) => Intent::new(ui::FRAME),
         ("lateral" | "deprem" | "yatayyuk" | "yatayyük", []) => Intent::new(ui::LATERAL),
+        ("inplace" | "yerindemodelle", []) => Intent::new(ui::IN_PLACE),
+        ("inplace", [word]) => Intent::new(ui::IN_PLACE_DO).with("do", word.clone()),
+        ("editinplace" | "yerindeduzenle" | "yerindedüzenle", []) => {
+            Intent::new(ui::IN_PLACE_EDIT)
+        }
         ("freeform" | "serbestbicim" | "serbestbiçim", []) => Intent::new(ui::FREE),
         ("solar" | "gunespaneli" | "güneşpaneli", []) => Intent::new(ui::SOLAR),
         (
@@ -1083,6 +1088,13 @@ impl WallInteraction {
                         .all(|id| archbuilder_model::bodies::is_body(s, *id))
                 }),
             kinds,
+            in_place: match (snapshot.as_ref(), cx.selection()) {
+                (Some(s), [id]) => crate::in_place::editable(s, *id).map(|own| {
+                    own && spatial::type_of(s, *id).as_deref()
+                        == Some(archbuilder_model::types::COMPONENT)
+                }),
+                _ => None,
+            },
             clipboard: crate::clipboard::get().is_some(),
             has_last: self.habits.last.is_some(),
             temporary: self.habits.vis.active(),
@@ -1106,7 +1118,19 @@ impl WallInteraction {
     /// A double click: on a wall, the walls joined to it; on a floor, its hole flow; on a room, an
     /// inline rename.
     pub(super) fn double_click(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) {
-        if self.busy() || cx.camera().forward().z >= -0.98 {
+        if self.busy() {
+            return;
+        }
+        // The first click has selected the element, in every view.
+        if let ([id], Ok(document)) = (cx.selection(), cx.document())
+            && crate::in_place::editable(&document.snapshot(), *id) == Some(true)
+        {
+            let edit = Intent::new(ui::IN_PLACE_EDIT).with("element", id.to_string());
+            let r = self.in_place_open(cx, &edit, true);
+            self.note_result(cx, r);
+            return;
+        }
+        if cx.camera().forward().z >= -0.98 {
             return;
         }
         let (Some(id), Ok(document)) = (self.picker.last_picked(event.pixel), cx.document()) else {
@@ -1277,7 +1301,10 @@ impl WallInteraction {
             .current_line()
             .active()
             .map_or(0, |s| s.answers().len());
-        answers.saturating_sub(replayed) + made + self.tool.chain().map_or(0, |c| c.walls)
+        answers.saturating_sub(replayed)
+            + made
+            + self.tool.chain().map_or(0, |c| c.walls)
+            + self.in_place.steps
     }
 
     /// Undo while a command runs steps back inside it, and cancels it at its first prompt; the
@@ -1796,6 +1823,14 @@ impl WallInteraction {
                 crate::free_window::toggle();
                 Ok(())
             }
+            ui::IN_PLACE => {
+                crate::in_place_window::toggle();
+                Ok(())
+            }
+            ui::IN_PLACE_START => self.in_place_open(cx, intent, false),
+            ui::IN_PLACE_EDIT => self.in_place_open(cx, intent, true),
+            // Without a session its words do nothing.
+            ui::IN_PLACE_DO => Ok(()),
             ui::SOLAR => {
                 crate::solar_window::toggle();
                 Ok(())

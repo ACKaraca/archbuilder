@@ -233,6 +233,32 @@ mitered, otherwise the wall with priority, then the thicker one, runs through.
 - Changing the type keeps regions; splitting the wall divides them; the later one wins where two overlap.
 - Painted areas and the remaining finish add up to the net face in every takeoff.
 
+### 7.3 Modeling in place
+
+"In-Place Element" asks for a name and a category and opens a session. The rest of the model steps back
+and still attracts the pointer; its tools wait until the session ends. **Finish** puts one element into the
+project as one undo step; **Cancel** leaves the project as it was. A double click on such an element, or
+"Edit in place" in its context menu, opens a session on it. The menu offers it for a body drawn in the
+plan too.
+
+- **Work plane.** Outlines lie on the level of the storey, or on a picked face of any element, level,
+  upright or slanted, and can be moved out from it.
+- **Forms.** Extrusion, blend, revolve, sweep and sweep between two sections, each solid or void. A form
+  asks for its outlines one after the other; `Enter` goes on and makes it. An outline inside another is a
+  hole. Lines, rectangles, polygons, circles, arcs through three points, smooth lines and the outline of a
+  face are drawn; two typed numbers are a point or the size of a rectangle, one is a length or a radius.
+- **Sections** are drawn on the plane across the start or the end of the path in a 3D view, or taken from
+  the window: a rectangle, a circle, a rounded rectangle or an angle with its sizes.
+- **Handles.** The one selected form has an arrow at each end, a square on each straight side, and one for
+  its angle or its climb; dragging its body moves it. All in steps of 1 cm or 1 degree, with the forms cut
+  and joined while dragging. The window has every number to type.
+- **Move, Rotate, Mirror** take points or a typed value; with a number of copies they make a row or a
+  ring instead. **Edit outline** opens the outline, the section or the path again.
+- **Undo** steps back inside the session, form by form. `Escape` ends the running step and never the
+  session.
+- **Ready starts** put the forms of a leaning, tapered or wave wall, a wall with openings or niches, a
+  twisted tower, a shell, a bench, a table, a shelf, a reception desk or a planter where the next click is.
+
 ## 8. Rooms
 
 1. A curved wall bounds a room like any other.

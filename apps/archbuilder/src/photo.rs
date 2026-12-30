@@ -211,6 +211,51 @@ pub fn scene(snapshot: &Snapshot, shown: &Shown, stop: &AtomicBool) -> Result<Sc
     })
 }
 
+/// What is drawn of each element whose box the ray (a point and a direction) meets, as one mesh in
+/// the project; none of those that `hidden` names.
+pub fn meshes_on(
+    snapshot: &Snapshot,
+    hidden: &[ObjectId],
+    (o, d): ([f64; 3], [f64; 3]),
+) -> Vec<TriMesh> {
+    let extractors = EXTRACTORS.get();
+    let mut out = Vec::new();
+    for (_, object) in snapshot.iter() {
+        let Some(key) = spatial::type_of(snapshot, object.id) else {
+            continue;
+        };
+        let key = key.as_ref();
+        if !is_element(key) || key == ROOM || hidden.contains(&object.id) {
+            continue;
+        }
+        let Some(extraction) = extractors
+            .and_then(|e| e.get(key))
+            .and_then(|extract| extract(snapshot, object, &Cancel::new()).ok())
+        else {
+            continue;
+        };
+        let mut faces = Faces::default();
+        gather(&mut faces, extraction, false);
+        let met = faces.around(0).is_some_and(|[lo, hi]| {
+            let (mut near, mut far) = (f64::NEG_INFINITY, f64::INFINITY);
+            for k in 0..3 {
+                let (a, b) = ((lo[k] - o[k]) / d[k], (hi[k] - o[k]) / d[k]);
+                if d[k].abs() > 1.0e-12 {
+                    near = near.max(a.min(b));
+                    far = far.min(a.max(b));
+                } else if o[k] < lo[k] || o[k] > hi[k] {
+                    return false;
+                }
+            }
+            near <= far + 1.0e-9
+        });
+        if met && let Ok(mesh) = TriMesh::new(faces.positions, faces.triangles, &Limits::DEFAULT) {
+            out.push(mesh);
+        }
+    }
+    out
+}
+
 /// Adds the faces of `extraction`.
 fn gather(faces: &mut Faces, extraction: Extraction, lamp: bool) {
     // The handles of an extraction are given in the order its meshes were added.

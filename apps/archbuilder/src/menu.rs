@@ -46,6 +46,9 @@ pub struct State {
     pub kinds: Vec<&'static str>,
     /// The selection is two bodies: walls, columns, beams, floors or roofs.
     pub two_bodies: bool,
+    /// The one selected element can be modeled in place, and whether it has a family of its own
+    /// that can be made an ordinary one.
+    pub in_place: Option<bool>,
     /// The clipboard holds something.
     pub clipboard: bool,
     /// There is a command to repeat.
@@ -95,6 +98,12 @@ const HIDE_IN_VIEW: Label = Label {
 };
 const SHOW_IN_VIEW: Label = Label {
     message_id: "ab-menu-show-in-view",
+};
+const IN_PLACE_EDIT: Label = Label {
+    message_id: "ab-menu-in-place-edit",
+};
+const IN_PLACE_EXTRACT: Label = Label {
+    message_id: "ab-menu-in-place-extract",
 };
 const HIDE_KIND: Label = Label {
     message_id: "ab-menu-hide-kind",
@@ -398,6 +407,19 @@ pub fn entries(state: &State) -> Vec<ContextEntry> {
                 LineAction::Invoke(Intent::new(ui::SELECT_ONLY).with("kind", *k)),
             )
         }));
+    }
+    if let Some(component) = state.in_place {
+        out.push(ContextEntry::separator());
+        out.push(ContextEntry::command(
+            IN_PLACE_EDIT.message_id,
+            ui::IN_PLACE_EDIT,
+        ));
+        if component {
+            out.push(ContextEntry::command(
+                IN_PLACE_EXTRACT.message_id,
+                archbuilder_commands::in_place_session::IN_PLACE_EXTRACT,
+            ));
+        }
     }
     // A floor's boundary can be edited as a sketch.
     if (state.kinds.contains(&FLOOR) || state.kinds.contains(&CEILING)) && state.selected == 1 {

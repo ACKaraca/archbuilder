@@ -133,8 +133,10 @@ fn ghost(before: &Before) -> Color {
 ///
 /// # Errors
 /// None; the signature is that of an extractor.
-pub fn extract(snapshot: &Snapshot, _object: &Object, cancel: &Cancel) -> Result<Extraction> {
+pub fn extract(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Result<Extraction> {
     let mut extraction = Extraction::default();
+    // The element being modeled in place is no record yet: it is drawn with the project's.
+    crate::in_place::draw(object.id, &mut extraction)?;
     let Some(shown) = shown(snapshot) else {
         return Ok(extraction);
     };
