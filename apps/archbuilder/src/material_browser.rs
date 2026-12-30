@@ -132,9 +132,6 @@ const MOST_PICTURES: usize = 256;
 /// What was copied, for pasting into this or another open project.
 static COPIED: Mutex<String> = Mutex::new(String::new());
 
-/// What a material choice took from the library and the project does not have yet.
-static TAKEN: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-
 #[derive(Default)]
 struct Window {
     open: bool,
@@ -177,9 +174,15 @@ pub fn open(id: Option<ObjectId>) {
 }
 
 /// The button beside a material typed as `name`: the materials of the project and the library to
-/// choose from, and "Edit..." of the typed one. A library material that is chosen comes into the
-/// project.
-pub fn choice(ui: &mut Ui, localize: &dyn Localize, snapshot: &Snapshot, name: &mut String) {
+/// choose from, and "Edit..." of the typed one. A library material that is chosen is
+/// noted in `taken` and comes into the project when the layers are applied.
+pub fn choice(
+    ui: &mut Ui,
+    localize: &dyn Localize,
+    snapshot: &Snapshot,
+    name: &mut String,
+    taken: &mut Vec<Taken>,
+) {
     kit::picker(ui, "materials", &say(localize, &CHOOSE), |ui| {
         if ui.button(say(localize, &EDIT)).clicked() {
             open(None);
@@ -204,15 +207,28 @@ pub fn choice(ui: &mut Ui, localize: &dyn Localize, snapshot: &Snapshot, name: &
                     let title = entry.name(&language);
                     if project.get(title).is_none() && ui.button(title).clicked() {
                         title.clone_into(name);
-                        TAKEN
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .push((entry.key.to_owned(), language.clone()));
+                        taken.push(Taken {
+                            key: entry.key,
+                            language: language.clone(),
+                            name: title.to_owned(),
+                        });
                         ui.close();
                     }
                 }
             });
     });
+}
+
+/// A library material chosen in a layer that is still a draft: the command that applies the
+/// draft adds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Taken {
+    /// The key in the library.
+    pub key: &'static str,
+    /// The language its name is in.
+    pub language: String,
+    /// The name the layer was given.
+    pub name: String,
 }
 
 fn add_intent(keys: &[&str], language: &str) -> Intent {
@@ -750,11 +766,6 @@ impl Window {
 
 /// Draws the window while it is open and a project is shown.
 pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
-    let taken = std::mem::take(&mut *TAKEN.lock().unwrap_or_else(PoisonError::into_inner));
-    for (key, language) in &taken {
-        cx.actions
-            .push(Action::Intent(add_intent(&[key.as_str()], language)));
-    }
     WINDOW.with_borrow_mut(|w| {
         if !w.open {
             return;
@@ -793,6 +804,13 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 w.details(ui, localize, &snapshot, language, &mut run);
             });
         w.open = stays;
-        cx.actions.extend(run.into_iter().map(Action::Intent));
+        // A window command is the controller's; the shell knows no such command.
+        cx.actions.extend(run.into_iter().map(|intent| {
+            if intent.command == crate::shortcuts::ui::LIBRARY {
+                Action::Start(intent)
+            } else {
+                Action::Intent(intent)
+            }
+        }));
     });
 }

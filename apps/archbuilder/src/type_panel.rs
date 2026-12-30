@@ -358,6 +358,9 @@ const OPERATION: Message = Message {
 const SILL: Message = Message {
     message_id: "ab-types-sill-mm",
 };
+const DATA_INVALID: Message = Message {
+    message_id: "ab-types-data-invalid",
+};
 const NUMBER_INVALID: Message = Message {
     message_id: "ab-types-number-invalid",
 };
@@ -690,6 +693,8 @@ struct Draft {
     fascia: String,
     /// The type data as typed, in the order of [`DATA_ROWS`].
     data: Vec<String>,
+    /// Library materials chosen for layers, not yet in the project.
+    taken: Vec<crate::material_browser::Taken>,
 }
 
 fn mm(meters: f64) -> String {
@@ -728,6 +733,7 @@ impl Draft {
             sashes: None,
             rafter_cut: RafterCut::Plumb,
             fascia: mm(EaveCut::default().fascia_depth),
+            taken: Vec::new(),
             data: DATA_ROWS
                 .iter()
                 .map(|(field, ..)| et::data(snapshot, &object, field))
@@ -821,6 +827,24 @@ impl Draft {
             // Only the name is edited here.
             return Ok(params);
         }
+        // Refused here, so the window does not close on a command that would refuse it.
+        for ((field, message, _), text) in DATA_ROWS.iter().zip(&self.data) {
+            let text = text.trim();
+            let (min, max) = archbuilder_model::egress::RATING_RANGE;
+            let fine = text.is_empty()
+                || if *field == et::FIRE_RATING_FIELD {
+                    text.parse::<i64>().is_ok_and(|v| (min..=max).contains(&v))
+                } else if *field == et::COST_FIELD {
+                    let cost = text.replace(',', ".").parse::<f64>();
+                    cost.is_ok_and(|v| (0.0..=et::MAX_COST).contains(&v))
+                } else {
+                    true
+                };
+            if !fine {
+                let name = say(localize, message, &[]);
+                return Err(say(localize, &DATA_INVALID, &[("field", name.into())]));
+            }
+        }
         map.insert(
             "data".into(),
             DATA_ROWS
@@ -832,6 +856,19 @@ impl Draft {
         );
         if kind.layered() {
             let layers = self.layers(localize)?;
+            // Only what a layer still names.
+            let used: Vec<_> = self
+                .taken
+                .iter()
+                .filter(|t| layers.layers.iter().any(|l| l.material == t.name))
+                .collect();
+            if let Some(first) = used.first() {
+                let keys: Vec<_> = used.iter().map(|t| t.key).collect();
+                map.insert(
+                    "from_library".into(),
+                    serde_json::json!({"keys": keys, "language": first.language}),
+                );
+            }
             map.insert(
                 "layers".into(),
                 layers
@@ -1891,7 +1928,13 @@ fn layers(
                         ui.allocate_exact_size(Vec2::splat(m.icon * 0.75), Sense::hover());
                     let color = picture::layer_color(row.function, &t.colors);
                     ui.painter().rect_filled(mark, m.radius_small, color);
-                    crate::material_browser::choice(ui, localize, snapshot, material);
+                    crate::material_browser::choice(
+                        ui,
+                        localize,
+                        snapshot,
+                        material,
+                        &mut draft.taken,
+                    );
                     let field = kit::edit(material).desired_width(ui.available_width());
                     ui.add(field).on_hover_text(say(localize, &MATERIAL, &[]));
                 },

@@ -297,6 +297,8 @@ impl StairTool {
         type_id: ObjectId,
     ) -> Result<()> {
         self.similar = Some((key, type_id.to_string()));
+        // Values of an earlier run would win over the element to be alike.
+        self.chosen.clear();
         self.begin_with(env, run, command, None)
     }
 
@@ -313,6 +315,7 @@ impl StairTool {
         preset: Map<String, Value>,
     ) -> Result<()> {
         self.similar = None;
+        self.chosen.clear();
         self.begin_with(env, run, command, Some(preset))
     }
 
@@ -345,6 +348,10 @@ impl StairTool {
         };
         let preset = if let Some(once) = &self.once {
             let mut preset = once.clone();
+            // A component takes the storey the palette shows.
+            if self.command == archbuilder_commands::family_project::COMPONENT_PLACE {
+                preset.insert("storey".into(), Value::from(storey.to_string()));
+            }
             preset.extend(self.chosen.clone());
             preset
         } else {
@@ -584,10 +591,20 @@ impl StairTool {
     #[must_use]
     pub fn values(&self) -> Option<crate::running::Tool> {
         let (storey, _) = self.storey?;
+        // What the next element is made with, not only what was chosen in this run.
+        let mut chosen = match &self.once {
+            Some(once) => once.clone(),
+            None if self.command == STAIR_CREATE => self.last.clone(),
+            None => Map::new(),
+        };
+        if let Some((key, id)) = &self.similar {
+            chosen.insert((*key).into(), Value::from(id.clone()));
+        }
+        chosen.extend(self.chosen.clone());
         Some(crate::running::Tool {
             command: self.command,
             storey,
-            chosen: self.chosen.clone(),
+            chosen,
         })
     }
 

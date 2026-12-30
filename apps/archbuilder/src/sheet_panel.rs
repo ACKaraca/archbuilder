@@ -245,7 +245,8 @@ fn say(localize: &dyn Localize, message: &Message) -> String {
 /// A sheet shown in some part of the window, kept for the revision it was drawn from.
 pub(crate) struct SheetPage {
     sheet: ObjectId,
-    revision: u64,
+    /// The snapshot drawn from; two open copies of one file may share a revision.
+    drawn: Option<Snapshot>,
     data: Option<archbuilder_io::publish::Preview>,
     /// The logo of the title block on the graphics card.
     logo: Option<egui::TextureHandle>,
@@ -272,7 +273,7 @@ impl SheetPage {
     pub(crate) fn new(sheet: ObjectId) -> Self {
         Self {
             sheet,
-            revision: 0,
+            drawn: None,
             data: None,
             logo: None,
             pictures: Vec::new(),
@@ -285,9 +286,8 @@ impl SheetPage {
 
     /// Draws the sheet again when the document changed; `false` when it cannot be shown.
     fn refresh(&mut self, ui: &Ui, snapshot: &Snapshot, language: &str) -> bool {
-        let revision = snapshot.revision();
-        if self.data.is_none() || self.revision != revision {
-            self.revision = revision;
+        if self.data.is_none() || !self.drawn.as_ref().is_some_and(|d| d.ptr_eq(snapshot)) {
+            self.drawn = Some(snapshot.clone());
             let language = archbuilder_model::spatial::language(snapshot).unwrap_or(language);
             self.data = archbuilder_io::publish::preview(snapshot, self.sheet, language).ok();
             self.logo = self
@@ -745,8 +745,17 @@ fn item_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, record: &arc_doc::Object, i
                 }
             });
         }
+        // The controller reads the file in its folder; the shell's session may read none.
         let reload = || {
-            Intent::new(archbuilder_io::underlay::SHEET_RELOAD_ITEM).with("item", id.to_string())
+            let intent = Intent::new(archbuilder_io::underlay::SHEET_RELOAD_ITEM)
+                .with("item", id.to_string());
+            match archbuilder_model::types::text(
+                &record.values,
+                archbuilder_model::types::sheet_item::PATH,
+            ) {
+                Some(path) => intent.with("path", path),
+                None => intent,
+            }
         };
         if let Some(Some(arc_doc::Value::I64(page))) = record
             .values
@@ -765,7 +774,7 @@ fn item_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, record: &arc_doc::Object, i
                         reason = "from 1 to 10000"
                     )]
                     let to = to as u32;
-                    cx.actions.push(Action::Intent(reload().with("page", to)));
+                    cx.actions.push(Action::Start(reload().with("page", to)));
                 }
             });
         }
@@ -776,7 +785,7 @@ fn item_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, record: &arc_doc::Object, i
             }
         }
         if ui.button(say(cx.localize, &ITEM_RELOAD)).clicked() {
-            cx.actions.push(Action::Intent(reload()));
+            cx.actions.push(Action::Start(reload()));
             ui.close();
         }
         ui.separator();
@@ -1520,20 +1529,26 @@ pub(crate) fn sheet_page(
                 f64::from(sheet.bottom() - p.y) / k,
             ]
         };
-        for (picture, texture) in data.pictures.iter().zip(&page.pictures) {
-            let mut mesh = egui::epaint::Mesh::with_texture(texture.id());
-            for (corner, [u, v]) in picture.corners.iter().zip(picture.shares) {
-                mesh.vertices.push(egui::epaint::Vertex {
-                    pos: point(corner),
-                    #[expect(clippy::cast_possible_truncation, reason = "0 to 1")]
-                    uv: Pos2::new(u as f32, 1.0 - v as f32),
-                    color: Color32::WHITE,
-                });
+        let paint_pictures = |front: bool| {
+            for (picture, texture) in data.pictures.iter().zip(&page.pictures) {
+                if picture.front != front {
+                    continue;
+                }
+                let mut mesh = egui::epaint::Mesh::with_texture(texture.id());
+                for (corner, [u, v]) in picture.corners.iter().zip(picture.shares) {
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: point(corner),
+                        #[expect(clippy::cast_possible_truncation, reason = "0 to 1")]
+                        uv: Pos2::new(u as f32, 1.0 - v as f32),
+                        color: Color32::WHITE,
+                    });
+                }
+                mesh.add_triangle(0, 1, 2);
+                mesh.add_triangle(0, 2, 3);
+                painter.add(egui::Shape::mesh(mesh));
             }
-            mesh.add_triangle(0, 1, 2);
-            mesh.add_triangle(0, 2, 3);
-            painter.add(egui::Shape::mesh(mesh));
-        }
+        };
+        paint_pictures(false);
         for (loops, tint) in &data.fills {
             // shortcut: a hole is painted in the paper color over what lies under the
             // region, not cut out of it; a fill under a hole of another fill is hidden.
@@ -1553,6 +1568,7 @@ pub(crate) fn sheet_page(
             let path: Vec<Pos2> = points.iter().map(point).collect();
             painter.add(egui::Shape::line(path, stroke));
         }
+        paint_pictures(true);
         if let Some(((area, _), texture)) = data.logo.as_ref().zip(page.logo.as_ref()) {
             let [x0, y0, x1, y1] = *area;
             painter.image(

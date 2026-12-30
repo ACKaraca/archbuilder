@@ -1935,7 +1935,7 @@ what is missing**. **Expect:** signs over the exits, lights along the corridor, 
    as you left it. Close one. **Expect:** its neighbor shows.
 2. In the bar under the drawing choose 1:75, then **Custom** and type 30. **Expect:** 1:30 is in the list of every view, also after saving
    and opening. In 3D switch sun and shadows off and on.
-3. Drag a plan onto a sheet, then onto a second sheet. **Expect:** a question; after **Yes** a copy lies on the second sheet, and one undo takes
+3. Drag a plan onto a sheet, then onto a second sheet. **Expect:** a question; after **Duplicate and place** a copy lies on the second sheet, and one undo takes
    both back. The square before the plan is filled. Drag a schedule onto the sheet.
 4. Put a PNG, a page of a PDF and a DXF onto the sheet; move, size, turn and crop them, and publish the PDF. **Expect:** the page as on screen.
 5. Open the sheet in the drawing area and drag a view onto it.

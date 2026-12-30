@@ -210,6 +210,15 @@ pub(crate) const CLASSES: [(Class, Message); 23] = [
     ),
 ];
 
+/// The patterns a face of an element is drawn with in a view (`plan::surface`).
+const SURFACE_PATTERNS: [Pattern; 5] = [
+    Pattern::None,
+    Pattern::Brick,
+    Pattern::Wood,
+    Pattern::Steel,
+    Pattern::Tile,
+];
+
 const PATTERNS: [(Pattern, Message); 13] = [
     (
         Pattern::None,
@@ -573,9 +582,6 @@ const SHADING_COLOR: Message = Message {
 const SURFACE_PATTERN: Message = Message {
     message_id: "ab-materials-surface-pattern",
 };
-const SURFACE_COLOR: Message = Message {
-    message_id: "ab-materials-surface-color",
-};
 const METALLIC: Message = Message {
     message_id: "ab-materials-metallic",
 };
@@ -811,7 +817,13 @@ fn class_row(ui: &mut Ui, localize: &dyn Localize, draft: &mut Material) {
     });
 }
 
-fn pattern_row(ui: &mut Ui, localize: &dyn Localize, message: &Message, value: &mut Pattern) {
+fn pattern_row(
+    ui: &mut Ui,
+    localize: &dyn Localize,
+    message: &Message,
+    value: &mut Pattern,
+    offered: impl Fn(Pattern) -> bool,
+) {
     let name = |pattern: Pattern| {
         PATTERNS
             .iter()
@@ -824,7 +836,7 @@ fn pattern_row(ui: &mut Ui, localize: &dyn Localize, message: &Message, value: &
             .width(ui.available_width())
             .selected_text(name(*value))
             .show_ui(ui, |ui| {
-                for (pattern, _) in &PATTERNS {
+                for (pattern, _) in PATTERNS.iter().filter(|(p, _)| offered(*p)) {
                     ui.selectable_value(value, *pattern, name(*pattern));
                 }
             })
@@ -885,7 +897,7 @@ pub(crate) fn identity_rows(ui: &mut Ui, localize: &dyn Localize, draft: &mut Ma
 
 /// The shading color and the cut pattern.
 pub(crate) fn cut_rows(ui: &mut Ui, localize: &dyn Localize, draft: &mut Material) {
-    pattern_row(ui, localize, &PATTERN, &mut draft.cut_pattern);
+    pattern_row(ui, localize, &PATTERN, &mut draft.cut_pattern, |_| true);
     own_color(ui, localize, &CUT_COLOR, &mut draft.cut_color, draft.color);
 }
 
@@ -900,13 +912,13 @@ pub(crate) fn surface_rows(ui: &mut Ui, localize: &dyn Localize, draft: &mut Mat
         &mut extra.shading_color,
         color,
     );
-    pattern_row(ui, localize, &SURFACE_PATTERN, &mut extra.surface_pattern);
-    own_color(
+    let drawn = |p| SURFACE_PATTERNS.contains(&p);
+    pattern_row(
         ui,
         localize,
-        &SURFACE_COLOR,
-        &mut extra.surface_color,
-        color,
+        &SURFACE_PATTERN,
+        &mut extra.surface_pattern,
+        drawn,
     );
 }
 

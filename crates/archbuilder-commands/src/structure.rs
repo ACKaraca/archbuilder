@@ -1026,6 +1026,13 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
             ensure_valid(ctx)?;
             continue;
         }
+        // A stored underlay base wins over the flag: setting the flag takes it away.
+        if p.field == "underlay"
+            && spatial::type_of(ctx.snapshot(), id).as_deref() == Some(types::PLAN_VIEW)
+        {
+            let base = archbuilder_model::plan_range::UNDERLAY_BASE;
+            crate::view::set_setting(ctx, id, base, None)?;
+        }
         let snapshot = ctx.snapshot();
         let key = spatial::type_of(snapshot, id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         if let Some(param) = p.field.strip_prefix(crate::family_project::VALUE_FIELD)

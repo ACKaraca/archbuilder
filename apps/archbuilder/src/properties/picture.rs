@@ -305,6 +305,8 @@ pub(crate) fn type_choice(
             .width(ui.available_width())
             .selected_text(shown.map(|t| et::name(t).to_owned()).unwrap_or_default())
             .height(theme.metrics.row_height * 14.0)
+            // A click into the search field must not close the list; a chosen row does.
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
                 let id = ui.make_persistent_id("search");
                 let mut text = ui.data_mut(|d| d.get_temp::<String>(id).unwrap_or_default());

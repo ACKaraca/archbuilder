@@ -542,6 +542,7 @@ ab-types-frame-width-mm = Kasa genişliği (mm)
 ab-types-frame-depth-mm = Kasa derinliği (mm)
 ab-types-operation = Çalışma biçimi
 ab-types-sill-mm = Varsayılan denizlik yüksekliği (mm)
+ab-types-data-invalid = { $field }: izin verilen aralıkta bir sayı girin.
 ab-types-number-invalid = { $layer ->
         [0] Her boyutu 0 ya da daha büyük bir milimetre sayısı olarak yazın.
        *[other] { $layer }. katmanın kalınlığını milimetre sayısı olarak yazın.
@@ -1635,7 +1636,6 @@ ab-materials-thermal-expansion = Isıl genleşme (10⁻⁶/K)
 ab-materials-emissivity = Yayınırlık
 ab-materials-shading-color = Ayrı gölgeleme rengi
 ab-materials-surface-pattern = Yüzey deseni
-ab-materials-surface-color = Yüzey deseni rengi
 ab-materials-metallic = Metalik
 ab-materials-manufacturer = Üretici
 ab-materials-product-model = Ürün modeli

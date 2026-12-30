@@ -567,6 +567,7 @@ ab-types-frame-width-mm = Frame width (mm)
 ab-types-frame-depth-mm = Frame depth (mm)
 ab-types-operation = Operation
 ab-types-sill-mm = Default sill height (mm)
+ab-types-data-invalid = { $field }: enter a number within the allowed range.
 ab-types-number-invalid = { $layer ->
         [0] Type each size as a number of millimeters, 0 or more.
        *[other] Type the thickness of layer { $layer } as a number of millimeters.
@@ -1670,7 +1671,6 @@ ab-materials-thermal-expansion = Thermal expansion (10⁻⁶/K)
 ab-materials-emissivity = Emissivity
 ab-materials-shading-color = Own shading color
 ab-materials-surface-pattern = Surface pattern
-ab-materials-surface-color = Surface pattern color
 ab-materials-metallic = Metallic
 ab-materials-manufacturer = Manufacturer
 ab-materials-product-model = Product model

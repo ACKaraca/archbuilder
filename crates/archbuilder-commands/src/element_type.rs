@@ -1401,6 +1401,9 @@ pub struct SetType {
     #[serde(default)]
     #[schemars(length(max = 10))]
     pub data: Option<std::collections::BTreeMap<String, String>>,
+    /// Library materials the layers name, added to the project in the same step.
+    #[serde(default)]
+    pub from_library: Option<crate::material::AddFromLibrary>,
 }
 
 impl SetType {
@@ -1427,6 +1430,7 @@ impl SetType {
             fascia_depth: None,
             values: None,
             data: None,
+            from_library: None,
         }
     }
 }
@@ -1485,6 +1489,9 @@ fn meters(ctx: &Context<'_>, param: Option<&QuantityParam>) -> Result<Option<f64
 pub(crate) fn set_type(ctx: &mut Context<'_>, p: SetType) -> Result<TypeChanged> {
     let IdParam(id) = p.element_type;
     let (kind, object) = type_record(ctx.snapshot(), id)?;
+    if let Some(wanted) = p.from_library {
+        crate::material::add_from_library(ctx, wanted)?;
+    }
     if kind == TypeKind::Family {
         let empty = std::collections::BTreeMap::new();
         crate::family_project::set_type_values(

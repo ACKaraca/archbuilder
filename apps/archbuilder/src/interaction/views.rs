@@ -494,7 +494,7 @@ impl WallInteraction {
         let look: std::collections::BTreeMap<_, _> = self
             .habits
             .look_3d
-            .changes()
+            .changes_as(self.habits.style_3d)
             .into_iter()
             .filter_map(|(key, value)| value.map(|v| (key.to_string(), v)))
             .collect();

@@ -624,6 +624,10 @@ fn file_items(snapshot: &Snapshot, source: ObjectId, item: &sheet::Item) -> Resu
             .iter()
             .map(|c| PolylineVertex::new(point(*c), 0.0))
             .collect();
+        // Crops of a damaged file may leave nothing to show: the item is left out, not the sheet.
+        let Ok(boundary) = Polyline2::new(outline, true) else {
+            return Ok(Vec::new());
+        };
         return Ok(vec![Item {
             source,
             part: 0,
@@ -632,7 +636,7 @@ fn file_items(snapshot: &Snapshot, source: ObjectId, item: &sheet::Item) -> Resu
             kind: ItemKind::Image {
                 image: arc_draft::image::Placed {
                     path: source.to_string(),
-                    boundary: Polyline2::new(outline, true)?,
+                    boundary,
                     position: o,
                     width: x - o,
                     height: y - o,

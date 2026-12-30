@@ -1530,6 +1530,8 @@ pub struct PreviewPicture {
     pub shares: [[f64; 2]; 4],
     /// The pixels.
     pub pixels: std::sync::Arc<arc_base::bitmap::Bitmap>,
+    /// An imported picture over the views: it covers their lines, as it does on paper.
+    pub front: bool,
 }
 
 /// What a sheet looks like on screen: the page in millimeters, its lines, filled regions and
@@ -1618,7 +1620,7 @@ fn handles(
                 id: record.id,
                 viewport: false,
                 legend: false,
-                under: false,
+                under: item.kind == sheet::ItemKind::File && item.order <= 0,
                 rect: *rect,
                 at: [item.x, item.y],
             });
@@ -1729,6 +1731,13 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
                 {
                     corners = [a.point, b.point, c.point, d.point];
                 }
+                let front = spatial::get(snapshot, item.source)
+                    .filter(|_| {
+                        spatial::type_of(snapshot, item.source).as_deref()
+                            == Some(types::SHEET_ITEM)
+                    })
+                    .and_then(|o| sheet::Item::from_values(&o.values))
+                    .is_some_and(|i| i.order > 0);
                 // An imported picture is picked and moved by what it shows.
                 if spatial::type_of(snapshot, item.source).as_deref() == Some(types::SHEET_ITEM) {
                     for q in corners {
@@ -1739,6 +1748,7 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
                     shares: corners.map(|q| image.unit(q)),
                     corners: corners.map(|q| [q.x, q.y]),
                     pixels: pixels.clone(),
+                    front,
                 });
             }
             ItemKind::Stroke { curve, pieces, pen } => {

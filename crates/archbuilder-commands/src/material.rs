@@ -705,7 +705,7 @@ fn duplicate(ctx: &mut Context<'_>, p: DuplicateMaterial) -> Result<MaterialMade
     })
 }
 
-fn add_from_library(ctx: &mut Context<'_>, p: AddFromLibrary) -> Result<MaterialsAdded> {
+pub(crate) fn add_from_library(ctx: &mut Context<'_>, p: AddFromLibrary) -> Result<MaterialsAdded> {
     let unknown = || Error::new(codes::MATERIAL_VALUE).with_arg("field", "keys");
     if p.keys.is_empty() || p.keys.len() > MAX_ADDED {
         return Err(unknown());

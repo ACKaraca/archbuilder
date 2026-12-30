@@ -236,3 +236,55 @@ fn a_picture_and_a_drawing_are_cut_turned_drawn_and_published() {
         .is_err()
     );
 }
+
+#[test]
+fn a_file_under_the_views_comes_back_in_front_and_crops_that_hide_all_leave_the_sheet() {
+    let env = Env::new("sheet-order");
+    let on = env.sheet();
+    // A picture of two by two pixels.
+    let png: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 2,
+        0, 0, 0, 253, 212, 154, 115, 0, 0, 0, 16, 73, 68, 65, 84, 120, 156, 99, 104, 112, 80, 0,
+        34, 6, 8, 5, 0, 26, 14, 3, 129, 156, 14, 57, 199, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96,
+        130,
+    ];
+    let path = env.write("p.png", png);
+    let made = env
+        .run(
+            "archbuilder.sheet.import",
+            json!({"sheet": on.to_string(), "path": path}),
+        )
+        .unwrap();
+    let item: ObjectId = made["item"].as_str().unwrap().parse().unwrap();
+    let front = |value: bool| {
+        env.run(
+            "archbuilder.sheet.set_item",
+            json!({"item": item.to_string(), "front": value}),
+        )
+        .unwrap();
+    };
+    let under = || {
+        let shown = preview(&env.snapshot(), on, "en").unwrap();
+        let handle = shown.handles.iter().find(|h| h.id == item).unwrap();
+        (handle.under, shown.pictures[0].front)
+    };
+    assert_eq!(under(), (false, true));
+    front(false);
+    front(false);
+    assert_eq!(under(), (true, false));
+    front(true);
+    assert_eq!(under(), (false, true));
+
+    // A damaged file: the crops add up to the whole width.
+    env.document
+        .submit(move |txn| {
+            for name in ["crop_left", "crop_right"] {
+                let half = Some(arc_doc::Value::F64(0.5));
+                txn.modify(item, arc_doc::FieldPath::new(name), half)?;
+            }
+            Ok(())
+        })
+        .wait()
+        .unwrap();
+    assert!(preview(&env.snapshot(), on, "en").is_ok());
+}
