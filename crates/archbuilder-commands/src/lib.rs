@@ -177,6 +177,7 @@ pub mod vault;
 pub mod vehicle;
 pub mod ventilation;
 pub mod view;
+pub mod view_scale;
 pub mod walk;
 pub mod wall;
 pub mod wall_band;
@@ -381,6 +382,7 @@ pub fn registry() -> Result<Registry> {
     element_type::register(&mut registry)?;
     curtain::register(&mut registry)?;
     view::register(&mut registry)?;
+    view_scale::register(&mut registry)?;
     graphics::register(&mut registry)?;
     linework::register(&mut registry)?;
     crop::register(&mut registry)?;

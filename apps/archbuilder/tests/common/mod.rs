@@ -49,6 +49,9 @@ pub struct Ui {
     pub unfocused: bool,
     /// The interface language the frames are drawn in.
     pub language: &'static str,
+    /// The height of the window: a test whose picks need the room the view tabs and the view bar
+    /// take from the viewport makes it higher.
+    pub height: f32,
     _dir: TempDir,
     /// What the window asked the platform for since it opened (dialogs among them).
     pub requests: Vec<arc_app::shell::Request>,
@@ -118,6 +121,7 @@ impl Ui {
             painted: Vec::new(),
             placed: Vec::new(),
             language: "en",
+            height: 800.0,
             requests: Vec::new(),
             _dir: TempDir(dir),
         };
@@ -135,7 +139,7 @@ impl Ui {
                 raw: egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 800.0),
+                        egui::vec2(1280.0, self.height),
                     )),
                     events,
                     focused: !self.unfocused,

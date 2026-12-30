@@ -192,6 +192,8 @@ mod typical_window;
 pub mod vehicle_window;
 mod ventilation_window;
 mod versions;
+pub mod view_bar;
+pub mod view_tabs;
 pub mod view_tint;
 pub mod viewport_panel;
 pub mod visibility;
@@ -2013,6 +2015,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                         view,
                         archbuilder_model::units::decimal_separator(language),
                     ));
+                    out.extend(crop_frame(&snapshot, view, level.unwrap_or(0.0)));
                 }
             }
             out
@@ -2033,6 +2036,28 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         status: chrome::status(),
         status_text: Some(chrome::status_text()),
         seed,
+    })
+}
+
+/// The dashed crop rectangle of the plan view `view`, when the view shows it.
+fn crop_frame(
+    snapshot: &arc_doc::Snapshot,
+    view: arc_base::ObjectId,
+    level: f64,
+) -> Option<arc_ui::ProductOverlay> {
+    let shown = archbuilder_model::view_settings::of_view(snapshot, view, view_bar::CROP_FRAME);
+    if shown.as_deref() != Some("true") {
+        return None;
+    }
+    let object = archbuilder_model::spatial::get(snapshot, view)?;
+    let mut corners = archbuilder_model::crop::of(&object.values)?.corners();
+    corners.extend(corners.first().copied());
+    Some(arc_ui::ProductOverlay::Path {
+        points: corners
+            .into_iter()
+            .map(|[x, y]| arc_base::math::Point3::new(x, y, level))
+            .collect(),
+        dashed: true,
     })
 }
 

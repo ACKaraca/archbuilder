@@ -2346,6 +2346,13 @@ thread_local! {
     static PIXELS: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
     /// Whether the arrow keys have a selection to nudge, as of the last frame.
     static NUDGEABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether something is temporarily hidden and whether it is revealed, as of the last frame.
+    static TEMPORARY: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+}
+
+/// What the view bar shows of temporary hide and reveal hidden.
+pub(crate) fn temporary_state() -> (bool, bool) {
+    TEMPORARY.get()
 }
 
 /// The 3D view the viewport shows and its display; `None` for a plan, section or elevation.
@@ -2561,6 +2568,7 @@ impl Interaction for WallInteraction {
         self.habit_frame(cx);
         self.film_frame(cx);
         SHOWN_3D.set(self.habits.shown_3d);
+        TEMPORARY.set((self.habits.vis.active(), self.habits.reveal));
         self.type_frame(cx);
         self.say_stair_warnings(cx);
         self.refresh_highlight(cx);

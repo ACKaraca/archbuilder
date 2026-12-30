@@ -806,8 +806,9 @@ it once more and keep `start.log` and `start-previous.log` from `%APPDATA%\archb
 the middle button in quick strokes and zoom with the wheel. **Expect:** no lag behind the pointer,
 and walls, grid lines, dimensions and marks move as one picture.
 
-**T-5.30.2 Style button.** In a 3D view click the button at the lower left and choose each style.
-**Expect:** the view changes at once and the button shows the style. Plans have no such button.
+**T-5.30.2 Style button.** In a 3D view click the style button in the bar below the view and choose
+each style. **Expect:** the view changes at once and the button shows the style. Plans have no such
+button.
 
 **T-5.30.3 Full screen.** Press `F11`, work in a view, press `F11` again; then the same from **View >
 Full Screen**. Close the program in full screen and start it. **Expect:** the frame comes back where
