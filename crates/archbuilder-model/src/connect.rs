@@ -272,7 +272,7 @@ impl Router {
             path.windows(2)
                 .any(|w| segments([w[0], w[1]], a) < gap - 1.0e-6)
         };
-        let runs = self
+        let runs: usize = self
             .mains
             .iter()
             .filter(|m| goal != Goal::Run(m.id))
@@ -281,7 +281,8 @@ impl Router {
                     .windows(2)
                     .any(|w| near([w[0], w[1]], half + m.half + 0.005))
             })
-            .count();
+            .map(|m| 1 + metres_inside(path, &m.path, half + m.half))
+            .sum();
         // The other free connectors need a little room for their own pipes.
         let beside = others
             .iter()
@@ -319,6 +320,11 @@ impl Router {
                     a[2] + (b[2] - a[2]) * foot / flat,
                 ];
                 let corner = [q[0] + u[0] * (foot - along), q[1] + u[1] * (foot - along)];
+                // At its own height to over the main and down on it: from the top of a device.
+                if q[2] > end[2] + SHORTEST && !is_drain(lead.class) {
+                    let [over, there] = [corner, [end[0], end[1]]].map(|p| [p[0], p[1], q[2]]);
+                    out.push(vec![lead.point, q, over, there, end]);
+                }
                 let over = main.half + lead.size / 2.0 + 0.03;
                 let raised: &[f64] = if is_drain(lead.class) {
                     &[0.0]
@@ -395,16 +401,49 @@ impl Router {
         for (n, m) in [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (1, 3)] {
             let q = out_of(lead, f64::from(n) * step(lead));
             let r = out_of(other, f64::from(m) * step(other));
-            for z in &heights {
+            // As high as it goes up by itself, over the device, needs no further bend.
+            let own = Some(q[2]).filter(|z| *z > lead.point[2] + SHORTEST);
+            for z in heights.iter().copied().chain(own) {
                 for corner in corners(lead, q, r) {
-                    let mut path = vec![lead.point, q, [q[0], q[1], *z]];
-                    path.push([corner[0], corner[1], *z]);
-                    path.extend([[r[0], r[1], *z], r, other.point]);
+                    let mut path = vec![lead.point, q, [q[0], q[1], z]];
+                    path.push([corner[0], corner[1], z]);
+                    path.extend([[r[0], r[1], z], r, other.point]);
                     out.push(path);
                 }
             }
         }
         out
+    }
+}
+
+/// The whole meters, up from the first quarter, that `path` lies in a run along `main` and not only
+/// across it, where their axes are nearer than `gap`.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a length no longer than the farthest way"
+)]
+fn metres_inside(path: &[P3], main: &[P3], gap: f64) -> usize {
+    let mut long = 0.0;
+    for (a, b) in path
+        .windows(2)
+        .flat_map(|v| main.windows(2).map(move |w| (v, w)))
+    {
+        let whole = run::distance(a[0], a[1]);
+        if whole < SHORTEST || segments([a[0], a[1]], [b[0], b[1]]) >= gap {
+            continue;
+        }
+        let u = [0, 1, 2].map(|i| (a[1][i] - a[0][i]) / whole);
+        let along = |p: P3| -> f64 { (0..3).map(|i| (p[i] - a[0][i]) * u[i]).sum() };
+        let (s, e) = (along(b[0]), along(b[1]));
+        if (e - s).abs() > 0.99 * run::distance(b[0], b[1]) {
+            long += (s.max(e).min(whole) - s.min(e).max(0.0)).max(0.0);
+        }
+    }
+    if long < 0.25 {
+        0
+    } else {
+        long.min(FARTHEST).ceil() as usize
     }
 }
 
@@ -532,6 +571,15 @@ mod tests {
             assert!((end[1] - [2.0, 2.1][l.index]).abs() < 1.0e-9);
             router.mains.push(main(9, l.class, &way.path));
         }
+    }
+
+    #[test]
+    fn lying_in_a_run_is_worse_than_crossing_it() {
+        let main = [[0.0, 0.0, 1.0], [5.0, 0.0, 1.0]];
+        let across = [[2.0, -1.0, 1.0], [2.0, 1.0, 1.0]];
+        assert_eq!(metres_inside(&across, &main, 0.03), 0);
+        let along = [[4.5, 0.0, 1.0], [2.0, 0.0, 1.0], [2.0, 1.0, 1.0]];
+        assert_eq!(metres_inside(&along, &main, 0.03), 3);
     }
 
     #[test]

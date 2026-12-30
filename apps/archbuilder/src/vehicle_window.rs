@@ -13,7 +13,7 @@ use archbuilder_commands::vehicle::{ENDS, FIT_RAMP, STEEPEST, SWEEP};
 use archbuilder_model::annotation::{self, Annotation};
 use archbuilder_model::ramp::Placed;
 use archbuilder_model::types::{ANNOTATION, RAMP};
-use archbuilder_model::vehicle::{self, Kind, Sweep};
+use archbuilder_model::vehicle::{self, Gear, Kind, Sweep};
 use archbuilder_model::{spatial, units, view};
 
 use crate::performance_window::{Message, Say, tall};
@@ -120,6 +120,35 @@ const KINDS: [(Kind, &str, Message); 4] = [
     ),
 ];
 
+const BACK_LINE: Message = Message {
+    message_id: "ab-vehicle-back-line",
+};
+
+/// How it goes along its line.
+const GEARS: [(Gear, &str, Message); 3] = [
+    (
+        Gear::Forward,
+        "forward",
+        Message {
+            message_id: "ab-vehicle-forward",
+        },
+    ),
+    (
+        Gear::Reverse,
+        "reverse",
+        Message {
+            message_id: "ab-vehicle-reverse",
+        },
+    ),
+    (
+        Gear::BackIn,
+        "back_in",
+        Message {
+            message_id: "ab-vehicle-back-in",
+        },
+    ),
+];
+
 /// What stays free of a ramp on both sides of a vehicle together, in meters.
 const RAMP_ROOM: f64 = 0.6;
 
@@ -128,6 +157,7 @@ struct Way {
     snapshot: Snapshot,
     line: ObjectId,
     kind: Kind,
+    gear: Gear,
     margin: f64,
     points: Vec<[f64; 2]>,
     swept: Option<Sweep>,
@@ -137,6 +167,7 @@ struct Window {
     open: bool,
     ramps: bool,
     kind: Kind,
+    gear: Gear,
     margin: f64,
     slope: f64,
     ends: f64,
@@ -150,6 +181,7 @@ thread_local! {
         open: false,
         ramps: false,
         kind: Kind::Car,
+        gear: Gear::Forward,
         margin: 0.3,
         slope: 0.15,
         ends: ENDS,
@@ -236,6 +268,7 @@ impl Window {
             w.snapshot.ptr_eq(snapshot)
                 && w.line == line
                 && w.kind == self.kind
+                && w.gear == self.gear
                 && w.margin.to_bits() == self.margin.to_bits()
         };
         if self.way.as_ref().is_some_and(same) {
@@ -253,8 +286,15 @@ impl Window {
             snapshot: snapshot.clone(),
             line,
             kind: self.kind,
+            gear: self.gear,
             margin: self.margin,
-            swept: vehicle::on_storey(snapshot, storey, &points, &self.kind.vehicle(), self.margin),
+            swept: vehicle::on_storey(
+                snapshot,
+                storey,
+                &points,
+                (&self.kind.vehicle(), self.gear),
+                self.margin,
+            ),
             points,
         });
     }
@@ -267,6 +307,11 @@ fn way(
     line: Option<ObjectId>,
     say: &Say<'_>,
 ) -> Option<Intent> {
+    ui.horizontal(|ui| {
+        for (gear, _, message) in &GEARS {
+            ui.selectable_value(&mut w.gear, *gear, say.text(message));
+        }
+    });
     length(ui, &say.text(&MARGIN), &mut w.margin, (0.0, 2.0), 100.0);
     match line {
         Some(line) => w.follow(snapshot, line),
@@ -274,7 +319,14 @@ fn way(
     }
     let found = w.way.as_ref().and_then(|d| Some((d, d.swept.as_ref()?)));
     let Some((d, swept)) = found else {
-        kit::note(ui, &say.text(&NO_LINE));
+        kit::note(
+            ui,
+            &say.text(if w.gear == Gear::BackIn {
+                &BACK_LINE
+            } else {
+                &NO_LINE
+            }),
+        );
         let draw = ui.button(say.text(&DRAW_LINE)).clicked();
         return draw.then(|| Intent::new(DETAIL_LINE));
     };
@@ -294,12 +346,17 @@ fn way(
         .iter()
         .find(|(k, ..)| *k == w.kind)
         .map_or("car", |k| k.1);
+    let gear = GEARS
+        .iter()
+        .find(|(g, ..)| *g == w.gear)
+        .map_or("forward", |g| g.1);
     kit::primary(ui, &say.text(&APPLY), true)
         .clicked()
         .then(|| {
             Intent::new(SWEEP)
                 .with("line", d.line.to_string())
                 .with("vehicle", name)
+                .with("gear", gear)
                 .with("margin", w.margin)
         })
 }

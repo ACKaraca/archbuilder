@@ -801,7 +801,7 @@ impl<'a> Reader<'a> {
 
     fn rows(&mut self, category: Category) -> Arc<Vec<(ObjectId, Row)>> {
         Arc::clone(self.rows.entry(category.name()).or_insert_with(|| {
-            let rows = schedule::source_rows(self.snapshot, category, None);
+            let rows = schedule::source_rows(self.snapshot, category, None, false);
             Arc::new(rows.into_iter().map(|(id, row, _)| (id, row)).collect())
         }))
     }

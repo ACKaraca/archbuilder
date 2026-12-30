@@ -115,7 +115,7 @@ pub fn toggle() {
 }
 
 /// Today, counted in days from 1970.
-fn today() -> i64 {
+pub(crate) fn today() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

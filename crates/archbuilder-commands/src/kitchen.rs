@@ -1,22 +1,28 @@
 //! Kitchens ([`archbuilder_model::kitchen`]): `archbuilder.kitchen.lay_out` puts fitted units
 //! along the walls of a room.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::error::codes::PARAMS_INVALID;
-use arc_command::{CommandSpec, Context, IdParam, Registry};
+use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
+use arc_doc::Snapshot;
+use archbuilder_model::expr::{Evaluated, Stored};
 use archbuilder_model::family::library;
 use archbuilder_model::family::loaded::{self, Component};
 use archbuilder_model::kitchen::{self, Shape, Unit, Wanted};
+use archbuilder_model::network::{self, Network};
+use archbuilder_model::run::Domain;
 use archbuilder_model::types::{COMPONENT, ROOM};
-use archbuilder_model::{maintenance, room, spatial};
+use archbuilder_model::{maintenance, outlet, room, spatial};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::codes;
 use crate::family_project::{LoadLibrary, load_library};
 use crate::fire_water::{against, place};
+use crate::gas::exhaust_system;
+use crate::run::{CreateRun, create_run};
 use crate::structure::ensure_valid;
 
 /// The identifier of the command.
@@ -37,6 +43,8 @@ pub enum ShapeParam {
     TwoCorners,
     /// Along two walls that face each other.
     Facing,
+    /// Along two walls that face each other, one of them around its corner toward the other.
+    FacingCorner,
 }
 
 /// Parameters of `archbuilder.kitchen.lay_out`.
@@ -47,7 +55,7 @@ pub struct LayOut {
     /// The room; the selected one when absent.
     #[serde(default)]
     pub room: Option<IdParam>,
-    /// `auto` (default), `line`, `corner`, `two_corners` or `facing`.
+    /// `auto` (default), `line`, `corner`, `two_corners`, `facing` or `facing_corner`.
     #[serde(default)]
     pub shape: ShapeParam,
     /// Whether a refrigerator stands at the end.
@@ -65,6 +73,9 @@ pub struct LayOut {
     /// Whether an island stands in the middle of the room, where there is a way around it.
     #[serde(default)]
     pub island: bool,
+    /// Whether the hood gets a duct into a shaft of the storey, else through an outer wall.
+    #[serde(default)]
+    pub hood_duct: bool,
     /// Whether the kitchen units that stand in the room are taken away first.
     #[serde(default = "yes")]
     pub replace: bool,
@@ -85,6 +96,75 @@ pub struct LaidOut {
     pub worktop: f64,
     /// How many units were taken away.
     pub removed: usize,
+    /// The air the hood takes, in m³/h; absent without a hood.
+    pub hood_air: Option<f64>,
+    /// The duct of the hood; absent when it was not asked for or has no way out.
+    pub hood_duct: Option<IdParam>,
+}
+
+/// The names of the system of the hoods, in English and Turkish.
+const HOODS: [&str; 2] = ["Kitchen exhaust", "Mutfak egzozu"];
+
+/// The ducts that hang on the units `old`.
+fn ducts_of(snapshot: &Snapshot, old: &[ObjectId]) -> BTreeSet<ObjectId> {
+    let net = Network::of(snapshot);
+    let element = |i: usize| net.ports.get(i).map(|p| p.element);
+    let exhaust = |id: ObjectId| {
+        let run = net.runs.iter().find(|r| r.id == id);
+        run.and_then(|r| r.system.as_ref())
+            .is_some_and(|s| HOODS.contains(&s.name.as_str()))
+    };
+    net.links
+        .iter()
+        .filter_map(|(i, j)| Some((element(*i)?, element(*j)?)))
+        .flat_map(|(a, b)| [(a, b), (b, a)])
+        .filter(|(unit, run)| old.contains(unit) && exhaust(*run))
+        .map(|(_, run)| run)
+        .collect()
+}
+
+/// The duct of the hood `unit` out of the room.
+fn lay_duct(
+    ctx: &mut Context<'_>,
+    (storey, entry): (ObjectId, &room::Entry),
+    unit: ObjectId,
+    duct: f64,
+) -> Result<Option<IdParam>> {
+    let snapshot = ctx.snapshot().clone();
+    let port = network::equipment(&snapshot)
+        .into_iter()
+        .find(|(id, ..)| *id == unit)
+        .and_then(|(_, connectors, _)| Some(connectors.first()?.point));
+    let Some([x, y, top]) = port else {
+        return Ok(None);
+    };
+    let r = duct / 2.0;
+    // Over the cabinets, under the ceiling.
+    let z = (top + r + 0.1).min(entry.top - r - 0.02);
+    if z < top + r + 0.01 {
+        return Ok(None);
+    }
+    let Some(out) = outlet::nearest(&snapshot, (storey, entry.id), [x, y], (z, r), false) else {
+        return Ok(None);
+    };
+    let level =
+        spatial::get(&snapshot, storey).map_or(0.0, |s| spatial::storey_elevation(&snapshot, &s));
+    let mut path = vec![vec![x, y, top - level], vec![x, y, z - level]];
+    path.extend((out.way([x, y], r, false).into_iter()).map(|p| vec![p[0], p[1], z - level]));
+    let system = exhaust_system(ctx, HOODS)?;
+    let made = create_run(
+        ctx,
+        CreateRun {
+            storey: Some(IdParam(storey)),
+            points: path,
+            shape: Some("round".to_owned()),
+            diameter: Some(QuantityParam::Si(duct)),
+            system: Some(system),
+            ..CreateRun::default()
+        },
+        Domain::Duct,
+    )?;
+    Ok(Some(made.run))
 }
 
 /// The kitchen units in the room.
@@ -168,6 +248,7 @@ fn lay_out(ctx: &mut Context<'_>, p: LayOut) -> Result<LaidOut> {
                 ShapeParam::Corner => Shape::Corner,
                 ShapeParam::TwoCorners => Shape::TwoCorners,
                 ShapeParam::Facing => Shape::Facing,
+                ShapeParam::FacingCorner => Shape::FacingCorner,
             },
             refrigerator: p.refrigerator,
             dishwasher: p.dishwasher,
@@ -180,7 +261,7 @@ fn lay_out(ctx: &mut Context<'_>, p: LayOut) -> Result<LaidOut> {
     if units.is_empty() {
         return Err(Error::new(codes::KITCHEN_NO_ROOM));
     }
-    for old in &old {
+    for old in old.iter().chain(&ducts_of(ctx.snapshot(), &old)) {
         ctx.txn()?.delete(*old)?;
     }
     let mut keys: Vec<String> = units.iter().map(|u| u.unit.family().to_owned()).collect();
@@ -199,7 +280,10 @@ fn lay_out(ctx: &mut Context<'_>, p: LayOut) -> Result<LaidOut> {
         families: BTreeMap::new(),
         worktop: 0.0,
         removed: old.len(),
+        hood_air: None,
+        hood_duct: None,
     };
+    let (air, duct) = kitchen::hood_air(entry.volume().unwrap_or(0.0));
     for unit in &units {
         ctx.checkpoint()?;
         let (d, h) = unit.unit.size();
@@ -219,15 +303,21 @@ fn lay_out(ctx: &mut Context<'_>, p: LayOut) -> Result<LaidOut> {
             .map(|t| t.id.0)
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         let (at, turn) = against(unit.at, unit.inward, d);
-        let id = place(
-            ctx,
-            storey,
-            family_type,
-            (at, turn, 0.0),
-            [wide, d],
-            BTreeMap::new(),
-        )?;
+        let hood = unit.unit == Unit::Hood;
+        let values = if hood {
+            let flow = Stored::Literal(Evaluated::Number((air / 3.6).round()));
+            BTreeMap::from([("flow".to_owned(), flow)])
+        } else {
+            BTreeMap::new()
+        };
+        let id = place(ctx, storey, family_type, (at, turn, 0.0), [wide, d], values)?;
         out.components.push(IdParam(id));
+        if hood {
+            out.hood_air = Some(air);
+            if p.hood_duct {
+                out.hood_duct = lay_duct(ctx, (storey, &entry), id, duct)?;
+            }
+        }
         *out.families.entry(key).or_default() += 1;
         out.worktop += match unit.unit {
             Unit::Refrigerator

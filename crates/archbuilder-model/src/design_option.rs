@@ -152,10 +152,37 @@ pub fn of_view(snapshot: &Snapshot, view: ObjectId) -> Vec<ObjectId> {
     found
 }
 
-/// The model as `view` sees it, when the view shows other options than the model: a copy that
-/// lives beside the document, with the revision after it. `None` when both show the same.
+/// The model as `view` sees it, when the view shows other options or another phase than the model:
+/// a copy that lives beside the document. `None` when both show the same.
 #[must_use]
 pub fn seen_by(snapshot: &Snapshot, view: ObjectId) -> Option<Snapshot> {
+    let chosen = by_options(snapshot, view);
+    crate::phase::seen_at(chosen.as_ref().unwrap_or(snapshot), view).or(chosen)
+}
+
+/// Which copy of [`seen_by`] `snapshot` is, other than 0; 0 for the model itself. Results that are
+/// kept by storey or room are kept under it, so that a view of another phase or option and the
+/// model do not take each other's away.
+pub(crate) fn copy_key(snapshot: &Snapshot) -> u64 {
+    let phase = crate::phase::copy_key(snapshot);
+    if phase != 0 {
+        return phase;
+    }
+    let Ok(kept) = SEEN_BY.lock() else {
+        return 0;
+    };
+    kept.iter()
+        .find(|(_, _, seen)| seen.ptr_eq(snapshot))
+        .map_or(0, |(_, ids, _)| {
+            use std::hash::{Hash as _, Hasher as _};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            ids.hash(&mut hash);
+            hash.finish() | 1
+        })
+}
+
+/// The copy that shows the options `view` chooses, with the revision after the model.
+fn by_options(snapshot: &Snapshot, view: ObjectId) -> Option<Snapshot> {
     let mut chosen = of_view(snapshot, view);
     if chosen.is_empty() {
         return None;

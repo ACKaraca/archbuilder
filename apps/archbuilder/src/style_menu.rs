@@ -75,6 +75,7 @@ fn windows(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::permit_window::show(ui, cx);
     crate::numbering_window::show(ui, cx);
     crate::tiling_window::show(ui, cx);
+    crate::hardware_window::show(ui, cx);
     crate::heating_window::show(ui, cx);
     crate::match_window::show(ui, cx);
     crate::vehicle_window::show(ui, cx);
@@ -113,6 +114,7 @@ fn windows(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::kitchen_window::show(ui, cx);
     crate::bilingual_window::show(ui, cx);
     crate::typical_window::show(ui, cx);
+    crate::clash_window::show(ui, cx);
     crate::programme_window::show(ui, cx);
     crate::key_table_window::show(ui, cx);
     crate::detail_window::show(ui, cx);

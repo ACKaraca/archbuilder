@@ -115,6 +115,8 @@ pub mod ui {
     pub const IFC_DATA: &str = "archbuilder.view.ifc_data";
     /// Opens or closes the window that numbers elements.
     pub const NUMBERING: &str = "archbuilder.element.numbering_window";
+    /// Opens or closes the window of the door hardware.
+    pub const HARDWARE: &str = "archbuilder.door.hardware_window";
     /// Opens or closes the window of the construction programme.
     pub const PROGRAMME: &str = "archbuilder.project.programme_window";
     /// Opens or closes the window of the tiles.
@@ -195,6 +197,8 @@ pub mod ui {
     pub const ENVELOPE: &str = "archbuilder.view.envelope_window";
     /// Opens or closes the window of the frames of roofs, walls and floors.
     pub const FRAME: &str = "archbuilder.structure.frame_window";
+    /// Opens or closes the window of the clash rules.
+    pub const CLASH_RULES: &str = "archbuilder.view.clash_rules_window";
     /// Opens or closes the window of the typical storeys.
     pub const TYPICAL: &str = "archbuilder.storey.typical_window";
     /// Steps through the maps of the ground of the open view.

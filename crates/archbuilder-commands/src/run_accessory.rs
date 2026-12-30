@@ -100,12 +100,40 @@ fn toward(a: [f64; 3], b: [f64; 3], along: f64) -> [f64; 3] {
 pub(crate) fn place(
     ctx: &mut Context<'_>,
     def: &Definition,
-    mut component: Component,
+    component: Component,
 ) -> Result<Option<ObjectId>> {
     let (Some(domain), Some(storey)) = (domain_of(def), component.storey) else {
         return Ok(None);
     };
     let Some(hit) = hit(ctx.snapshot(), storey, domain, component.origin) else {
+        return Ok(None);
+    };
+    into(ctx, def, component, &hit)
+}
+
+/// Puts `component`, whose family is `def`, into the segment `segment` of `run`, its middle
+/// `along` meters from the start of the segment. The run keeps the part before it.
+pub(crate) fn place_at(
+    ctx: &mut Context<'_>,
+    def: &Definition,
+    component: Component,
+    (run, segment, along): (Derived, usize, f64),
+) -> Result<Option<ObjectId>> {
+    let hit = Hit {
+        run,
+        segment,
+        along,
+    };
+    into(ctx, def, component, &hit)
+}
+
+fn into(
+    ctx: &mut Context<'_>,
+    def: &Definition,
+    mut component: Component,
+    hit: &Hit,
+) -> Result<Option<ObjectId>> {
+    let Some(storey) = component.storey else {
         return Ok(None);
     };
     let (across, up) = hit.run.run.outer();
@@ -140,7 +168,7 @@ pub(crate) fn place(
     let whole = run::distance(a, b);
     let room = length / 2.0 + LEFT_OVER;
     if whole < 2.0 * room {
-        return Err(Error::new(codes::ACCESSORY_NO_ROOM).with_arg("run", hit.run.name));
+        return Err(Error::new(codes::ACCESSORY_NO_ROOM).with_arg("run", hit.run.name.clone()));
     }
     let at = hit.along.clamp(room, whole - room);
     let center = toward(a, b, at);
@@ -151,7 +179,7 @@ pub(crate) fn place(
         toward(a, b, at - length / 2.0),
         toward(a, b, at + length / 2.0),
     ];
-    split(ctx, &hit, ends)?;
+    split(ctx, hit, ends)?;
     create(ctx, COMPONENT, Some(storey), component.record()).map(Some)
 }
 

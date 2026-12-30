@@ -72,6 +72,12 @@ pub struct RowsParams {
     /// The radius of the front row around the stage, in meters; 0, which it is when absent, for
     /// straight rows.
     pub curve: Option<f64>,
+    /// The number of exit tunnels through the rows, each at an aisle; none when absent.
+    pub tunnels: Option<usize>,
+    /// The free width of a tunnel, in meters.
+    pub tunnel_width: Option<f64>,
+    /// The row the tunnels come out at, from 2 on; the first row is 1.
+    pub tunnel_row: Option<usize>,
 }
 
 impl RowsParams {
@@ -93,6 +99,11 @@ impl RowsParams {
             between: self.between.unwrap_or(d.between),
             ends: self.end_aisles.unwrap_or(d.ends),
             curve: self.curve.unwrap_or(d.curve),
+            tunnels: self.tunnels.unwrap_or(d.tunnels),
+            tunnel: self.tunnel_width.unwrap_or(d.tunnel),
+            tunnel_row: self
+                .tunnel_row
+                .map_or(d.tunnel_row, |row| row.saturating_sub(1)),
         };
         if wanted.valid() {
             Ok(wanted)
@@ -142,13 +153,16 @@ pub struct SeatingReport {
     pub wheelchairs: usize,
     /// The aisles.
     pub aisles: usize,
+    /// The exit tunnels.
+    pub tunnels: usize,
     /// The steepest rake, in degrees.
     pub rake: f64,
     /// The free depth to pass a row, in meters.
     pub passage: f64,
-    /// How long everyone takes to leave along the aisles toward one end, in minutes.
+    /// How long everyone takes to leave, in minutes: through the tunnels, or without any along the
+    /// aisles toward one end.
     pub leaving: f64,
-    /// `too_steep`, `passage_narrow` or `no_seats`.
+    /// `too_steep`, `passage_narrow`, `no_seats` or `no_tunnel`.
     pub findings: Vec<&'static str>,
     /// The body of the rows and the seats placed.
     pub placed: Vec<IdParam>,
@@ -162,6 +176,7 @@ impl From<&Plan> for SeatingReport {
             seats: p.seats.len(),
             wheelchairs: p.wheelchairs.len(),
             aisles: p.aisles.len(),
+            tunnels: p.tunnels.len(),
             rake: p.rake,
             passage: p.passage,
             leaving: p.leaving,
@@ -192,35 +207,40 @@ fn place(ctx: &mut Context<'_>, p: PlaceSeating) -> Result<SeatingReport> {
     let curved = wanted.curve > 0.0;
     let along = line.at(0.0).1;
     let mut report = SeatingReport::from(&plan);
-    let outline = |aisle| {
-        seating::outline(
-            &plan.levels,
-            wanted.depth,
-            p.open_below.then_some(SLAB),
-            aisle,
-        )
-    };
-    let (rows, steps) = (outline(false), outline(true));
+    let bodies = seating::bodies(&wanted, &plan, p.open_below.then_some(SLAB), !curved);
+    // The aisles of curved rows go straight up, as wide at the back as in front.
+    let steps = seating::treads(&wanted, &plan, curved);
     if curved {
-        let base = turkish_or(ctx, "Tribün basamakları", "Aisle steps");
-        let mut bodies = Vec::new();
-        if !rows.is_empty() {
-            bodies.push((line.way(0.0, long, 0.0), rows));
+        let mut ways: Vec<(Vec<P>, Vec<P>)> = bodies
+            .into_iter()
+            .map(|([a, b], outline)| (line.way(a, b, 0.0), outline))
+            .collect();
+        if !ways.is_empty() {
             let name = name(ctx, wanted.kind);
-            let body = carried(ctx, (storey, 0.0), from, &bodies, name)?;
+            let body = carried(ctx, (storey, 0.0), from, &ways, name)?;
             report.placed.push(IdParam(body));
         }
-        for some in aisle_steps(&line, &plan, wanted.depth).chunks(MOST_FORMS) {
+        ways = steps
+            .iter()
+            .map(|t| {
+                let (m, along) = line.at(t.middle);
+                let half = wanted.aisle / 2.0;
+                let ends = [-half, half].map(|u| [m[0] + along[0] * u, m[1] + along[1] * u]);
+                (ends.to_vec(), step_outline(t))
+            })
+            .collect();
+        let base = turkish_or(ctx, "Tribün basamakları", "Aisle steps");
+        for some in ways.chunks(MOST_FORMS) {
             let name = free(ctx, base);
             let body = carried(ctx, (storey, 0.0), from, some, name)?;
             report.placed.push(IdParam(body));
         }
-    } else if !rows.is_empty() {
-        let parts = [(&plan.blocks, &rows), (&plan.aisles, &steps)];
-        let bodies: Vec<([f64; 2], Vec<P>)> = parts
-            .into_iter()
-            .flat_map(|(spans, outline)| spans.iter().map(|s| (*s, outline.clone())))
-            .collect();
+    } else if !bodies.is_empty() {
+        let half = wanted.aisle / 2.0;
+        let steps = steps
+            .iter()
+            .map(|t| ([t.middle - half, t.middle + half], step_outline(t)));
+        let bodies: Vec<([f64; 2], Vec<P>)> = bodies.into_iter().chain(steps).collect();
         let name = name(ctx, wanted.kind);
         let body = crate::in_place::beside(ctx, (storey, 0.0), (from, along), &bodies, name)?;
         report.placed.push(IdParam(body));
@@ -270,23 +290,10 @@ fn place(ctx: &mut Context<'_>, p: PlaceSeating) -> Result<SeatingReport> {
     Ok(report)
 }
 
-/// The steps of the aisles of curved rows, each an outline with the way it is carried along. They go
-/// straight up, as wide at the back as in front.
-fn aisle_steps(line: &Bend, plan: &Plan, depth: f64) -> Vec<(Vec<P>, Vec<P>)> {
-    let steps = seating::steps(&plan.levels, depth);
-    let steps = &steps;
-    plan.aisles
-        .iter()
-        .flat_map(|[a, b]| {
-            let (m, t) = line.at(f64::midpoint(*a, *b));
-            let half = (b - a) / 2.0;
-            let ends = [-half, half].map(|u| [m[0] + t[0] * u, m[1] + t[1] * u]);
-            steps.iter().map(move |(v, z)| {
-                let outline = [[v[0], z[0]], [v[1], z[0]], [v[1], z[1]], [v[0], z[1]]];
-                (ends.to_vec(), outline.to_vec())
-            })
-        })
-        .collect()
+/// The outline of a step that lies on a row.
+fn step_outline(t: &seating::Tread) -> Vec<P> {
+    let (v, z) = (t.v, t.z);
+    vec![[v[0], z[0]], [v[1], z[0]], [v[1], z[1]], [v[0], z[1]]]
 }
 
 /// The way of a guard from `a` to `b`: along the whole line, or beside one of its ends.

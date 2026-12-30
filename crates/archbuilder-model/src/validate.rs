@@ -488,6 +488,7 @@ pub fn overlap_findings(candidate: &Snapshot, storey: ObjectId) -> Vec<Error> {
             };
             !(crate::curtain::is_embedded_in(candidate, &x, &y)
                 || crate::curtain::is_embedded_in(candidate, &y, &x))
+                && crate::phase::together(candidate, *a, *b)
         })
         .map(|(a, b)| {
             let name = |id| {
@@ -1352,6 +1353,7 @@ pub fn warnings(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> V
         let data: Vec<(usize, crate::wall::Wall)> = walls
             .iter()
             .enumerate()
+            .filter(|(_, o)| !crate::phase::comes_down(candidate, o))
             .filter_map(|(k, o)| crate::wall::Wall::from_values(&o.values).map(|w| (k, w)))
             .filter(|(_, w)| !w.is_arc())
             .collect();

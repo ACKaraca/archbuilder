@@ -114,6 +114,39 @@ const DEEP: Message = Message {
 const GATE_AT: Message = Message {
     message_id: "ab-landscape-gate-at",
 };
+const GATE_LEAVES: Message = Message {
+    message_id: "ab-landscape-gate-leaves",
+};
+const GATE_OUTWARD: Message = Message {
+    message_id: "ab-landscape-gate-outward",
+};
+/// What closes a gate.
+const LEAVES: [(&str, Message); 4] = [
+    (
+        "gap",
+        Message {
+            message_id: "ab-landscape-gate-gap",
+        },
+    ),
+    (
+        "hinged",
+        Message {
+            message_id: "ab-landscape-gate-hinged",
+        },
+    ),
+    (
+        "hinged_double",
+        Message {
+            message_id: "ab-landscape-gate-double",
+        },
+    ),
+    (
+        "sliding",
+        Message {
+            message_id: "ab-landscape-gate-sliding",
+        },
+    ),
+];
 const GATE_WIDE: Message = Message {
     message_id: "ab-landscape-gate-wide",
 };
@@ -166,6 +199,9 @@ struct Fence {
     thick: f64,
     deep: f64,
     gate: [f64; 2],
+    /// The place of its leaves in [`LEAVES`], and whether they open outward.
+    leaves: usize,
+    outward: bool,
 }
 
 struct Window {
@@ -203,7 +239,7 @@ thread_local! {
         kept: Works { paving: None, watering: None },
         works: Works { paving: None, watering: None },
         derived: None,
-        fence: Fence { wall: false, height: 1.5, posts: 2.5, thick: 0.2, deep: 0.5, gate: [2.0, 0.0] },
+        fence: Fence { wall: false, height: 1.5, posts: 2.5, thick: 0.2, deep: 0.5, gate: [2.0, 0.0], leaves: 1, outward: false },
         green: 0,
     }) };
 }
@@ -517,6 +553,19 @@ fn fence(ui: &mut Ui, w: &mut Window, say: &Say<'_>, made: &mut Option<Action>) 
             (0.0, 10_000.0),
             1.0,
         );
+        kit::field(ui, &say.text(&GATE_LEAVES), |ui, _| {
+            let now = LEAVES.get(f.leaves).map(|(_, m)| say.text(m));
+            kit::combo("landscape-gate")
+                .selected_text(now.unwrap_or_default())
+                .show_ui(ui, |ui| {
+                    for (k, (_, message)) in LEAVES.iter().enumerate() {
+                        ui.selectable_value(&mut f.leaves, k, say.text(message));
+                    }
+                });
+        });
+        if f.leaves > 0 {
+            ui.checkbox(&mut f.outward, say.text(&GATE_OUTWARD));
+        }
     }
     let mut intent = Intent::new(ENCLOSE)
         .with("kind", if f.wall { "wall" } else { "fence" })
@@ -525,7 +574,11 @@ fn fence(ui: &mut Ui, w: &mut Window, say: &Say<'_>, made: &mut Option<Action>) 
         .with("thickness", f.thick)
         .with("depth", f.deep);
     if f.gate[1] > 0.0 {
-        intent = intent.with("gates", json!([f.gate]));
+        let leaves = LEAVES.get(f.leaves).map_or("gap", |l| l.0);
+        intent = intent
+            .with("gates", json!([f.gate]))
+            .with("leaves", leaves)
+            .with("outward", f.outward);
     }
     ui.horizontal(|ui| {
         if ui.button(say.text(&DRAW)).clicked() {

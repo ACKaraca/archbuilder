@@ -11,8 +11,8 @@ use archbuilder_commands::options::{
     SHOW_IN_VIEW,
 };
 use archbuilder_commands::phase::{
-    ELEMENT_DEMOLISH, ELEMENT_SET_PHASE, PHASE_CREATE, PHASE_DELETE, PHASE_SET, PHASE_SET_CURRENT,
-    VIEW_SET_PHASE,
+    ELEMENT_DEMOLISH, ELEMENT_SET_PHASE, PHASE_CREATE, PHASE_DELETE, PHASE_PLANS, PHASE_SET,
+    PHASE_SET_CURRENT, VIEW_SET_PHASE,
 };
 use archbuilder_model::design_option;
 use archbuilder_model::phase::{self, FILTER_KEY, PHASE_KEY, PhaseFilter};
@@ -73,10 +73,13 @@ const BUILT_IN: Message = Message {
 const DEMOLISH: Message = Message {
     message_id: "ab-phases-demolish",
 };
+const PLANS: Message = Message {
+    message_id: "ab-phases-plans",
+};
 const KEEP: Message = Message {
     message_id: "ab-phases-keep",
 };
-const FILTERS: [Message; 5] = [
+const FILTERS: [Message; 6] = [
     Message {
         message_id: "ab-phases-filter-all",
     },
@@ -91,6 +94,9 @@ const FILTERS: [Message; 5] = [
     },
     Message {
         message_id: "ab-phases-filter-new",
+    },
+    Message {
+        message_id: "ab-phases-filter-proposed",
     },
 ];
 
@@ -495,6 +501,9 @@ impl Panel for PhasePanel {
                                 kit::note(ui, &say(localize, &VIEW_HINT));
                             }
                         });
+                        if kit::action(ui, "plan-view", &say(localize, &PLANS), true).clicked() {
+                            run.push(Intent::new(PHASE_PLANS));
+                        }
                         kit::section(ui, "phases-selection", &say(localize, &SELECTION), |ui| {
                             selection(ui, &phases, localize, &mut run);
                         });

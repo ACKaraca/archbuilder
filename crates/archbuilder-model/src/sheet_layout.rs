@@ -49,7 +49,7 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-pub(crate) const HEADERS: [(&str, &str, &str); 127] = [
+pub(crate) const HEADERS: [(&str, &str, &str); 128] = [
     ("serial", "Serial number", "Seri no"),
     ("installed", "Installed", "Montaj tarihi"),
     ("warranty", "Warranty until", "Garanti bitişi"),
@@ -122,6 +122,7 @@ pub(crate) const HEADERS: [(&str, &str, &str); 127] = [
     ("name", "Name", "Ad"),
     ("number", "Number", "Numara"),
     ("operation", "Operation", "Açılış"),
+    ("phase_status", "Status", "Durum"),
     ("perimeter", "Perimeter", "Çevre"),
     ("side_area", "Side area", "Yan yüz alanı"),
     ("sill", "Sill", "Denizlik"),
@@ -703,6 +704,8 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
                         | ItemKind::Payment
                         | ItemKind::Programme
                         | ItemKind::Columns
+                        | ItemKind::Drains
+                        | ItemKind::Hardware
                         | ItemKind::Road
                 )
             })
@@ -823,6 +826,14 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
         }
         ItemKind::Columns => {
             let d = crate::column_details::table(snapshot, item.size, "en");
+            [item.x, item.y - d.height, item.x + d.width, item.y]
+        }
+        ItemKind::Drains => {
+            let d = crate::drain_section::drawing(snapshot, item.size, "en");
+            [item.x, item.y - d.height, item.x + d.width, item.y]
+        }
+        ItemKind::Hardware => {
+            let d = crate::hardware::table(snapshot, item.size, "en");
             [item.x, item.y - d.height, item.x + d.width, item.y]
         }
         ItemKind::Road => {

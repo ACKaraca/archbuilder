@@ -145,6 +145,94 @@ fn along(a: P, d: P, t: f64) -> P {
     [a[0] + d[0] * t, a[1] + d[1] * t]
 }
 
+/// How far around a place the points of a scan are looked at for a face, in meters.
+pub const AROUND: f64 = 0.5;
+/// The most points looked at there.
+const LOOKED: usize = 3000;
+/// The least points of a face near a place.
+const LEAST_POINTS: usize = 15;
+/// The width of the bands the points of a face are counted in, in meters.
+const STRIPE: f64 = 0.02;
+
+/// The straight faces of `points` (a level slice of a scan, seen in plan) around `at`, at most two
+/// that cross: the lines the pointer snaps to.
+#[must_use]
+pub fn lines_near(points: &[P], at: P) -> Vec<[P; 2]> {
+    let mut close: Vec<P> = points
+        .iter()
+        .map(|p| sub(*p, at))
+        .filter(|p| dot(*p, *p) <= AROUND * AROUND)
+        .collect();
+    let step = close.len().div_ceil(LOOKED).max(1);
+    close = close.into_iter().step_by(step).collect();
+    let mut out: Vec<[P; 2]> = Vec::new();
+    let mut first: Option<P> = None;
+    while out.len() < 2 && close.len() >= LEAST_POINTS {
+        // The direction and the distance with the most points in one stripe.
+        let mut best = (0, [1.0, 0.0], 0);
+        for turn in 0..TURNS {
+            let (sin, cos) = (real(turn) * std::f64::consts::PI / real(TURNS)).sin_cos();
+            let d = [cos, sin];
+            // The second face crosses the first.
+            if first.is_some_and(|f| cross(f, d).abs() < 0.5) {
+                continue;
+            }
+            let mut bands = std::collections::HashMap::new();
+            for p in &close {
+                *bands.entry(cell(cross(d, *p), STRIPE)).or_insert(0_usize) += 1;
+            }
+            for (band, count) in &bands {
+                let count = count + bands.get(&(band + 1)).unwrap_or(&0);
+                if (count, *band) > (best.0, best.2) {
+                    best = (count, d, *band);
+                }
+            }
+        }
+        let (count, mut d, band) = best;
+        if count < LEAST_POINTS {
+            break;
+        }
+        let mut off = f64::from(band + 1) * STRIPE;
+        // Twice through the middle of the points on it, along their longest spread.
+        for _ in 0..2 {
+            let on: Vec<P> = close
+                .iter()
+                .filter(|p| (cross(d, **p) - off).abs() <= STRIPE)
+                .copied()
+                .collect();
+            let n = real(on.len().max(1));
+            let mid = on
+                .iter()
+                .fold([0.0; 2], |m, p| [m[0] + p[0] / n, m[1] + p[1] / n]);
+            let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+            for q in on.iter().map(|p| sub(*p, mid)) {
+                xx += q[0] * q[0];
+                xy += q[0] * q[1];
+                yy += q[1] * q[1];
+            }
+            let turn = 0.5 * (2.0 * xy).atan2(xx - yy);
+            d = [turn.cos(), turn.sin()];
+            off = cross(d, mid);
+        }
+        let (mut from, mut to) = (f64::INFINITY, f64::NEG_INFINITY);
+        close.retain(|p| {
+            let on = (cross(d, *p) - off).abs() <= STRIPE;
+            if on {
+                from = from.min(dot(d, *p));
+                to = to.max(dot(d, *p));
+            }
+            !on
+        });
+        // A face near its corner ends at the corner, so both are carried a little further.
+        if to - from >= AROUND / 2.0 {
+            let foot = along(at, [-d[1], d[0]], off);
+            out.push([along(foot, d, from - OFF), along(foot, d, to + OFF)]);
+            first = first.or(Some(d));
+        }
+    }
+    out
+}
+
 /// What stands in `points` (meters, project coordinates); `None` when `go_on` says to stop.
 #[must_use]
 pub fn find(points: &[[f64; 3]], go_on: &dyn Fn() -> bool) -> Option<Found> {
@@ -1262,6 +1350,37 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "test code")]
 
     use super::*;
+
+    #[test]
+    fn the_faces_at_a_corner_of_a_scan_are_lines_that_cross_there() {
+        let mut scan = Scan {
+            points: Vec::new(),
+            turn: 0.3,
+            noise: 7,
+        };
+        let turned = |x: f64, y: f64| {
+            let (s, c) = 0.3_f64.sin_cos();
+            [c * x - s * y, s * x + c * y]
+        };
+        let mut slice = Vec::new();
+        for i in 0..200 {
+            let t = f64::from(i) * 0.01;
+            let off = scan.off();
+            slice.push(turned(t, off));
+            slice.push(turned(off, t));
+        }
+        let lines = lines_near(&slice, turned(0.05, 0.06));
+        let [[a, b], [p, q]] = lines[..] else {
+            assert_eq!(lines.len(), 2);
+            return;
+        };
+        let (u, v) = (sub(b, a), sub(q, p));
+        let t = cross(sub(p, a), v) / cross(u, v);
+        let meet = along(a, u, t);
+        assert!(meet[0].hypot(meet[1]) < 0.005, "{meet:?}");
+        assert!((-1e-9..=1.0).contains(&t), "{t}");
+        assert!(lines_near(&slice, [5.0, 5.0]).is_empty());
+    }
 
     /// A scanner: fills rectangles with points that are up to a centimeter off.
     struct Scan {

@@ -4,8 +4,10 @@
 //! The middle of the front axle follows the line, whose corners are rounded to the tightest turn
 //! the vehicle makes; the rear axle is drawn along behind it, as on a stiff rod.
 //!
-//! shortcut: a vehicle is one body and drives forward only; add an articulated body and reverse
-//! moves when loading bays for trailers are designed.
+//! In reverse the middle of the rear axle follows the line, and the front swings out.
+//!
+//! shortcut: a vehicle is one body; add an articulated body when loading bays for trailers are
+//! designed.
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
@@ -128,6 +130,19 @@ impl Vehicle {
     }
 }
 
+/// How a vehicle goes along its line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Gear {
+    /// Forward from end to end.
+    #[default]
+    Forward,
+    /// In reverse from end to end, as out of a parking bay.
+    Reverse,
+    /// Forward past the bay and in reverse into it: it changes at the sharpest corner of the
+    /// line, or at the last one when none turns back.
+    BackIn,
+}
+
 /// The ground a vehicle sweeps.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Sweep {
@@ -141,6 +156,8 @@ pub struct Sweep {
     pub hits: Vec<P>,
     /// The length of the way.
     pub length: f64,
+    /// Where it changes from forward to reverse.
+    pub change: Option<P>,
 }
 
 fn far(a: P, b: P) -> f64 {
@@ -220,48 +237,140 @@ fn thinned(line: &[P]) -> Vec<P> {
         .collect()
 }
 
-/// The ground `vehicle` sweeps along `line`; `None` for a line or a vehicle that is none.
-/// `apart` is the distance of a point from what stands there, and `margin` what stays free.
+/// The front axle and the heading of `vehicle` along the forward `way`, from the heading of its
+/// first stretch.
+fn drawn_along(way: &[P], vehicle: &Vehicle, first: f64) -> Vec<(P, f64)> {
+    let mut rear = [
+        way[0][0] - vehicle.wheelbase * first.cos(),
+        way[0][1] - vehicle.wheelbase * first.sin(),
+    ];
+    way.iter()
+        .map(|at| {
+            let heading = (at[1] - rear[1]).atan2(at[0] - rear[0]);
+            let (s, c) = heading.sin_cos();
+            rear = [at[0] - vehicle.wheelbase * c, at[1] - vehicle.wheelbase * s];
+            (*at, heading)
+        })
+        .collect()
+}
+
+/// The front axle and the heading of `vehicle` whose rear axle goes backward along `way`.
+fn backed(way: &[P], vehicle: &Vehicle) -> Vec<(P, f64)> {
+    let last = way.len() - 1;
+    (0..=last)
+        .map(|k| {
+            let (a, b) = (way[k.saturating_sub(1)], way[(k + 1).min(last)]);
+            let heading = (a[1] - b[1]).atan2(a[0] - b[0]);
+            let (s, c) = heading.sin_cos();
+            let at = way[k];
+            (
+                [at[0] + vehicle.wheelbase * c, at[1] + vehicle.wheelbase * s],
+                heading,
+            )
+        })
+        .collect()
+}
+
+/// The corner of `line` where a vehicle that backs in changes its gear.
+fn change_of(line: &[P]) -> usize {
+    let turn = |k: usize| {
+        let (a, b, c) = (line[k - 1], line[k], line[k + 1]);
+        let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+        (u[0] * v[1] - u[1] * v[0])
+            .atan2(u[0] * v[0] + u[1] * v[1])
+            .abs()
+    };
+    let last = line.len() - 1;
+    (1..last)
+        .max_by(|a, b| turn(*a).total_cmp(&turn(*b)))
+        .filter(|k| turn(*k) > 1.75)
+        .unwrap_or(last - 1)
+}
+
+/// The places of the front axle and the headings, the corners that are too tight and the place of
+/// the change of gear.
+type Drive = (Vec<(P, f64)>, Vec<P>, Option<P>);
+
+fn drive(line: &[P], vehicle: &Vehicle, gear: Gear) -> Option<Drive> {
+    let front = vehicle.turn()?;
+    let rear = (front * front - vehicle.wheelbase * vehicle.wheelbase).sqrt();
+    let forward = |line: &[P]| {
+        let (way, tight) = rounded(line, front);
+        let first = (line[1][1] - line[0][1]).atan2(line[1][0] - line[0][0]);
+        (drawn_along(&way, vehicle, first), tight)
+    };
+    match gear {
+        Gear::Forward => {
+            let (poses, tight) = forward(line);
+            Some((poses, tight, None))
+        }
+        Gear::Reverse => {
+            let (way, tight) = rounded(line, rear);
+            Some((backed(&way, vehicle), tight, None))
+        }
+        Gear::BackIn if line.len() < 3 => None,
+        Gear::BackIn => {
+            let k = change_of(line);
+            let (mut poses, mut tight) = forward(&line[..=k]);
+            let (at, heading) = *poses.last()?;
+            let (s, c) = heading.sin_cos();
+            let axle = [at[0] - vehicle.wheelbase * c, at[1] - vehicle.wheelbase * s];
+            // It first goes straight back: to the place beside the bay when the line has none.
+            let next = line[k + 1];
+            let back = (next[0] - axle[0]) * c + (next[1] - axle[1]) * s;
+            let beside = [axle[0] + back * c, axle[1] + back * s];
+            let mut way = vec![axle];
+            if back > -1.0e-3 {
+                tight.push(line[k]);
+            } else if far(beside, next) > 0.05 {
+                way.push(beside);
+            }
+            way.extend(&line[k + 1..]);
+            let (way, too) = rounded(&way, rear);
+            tight.extend(too);
+            poses.extend(backed(&way, vehicle));
+            Some((poses, tight, Some(line[k])))
+        }
+    }
+}
+
+/// The ground `vehicle` sweeps along `line` in `gear`; `None` for a line or a vehicle that is
+/// none. `apart` is the distance of a point from what stands there, and `margin` what stays free.
 #[must_use]
 pub fn sweep(
     line: &[P],
     vehicle: &Vehicle,
+    gear: Gear,
     margin: f64,
     apart: impl Fn(P) -> f64,
 ) -> Option<Sweep> {
     let mut line = line.to_vec();
     line.dedup_by(|a, b| far(*a, *b) < 1.0e-3);
-    let radius = vehicle.turn().filter(|_| vehicle.valid())?;
     let whole: f64 = line.windows(2).map(|w| far(w[0], w[1])).sum();
-    if line.len() < 2 || !whole.is_finite() || whole > MAX_WAY {
+    if !vehicle.valid() || line.len() < 2 || !whole.is_finite() || whole > MAX_WAY {
         return None;
     }
-    let (way, tight) = rounded(&line, radius);
+    let (poses, tight, change) = drive(&line, vehicle, gear)?;
     let mut out = Sweep {
         traces: vec![Vec::new(); 6],
         tight,
-        length: way.windows(2).map(|w| far(w[0], w[1])).sum(),
+        length: poses.windows(2).map(|w| far(w[0].0, w[1].0)).sum(),
+        change,
         ..Sweep::default()
     };
-    let mut heading = (line[1][1] - line[0][1]).atan2(line[1][0] - line[0][0]);
-    let mut rear = [
-        way[0][0] - vehicle.wheelbase * heading.cos(),
-        way[0][1] - vehicle.wheelbase * heading.sin(),
-    ];
     let (mut run, mut shown) = (0.0, f64::MIN);
-    for (k, at) in way.iter().enumerate() {
-        run += k.checked_sub(1).map_or(0.0, |p| far(way[p], *at));
-        heading = (at[1] - rear[1]).atan2(at[0] - rear[0]);
+    for (k, (at, heading)) in poses.iter().enumerate() {
+        run += k.checked_sub(1).map_or(0.0, |p| far(poses[p].0, *at));
         let (s, c) = heading.sin_cos();
-        rear = [at[0] - vehicle.wheelbase * c, at[1] - vehicle.wheelbase * s];
-        let body = vehicle.body(*at, heading);
+        let rear = [at[0] - vehicle.wheelbase * c, at[1] - vehicle.wheelbase * s];
+        let body = vehicle.body(*at, *heading);
         let half = vehicle.width / 2.0;
         let sides = [half, -half].map(|b| [rear[0] - b * s, rear[1] + b * c]);
         let points = [body[0], body[1], sides[0], sides[1], body[3], body[2]];
         for (trace, p) in out.traces.iter_mut().zip(points) {
             trace.push(p);
         }
-        if run - shown >= vehicle.length || k + 1 == way.len() {
+        if run - shown >= vehicle.length || k + 1 == poses.len() {
             out.bodies.push(body);
             shown = run;
         }
@@ -314,11 +423,11 @@ pub fn on_storey(
     snapshot: &Snapshot,
     storey: ObjectId,
     line: &[P],
-    vehicle: &Vehicle,
+    (vehicle, gear): (&Vehicle, Gear),
     margin: f64,
 ) -> Option<Sweep> {
     let there = crate::travel::Standing::of(snapshot, storey);
-    sweep(line, vehicle, margin, |p| there.distance(p))
+    sweep(line, vehicle, gear, margin, |p| there.distance(p))
 }
 
 /// How a ramp is divided so that a vehicle does not touch the ground at its ends.
@@ -394,7 +503,7 @@ mod tests {
     fn the_rear_cuts_the_corner_and_a_wall_there_is_hit() {
         let car = Kind::Car.vehicle();
         let line = [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0]];
-        let free = sweep(&line, &car, 0.0, |_| 10.0).unwrap();
+        let free = sweep(&line, &car, Gear::Forward, 0.0, |_| 10.0).unwrap();
         assert!(free.tight.is_empty() && free.hits.is_empty());
         // On the straight before the turn the body is as wide as the car.
         let front = &free.traces[0];
@@ -408,7 +517,7 @@ mod tests {
         assert!(near(&free.traces[2]) < near(&free.traces[0]));
         // A post on the inner side.
         let post = [18.0, 2.5];
-        let met = sweep(&line, &car, 0.1, |p| far(p, post)).unwrap();
+        let met = sweep(&line, &car, Gear::Forward, 0.1, |p| far(p, post)).unwrap();
         assert!(!met.hits.is_empty());
         // The outer front corner stays within the way of the wheel and the bumper.
         let outer = &free.traces[1];
@@ -417,11 +526,44 @@ mod tests {
     }
 
     #[test]
+    fn a_car_backs_into_a_bay_beside_its_way() {
+        let car = Kind::Car.vehicle();
+        // Along the aisle, past a bay 2.5 m wide around x = 10, and back into it.
+        let line = [[0.0, 0.0], [20.0, 0.0], [10.0, -10.0]];
+        let walls = |p: P| {
+            // The bay reaches from y = -5 down between two cars.
+            if p[1] < -5.0 {
+                1.25 - (p[0] - 10.0).abs()
+            } else {
+                9.0
+            }
+        };
+        let back = sweep(&line, &car, Gear::BackIn, 0.05, walls).unwrap();
+        assert!(back.tight.is_empty(), "{:?}", back.tight);
+        assert_eq!(back.change, Some([20.0, 0.0]));
+        let last = back.bodies.last().unwrap();
+        // It stands in the bay with its front to the aisle.
+        assert!(last[0][1] > last[3][1] && (last[0][0] + last[1][0] - 20.0).abs() < 0.05);
+        assert!(back.hits.is_empty(), "{:?}", back.hits);
+        // Straight on in reverse it is as wide as it is.
+        let out = sweep(&line[..2], &car, Gear::Reverse, 0.0, |_| 9.0).unwrap();
+        assert!(out.traces.iter().flatten().all(|p| p[1].abs() < 0.951));
+        assert!(out.bodies[0][0][0] < out.bodies[0][3][0], "it looks back");
+        assert_eq!(sweep(&line[..2], &car, Gear::BackIn, 0.0, |_| 9.0), None);
+    }
+
+    #[test]
     fn a_corner_without_room_is_too_tight() {
         let truck = Kind::Truck.vehicle();
         let line = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
-        assert_eq!(sweep(&line, &truck, 0.0, |_| 9.0).unwrap().tight.len(), 2);
-        assert_eq!(sweep(&line[..1], &truck, 0.0, |_| 9.0), None);
+        assert_eq!(
+            sweep(&line, &truck, Gear::Forward, 0.0, |_| 9.0)
+                .unwrap()
+                .tight
+                .len(),
+            2
+        );
+        assert_eq!(sweep(&line[..1], &truck, Gear::Forward, 0.0, |_| 9.0), None);
         for kind in [Kind::Car, Kind::Van, Kind::Truck, Kind::FireEngine] {
             assert!(kind.vehicle().valid(), "{kind:?}");
         }

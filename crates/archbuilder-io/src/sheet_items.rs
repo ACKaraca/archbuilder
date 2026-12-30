@@ -391,6 +391,12 @@ fn column_items(
     use archbuilder_model::column_details::{Side, table};
     let drawn = match item.schedule {
         Some(road) => archbuilder_model::road_profile::drawing(snapshot, road, item.size, language),
+        None if item.kind == Kind::Drains => {
+            archbuilder_model::drain_section::drawing(snapshot, item.size, language)
+        }
+        None if item.kind == Kind::Hardware => {
+            archbuilder_model::hardware::table(snapshot, item.size, language)
+        }
         None => table(snapshot, item.size, language),
     };
     let at = |p: [f64; 2]| (item.x + p[0], item.y + p[1]);
@@ -619,7 +625,9 @@ fn items_of(
         }
         Kind::Keynotes => keynote_items(snapshot, fonts, id, item, texts.0, notes),
         Kind::Legend => legend_items(snapshot, fonts, id, item, texts.0, notes),
-        Kind::Columns | Kind::Road => column_items(snapshot, fonts, id, item, texts.0, notes),
+        Kind::Columns | Kind::Road | Kind::Drains | Kind::Hardware => {
+            column_items(snapshot, fonts, id, item, texts.0, notes)
+        }
         Kind::Figures | Kind::Payment => figure_items(snapshot, fonts, id, item, texts.0, notes),
     }
 }
@@ -714,6 +722,8 @@ pub fn default_position(
         | Kind::Isometric
         | Kind::Figures
         | Kind::Columns
+        | Kind::Drains
+        | Kind::Hardware
         | Kind::Road
         | Kind::Programme
         | Kind::Payment => (BORDER + 5.0, height - BORDER - 5.0),

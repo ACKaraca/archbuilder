@@ -11,6 +11,7 @@ use arc_doc::Snapshot;
 use crate::building_code::{Use, use_of};
 use crate::room::{self, Entry, State};
 use crate::room_layout::{Seat, Thing, along_walls};
+use crate::run::Class;
 use crate::types::STOREY;
 use crate::{elevator_traffic, gas, loads, spatial};
 
@@ -137,6 +138,44 @@ impl Heating {
     #[must_use]
     pub fn gas(&self) -> f64 {
         self.power() / f64::from(self.boilers.max(1)) / gas::HEAT
+    }
+}
+
+/// The diameters of steel chimneys, in meters.
+const CHIMNEYS: [f64; 13] = [
+    0.08, 0.1, 0.125, 0.15, 0.18, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.6,
+];
+/// The flue gas of a kilowatt of a gas boiler at 80 °C, in m³/h, and its speed in m/s.
+const FLUE_GAS: f64 = 1.7;
+const FLUE_SPEED: f64 = 4.0;
+
+/// The inner diameter of a chimney for `power` kW of gas boilers with fans.
+#[must_use]
+pub fn chimney(power: f64) -> f64 {
+    let area = power * FLUE_GAS / 3600.0 / FLUE_SPEED;
+    let least = (4.0 * area / PI).sqrt();
+    CHIMNEYS
+        .into_iter()
+        .find(|d| *d >= least)
+        .unwrap_or(CHIMNEYS[CHIMNEYS.len() - 1])
+}
+
+/// The insulation of a pipe of the diameter `d`, in meters: for heat 20 and 30 mm for small ones
+/// and as much as the pipe is wide from 35 mm on, against sweat 13 mm for cold water.
+#[must_use]
+pub fn insulation(class: Class, d: f64) -> f64 {
+    match class {
+        Class::HeatingSupply | Class::HeatingReturn | Class::HotWater => {
+            if d <= 0.0221 {
+                0.02
+            } else if d <= 0.0351 {
+                0.03
+            } else {
+                d.min(0.1)
+            }
+        }
+        Class::ColdWater => 0.013,
+        _ => 0.0,
     }
 }
 
@@ -361,6 +400,10 @@ fn tanks(store: f64, high: f64) -> Vec<Vec<Machine>> {
     out
 }
 
+/// The space beside a boiler and a hot water store, in meters: for the valves, the strainer and the pump in the pipes to
+/// the next machine, and where that does not fit just enough to stand.
+const BESIDE_BOILER: [f64; 2] = [0.8, 0.1];
+
 /// The machines of `plant` with their places in `room` on `storey`: the first set of tanks that
 /// fits with all the rest, else the set that leaves the least out.
 #[must_use]
@@ -392,7 +435,10 @@ pub fn lay(snapshot: &Snapshot, storey: ObjectId, room: &Entry, plant: &Plant) -
         sets
     };
     let mut best: Option<(usize, Vec<Machine>)> = None;
-    for tanks in sets {
+    let tries = BESIDE_BOILER
+        .iter()
+        .flat_map(|beside| sets.iter().map(move |tanks| (*beside, tanks.clone())));
+    for (beside, tanks) in tries {
         let mut all: Vec<Machine> = tanks.into_iter().chain(rest.iter().copied()).collect();
         let things: Vec<Thing> = all
             .iter()
@@ -400,7 +446,11 @@ pub fn lay(snapshot: &Snapshot, storey: ObjectId, room: &Entry, plant: &Plant) -
                 width: m.size[0],
                 depth: m.size[1],
                 front: if m.family == "boiler" { 0.8 } else { 0.6 },
-                side: if m.family == "water_tank" { 0.3 } else { 0.1 },
+                side: match m.family {
+                    "water_tank" => 0.3,
+                    "boiler" | "hot_water_store" => beside,
+                    _ => 0.1,
+                },
             })
             .collect();
         let seats = along_walls(snapshot, storey, room, &things);

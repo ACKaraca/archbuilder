@@ -42,6 +42,23 @@ const AISLE: f64 = 1.0;
 const ISLAND: (f64, f64) = (1.2, 2.4);
 /// The longest run along one wall.
 const LONGEST: f64 = 4.8;
+/// How often a hood changes the air of its kitchen in an hour, and the least and most it takes, in
+/// m³/h.
+const CHANGES: f64 = 10.0;
+const HOOD: (f64, f64) = (300.0, 900.0);
+/// The diameters of its duct, in meters, and the speed of the air in it, in m/s.
+const DUCTS: [f64; 4] = [0.125, 0.15, 0.2, 0.25];
+const SPEED: f64 = 6.0;
+
+/// The air of a hood in a kitchen of `volume` m³, in m³/h, and the diameter of its duct.
+#[must_use]
+pub fn hood_air(volume: f64) -> (f64, f64) {
+    let air = (volume * CHANGES).clamp(HOOD.0, HOOD.1);
+    let least = (4.0 * air / 3600.0 / SPEED / std::f64::consts::PI).sqrt();
+    let duct = DUCTS.into_iter().find(|d| *d >= least);
+    (air, duct.unwrap_or(DUCTS[DUCTS.len() - 1]))
+}
+
 /// The steps the widths of cabinets go in.
 const STEP: f64 = 0.05;
 /// The widths of cabinets in [`STEP`]s.
@@ -63,6 +80,8 @@ pub enum Shape {
     TwoCorners,
     /// Along two walls that face each other.
     Facing,
+    /// Along two walls that face each other, one of them around its corner toward the other.
+    FacingCorner,
 }
 
 /// What is wanted.
@@ -416,6 +435,9 @@ fn legs<'a>(sheets: &'a [Sheet], shape: Shape, things: &[Vec<P>]) -> Vec<Leg<'a>
     if shape == Shape::Facing {
         found = facing(sheets, &open);
     }
+    if shape == Shape::FacingCorner {
+        found = facing_corner(sheets, &open);
+    }
     let mut best: Option<(f64, Vec<Leg<'a>>)> = None;
     for one in found {
         if best.as_ref().is_none_or(|b| one.0 > b.0 + near) {
@@ -460,6 +482,59 @@ fn facing<'a>(sheets: &'a [Sheet], open: &[Vec<(f64, f64)>]) -> Vec<(f64, Vec<Le
         }
     }
     found
+}
+
+/// Two lines in front of each other, one of them around its corner along the wall between them as
+/// far as a way to the other line stays, with how good they are.
+fn facing_corner<'a>(sheets: &'a [Sheet], open: &[Vec<(f64, f64)>]) -> Vec<(f64, Vec<Leg<'a>>)> {
+    let (n, near) = (sheets.len(), 1.0e-3);
+    let mut found = Vec::new();
+    for middle in 0..n {
+        let (before, after) = ((middle + n - 1) % n, (middle + 1) % n);
+        let (a, m, b) = (&sheets[before], &sheets[middle], &sheets[after]);
+        if n < 4 || !square(a, m) || !square(m, b) {
+            continue;
+        }
+        let (long, whole) = (length_of(a), length_of(m));
+        let most = whole - DEPTH - AISLE;
+        let leg = |sheet, (from, to), corners| Leg {
+            sheet,
+            from,
+            to,
+            corners,
+        };
+        let least = CORNER + 0.3;
+        // Around the corner of the first line, or of the second one.
+        if let (Some(x), Some(y)) = (open[before].last(), open[middle].first())
+            && x.1 > long - near
+            && y.0 < near
+            && y.1.min(most) >= least
+        {
+            for z in &open[after] {
+                let one = leg(a, ((x.1 - LONGEST).max(x.0), x.1), (false, true));
+                let two = leg(m, (0.0, y.1.min(most)), (true, false));
+                let three = leg(b, (z.0, z.1.min(z.0 + LONGEST)), (false, false));
+                found.push(vec![one, two, three]);
+            }
+        }
+        if let (Some(x), Some(y)) = (open[after].first(), open[middle].last())
+            && x.0 < near
+            && y.1 > whole - near
+            && (whole - y.0).min(most) >= least
+        {
+            for z in &open[before] {
+                let one = leg(a, ((z.1 - LONGEST).max(z.0), z.1), (false, false));
+                let two = leg(m, (y.0.max(whole - most), whole), (false, true));
+                let three = leg(b, (0.0, x.1.min(LONGEST)), (true, false));
+                found.push(vec![one, two, three]);
+            }
+        }
+    }
+    found.retain(|legs| [0, 2].iter().all(|k| legs[*k].length() >= CORNER + 0.6));
+    found
+        .into_iter()
+        .map(|legs| (legs.iter().map(Leg::length).sum(), legs))
+        .collect()
 }
 
 /// The `widths` that fill `length` as far as whole cabinets can, with the fewest of them.
@@ -614,7 +689,13 @@ fn floor_units(legs: &[Leg<'_>], wanted: Wanted) -> Option<Vec<Run>> {
             };
             let longer = usize::from(legs[1].length() > legs[0].length());
             let wet = if legs.len() == 3 {
-                1
+                // A short one between two lines has no room for the sink.
+                let (from, to) = legs[1].inner();
+                if to - from >= 0.8 {
+                    1
+                } else {
+                    2 * usize::from(legs[2].length() > legs[0].length())
+                }
             } else {
                 (0..2).find(|k| bright(&legs[*k])).unwrap_or(longer)
             };
@@ -1125,6 +1206,36 @@ mod tests {
             let north = p.at[1] > 2.9 && p.unit.size().1 > 0.8;
             assert!(!north || a.max(b) <= 2.8 || a.min(b) >= 3.1, "{p:?}");
         }
+    }
+
+    #[test]
+    fn one_of_two_lines_turns_around_its_corner_and_leaves_a_way() {
+        // A door in the east wall: only the west one can take the corner.
+        let sheets = room(&[(0, 1.2, 2.4, 1.0, 2.2), (1, 1.0, 1.9, 0.0, 2.1)]);
+        let wanted = Wanted {
+            shape: Shape::FacingCorner,
+            ..ALL
+        };
+        let units = lay(&sheets, wanted, &[]);
+        for unit in [Unit::Sink, Unit::Hob, Unit::Refrigerator, Unit::Corner] {
+            assert_eq!(
+                units.iter().filter(|p| p.unit == unit).count(),
+                1,
+                "{unit:?}"
+            );
+        }
+        let floor = |p: &&Placed| p.unit.size().1 > 0.8;
+        let west: Vec<[P; 2]> = (units.iter().filter(floor))
+            .filter(|p| p.inward[0] > 0.5)
+            .map(ends)
+            .collect();
+        assert!(!west.is_empty(), "{units:?}");
+        let y: Vec<f64> = west.iter().flatten().map(|e| e[1]).collect();
+        let (low, high) = (
+            y.iter().copied().fold(f64::MAX, f64::min),
+            y.iter().copied().fold(f64::MIN, f64::max),
+        );
+        assert!(low > 1.6 - 1.0e-6 || high < 1.4 + 1.0e-6, "{low} {high}");
     }
 
     #[test]

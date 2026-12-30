@@ -2,6 +2,8 @@
 //! `archbuilder.run.connect` lays a pipe or duct from each free connector of the devices to the
 //! nearest run of its class, or to a device such as a boiler where there is no run yet.
 
+use std::collections::VecDeque;
+
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::Snapshot;
@@ -214,9 +216,15 @@ pub(crate) fn gather(
             .cloned()
             .collect();
         let far = |l: &Lead| run::distance(l.point, end.point);
-        todo.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        // The thick pipes first: the thin ones join them.
+        todo.sort_by(|a, b| {
+            let thick = b.size.total_cmp(&a.size);
+            thick.then(far(a).total_cmp(&far(b)))
+        });
         let mut laid: Vec<ObjectId> = Vec::new();
-        for lead in todo {
+        // One without a way gets a second try, when the others are there to join.
+        let mut todo: VecDeque<(Lead, bool)> = todo.into_iter().map(|l| (l, false)).collect();
+        while let Some((lead, again)) = todo.pop_front() {
             // Only the connector asked for: a pump has two of one class.
             let others: Vec<Lead> = open
                 .iter()
@@ -235,6 +243,10 @@ pub(crate) fn gather(
                     a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
                 });
             let Some(way) = way else {
+                if !again && !todo.is_empty() {
+                    todo.push_back((lead, true));
+                    continue;
+                }
                 out.left.push(LeftOpen {
                     device: IdParam(lead.device),
                     class: lead.class.name(),

@@ -38,6 +38,12 @@ const WALL_CABINETS: Message = Message {
 const ISLAND: Message = Message {
     message_id: "ab-kitchen-island",
 };
+const HOOD_DUCT: Message = Message {
+    message_id: "ab-kitchen-hood-duct",
+};
+const HOOD_HINT: Message = Message {
+    message_id: "ab-kitchen-hood-hint",
+};
 const APPLY: Message = Message {
     message_id: "ab-kitchen-apply",
 };
@@ -49,7 +55,7 @@ const REPLACES: Message = Message {
 };
 
 /// The shapes with their names in the command.
-const SHAPES: [(&str, Message); 5] = [
+const SHAPES: [(&str, Message); 6] = [
     (
         "auto",
         Message {
@@ -80,6 +86,12 @@ const SHAPES: [(&str, Message); 5] = [
             message_id: "ab-kitchen-facing",
         },
     ),
+    (
+        "facing_corner",
+        Message {
+            message_id: "ab-kitchen-facing-corner",
+        },
+    ),
 ];
 
 struct Window {
@@ -89,8 +101,9 @@ struct Window {
     /// The room selected last in the view.
     selected: Option<ObjectId>,
     shape: &'static str,
-    /// The refrigerator, the dishwasher, the tall oven, the wall cabinets and the island.
-    wishes: [bool; 5],
+    /// The refrigerator, the dishwasher, the tall oven, the wall cabinets, the
+    /// island and the duct of the hood.
+    wishes: [bool; 6],
 }
 
 impl Window {
@@ -100,7 +113,7 @@ impl Window {
             room: None,
             selected: None,
             shape: "auto",
-            wishes: [true, true, false, true, false],
+            wishes: [true, true, false, true, false, true],
         }
     }
 }
@@ -199,9 +212,13 @@ fn form(
         &TALL_OVEN,
         &WALL_CABINETS,
         &ISLAND,
+        &HOOD_DUCT,
     ];
     for (wish, label) in w.wishes.iter_mut().zip(labels) {
-        ui.checkbox(wish, say.text(label));
+        let made = ui.checkbox(wish, say.text(label));
+        if label.message_id == HOOD_DUCT.message_id {
+            made.on_hover_text(say.text(&HOOD_HINT));
+        }
     }
     let room = w.room.map(|id| id.to_string());
     let mut made = None;
@@ -209,7 +226,14 @@ fn form(
         if kit::primary(ui, &say.text(&APPLY), room.is_some()).clicked()
             && let Some(room) = &room
         {
-            let [refrigerator, dishwasher, tall_oven, wall_cabinets, island] = w.wishes;
+            let [
+                refrigerator,
+                dishwasher,
+                tall_oven,
+                wall_cabinets,
+                island,
+                duct,
+            ] = w.wishes;
             made = Some(
                 Intent::new(KITCHEN_LAY_OUT)
                     .with("room", room.clone())
@@ -218,7 +242,8 @@ fn form(
                     .with("dishwasher", dishwasher)
                     .with("tall_oven", tall_oven)
                     .with("wall_cabinets", wall_cabinets)
-                    .with("island", island),
+                    .with("island", island)
+                    .with("hood_duct", duct && wall_cabinets),
             );
         }
         let sheet = egui::Button::new(say.text(&SHEET));

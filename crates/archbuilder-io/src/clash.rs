@@ -4,12 +4,14 @@
 //! geometry). Two bodies overlap when a point just inside an edge of one, cut where it crosses the
 //! other's faces, lies deeper than the tolerance inside both; bodies that only touch do not.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
-use arc_doc::Snapshot;
+use arc_doc::{FieldPath, Snapshot, Value};
 use arc_mesh::TriMesh;
+use archbuilder_model::coordination::{self, CLEARANCE_RANGE, ClashRule, Side, TOLERANCE_RANGE};
+use archbuilder_model::names::same;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +19,10 @@ use crate::error::codes;
 
 /// The identifier of the command that lists the clashes.
 pub const INTERFERENCE: &str = "archbuilder.model.interference";
+/// The identifier of the command that keeps a clash rule.
+pub const CLASH_RULE_SAVE: &str = "archbuilder.clash_rule.save";
+/// The identifier of the command that deletes a clash rule.
+pub const CLASH_RULE_DELETE: &str = "archbuilder.clash_rule.delete";
 /// The most clashes one check returns.
 const MAX_CLASHES: usize = 2000;
 
@@ -260,33 +266,99 @@ pub struct CheckParams {
     /// Also report elements closer than this, in meters.
     #[serde(default)]
     pub clearance: Option<f64>,
+    /// The names of clash rules of the project to check, in place of all of the above.
+    #[serde(default)]
+    #[schemars(length(max = 200))]
+    pub rules: Option<Vec<String>>,
 }
 
-impl CheckParams {
-    pub(crate) fn tolerance(&self) -> f64 {
-        self.tolerance.unwrap_or(0.005)
-    }
+/// What one check looks at.
+pub(crate) struct Sides {
+    /// The rule it comes from.
+    pub(crate) rule: Option<String>,
+    /// Overlaps shallower than this do not count, in meters.
+    pub(crate) tolerance: f64,
+    /// Elements closer than this count too, in meters.
+    pub(crate) clearance: f64,
+    kinds: [Option<Vec<String>>; 2],
+    elements: [Option<BTreeSet<ObjectId>>; 2],
+}
 
-    pub(crate) fn clearance(&self) -> f64 {
-        self.clearance.unwrap_or(0.0)
-    }
+fn short(kind: &str) -> &str {
+    kind.trim_start_matches("archbuilder.")
+}
 
-    /// Whether the check looks at an element of kind `a` against one of kind `b`.
-    pub(crate) fn covers(&self, a: &str, b: &str) -> bool {
-        fn short(kind: &str) -> &str {
-            kind.trim_start_matches("archbuilder.")
+impl Sides {
+    /// The checks `p` asks for: that of its own values, or one for each rule it names.
+    ///
+    /// # Errors
+    /// `ab.io.clash_parameter` for a tolerance or clearance out of range, an unknown kind, and a
+    /// rule or a filter the project does not have.
+    pub(crate) fn of(snapshot: &Snapshot, p: &CheckParams) -> Result<Vec<Self>> {
+        let bad = || Error::new(codes::CLASH_PARAMETER);
+        let own = p.first.is_some()
+            || p.second.is_some()
+            || p.tolerance.is_some()
+            || p.clearance.is_some();
+        if let Some(names) = &p.rules {
+            if own || names.is_empty() {
+                return Err(bad());
+            }
+            let rules = coordination::rules(snapshot);
+            return names
+                .iter()
+                .map(|name| {
+                    let rule = rules.iter().find(|r| same(&r.name, name)).ok_or_else(bad)?;
+                    let kinds = |side: &Side| (!side.kinds.is_empty()).then(|| side.kinds.clone());
+                    let elements = |side: &Side| side.elements(snapshot).map_err(|_| bad());
+                    Ok(Self {
+                        rule: Some(rule.name.clone()),
+                        tolerance: rule.tolerance,
+                        clearance: rule.clearance,
+                        kinds: [kinds(&rule.first), kinds(&rule.second)],
+                        elements: [elements(&rule.first)?, elements(&rule.second)?],
+                    })
+                })
+                .collect();
         }
-        let (a, b) = (short(a), short(b));
+        let tolerance = p.tolerance.unwrap_or(0.005);
+        let clearance = p.clearance.unwrap_or(0.0);
+        let within = |v: f64, (low, high): (f64, f64)| (low..=high).contains(&v);
+        let known = |k: &String| {
+            archbuilder_model::types::KEYS.contains(&format!("archbuilder.{}", short(k)).as_str())
+        };
+        if !within(tolerance, TOLERANCE_RANGE)
+            || !within(clearance, CLEARANCE_RANGE)
+            || !p.first.iter().chain(&p.second).flatten().all(known)
+        {
+            return Err(bad());
+        }
+        Ok(vec![Self {
+            rule: None,
+            tolerance,
+            clearance,
+            kinds: [p.first.clone(), p.second.clone()],
+            elements: [None, None],
+        }])
+    }
+
+    /// Whether the check looks at the element `a` (its kind and identifier) against `b`.
+    pub(crate) fn covers(&self, a: (&str, ObjectId), b: (&str, ObjectId)) -> bool {
+        let (a, b) = ((short(a.0), a.1), (short(b.0), b.1));
         // Walls run up into the roof over them in every house: only who asks for the two gets them.
         let under_roof = |a: &str, b: &str| a == "wall" && matches!(b, "roof" | "roof_extrusion");
-        if self.first.is_none() && self.second.is_none() && (under_roof(a, b) || under_roof(b, a)) {
+        let open =
+            self.kinds.iter().all(Option::is_none) && self.elements.iter().all(Option::is_none);
+        if open && (under_roof(a.0, b.0) || under_roof(b.0, a.0)) {
             return false;
         }
-        let has = |side: &Option<Vec<String>>, kind: &str| {
-            side.as_ref()
+        let has = |side: usize, (kind, id): (&str, ObjectId)| {
+            self.kinds[side]
+                .as_ref()
                 .is_none_or(|l| l.iter().any(|k| short(k) == kind))
+                && self.elements[side].as_ref().is_none_or(|e| e.contains(&id))
         };
-        has(&self.first, a) && has(&self.second, b) || has(&self.first, b) && has(&self.second, a)
+        has(0, a) && has(1, b) || has(0, b) && has(1, a)
     }
 }
 
@@ -318,33 +390,43 @@ pub struct Checked {
     pub clashes: Vec<Clash>,
 }
 
-/// The clashes of `snapshot`.
-///
-/// # Errors
-/// `ab.io.clash_parameter` for a tolerance or clearance out of range or an unknown kind.
-#[allow(clippy::too_many_lines, reason = "one pass: gather, pair, report")]
-pub fn check(ctx: &Context<'_>, snapshot: &Snapshot, p: &CheckParams) -> Result<Checked> {
-    let (tolerance, clearance) = (p.tolerance(), p.clearance());
-    if !(1e-4..=1.0).contains(&tolerance) || !(0.0..=10.0).contains(&clearance) {
-        return Err(Error::new(codes::CLASH_PARAMETER));
-    }
-    let known = |k: &String| {
-        let k = k.trim_start_matches("archbuilder.");
-        archbuilder_model::types::KEYS.contains(&format!("archbuilder.{k}").as_str())
-    };
-    if !p.first.iter().chain(&p.second).flatten().all(known) {
-        return Err(Error::new(codes::CLASH_PARAMETER));
-    }
-    let limits = *ctx.limits();
-    let bodies: Vec<Body> = crate::mesh::element_meshes(snapshot, &limits)?
+/// The bodies of the elements of `snapshot`.
+fn bodies(ctx: &Context<'_>, snapshot: &Snapshot) -> Result<Vec<Body>> {
+    Ok(crate::mesh::element_meshes(snapshot, ctx.limits())?
         .into_iter()
         .map(|(object, kind, meshes)| Body {
             id: object.id,
             owner: object.header.owner,
-            kind: kind.trim_start_matches("archbuilder.").to_owned(),
+            kind: short(kind).to_owned(),
             solids: meshes.iter().map(Solid::of).collect(),
         })
-        .collect();
+        .collect())
+}
+
+/// The clashes of `snapshot` that each of `checks` finds.
+///
+/// # Errors
+/// The errors of the bodies of the elements, and a cancelled command.
+pub(crate) fn check(
+    ctx: &Context<'_>,
+    snapshot: &Snapshot,
+    checks: &[Sides],
+) -> Result<Vec<Checked>> {
+    let bodies = bodies(ctx, snapshot)?;
+    checks
+        .iter()
+        .map(|sides| check_one(ctx, snapshot, &bodies, sides))
+        .collect()
+}
+
+#[allow(clippy::too_many_lines, reason = "one pass: pair, report")]
+fn check_one(
+    ctx: &Context<'_>,
+    snapshot: &Snapshot,
+    bodies: &[Body],
+    sides: &Sides,
+) -> Result<Checked> {
+    let (tolerance, clearance) = (sides.tolerance, sides.clearance);
     let low = |b: &Body| {
         b.solids
             .iter()
@@ -374,7 +456,10 @@ pub fn check(ctx: &Context<'_>, snapshot: &Snapshot, p: &CheckParams) -> Result<
         let end = high(a) + clearance;
         for b in order.iter().skip(i + 1).take_while(|b| low(b) <= end) {
             // A door or window belongs in its wall.
-            if !p.covers(&a.kind, &b.kind) || a.owner == Some(b.id) || b.owner == Some(a.id) {
+            if !sides.covers((&a.kind, a.id), (&b.kind, b.id))
+                || a.owner == Some(b.id)
+                || b.owner == Some(a.id)
+            {
                 continue;
             }
             // The frame of a roof or a wall lies in walls and roofs.
@@ -425,10 +510,125 @@ pub fn check(ctx: &Context<'_>, snapshot: &Snapshot, p: &CheckParams) -> Result<
 }
 
 fn interference(ctx: &mut Context<'_>, p: CheckParams) -> Result<Checked> {
-    check(ctx, ctx.snapshot(), &p)
+    let checks = Sides::of(ctx.snapshot(), &p)?;
+    let mut out = Checked {
+        count: 0,
+        truncated: false,
+        clashes: Vec::new(),
+    };
+    for found in check(ctx, ctx.snapshot(), &checks)? {
+        out.truncated |= found.truncated;
+        for clash in found.clashes {
+            // Two rules can find the same pair.
+            if !out
+                .clashes
+                .iter()
+                .any(|c| (c.a.0, c.b.0) == (clash.a.0, clash.b.0))
+            {
+                out.clashes.push(clash);
+            }
+        }
+    }
+    out.count = out.clashes.len();
+    Ok(out)
 }
 
-/// Registers `archbuilder.model.interference` (reads only).
+/// Parameters of `archbuilder.clash_rule.save`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveClashRule {
+    /// The name.
+    pub name: String,
+    /// The name of the rule this one takes the place of; that of the same name when absent.
+    #[serde(default)]
+    pub replaces: Option<String>,
+    /// The element kinds of one side (`wall`, `run`, ...); every kind when absent.
+    #[serde(default)]
+    pub first: Vec<String>,
+    /// The element kinds of the other side; every kind when absent.
+    #[serde(default)]
+    pub second: Vec<String>,
+    /// The name of a view filter: of the first side only what it takes counts.
+    #[serde(default)]
+    pub first_filter: Option<String>,
+    /// The name of a view filter for the other side.
+    #[serde(default)]
+    pub second_filter: Option<String>,
+    /// Overlaps shallower than this do not count, in meters; 5 mm when absent.
+    #[serde(default)]
+    pub tolerance: Option<f64>,
+    /// Elements closer than this count too, in meters; only overlaps when absent.
+    #[serde(default)]
+    pub clearance: Option<f64>,
+}
+
+/// Parameters of `archbuilder.clash_rule.delete`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NamedClashRule {
+    /// The name of the rule.
+    pub name: String,
+}
+
+/// What the commands of the clash rules return.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ClashRules {
+    /// The names of the rules of the project.
+    pub rules: Vec<String>,
+}
+
+fn keep(ctx: &mut Context<'_>, rules: &[ClashRule]) -> Result<ClashRules> {
+    let bad = || Error::new(codes::CLASH_PARAMETER);
+    let text = coordination::rules_text(rules).ok_or_else(bad)?;
+    let project = archbuilder_model::spatial::project(ctx.snapshot())
+        .ok_or_else(|| Error::new(codes::NO_STRUCTURE))?
+        .id;
+    let value = (!rules.is_empty()).then_some(Value::String(text));
+    ctx.txn()?
+        .modify(project, FieldPath::new("clash_rules"), value)?;
+    Ok(ClashRules {
+        rules: rules.iter().map(|r| r.name.clone()).collect(),
+    })
+}
+
+fn save_rule(ctx: &mut Context<'_>, p: SaveClashRule) -> Result<ClashRules> {
+    ctx.checkpoint()?;
+    let side = |kinds: Vec<String>, filter: Option<String>| Side {
+        kinds: kinds.iter().map(|k| short(k).to_owned()).collect(),
+        filter: filter.filter(|f| !f.trim().is_empty()),
+    };
+    let rule = ClashRule {
+        name: p.name.trim().to_owned(),
+        first: side(p.first, p.first_filter),
+        second: side(p.second, p.second_filter),
+        tolerance: p.tolerance.unwrap_or(0.005),
+        clearance: p.clearance.unwrap_or(0.0),
+    };
+    for side in [&rule.first, &rule.second] {
+        side.elements(ctx.snapshot())
+            .map_err(|_| Error::new(codes::CLASH_PARAMETER))?;
+    }
+    let mut rules = coordination::rules(ctx.snapshot());
+    let before = p.replaces.as_deref().unwrap_or(&rule.name);
+    match rules.iter_mut().find(|r| same(&r.name, before)) {
+        Some(old) => *old = rule,
+        None => rules.push(rule),
+    }
+    keep(ctx, &rules)
+}
+
+fn delete_rule(ctx: &mut Context<'_>, p: NamedClashRule) -> Result<ClashRules> {
+    ctx.checkpoint()?;
+    let mut rules = coordination::rules(ctx.snapshot());
+    let before = rules.len();
+    rules.retain(|r| !same(&r.name, &p.name));
+    if rules.len() == before {
+        return Err(Error::new(codes::CLASH_PARAMETER));
+    }
+    keep(ctx, &rules)
+}
+
+/// Registers `archbuilder.model.interference` (reads only) and the commands of the clash rules.
 ///
 /// # Errors
 /// `cmd.duplicate` when the identifier is already registered.
@@ -448,5 +648,36 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         )
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read]),
+    )?;
+    let edit = [Permission::Read, Permission::Edit];
+    registry.register(
+        CommandSpec::new(
+            CLASH_RULE_SAVE,
+            crate::issue::Msg {
+                message_id: "ab-cmd-clash-rule-save-label",
+            }
+            .message_id,
+            crate::issue::Msg {
+                message_id: "ab-cmd-clash-rule-save-description",
+            }
+            .message_id,
+            save_rule,
+        )
+        .with_permissions(edit),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            CLASH_RULE_DELETE,
+            crate::issue::Msg {
+                message_id: "ab-cmd-clash-rule-delete-label",
+            }
+            .message_id,
+            crate::issue::Msg {
+                message_id: "ab-cmd-clash-rule-delete-description",
+            }
+            .message_id,
+            delete_rule,
+        )
+        .with_permissions(edit),
     )
 }

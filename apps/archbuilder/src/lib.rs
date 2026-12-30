@@ -53,6 +53,7 @@ mod cable_window;
 pub mod ceiling_view;
 pub mod chrome;
 pub mod circ_types;
+pub mod clash_window;
 pub mod clipboard;
 mod cloud_view;
 pub mod color_legend;
@@ -105,6 +106,7 @@ mod gas_window;
 pub mod geometry_tools;
 mod graph_window;
 pub mod graphics_panel;
+mod hardware_window;
 mod hearth_window;
 mod heating_window;
 mod ifc_choice_window;
@@ -969,6 +971,17 @@ fn setout_dialog() -> PathDialog {
     }
 }
 
+fn hardware_dialog() -> PathDialog {
+    PathDialog {
+        title: Message {
+            message_id: "ab-hardware-file-title",
+        }
+        .message_id
+        .into(),
+        ..programme_dialog()
+    }
+}
+
 fn programme_dialog() -> PathDialog {
     PathDialog {
         mode: PathMode::Save,
@@ -990,13 +1003,17 @@ fn programme_dialog() -> PathDialog {
 }
 
 /// The dialogs of the schedules, the keynotes, the prices, the weather and the lamps.
-fn table_dialogs() -> [(&'static str, PathDialog); 9] {
+fn table_dialogs() -> [(&'static str, PathDialog); 10] {
     use archbuilder_io::keynote::{KEYNOTE_EXPORT, KEYNOTE_IMPORT};
     use archbuilder_io::xlsx::{SCHEDULE_EXPORT_XLSX, SCHEDULE_IMPORT_XLSX};
     [
         (
             archbuilder_commands::programme::PROGRAMME_EXPORT,
             programme_dialog(),
+        ),
+        (
+            archbuilder_commands::hardware::HARDWARE_EXPORT,
+            hardware_dialog(),
         ),
         (SCHEDULE_EXPORT_XLSX, xlsx_dialog(PathMode::Save)),
         (SCHEDULE_IMPORT_XLSX, xlsx_dialog(PathMode::Open)),
@@ -1798,6 +1815,7 @@ fn menu() -> Result<Menu> {
             CLIPBOARD_PASTE,
             CLIPBOARD_PASTE_TO_STOREY,
             OBJECT_DELETE,
+            archbuilder_commands::phase::ELEMENT_DEMOLISH,
         ]
         .into_iter()
         .map(|c| MenuItem::Command { command: c.into() })
@@ -1914,7 +1932,14 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     (false, true) => room_view::Marks::All,
                     (false, false) => room_view::Marks::Selected,
                 };
-                out.extend(room_view::shared().overlays_with(&snapshot, language, marks));
+                // The rooms as the open view sees the model: of its phase and its options.
+                let seen = plan_state::current_in(tab, &snapshot)
+                    .and_then(|v| archbuilder_model::design_option::seen_by(&snapshot, v));
+                out.extend(room_view::shared().overlays_with(
+                    seen.as_ref().unwrap_or(&snapshot),
+                    language,
+                    marks,
+                ));
                 out.extend(performance_window::overlays(
                     &snapshot,
                     room_view::shared().active(),

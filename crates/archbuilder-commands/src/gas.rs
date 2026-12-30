@@ -154,11 +154,16 @@ fn check(snapshot: &Snapshot) -> GasReport {
 }
 
 /// The system of the flues: the one there is, else a new one.
-fn flue_system(ctx: &mut Context<'_>) -> Result<String> {
+pub(crate) fn flue_system(ctx: &mut Context<'_>) -> Result<String> {
+    exhaust_system(ctx, FLUES)
+}
+
+/// The exhaust system with one of `names`, in English and Turkish: the one there is, else a new one.
+pub(crate) fn exhaust_system(ctx: &mut Context<'_>, names: [&str; 2]) -> Result<String> {
     let there = spatial::objects(ctx.snapshot(), SYSTEM)
         .iter()
         .filter_map(|o| System::of(o))
-        .find(|s| s.class == Class::Exhaust && FLUES.contains(&s.name.as_str()));
+        .find(|s| s.class == Class::Exhaust && names.contains(&s.name.as_str()));
     if let Some(system) = there {
         return Ok(system.id.to_string());
     }
@@ -167,7 +172,7 @@ fn flue_system(ctx: &mut Context<'_>) -> Result<String> {
         ctx,
         CreateSystem {
             class: Some(Class::Exhaust.name().to_owned()),
-            name: Some(FLUES[usize::from(turkish)].to_owned()),
+            name: Some(names[usize::from(turkish)].to_owned()),
             objects: Some(Vec::new()),
         },
     )?;

@@ -219,6 +219,12 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
     if !crate::plan_state::is_open_in(snapshot, object.id) {
         return Ok(Extraction::default());
     }
+    // A view of another phase or option has rooms of its own.
+    if let Some(seen) = archbuilder_model::design_option::seen_by(snapshot, object.id)
+        && let Some((storey, _)) = crate::plan_state::storey_of(snapshot, object.id)
+    {
+        warm_rooms(&seen, storey, cancel);
+    }
     request(snapshot, object.id);
     let filter = crate::plan_state::filter(object.id);
     let Some(built) = plan::build(snapshot, &shared, &filter, cancel) else {

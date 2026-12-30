@@ -204,30 +204,30 @@ struct Thing {
 
 /// What lies behind a wall of a room.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Behind {
+pub(crate) struct Behind {
     /// How thick the wall is there.
-    thick: f64,
+    pub thick: f64,
     /// The room there; `None` outside.
     room: Option<ObjectId>,
     /// Whether it is the open air.
-    open: bool,
+    pub open: bool,
 }
 
 /// A storey as far as the gas goes.
-struct Floor {
+pub(crate) struct Floor {
     level: f64,
-    rooms: Vec<(Entry, Boundary)>,
+    pub rooms: Vec<(Entry, Boundary)>,
     walls: Vec<Vec<P>>,
     /// The enclosed regions of the walls, with and without a room.
     regions: Vec<Boundary>,
 }
 
-fn plan_distance(a: P, b: P) -> f64 {
+pub(crate) fn plan_distance(a: P, b: P) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
 impl Floor {
-    fn of(snapshot: &Snapshot, storey: ObjectId) -> Self {
+    pub fn of(snapshot: &Snapshot, storey: ObjectId) -> Self {
         let walls: Vec<(ObjectId, Wall)> = spatial::walls(snapshot, storey)
             .iter()
             .filter(|o| !phase::is_demolished(snapshot, o.id))
@@ -312,11 +312,11 @@ fn edges(boundary: &Boundary) -> impl Iterator<Item = (P, P, P)> + '_ {
 
 /// A window, door or opening: its middle on the wall, the direction along the wall, half its
 /// width, and its lowest and highest point.
-struct Gap {
+pub(crate) struct Gap {
     middle: P,
     along: P,
     half: f64,
-    z: P,
+    pub z: P,
 }
 
 /// The gas installation as read from the document.
@@ -722,7 +722,7 @@ pub(crate) fn segments([a, b]: [P3; 2], [c, d]: [P3; 2]) -> f64 {
 }
 
 /// The windows and doors of all storeys.
-fn openings(snapshot: &Snapshot) -> Vec<Gap> {
+pub(crate) fn openings(snapshot: &Snapshot) -> Vec<Gap> {
     let mut out = Vec::new();
     for storey in spatial::objects(snapshot, STOREY) {
         let level = spatial::storey_elevation(snapshot, &storey);
@@ -746,7 +746,7 @@ fn openings(snapshot: &Snapshot) -> Vec<Gap> {
 
 /// How far the edge of a terminal of radius `r` at `p` lies from the opening on its wall; far
 /// for one of another wall.
-fn clear(o: &Gap, p: P3, r: f64) -> f64 {
+pub(crate) fn clear(o: &Gap, p: P3, r: f64) -> f64 {
     let d = [p[0] - o.middle[0], p[1] - o.middle[1]];
     let along = (d[0] * o.along[0] + d[1] * o.along[1]).abs();
     let off = (d[1] * o.along[0] - d[0] * o.along[1]).abs();
@@ -758,7 +758,7 @@ fn clear(o: &Gap, p: P3, r: f64) -> f64 {
 }
 
 /// The height of the ground: the level of the lowest storey that is not a basement.
-fn ground(snapshot: &Snapshot) -> f64 {
+pub(crate) fn ground(snapshot: &Snapshot) -> f64 {
     spatial::objects(snapshot, STOREY)
         .iter()
         .map(|s| spatial::storey_elevation(snapshot, s))
@@ -905,7 +905,12 @@ pub const VENT_AT: f64 = 2.0;
 pub const DETECTOR_AT: f64 = 1.9;
 
 /// The places along the walls of a room with what lies behind them, the nearest to `from` first.
-fn places(floor: &Floor, storey: ObjectId, boundary: &Boundary, from: P) -> Vec<(Seat, Behind)> {
+pub(crate) fn places(
+    floor: &Floor,
+    storey: ObjectId,
+    boundary: &Boundary,
+    from: P,
+) -> Vec<(Seat, Behind)> {
     let mut out = Vec::new();
     for (a, b, inward) in edges(boundary) {
         let long = plan_distance(a, b);

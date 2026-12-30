@@ -160,6 +160,12 @@ pub mod issue {
     pub const GUID: usize = 7;
     /// The check that found it and what it found, so that the next one knows it again.
     pub const SOURCE: usize = 8;
+    /// Who takes care of it.
+    pub const ASSIGNEE: usize = 9;
+    /// The day it is to be solved by, `YYYY-MM-DD`.
+    pub const DUE: usize = 10;
+    /// What was written about it ([`crate::coordination::Remark`]), as JSON.
+    pub const REMARKS: usize = 11;
 }
 
 /// Field positions of [`PHASE`].
@@ -822,6 +828,10 @@ pub mod project {
     pub const AIR: usize = 62;
     /// The second language of the sheets ([`crate::bilingual::Second`]), as JSON.
     pub const SECOND_LANGUAGE: usize = 63;
+    /// The clash rules ([`crate::coordination`]), as JSON.
+    pub const CLASH_RULES: usize = 64;
+    /// The sets of door hardware ([`crate::hardware`]), as JSON.
+    pub const HARDWARE: usize = 65;
 }
 
 /// The longest project information text, in bytes.
@@ -982,6 +992,8 @@ pub mod insert {
     pub const SURROUND: usize = 18;
     /// The rise of an arched top, which counts in the height; none for a rectangle.
     pub const RISE: usize = 19;
+    /// The name of its hardware set ([`crate::hardware::Set`]).
+    pub const HARDWARE: usize = 20;
 }
 
 /// Field positions of `archbuilder.wall_type` and `archbuilder.floor_type` (a floor type has the
@@ -5277,6 +5289,10 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![text_field("fire_water", crate::fire_water::MAX_BYTES)],
             vec![text_field("air", crate::climate::MAX_BYTES)],
             vec![text_field("second_language", crate::bilingual::MAX_BYTES)],
+            vec![
+                text_field("clash_rules", crate::coordination::RULE_BYTES),
+                text_field("hardware", crate::hardware::MAX_BYTES),
+            ],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5359,7 +5375,14 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 .optional()
                 .in_aspect("data"),
         ]],
-        ISSUE => vec![vec![text_field("source", 128)]],
+        ISSUE => vec![
+            vec![text_field("source", 128)],
+            vec![
+                text_field("assignee", NAME_BYTES),
+                text_field("due", 10),
+                text_field("remarks", crate::coordination::REMARK_BYTES),
+            ],
+        ],
         LINK => vec![
             vec![text_field("followed", 262_144)],
             vec![
@@ -5445,6 +5468,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![sashes_field()],
             vec![text_field("surround", crate::surround::MAX_BYTES).in_aspect("geometry")],
             vec![optional_length("rise", crate::insert::RISE_RANGE)],
+            vec![text_field("hardware", NAME_BYTES)],
         ],
         _ => Vec::new(),
     }
@@ -5970,8 +5994,26 @@ mod tests {
             ("sashes", insert::SASHES),
             ("surround", insert::SURROUND),
             ("rise", insert::RISE),
+            ("hardware", insert::HARDWARE),
         ];
-        let expect: [(&str, &[(&str, usize)]); 35] = [
+        let expect: [(&str, &[(&str, usize)]); 36] = [
+            (
+                ISSUE,
+                &[
+                    ("name", issue::NAME),
+                    ("note", issue::NOTE),
+                    ("status", issue::STATUS),
+                    ("elements", issue::ELEMENTS),
+                    ("x", issue::X),
+                    ("y", issue::Y),
+                    ("z", issue::Z),
+                    ("guid", issue::GUID),
+                    ("source", issue::SOURCE),
+                    ("assignee", issue::ASSIGNEE),
+                    ("due", issue::DUE),
+                    ("remarks", issue::REMARKS),
+                ],
+            ),
             (
                 CIRCUIT,
                 &[
@@ -6404,6 +6446,8 @@ mod tests {
                     ("fire_water", project::FIRE_WATER),
                     ("air", project::AIR),
                     ("second_language", project::SECOND_LANGUAGE),
+                    ("clash_rules", project::CLASH_RULES),
+                    ("hardware", project::HARDWARE),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),

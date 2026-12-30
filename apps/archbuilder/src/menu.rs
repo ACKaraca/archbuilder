@@ -78,6 +78,9 @@ const COPY_CLIPBOARD: Label = Label {
 const CUT: Label = Label {
     message_id: "ab-menu-cut",
 };
+const DEMOLISH: Label = Label {
+    message_id: "ab-phases-demolish",
+};
 const DELETE: Label = Label {
     message_id: "ab-menu-delete",
 };
@@ -299,6 +302,10 @@ pub fn entries(state: &State) -> Vec<ContextEntry> {
     }
     let mut out = vec![
         ContextEntry::command(DELETE.message_id, OBJECT_DELETE),
+        ContextEntry::command(
+            DEMOLISH.message_id,
+            archbuilder_commands::phase::ELEMENT_DEMOLISH,
+        ),
         ContextEntry::command(MOVE.message_id, MODIFY_MOVE),
         ContextEntry::command(COPY.message_id, MODIFY_COPY),
         ContextEntry::command(ROTATE.message_id, MODIFY_ROTATE),

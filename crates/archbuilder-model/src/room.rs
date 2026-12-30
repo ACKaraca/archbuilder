@@ -788,17 +788,28 @@ fn rooms_deps(snapshot: &Snapshot, storey: ObjectId) -> crate::cleanup::Deps {
 #[must_use]
 pub fn of_storey(snapshot: &Snapshot, storey: ObjectId) -> Vec<Entry> {
     let deps = rooms_deps(snapshot, storey);
-    crate::cleanup::cached(&ROOMS, storey, 0, deps, || derive_storey(snapshot, storey))
-        .as_ref()
-        .clone()
+    crate::cleanup::cached(
+        &ROOMS,
+        storey,
+        crate::design_option::copy_key(snapshot),
+        deps,
+        || derive_storey(snapshot, storey),
+    )
+    .as_ref()
+    .clone()
 }
 
 /// [`of_storey`] when it is derived already for `snapshot`; `None` while it is not, so an
 /// interface thread never derives it itself (the extraction workers do).
 #[must_use]
 pub fn of_storey_ready(snapshot: &Snapshot, storey: ObjectId) -> Option<Vec<Entry>> {
-    crate::cleanup::lookup(&ROOMS, storey, 0, &rooms_deps(snapshot, storey))
-        .map(|rooms| rooms.as_ref().clone())
+    crate::cleanup::lookup(
+        &ROOMS,
+        storey,
+        crate::design_option::copy_key(snapshot),
+        &rooms_deps(snapshot, storey),
+    )
+    .map(|rooms| rooms.as_ref().clone())
 }
 
 fn derive_storey(snapshot: &Snapshot, storey: ObjectId) -> Vec<Entry> {
@@ -1208,9 +1219,13 @@ pub fn shape(snapshot: &Snapshot, entry: &Entry) -> Option<Arc<Shape>> {
     let made = crate::made::Made::of(snapshot);
     crate::made::once(&made.shapes, entry.id, || {
         let (storey, deps) = shape_deps(snapshot, entry)?;
-        let stored = crate::cleanup::cached(&SHAPES, entry.id, 0, deps, || {
-            compute_shape(snapshot, entry, &storey).map(Arc::new)
-        });
+        let stored = crate::cleanup::cached(
+            &SHAPES,
+            entry.id,
+            crate::design_option::copy_key(snapshot),
+            deps,
+            || compute_shape(snapshot, entry, &storey).map(Arc::new),
+        );
         stored.as_ref().clone()
     })
 }
@@ -1224,7 +1239,13 @@ pub fn shape_ready(snapshot: &Snapshot, entry: &Entry) -> Option<Option<Arc<Shap
         return Some(shape);
     }
     let (_, deps) = shape_deps(snapshot, entry)?;
-    crate::cleanup::lookup(&SHAPES, entry.id, 0, &deps).map(|s| s.as_ref().clone())
+    crate::cleanup::lookup(
+        &SHAPES,
+        entry.id,
+        crate::design_option::copy_key(snapshot),
+        &deps,
+    )
+    .map(|s| s.as_ref().clone())
 }
 
 /// [`net_area`] when the room's shape is derived already; `None` while it is not.

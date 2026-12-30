@@ -85,7 +85,7 @@ pub fn pages(snapshot: &Snapshot) -> Vec<Page> {
             let entries = source.map_or_else(Vec::new, |category| {
                 let rows = read
                     .entry(category.name())
-                    .or_insert_with(|| schedule::source_rows(snapshot, category, None));
+                    .or_insert_with(|| schedule::source_rows(snapshot, category, None, false));
                 entries(snapshot, &line.item, category, rows, &materials)
             });
             Page { line, entries }

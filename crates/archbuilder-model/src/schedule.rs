@@ -704,7 +704,19 @@ const BUILDING_COLUMN: Column = col("building", Measure::Text, Edit::Read, false
     s.building()
 });
 
-const INSERT_COLUMNS: [Column; 11] = [
+/// The key of the column that says whether an element is existing, new or demolished.
+pub const STATUS: &str = "phase_status";
+
+const STATUS_COLUMN: Column = col(STATUS, Measure::Text, Edit::Read, false, |s| {
+    crate::phase::Phasing::of_values(s.snapshot, "", &[])
+        .and_then(|p| p.status(s.snapshot, s.object.id))
+        .map_or(Cell::Empty, |status| {
+            let language = spatial::language(s.snapshot).unwrap_or("en");
+            Cell::Text(status.label(language).to_owned())
+        })
+});
+
+const INSERT_COLUMNS: [Column; 13] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -735,9 +747,13 @@ const INSERT_COLUMNS: [Column; 11] = [
         crate::insert::Insert::of(s.snapshot, s.object)
             .map_or(Cell::Empty, |i| Cell::Text(i.operation.name().to_owned()))
     }),
+    col("hardware", Measure::Text, Edit::Read, false, |s| {
+        s.text(types::insert::HARDWARE)
+    }),
+    STATUS_COLUMN,
 ];
 
-const MEMBER_COLUMNS: [Column; 8] = [
+const MEMBER_COLUMNS: [Column; 9] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -756,6 +772,7 @@ const MEMBER_COLUMNS: [Column; 8] = [
     }),
     col("mass", Measure::Number, Edit::Read, true, |s| s.mass()),
     COUNT_COLUMN,
+    STATUS_COLUMN,
 ];
 
 const REBAR_COLUMNS: [Column; 7] = [
@@ -1315,7 +1332,7 @@ fn bar_values(snapshot: &Snapshot, p: &crate::rebar::Position) -> BTreeMap<&'sta
     ])
 }
 
-const WALL_COLUMNS: [Column; 11] = [
+const WALL_COLUMNS: [Column; 12] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -1349,6 +1366,7 @@ const WALL_COLUMNS: [Column; 11] = [
     }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
+    STATUS_COLUMN,
 ];
 
 const ROOM_COLUMNS: [Column; 24] = [
@@ -1529,7 +1547,7 @@ const MASS_COLUMNS: [Column; 6] = [
     COUNT_COLUMN,
 ];
 
-const SLAB_COLUMNS: [Column; 9] = [
+const SLAB_COLUMNS: [Column; 10] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -1553,9 +1571,10 @@ const SLAB_COLUMNS: [Column; 9] = [
     }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
+    STATUS_COLUMN,
 ];
 
-const PATH_COLUMNS: [Column; 8] = [
+const PATH_COLUMNS: [Column; 9] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -1576,9 +1595,10 @@ const PATH_COLUMNS: [Column; 8] = [
     }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
+    STATUS_COLUMN,
 ];
 
-const COMPONENT_COLUMNS: [Column; 10] = [
+const COMPONENT_COLUMNS: [Column; 11] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -1601,9 +1621,10 @@ const COMPONENT_COLUMNS: [Column; 10] = [
     col("next_service", Measure::Text, Edit::Read, false, |s| {
         s.upkeep(|u| u.next_text())
     }),
+    STATUS_COLUMN,
 ];
 
-const RUN_COLUMNS: [Column; 8] = [
+const RUN_COLUMNS: [Column; 9] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -1624,6 +1645,7 @@ const RUN_COLUMNS: [Column; 8] = [
     }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
+    STATUS_COLUMN,
 ];
 
 const SHEET_COLUMNS: [Column; 8] = [
@@ -2192,6 +2214,13 @@ pub struct Schedule {
 }
 
 impl Schedule {
+    /// Whether the schedule names the phase status: then it lists demolished elements too.
+    fn asks_status(&self) -> bool {
+        self.fields.iter().any(|f| f.key == STATUS)
+            || self.filter.as_deref().is_some_and(|f| f.contains(STATUS))
+            || self.sort.iter().any(|k| k.ends_with(STATUS))
+    }
+
     /// A schedule of `category` with its default fields, itemized.
     #[must_use]
     pub fn new(name: &str, category: Category) -> Self {
@@ -2526,11 +2555,21 @@ pub struct Table {
 
 /// The rows of `category` before a schedule filters them: the identifier of each, its cells by
 /// key and the elements it stands for. The rows that gather elements have stand-in identifiers.
+/// Demolished elements are left out unless `demolished`.
+#[allow(clippy::too_many_lines, reason = "one arm per category that gathers")]
 pub(crate) fn source_rows(
     snapshot: &Snapshot,
     category: Category,
     set: Option<ObjectId>,
+    demolished: bool,
 ) -> Vec<(ObjectId, BTreeMap<&'static str, Cell>, Vec<ObjectId>)> {
+    // The bill and what is made of it choose for every work item themselves.
+    if !demolished
+        && category.element_key() != types::WORK_ITEM
+        && let Some(standing) = crate::phase::standing(snapshot)
+    {
+        return source_rows(&standing, category, set, true);
+    }
     let language = spatial::language(snapshot).unwrap_or("en");
     if category == Category::Bill {
         return crate::work_item::lines(snapshot)
@@ -2810,7 +2849,7 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
     // identifier.
     let mut used: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
     let rows_of: Vec<(ObjectId, BTreeMap<&str, Cell>)> =
-        source_rows(snapshot, category, schedule.set)
+        source_rows(snapshot, category, schedule.set, schedule.asks_status())
             .into_iter()
             .map(|(id, values, elements)| {
                 if category.gathers() {

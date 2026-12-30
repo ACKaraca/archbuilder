@@ -235,6 +235,12 @@ pub(super) fn rename_label() -> &'static str {
 #[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
     Some(match (first, rest) {
+        ("demolish" | "yik" | "yık", []) => {
+            Intent::new(archbuilder_commands::phase::ELEMENT_DEMOLISH)
+        }
+        ("renovationplans" | "tadilatplanlari" | "tadilatplanları", []) => {
+            Intent::new(archbuilder_commands::phase::PHASE_PLANS)
+        }
         ("display" | "gosterim" | "gösterim", []) => Intent::new(ui::VIEW_DISPLAY),
         ("style" | "stil", [style]) => Intent::new(ui::VIEW_STYLE).with("style", style.clone()),
         ("view3d" | "gorunum3b", []) => Intent::new(ui::NEW_VIEW_3D),
@@ -279,6 +285,7 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("groundmap" | "arazimap" | "araziharitasi", []) => Intent::new(ui::GROUND_MAP),
         ("renumber" | "numarala", []) => Intent::new(ui::NUMBERING),
         ("programme" | "yapimprogrami" | "yapımprogramı", []) => Intent::new(ui::PROGRAMME),
+        ("hardware" | "kapidonanimi" | "kapıdonanımı", []) => Intent::new(ui::HARDWARE),
         ("tiling" | "karolaj", []) => Intent::new(ui::TILING),
         ("frame" | "karkas", []) => Intent::new(ui::FRAME),
         ("lateral" | "deprem" | "yatayyuk" | "yatayyük", []) => Intent::new(ui::LATERAL),
@@ -330,6 +337,9 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("bridges" | "isikoprusu" | "ısıköprüsü", []) => Intent::new(ui::BRIDGES),
         ("lowvoltage" | "zayifakim" | "zayıfakım", []) => Intent::new(ui::LOW_VOLTAGE),
         ("typical" | "tipikkat", []) => Intent::new(ui::TYPICAL),
+        ("clashrules" | "çakışmakuralları" | "cakismakurallari", []) => {
+            Intent::new(ui::CLASH_RULES)
+        }
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
         ("library" | "kitaplik", []) => Intent::new(ui::LIBRARY),
         ("graphs" | "grafikler", []) => Intent::new(ui::GRAPHS),
@@ -1638,6 +1648,10 @@ impl WallInteraction {
                 crate::programme_window::toggle();
                 Ok(())
             }
+            ui::HARDWARE => {
+                crate::hardware_window::toggle();
+                Ok(())
+            }
             ui::TILING => {
                 crate::tiling_window::toggle();
                 Ok(())
@@ -1792,6 +1806,10 @@ impl WallInteraction {
             }
             ui::FRAME => {
                 crate::frame_window::toggle();
+                Ok(())
+            }
+            ui::CLASH_RULES => {
+                crate::clash_window::toggle();
                 Ok(())
             }
             ui::TYPICAL => {

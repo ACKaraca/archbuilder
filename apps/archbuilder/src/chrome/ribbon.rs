@@ -427,6 +427,17 @@ pub(super) fn interior_tab() -> CommandTab {
                         "tiling",
                         ButtonSize::Large,
                     ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-hardware",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-hardware-hint",
+                        }),
+                        "hardware",
+                        "hardware",
+                        ButtonSize::Large,
+                    ),
                 ],
             ),
             group(

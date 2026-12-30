@@ -547,6 +547,24 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-programme-there",
     };
+    /// A set of door hardware has no name, a kind that is not known or a wrong count.
+    pub const HARDWARE_UNSOUND: ErrorCode = ErrorCode {
+        code: "ab.cmd.hardware_unsound",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-hardware-unsound",
+    };
+    /// The project has no hardware set of that name.
+    pub const HARDWARE_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.hardware_unknown",
+        category: Category::NotFound,
+        message_id: "ab-cmd-hardware-unknown",
+    };
+    /// There is no door or window to fit out, or none has hardware.
+    pub const HARDWARE_NO_DOOR: ErrorCode = ErrorCode {
+        code: "ab.cmd.hardware_no_door",
+        category: Category::NotFound,
+        message_id: "ab-cmd-hardware-no-door",
+    };
     /// There is nothing to build, or no programme.
     pub const PROGRAMME_EMPTY: ErrorCode = ErrorCode {
         code: "ab.cmd.programme_empty",
@@ -1100,6 +1118,12 @@ pub mod codes {
         code: "ab.cmd.phase_unknown",
         category: Category::NotFound,
         message_id: "ab-cmd-phase-unknown",
+    };
+    /// Nothing is built or demolished in the phase, so there is no storey to make plans of.
+    pub const PHASE_NO_WORK: ErrorCode = ErrorCode {
+        code: "ab.cmd.phase_no_work",
+        category: Category::NotFound,
+        message_id: "ab-cmd-phase-no-work",
     };
     /// An element would be demolished before it is created.
     pub const PHASE_ORDER: ErrorCode = ErrorCode {
