@@ -159,6 +159,7 @@ pub mod masonry;
 pub mod mass;
 pub mod massing;
 pub mod material;
+pub mod materials;
 pub mod mep_calc;
 pub mod model_view;
 pub mod names;

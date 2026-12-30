@@ -57,6 +57,16 @@ pub mod field {
     pub const PICTURE: usize = 17;
     /// How many times more it holds vapor back than still air; zero is the usual value.
     pub const VAPOR_RESISTANCE: usize = 18;
+    /// The color of shaded views, when not that of the appearance.
+    pub const SHADING_COLOR: usize = 19;
+    /// The pattern on the faces that are seen.
+    pub const SURFACE_PATTERN: usize = 20;
+    /// The color of the surface pattern.
+    pub const SURFACE_COLOR: usize = 21;
+    /// Whether it shines as a metal.
+    pub const METALLIC: usize = 22;
+    /// The first of the later texts ([`super::EXTRA_TEXTS`]); the later numbers follow them.
+    pub const TEXTS: usize = 23;
 }
 
 coded! {
@@ -83,6 +93,32 @@ coded! {
         Earth = 8, "earth";
         /// Plaster, screed, tiles and other finishes.
         Finish = 9, "finish";
+        /// Ceiling tiles and panels.
+        Ceiling = 10, "ceiling";
+        /// Fired clay and porcelain ware.
+        Ceramic = 11, "ceramic";
+        /// Carpets, fabrics and leather.
+        Textile = 12, "textile";
+        /// Floor coverings.
+        Flooring = 13, "flooring";
+        /// Gases.
+        Gas = 14, "gas";
+        /// Liquids.
+        Liquid = 15, "liquid";
+        /// Sealants, grouts and what fits nowhere else.
+        Misc = 16, "misc";
+        /// Paints.
+        Paint = 17, "paint";
+        /// Plasters and renders.
+        Plaster = 18, "plaster";
+        /// Plastics.
+        Plastic = 19, "plastic";
+        /// Natural stone.
+        Stone = 20, "stone";
+        /// Floor and wall tiles.
+        Tile = 21, "tile";
+        /// Sheet membranes.
+        Membrane = 22, "membrane";
     }
 }
 
@@ -223,7 +259,84 @@ pub struct Material {
     pub texture_angle: f64,
     /// How many times more it holds vapor back than still air; zero is the usual value.
     pub vapor_resistance: f64,
+    /// What a material got with the library; all absent in older files.
+    pub extra: Extra,
 }
+
+/// The later values of a material. Every one is absent by default, which looks and counts as a
+/// material did before them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Extra {
+    /// The color of shaded views; absent is [`Material::color`], the color of the appearance.
+    pub shading_color: Option<Color>,
+    /// The pattern on the faces that are seen.
+    pub surface_pattern: Pattern,
+    /// The color of the surface pattern.
+    pub surface_color: Option<Color>,
+    /// Whether it shines as a metal.
+    pub metallic: bool,
+    /// The strength of its relief, 0 to 1.
+    pub bump: f64,
+    /// The light it gives off, in candela per square meter.
+    pub emission: f64,
+    /// Who makes it.
+    pub manufacturer: String,
+    /// The model of the product.
+    pub product_model: String,
+    /// A web address.
+    pub url: String,
+    /// The mark in drawings and schedules.
+    pub mark: String,
+    /// Comments.
+    pub comments: String,
+    /// Words it is found by.
+    pub keywords: String,
+    /// Where its values come from.
+    pub source: String,
+    /// The key of the library material it was copied from.
+    pub library_key: String,
+    /// The thermal emissivity, 0 to 1; zero is unknown.
+    pub emissivity: f64,
+    /// The porosity, 0 to 1; zero is unknown.
+    pub porosity: f64,
+    /// The elastic modulus in MPa; zero is unknown.
+    pub elastic_modulus: f64,
+    /// The characteristic strength in MPa; zero is unknown.
+    pub strength: f64,
+    /// The thermal expansion in millionths per kelvin; zero is unknown.
+    pub thermal_expansion: f64,
+}
+
+/// A later text of a material: field name, most bytes and the value.
+pub type ExtraText = (&'static str, u64, fn(&mut Extra) -> &mut String);
+
+/// The later texts.
+pub const EXTRA_TEXTS: [ExtraText; 8] = [
+    ("manufacturer", 256, |e| &mut e.manufacturer),
+    ("product_model", 256, |e| &mut e.product_model),
+    ("url", 512, |e| &mut e.url),
+    ("mark", 64, |e| &mut e.mark),
+    ("comments", 2048, |e| &mut e.comments),
+    ("keywords", 512, |e| &mut e.keywords),
+    ("source", 256, |e| &mut e.source),
+    ("library_key", 64, |e| &mut e.library_key),
+];
+
+/// A later number of a material: field name, range and the value.
+pub type ExtraNumber = (&'static str, (f64, f64), fn(&mut Extra) -> &mut f64);
+
+/// The later numbers.
+pub const EXTRA_NUMBERS: [ExtraNumber; 7] = [
+    ("bump", UNIT_RANGE, |e| &mut e.bump),
+    ("emission", (0.0, 1.0e6), |e| &mut e.emission),
+    ("emissivity", UNIT_RANGE, |e| &mut e.emissivity),
+    ("porosity", UNIT_RANGE, |e| &mut e.porosity),
+    ("elastic_modulus", (0.0, 2.0e6), |e| &mut e.elastic_modulus),
+    ("strength", (0.0, 1.0e5), |e| &mut e.strength),
+    ("thermal_expansion", (-100.0, 1000.0), |e| {
+        &mut e.thermal_expansion
+    }),
+];
 
 /// The ranges of the numbers of a material: transparency and roughness, density, conductivity,
 /// heat capacity, carbon factor and unit cost.
@@ -292,6 +405,26 @@ impl Material {
             Class::Glass => ([0.45, 0.72, 0.92], Pattern::None, 2500.0, 1.0, 750.0, 1.44),
             Class::Earth => ([0.25, 0.17, 0.10], Pattern::Earth, 1700.0, 1.5, 900.0, 0.02),
             Class::Finish => ([0.72, 0.68, 0.60], Pattern::Sand, 1600.0, 0.8, 1000.0, 0.15),
+            Class::Ceiling => ([0.80, 0.80, 0.77], Pattern::Solid, 300.0, 0.05, 1000.0, 1.2),
+            Class::Ceramic => ([0.45, 0.20, 0.12], Pattern::Brick, 2000.0, 1.0, 840.0, 0.5),
+            Class::Textile => ([0.30, 0.30, 0.30], Pattern::Solid, 200.0, 0.06, 1300.0, 3.0),
+            Class::Flooring => ([0.45, 0.35, 0.22], Pattern::Solid, 1200.0, 0.2, 1400.0, 2.0),
+            Class::Gas => ([0.70, 0.80, 0.90], Pattern::None, 1.2, 0.025, 1005.0, 0.0),
+            Class::Liquid => ([0.10, 0.30, 0.50], Pattern::None, 1000.0, 0.6, 4180.0, 0.0),
+            Class::Misc => ([0.50, 0.50, 0.50], Pattern::Solid, 1000.0, 0.2, 1000.0, 1.0),
+            Class::Paint => ([0.80, 0.80, 0.78], Pattern::Solid, 1400.0, 0.5, 1000.0, 2.5),
+            Class::Plaster => ([0.72, 0.68, 0.60], Pattern::Sand, 1600.0, 0.8, 1000.0, 0.15),
+            Class::Plastic => ([0.60, 0.62, 0.65], Pattern::Solid, 1300.0, 0.2, 1400.0, 3.0),
+            Class::Stone => (
+                [0.50, 0.46, 0.38],
+                Pattern::Solid,
+                2600.0,
+                2.3,
+                1000.0,
+                0.08,
+            ),
+            Class::Tile => ([0.70, 0.68, 0.65], Pattern::Tile, 2300.0, 1.3, 840.0, 0.7),
+            Class::Membrane => ([0.03, 0.03, 0.03], Pattern::Solid, 1100.0, 0.2, 1400.0, 2.5),
         };
         Self {
             name: name.trim().to_owned(),
@@ -312,6 +445,7 @@ impl Material {
             texture_size: 0.0,
             texture_angle: 0.0,
             vapor_resistance: 0.0,
+            extra: Extra::default(),
         }
     }
 
@@ -458,19 +592,44 @@ impl Material {
             texture_size: number(field::TEXTURE_SIZE),
             texture_angle: number(field::TEXTURE_ANGLE),
             vapor_resistance: number(field::VAPOR_RESISTANCE),
+            extra: Extra::of(v),
         }
         .layered()
     }
 
-    /// The values of the record, but for its picture and what holds vapor back.
+    /// The values that stand behind the picture in the record, by field name; absent ones are
+    /// not written.
+    #[must_use]
+    pub fn late_values(&self) -> Vec<(&'static str, Option<Value>)> {
+        let mut extra = self.extra.clone();
+        let vapor = self.vapor_resistance;
+        let mut out = vec![(
+            "vapor_resistance",
+            (vapor > 0.0).then_some(Value::F64(vapor)),
+        )];
+        out.push(("shading_color", extra.shading_color.map(color_value)));
+        let pattern = extra.surface_pattern;
+        out.push((
+            "surface_pattern",
+            (pattern != Pattern::None).then(|| Value::Enum(pattern.code())),
+        ));
+        out.push(("surface_color", extra.surface_color.map(color_value)));
+        out.push(("metallic", extra.metallic.then_some(Value::Bool(true))));
+        for (name, _, at) in EXTRA_TEXTS {
+            let text = at(&mut extra).trim();
+            out.push((name, (!text.is_empty()).then(|| Value::String(text.into()))));
+        }
+        for (name, _, at) in EXTRA_NUMBERS {
+            let x = *at(&mut extra);
+            out.push((name, (x.abs() > 0.0).then_some(Value::F64(x))));
+        }
+        out
+    }
+
+    /// The values of the record, but for its picture and the later ones ([`Self::late_values`]).
     #[must_use]
     pub fn values(&self) -> Vec<Option<Value>> {
-        let color = |c: Color| {
-            Value::Color(Box::new(ColorValue {
-                rgba: c,
-                source: None,
-            }))
-        };
+        let color = color_value;
         let text = |t: &str| {
             let t = t.trim();
             (!t.is_empty()).then(|| Value::String(t.to_owned()))
@@ -502,7 +661,10 @@ impl Material {
         // Narrowing is the intent: a color channel needs no more precision.
         #[expect(clippy::cast_possible_truncation, reason = "an alpha in [0, 1]")]
         let a = (1.0 - self.transparency.clamp(0.0, 1.0)) as f32;
-        Color { a, ..self.color }
+        Color {
+            a,
+            ..self.extra.shading_color.unwrap_or(self.color)
+        }
     }
 
     /// The fill of the material's cut face in a drawing at the scale denominator `scale`;
@@ -522,6 +684,37 @@ impl Material {
             )),
         }
     }
+}
+
+impl Extra {
+    fn of(v: &[Option<Value>]) -> Self {
+        let color = |at: usize| match v.get(at) {
+            Some(Some(Value::Color(c))) => Some(c.rgba),
+            _ => None,
+        };
+        let mut out = Self {
+            shading_color: color(field::SHADING_COLOR),
+            surface_pattern: Pattern::of_field(v, field::SURFACE_PATTERN),
+            surface_color: color(field::SURFACE_COLOR),
+            metallic: matches!(v.get(field::METALLIC), Some(Some(Value::Bool(true)))),
+            ..Self::default()
+        };
+        for (k, (_, _, at)) in (field::TEXTS..).zip(EXTRA_TEXTS) {
+            types::text(v, k)
+                .unwrap_or_default()
+                .clone_into(at(&mut out));
+        }
+        for (k, (_, _, at)) in (field::TEXTS + EXTRA_TEXTS.len()..).zip(EXTRA_NUMBERS) {
+            if let Some(Some(Value::F64(x))) = v.get(k) {
+                *at(&mut out) = *x;
+            }
+        }
+        out
+    }
+}
+
+fn color_value(rgba: Color) -> Value {
+    Value::Color(Box::new(ColorValue { rgba, source: None }))
 }
 
 /// The materials of a document, looked up by name.
@@ -798,6 +991,49 @@ pub(crate) fn vapor_field() -> FieldDecl {
             max: VAPOR_RANGE.1,
         })
         .in_aspect("data")
+}
+
+/// The fields of the library of materials, later again.
+pub(crate) fn library_fields() -> Vec<FieldDecl> {
+    let color = |name: &str| {
+        FieldDecl::new(name, ValueType::Color)
+            .optional()
+            .in_aspect("data")
+    };
+    let mut out = vec![
+        color("shading_color"),
+        FieldDecl::new(
+            "surface_pattern",
+            ValueType::Enum(
+                Pattern::ALL
+                    .iter()
+                    .map(|p| EnumVariant::new(p.name(), p.code()))
+                    .collect(),
+            ),
+        )
+        .optional()
+        .in_aspect("data"),
+        color("surface_color"),
+        FieldDecl::new("metallic", ValueType::Bool)
+            .optional()
+            .in_aspect("data"),
+    ];
+    out.extend(EXTRA_TEXTS.iter().map(|(name, max, _)| {
+        FieldDecl::new(*name, ValueType::String)
+            .optional()
+            .with_bound(Bound::Length { max: *max })
+            .in_aspect("identity")
+    }));
+    out.extend(EXTRA_NUMBERS.iter().map(|(name, (min, max), _)| {
+        FieldDecl::new(*name, ValueType::F64)
+            .optional()
+            .with_bound(Bound::Real {
+                min: *min,
+                max: *max,
+            })
+            .in_aspect("data")
+    }));
+    out
 }
 
 #[cfg(test)]

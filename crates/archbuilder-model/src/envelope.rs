@@ -162,7 +162,15 @@ pub fn vapor_factor(material: &Material) -> f64 {
         Class::Insulation => 1.0,
         Class::Earth => 50.0,
         Class::Finish if material.cut_pattern == Pattern::Tile => 200.0,
-        Class::Finish => 15.0,
+        Class::Finish | Class::Plaster => 15.0,
+        Class::Membrane => 50_000.0,
+        Class::Tile | Class::Ceramic => 200.0,
+        Class::Stone => 100.0,
+        Class::Paint => 1000.0,
+        Class::Plastic => 100_000.0,
+        Class::Textile | Class::Gas | Class::Ceiling => 1.0,
+        Class::Flooring => 1000.0,
+        Class::Liquid | Class::Misc => 50.0,
     }
 }
 
@@ -481,8 +489,20 @@ const fn stiffness(class: Class) -> f64 {
         Class::Metal => 5100.0,
         Class::Glass => 5200.0,
         Class::Wood => 2700.0,
-        Class::Gypsum | Class::Finish => 1700.0,
-        Class::Generic | Class::Insulation | Class::Earth => 1000.0,
+        Class::Gypsum | Class::Finish | Class::Plaster | Class::Ceiling => 1700.0,
+        Class::Stone => 3500.0,
+        Class::Ceramic | Class::Tile => 3000.0,
+        Class::Plastic => 2200.0,
+        Class::Generic
+        | Class::Insulation
+        | Class::Earth
+        | Class::Textile
+        | Class::Flooring
+        | Class::Gas
+        | Class::Liquid
+        | Class::Misc
+        | Class::Paint
+        | Class::Membrane => 1000.0,
     }
 }
 
