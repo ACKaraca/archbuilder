@@ -152,10 +152,16 @@ pub fn of_view(snapshot: &Snapshot, view: ObjectId) -> Vec<ObjectId> {
     found
 }
 
-/// The model as `view` sees it, when the view shows other options than the model: a copy that
-/// lives beside the document, with the revision after it. `None` when both show the same.
+/// The model as `view` sees it, when the view shows other options or another phase than the model:
+/// a copy that lives beside the document. `None` when both show the same.
 #[must_use]
 pub fn seen_by(snapshot: &Snapshot, view: ObjectId) -> Option<Snapshot> {
+    let chosen = by_options(snapshot, view);
+    crate::phase::seen_at(chosen.as_ref().unwrap_or(snapshot), view).or(chosen)
+}
+
+/// The copy that shows the options `view` chooses, with the revision after the model.
+fn by_options(snapshot: &Snapshot, view: ObjectId) -> Option<Snapshot> {
     let mut chosen = of_view(snapshot, view);
     if chosen.is_empty() {
         return None;

@@ -1119,6 +1119,12 @@ pub mod codes {
         category: Category::NotFound,
         message_id: "ab-cmd-phase-unknown",
     };
+    /// Nothing is built or demolished in the phase, so there is no storey to make plans of.
+    pub const PHASE_NO_WORK: ErrorCode = ErrorCode {
+        code: "ab.cmd.phase_no_work",
+        category: Category::NotFound,
+        message_id: "ab-cmd-phase-no-work",
+    };
     /// An element would be demolished before it is created.
     pub const PHASE_ORDER: ErrorCode = ErrorCode {
         code: "ab.cmd.phase_order",

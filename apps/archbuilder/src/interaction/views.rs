@@ -18,7 +18,7 @@ use archbuilder_commands::model_view::{
     VIEW_CREATE_3D, VIEW_PRESENT, VIEW_SET_CAMERA, VIEW_SET_SECTION_BOX,
 };
 use archbuilder_model::model_view::{self as mv, ModelView, VisualStyle};
-use archbuilder_model::phase::{Display, Phasing};
+use archbuilder_model::phase::{Display, PhaseFilter, Phasing};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{ELEMENTS, MODEL_VIEW, STOREY};
 use archbuilder_model::view::Category;
@@ -340,17 +340,23 @@ impl WallInteraction {
         );
         cx.ask_extraction(&changed);
         hidden.extend(filtered);
-        // What the view's phase does not show. shortcut: 3D draws existing and demolished like
-        // new work; plans and elevations grey and dash them. Add 3D tints when needed.
+        // What the view's phase does not show, and what is demolished unless the view shows the
+        // state before the work. shortcut: 3D draws existing work like new work and joins walls
+        // as in the finished state; plans and elevations grey, dash and join by phase.
         if let Some(object) = spatial::get(snapshot, view)
             && let Some(phasing) = Phasing::of_view(snapshot, &object)
         {
+            let before = phasing.filter == PhaseFilter::Demolition;
             for key in ELEMENTS {
                 hidden.extend(
                     spatial::objects(snapshot, key)
                         .iter()
                         .map(|o| o.id)
-                        .filter(|id| phasing.display(snapshot, *id) == Display::Hidden),
+                        .filter(|id| match phasing.display(snapshot, *id) {
+                            Display::Hidden => true,
+                            Display::Dashed => !before,
+                            _ => false,
+                        }),
                 );
             }
         }

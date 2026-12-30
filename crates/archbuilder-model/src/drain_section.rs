@@ -533,7 +533,9 @@ fn put(out: &mut Drawn, s: &Section, scale: f64, w: Words) {
         top -= ROW;
         out.lines.push((vec![[0.0, top], [end, top]], 0.09));
     }
-    out.lines.push((vec![[FIRST, floor], [FIRST, top]], 0.13));
+    // Beside the numbers of the first manhole, which stand around its line.
+    let left = FIRST - 5.0;
+    out.lines.push((vec![[left, floor], [left, top]], 0.13));
     out.height = -top + 6.0;
 }
 

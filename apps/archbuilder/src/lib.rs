@@ -1815,6 +1815,7 @@ fn menu() -> Result<Menu> {
             CLIPBOARD_PASTE,
             CLIPBOARD_PASTE_TO_STOREY,
             OBJECT_DELETE,
+            archbuilder_commands::phase::ELEMENT_DEMOLISH,
         ]
         .into_iter()
         .map(|c| MenuItem::Command { command: c.into() })

@@ -934,7 +934,12 @@ impl Storey {
     fn read(snapshot: &arc_doc::Snapshot, storey: arc_base::ObjectId) -> Self {
         let mut ids = Vec::new();
         let mut walls = Vec::new();
+        let [_, demolished, _] = crate::phase::slots(snapshot, crate::types::WALL);
         for w in crate::spatial::walls(snapshot, storey) {
+            // A demolished wall no longer meets the others; it keeps its own plain ends.
+            if demolished.is_some_and(|at| matches!(w.values.get(at), Some(Some(_)))) {
+                continue;
+            }
             if let Some(data) = Wall::from_values(&w.values) {
                 ids.push(w.id);
                 walls.push(data);

@@ -49,7 +49,7 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-pub(crate) const HEADERS: [(&str, &str, &str); 127] = [
+pub(crate) const HEADERS: [(&str, &str, &str); 128] = [
     ("serial", "Serial number", "Seri no"),
     ("installed", "Installed", "Montaj tarihi"),
     ("warranty", "Warranty until", "Garanti bitişi"),
@@ -122,6 +122,7 @@ pub(crate) const HEADERS: [(&str, &str, &str); 127] = [
     ("name", "Name", "Ad"),
     ("number", "Number", "Numara"),
     ("operation", "Operation", "Açılış"),
+    ("phase_status", "Status", "Durum"),
     ("perimeter", "Perimeter", "Çevre"),
     ("side_area", "Side area", "Yan yüz alanı"),
     ("sill", "Sill", "Denizlik"),

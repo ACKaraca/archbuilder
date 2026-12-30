@@ -946,6 +946,12 @@ const COLUMNS: [(&str, Message); 131] = [
         },
     ),
     (
+        "phase_status",
+        Message {
+            message_id: "ab-schedule-col-phase-status",
+        },
+    ),
+    (
         "hardware",
         Message {
             message_id: "ab-schedule-col-hardware",

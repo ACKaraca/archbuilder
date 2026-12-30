@@ -6,7 +6,7 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Value};
 use archbuilder_model::phase::{self, FILTER_KEY, MAX_PHASES, PHASE_KEY, Phase, PhaseFilter};
-use archbuilder_model::types::{ELEMENTS, PHASE, phase as slot};
+use archbuilder_model::types::{ELEMENTS, PHASE, PLAN_VIEW, STOREY, phase as slot};
 use archbuilder_model::{defaults, names, spatial};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,9 @@ pub const ELEMENT_SET_PHASE: &str = "archbuilder.element.set_phase";
 pub const ELEMENT_DEMOLISH: &str = "archbuilder.element.demolish";
 /// The identifier of the command that sets the phase and phase filter of a view.
 pub const VIEW_SET_PHASE: &str = "archbuilder.view.set_phase";
+
+/// The identifier of the command that makes the existing, demolition and new plans of storeys.
+pub const PHASE_PLANS: &str = "archbuilder.phase.plans";
 
 /// The most elements one command changes.
 const MAX_ELEMENTS: usize = 100_000;
@@ -130,6 +133,8 @@ pub enum FilterParam {
     Demolition,
     /// The new work alone.
     New,
+    /// The new plan: existing halftone and new.
+    Proposed,
 }
 
 impl From<FilterParam> for PhaseFilter {
@@ -140,6 +145,7 @@ impl From<FilterParam> for PhaseFilter {
             FilterParam::Existing => Self::Existing,
             FilterParam::Demolition => Self::Demolition,
             FilterParam::New => Self::New,
+            FilterParam::Proposed => Self::Proposed,
         }
     }
 }
@@ -159,6 +165,25 @@ pub struct SetViewPhase {
     /// Shows the last phase again.
     #[serde(default)]
     pub latest: bool,
+}
+
+/// Parameters of `archbuilder.phase.plans`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PhasePlans {
+    /// The storeys; every storey with work of the phase when absent.
+    #[serde(default)]
+    pub storeys: Option<Vec<IdParam>>,
+    /// The phase of the work; the one new elements are created in when absent.
+    #[serde(default)]
+    pub phase: Option<IdParam>,
+}
+
+/// The views `archbuilder.phase.plans` made.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PlansMade {
+    /// The views, storey by storey: existing, demolition, new.
+    pub views: Vec<IdParam>,
 }
 
 fn phases(ctx: &Context<'_>) -> Phases {
@@ -424,6 +449,11 @@ fn set_element_phase(ctx: &mut Context<'_>, p: SetElementPhase) -> Result<Change
 }
 
 fn demolish(ctx: &mut Context<'_>, p: Demolish) -> Result<Changed> {
+    // The first demolition of a project makes its phases: what is drawn is existing work.
+    if phase::all(ctx.snapshot()).is_empty() {
+        targets(ctx, p.elements.clone())?;
+        create_phase(ctx, CreatePhase::default())?;
+    }
     let current = phase::current(ctx.snapshot()).ok_or_else(|| Error::new(codes::PHASE_UNKNOWN))?;
     set_element_phase(
         ctx,
@@ -458,6 +488,91 @@ fn set_view_phase(ctx: &mut Context<'_>, p: SetViewPhase) -> Result<PhaseView> {
     Ok(PhaseView {
         view: IdParam(view),
     })
+}
+
+/// The names of the plans of a renovation, with the filter of each.
+fn plan_names(language: &str) -> [(PhaseFilter, &'static str); 3] {
+    if language.starts_with("tr") {
+        [
+            (PhaseFilter::Existing, "Mevcut durum"),
+            (PhaseFilter::Demolition, "Yıkım"),
+            (PhaseFilter::Proposed, "Yeni durum"),
+        ]
+    } else {
+        [
+            (PhaseFilter::Existing, "Existing"),
+            (PhaseFilter::Demolition, "Demolition"),
+            (PhaseFilter::Proposed, "New work"),
+        ]
+    }
+}
+
+/// Whether anything on `storey` is built or demolished in `phase`.
+fn has_work(ctx: &Context<'_>, storey: ObjectId, phase: ObjectId) -> bool {
+    let snapshot = ctx.snapshot();
+    let mut hosts = vec![storey];
+    // Doors and windows stand in the walls of the storey.
+    hosts.extend(spatial::walls(snapshot, storey).iter().map(|w| w.id));
+    hosts.iter().any(|host| {
+        ELEMENTS.iter().any(|key| {
+            spatial::children(snapshot, key, *host).iter().any(|o| {
+                let (created, demolished) = phase::own(snapshot, o);
+                created == Some(phase) || demolished == Some(phase)
+            })
+        })
+    })
+}
+
+fn phase_plans(ctx: &mut Context<'_>, p: PhasePlans) -> Result<PlansMade> {
+    let phase = match p.phase {
+        Some(id) => id.0,
+        None => phase::current(ctx.snapshot()).ok_or_else(|| Error::new(codes::PHASE_UNKNOWN))?,
+    };
+    find(ctx, phase)?;
+    let storeys: Vec<ObjectId> = match p.storeys {
+        Some(ids) => ids.into_iter().map(|i| i.0).collect(),
+        None => spatial::objects(ctx.snapshot(), STOREY)
+            .iter()
+            .map(|s| s.id)
+            .filter(|s| has_work(ctx, *s, phase))
+            .collect(),
+    };
+    if storeys.is_empty() {
+        return Err(Error::new(codes::PHASE_NO_WORK));
+    }
+    let names = plan_names(&language(ctx));
+    let mut views = Vec::new();
+    for storey in storeys {
+        for (filter, name) in names {
+            // A plan of that name made before is set up again instead of a second one.
+            let made = spatial::children(ctx.snapshot(), PLAN_VIEW, storey)
+                .iter()
+                .find(|v| {
+                    archbuilder_model::types::text(&v.values, 0)
+                        .is_some_and(|n| names::same(n, name))
+                })
+                .map(|v| v.id);
+            let view = match made {
+                Some(view) => view,
+                None => {
+                    crate::view::duplicate(
+                        ctx,
+                        crate::view::DuplicateView {
+                            view: IdParam(storey),
+                            name: Some(name.to_owned()),
+                        },
+                    )?
+                    .view
+                    .0
+                }
+            };
+            set_setting(ctx, view, PHASE_KEY, Some(&phase.to_string()))?;
+            set_setting(ctx, view, FILTER_KEY, Some(filter.name()))?;
+            views.push(IdParam(view));
+        }
+    }
+    ctx.set_selection_after(Vec::new());
+    Ok(PlansMade { views })
 }
 
 fn spec<P, R>(
@@ -547,5 +662,15 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-view-set-phase-description",
         },
         set_view_phase,
+    ))?;
+    registry.register(spec(
+        PHASE_PLANS,
+        Msg {
+            message_id: "ab-cmd-phase-plans-label",
+        },
+        Msg {
+            message_id: "ab-cmd-phase-plans-description",
+        },
+        phase_plans,
     ))
 }

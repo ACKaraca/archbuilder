@@ -235,6 +235,12 @@ pub(super) fn rename_label() -> &'static str {
 #[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
     Some(match (first, rest) {
+        ("demolish" | "yik" | "yık", []) => {
+            Intent::new(archbuilder_commands::phase::ELEMENT_DEMOLISH)
+        }
+        ("renovationplans" | "tadilatplanlari" | "tadilatplanları", []) => {
+            Intent::new(archbuilder_commands::phase::PHASE_PLANS)
+        }
         ("display" | "gosterim" | "gösterim", []) => Intent::new(ui::VIEW_DISPLAY),
         ("style" | "stil", [style]) => Intent::new(ui::VIEW_STYLE).with("style", style.clone()),
         ("view3d" | "gorunum3b", []) => Intent::new(ui::NEW_VIEW_3D),

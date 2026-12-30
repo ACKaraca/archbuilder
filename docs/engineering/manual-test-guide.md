@@ -1915,6 +1915,19 @@ what is missing**. **Expect:** signs over the exits, lights along the corridor, 
 8. In **Vehicle Turning and Ramps** draw a way that backs into a bay. **Expect:** the way forward past the bay and the way back in another line.
 9. Draw a fence with a sliding gate. **Expect:** a leaf beside its opening.
 
+### 5.134 A renovation from beginning to end
+
+1. Draw a small flat with walls and doors. Select a door and an inner wall, right-click and choose
+   **Demolish** (or type `demolish`). **Expect:** both are dashed, the opening of the door is closed, and
+   the walls beside the demolished wall end square.
+2. Place a wider door where the old one was, and a new wall. **Expect:** both are allowed.
+3. Open the **Phases and options** panel and press **Make existing, demolition and new plans**.
+   **Expect:** the storey has three more plans. The existing plan shows the old door in its opening and
+   nothing new. The demolition plan dashes what comes down. The new plan greys the existing work and
+   shows the new work dark. Pressing again makes no more plans.
+4. Make a wall schedule. **Expect:** the demolished wall is not counted. Add the column **Status**.
+   **Expect:** the demolished wall is listed as Demolished.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is

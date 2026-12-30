@@ -605,9 +605,14 @@ pub fn hosted(snapshot: &Snapshot, wall: arc_base::ObjectId) -> Vec<(Arc<Object>
 }
 
 /// The openings of the wall `id`: those of its inserts and those curtain walls embedded in it cut.
+/// The opening of a demolished insert is closed.
 #[must_use]
 pub fn openings_of(snapshot: &Snapshot, id: arc_base::ObjectId) -> Vec<Insert> {
-    let mut out: Vec<Insert> = hosted(snapshot, id).into_iter().map(|(_, i)| i).collect();
+    let mut out: Vec<Insert> = hosted(snapshot, id)
+        .into_iter()
+        .filter(|(o, _)| !crate::phase::comes_down(snapshot, o))
+        .map(|(_, i)| i)
+        .collect();
     if let Some(host) = spatial::get(snapshot, id) {
         out.extend(
             crate::curtain::embedded(snapshot, &host)
@@ -837,13 +842,21 @@ pub fn problems_of(snapshot: &Snapshot, object: &Object, item: Insert) -> Vec<Er
         );
     }
     out.extend(
-        meets_wall(snapshot, &wall_object, &wall, &item, &name)
+        // A new wall may stand where a door or window was.
+        (!crate::phase::comes_down(snapshot, object))
+            .then(|| meets_wall(snapshot, &wall_object, &wall, &item, &name))
+            .flatten()
             .map(|e| e.with_detail("object", object.id.to_string())),
     );
     for (other, theirs) in hosted(snapshot, wall_object.id) {
         let (a, b) = (item.extent(), theirs.extent());
         let stacked = item.sill >= theirs.top() || theirs.sill >= item.top();
-        if other.id != object.id && !stacked && a.0 < b.1 + MIN_GAP && b.0 < a.1 + MIN_GAP {
+        if other.id != object.id
+            && !stacked
+            && a.0 < b.1 + MIN_GAP
+            && b.0 < a.1 + MIN_GAP
+            && crate::phase::together(snapshot, other.id, object.id)
+        {
             out.push(
                 Error::new(codes::INSERT_OVERLAP)
                     .with_arg("name", name.clone())

@@ -289,7 +289,7 @@ fn measured(item: &WorkItem, category: Category, rows: &Rows) -> Result<(f64, Ve
 #[must_use]
 pub fn lines(snapshot: &Snapshot) -> Vec<Line> {
     // Each category is read once, however many items measure it.
-    let mut read: BTreeMap<&'static str, Rows> = BTreeMap::new();
+    let mut read: BTreeMap<(&'static str, bool), Rows> = BTreeMap::new();
     let mut out: Vec<Line> = spatial::objects(snapshot, WORK_ITEM)
         .iter()
         .take(MAX_ITEMS)
@@ -299,9 +299,14 @@ pub fn lines(snapshot: &Snapshot) -> Vec<Line> {
                 .source
                 .filter(|_| item.problem().is_none())
                 .and_then(|c| {
+                    // An item measures what is demolished when its filter names the status.
+                    let demolished = item
+                        .filter
+                        .as_deref()
+                        .is_some_and(|f| f.contains(schedule::STATUS));
                     let rows = read
-                        .entry(c.name())
-                        .or_insert_with(|| schedule::source_rows(snapshot, c, None));
+                        .entry((c.name(), demolished))
+                        .or_insert_with(|| schedule::source_rows(snapshot, c, None, demolished));
                     measured(&item, c, rows).ok()
                 });
             let (sum, elements) = found.map_or((None, Vec::new()), |(q, e)| (Some(q), e));
@@ -459,7 +464,7 @@ pub fn starter(snapshot: &Snapshot, language: &str) -> Vec<WorkItem> {
         chosen.push((k, format!("material == \"{}\"", quoted(&t.material)), price));
     }
     for source in [Category::Doors, Category::Windows, Category::Components] {
-        let mut types: Vec<String> = schedule::source_rows(snapshot, source, None)
+        let mut types: Vec<String> = schedule::source_rows(snapshot, source, None, false)
             .into_iter()
             .filter_map(|(_, values, _)| match values.get("type") {
                 Some(Cell::Text(t)) => Some(t.clone()),

@@ -136,7 +136,7 @@ pub struct DefaultsMade {
     pub made: usize,
 }
 
-fn duplicate(ctx: &mut Context<'_>, p: DuplicateView) -> Result<ViewMade> {
+pub(crate) fn duplicate(ctx: &mut Context<'_>, p: DuplicateView) -> Result<ViewMade> {
     let source = real_view(ctx, p.view.0)?;
     let model = spatial::type_of(ctx.snapshot(), source).as_deref() == Some(MODEL_VIEW);
     let key = if model { MODEL_VIEW } else { PLAN_VIEW };
