@@ -312,6 +312,10 @@ assignment (AB-FAM-024) overrides it.
 | Mechanical equipment | `IfcUnitaryEquipment`, `NOTDEFINED` |
 | Doors, windows (family inserts) | `IfcDoor`, `IfcWindow`, with an `IfcOpeningElement` voiding the host and a fills relation, as for built-in inserts |
 | Columns (architectural) | `IfcColumn`, `NOTDEFINED` |
+| Walls; roofs; stairs; ramps; railings; foundations | `IfcWall`; `IfcRoof`; `IfcStair`; `IfcRamp`; `IfcRailing`; `IfcFooting`, `NOTDEFINED` |
+| Floors; ceilings; load-bearing columns; beams | `IfcSlab`, `FLOOR`; `IfcCovering`, `CEILING`; `IfcColumn`, `COLUMN`; `IfcBeam`, `BEAM` |
+| Planting; site; paving | `IfcGeographicElement`, `USERDEFINED` (`PLANTING`); `NOTDEFINED`; `USERDEFINED` (`PAVING`) |
+| Parking, signage, structural connections, temporary works | None: the family names its entity |
 | Generic models, specialty equipment | `IfcBuildingElementProxy`, `NOTDEFINED`, listed in the loss report as a proxy by category |
 
 - **Types.** Each family type maps to the type entity of its occurrence entity (`IfcFurnitureType`

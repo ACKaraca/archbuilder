@@ -122,7 +122,31 @@ ab-model-param-category = "{ $parameter }" bu nesneye ya da kategoriye uygulanma
 ab-family-invalid = Aile tanımı geçersiz ({ $part }: { $reason }).
 ab-family-limit-exceeded = Aile bir sınırı aşıyor ({ $limit }).
 ab-family-text-invalid = Aile metni { $line }. satırda bozuk ({ $reason }).
-ab-family-form-failed = "{ $form }" biçimi oluşturulamıyor ({ $reason }).
+ab-family-form-failed = { $form ->
+        [none] Bu biçim
+       *[other] "{ $form }" biçimi
+    } oluşturulamıyor ({ $reason ->
+        [outline] bir ana hat kapanmıyor, kendini kesiyor ya da boş
+        [open] bir ana hat kapalı değil
+        [path] yol yok, kendi üzerine dönüyor ya da kesitinin izin verdiğinden keskin dönüyor
+        [crosses] biçim kendini keserdi
+        [section] kesit kapalı bir ana hat değil
+        [axis] etrafında döndürüldüğü çizgi ana hattın içinden geçiyor ya da yönü yok
+        [no_material] geriye bir şey kalmıyor
+        [taper] uç çok küçük ya da çok büyük
+        [twist] burulma çok fazla
+        [rise] kapalı bir yol yükselemez
+        [value] bir sayı aralığının dışında
+        [count] kopya sayısı çok fazla
+        [too_large] çok fazla yüzeyi var
+        [face] o yerde düz bir yüzey yok
+        [plane] çalışma düzlemi burada kenarından görülüyor
+        [joined] iki ya da daha çok dolu biçim seçin
+        [spares] bir boşluk seçin ve dolu bir biçime tıklayın
+        [part] buna sahip tek bir biçim seçin
+        [frame] noktalar bir hareket belirtmiyor
+       *[other] { $reason }
+    }).
 ab-family-plane-invalid = "{ $plane }" referans düzlemi bir konuma çözülemiyor.
 ab-family-type-unknown = Ailede "{ $type }" adlı bir tip yok.
 ab-family-test-failed = "{ $test }" sınama durumu başarısız oldu ({ $reason }).

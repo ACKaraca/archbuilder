@@ -122,7 +122,31 @@ ab-model-param-category = "{ $parameter }" does not apply to this object or cate
 ab-family-invalid = The family definition is invalid ({ $part }: { $reason }).
 ab-family-limit-exceeded = The family passes a limit ({ $limit }).
 ab-family-text-invalid = The family text is malformed at line { $line } ({ $reason }).
-ab-family-form-failed = The form "{ $form }" cannot be built ({ $reason }).
+ab-family-form-failed = { $form ->
+        [none] It
+       *[other] The form "{ $form }"
+    } cannot be built ({ $reason ->
+        [outline] an outline is not closed, crosses itself or is empty
+        [open] an outline is not closed
+        [path] the path is missing, turns back on itself or bends more sharply than its section allows
+        [crosses] the shape would cross itself
+        [section] the section is not a closed outline
+        [axis] the line it is turned about goes through the outline or has no direction
+        [no_material] nothing is left of it
+        [taper] the end is too small or too large
+        [twist] the twist is too large
+        [rise] a closed path cannot climb
+        [value] a number is out of its range
+        [count] there are too many copies
+        [too_large] it has too many faces
+        [face] there is no flat face at that place
+        [plane] the work plane is seen from its edge here
+        [joined] select two or more solids
+        [spares] select a void and click a solid
+        [part] select one form that has it
+        [frame] the points say no motion
+       *[other] { $reason }
+    }).
 ab-family-plane-invalid = The reference plane "{ $plane }" does not evaluate to a position.
 ab-family-type-unknown = The family has no type named "{ $type }".
 ab-family-test-failed = The test case "{ $test }" failed ({ $reason }).
