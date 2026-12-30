@@ -7,6 +7,7 @@ mod common;
 use arc_base::{Cancel, ObjectId};
 use arc_draft::display::Shape;
 use archbuilder_model::plan::{self, Filter};
+use archbuilder_model::plan_range;
 use archbuilder_model::types::{STOREY, WORK_PLANE};
 use archbuilder_model::{datum, face_pick, spatial, view};
 use common::Env;
@@ -338,4 +339,44 @@ fn a_ray_picks_a_sloped_face() {
     );
     assert!(face_pick::three_points(&hit.outline).is_some());
     assert!(face_pick::ray_face(&solids, [20.0, 1.5, 50.0], [0.0, 0.0, -1.0]).is_none());
+}
+
+#[test]
+fn a_number_written_to_a_view_wins_over_a_range_set_before() {
+    let env = Env::new();
+    let view = plan_of(&env, storeys(&env)[1]);
+    env.run(
+        "archbuilder.view.set_range",
+        json!({"view": view.to_string(), "cut": 1.2, "top": "above|0", "bottom": "associated|0",
+               "depth": "associated|0", "underlay_base": "none"}),
+    )
+    .unwrap();
+    let id = plan_of(&env, storeys(&env)[1]);
+    let settings = |env: &Env| {
+        let s = env.snapshot();
+        view::settings_of(&s, &spatial::get(&s, id).unwrap()).unwrap()
+    };
+    env.run(
+        "archbuilder.view.set",
+        json!({"view": id.to_string(), "field": "top", "value": 2.0}),
+    )
+    .unwrap();
+    let s = env.snapshot();
+    let planes = plan_range::bounds(&spatial::get(&s, id).unwrap(), &settings(&env));
+    assert_eq!(planes[0].text(), "associated|2");
+}
+
+#[test]
+fn a_range_bound_to_a_level_that_is_gone_lies_three_meters_away() {
+    let env = Env::new();
+    let storey = storeys(&env)[1];
+    let missing = arc_base::id::Identifier::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0001);
+    let gone = plan_range::Bound {
+        anchor: plan_range::Anchor::Level(missing),
+        offset: 0.0,
+    };
+    let s = env.snapshot();
+    let level = spatial::storey_elevation(&s, &spatial::get(&s, storey).unwrap());
+    assert_eq!(plan_range::elevation(&s, storey, gone, false), level + 3.0);
+    assert_eq!(plan_range::elevation(&s, storey, gone, true), level - 3.0);
 }

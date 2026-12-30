@@ -297,12 +297,26 @@ impl WallInteraction {
 
     fn in_place_finish(&mut self, cx: &InteractionContext<'_>) -> Result<()> {
         let state = in_place::with(cx.tab(), |s| {
-            if s.element().is_some() && !s.changed() {
+            // What is drawn or changed is taken first, as by Enter.
+            let pending = match &s.tool {
+                Tool::Draw(d) => !d.loops.is_empty() || !d.open.points.is_empty(),
+                Tool::Reshape(_) => true,
+                _ => false,
+            };
+            if pending {
+                s.enter()?;
+            }
+            // A form that still asks for something keeps the session open.
+            if s.drawing() {
                 return Ok(None);
             }
-            s.params().map(Some)
+            if s.element().is_some() && !s.changed() {
+                return Ok(Some(None));
+            }
+            s.params().map(|p| Some(Some(p)))
         });
-        let Some(params) = state.transpose()? else {
+        // `None`: nothing to finish yet. `Some(None)`: nothing changed.
+        let Some(params) = state.transpose()?.flatten() else {
             return Ok(());
         };
         if let Some(params) = params {
@@ -414,8 +428,12 @@ impl WallInteraction {
             }),
             "workplane" => {
                 let snapshot = cx.document().map(arc_doc::Document::snapshot);
+                let view = snapshot
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| super::open_view_of(cx, s));
                 on(&mut |s| match &snapshot {
-                    Ok(snapshot) => s.use_work_plane(snapshot),
+                    Ok(snapshot) => s.use_work_plane(snapshot, view),
                     Err(_) => Ok(()),
                 })
             }
@@ -616,6 +634,7 @@ impl WallInteraction {
                 let model = faces.filter(|(takes, _)| *takes).and_then(|(_, own)| {
                     let mut hidden = self.habits.lists.hidden.clone();
                     hidden.extend(own);
+                    hidden.extend(super::off_plan(cx, &snapshot));
                     in_place::face_under(&snapshot, &hidden, ray)
                 });
                 let add = event.modifiers.shift || event.modifiers.ctrl;

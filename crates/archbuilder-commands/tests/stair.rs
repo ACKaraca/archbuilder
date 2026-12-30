@@ -393,6 +393,21 @@ fn a_stair_does_not_bound_rooms_and_its_width_and_tread_are_properties() {
     )
     .unwrap();
     assert_eq!(env.placed(id).stair.railings, [false, true]);
+    // A material deleted with a replacement takes the treads with it.
+    env.run("archbuilder.material.create", json!({"name": "Oak"}))
+        .unwrap();
+    env.run(
+        "archbuilder.property.set",
+        json!({"objects": [id.to_string()], "field": "tread_material", "value": "Oak"}),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.material.delete",
+        json!({"material": "Oak", "replacement": "Concrete"}),
+    )
+    .unwrap();
+    let used = archbuilder_model::material::used_names(&env.snapshot());
+    assert!(!used.iter().any(|n| n == "Oak"), "{used:?}");
 }
 
 #[test]

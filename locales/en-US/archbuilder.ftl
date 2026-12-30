@@ -3195,6 +3195,7 @@ ab-notice-in-place-opened = In-place element: nothing changes in the project unt
 ab-notice-in-place-finished = The element is in the project.
 ab-notice-in-place-cancelled = In-place element dropped; the project is as it was.
 ab-notice-in-place-busy = Finish or cancel the in-place element first.
+ab-dialog-in-place-unfinished = The element modeled in place is not finished and is lost when the tab closes. Save the project without it?
 ab-notice-in-place-none = No element modeled in place is selected, or there is no storey to model on.
 ab-notice-in-place-unknown = { $word } does nothing in this step.
 ab-keyword-in-place-finish = Finish

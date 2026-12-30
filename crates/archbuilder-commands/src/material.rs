@@ -774,6 +774,16 @@ fn rename_uses(ctx: &mut Context<'_>, from: &str, to: &str) -> Result<()> {
             )?;
         }
     }
+    for object in spatial::objects(ctx.snapshot(), types::STAIR) {
+        let used = types::text(&object.values, types::stair::TREAD_MATERIAL);
+        if used.is_some_and(|name| names::same(name, from) && name != to) {
+            ctx.txn()?.modify(
+                object.id,
+                FieldPath::new("tread_material"),
+                Some(Value::String(to.to_owned())),
+            )?;
+        }
+    }
     for key in types::MATERIAL_KEYS {
         for object in spatial::objects(ctx.snapshot(), key) {
             let used = types::material_slot(key).and_then(|at| types::text(&object.values, at));

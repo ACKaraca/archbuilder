@@ -92,6 +92,8 @@ struct Draft {
     base: Option<ObjectId>,
     unlimited: bool,
     up: bool,
+    /// The underlay as the window found it: unchanged, it is not written.
+    was: (Option<ObjectId>, bool, bool),
 }
 
 #[derive(Default)]
@@ -123,14 +125,27 @@ fn read(snapshot: &Snapshot, id: ObjectId) -> Option<Draft> {
     let settings = view::settings_of(snapshot, &object)?;
     let planned = spatial::type_of(snapshot, id).as_deref() == Some(types::PLAN_VIEW);
     let stored = |key| planned.then(|| plan_range::setting(&object, key)).flatten();
-    let base = stored(plan_range::UNDERLAY_BASE).and_then(|b| b.parse().ok());
+    let mut base = stored(plan_range::UNDERLAY_BASE).and_then(|b| b.parse().ok());
+    // The older switch shows the storey below.
+    if planned && settings.underlay && stored(plan_range::UNDERLAY_BASE).is_none() {
+        let storey = crate::plan_state::storey_of(snapshot, id)?.0;
+        let below = plan_range::underlay(snapshot, &object, storey).0;
+        let building = spatial::get(snapshot, storey)?.header.owner?;
+        base = spatial::storeys(snapshot, building)
+            .into_iter()
+            .find(|s| below.contains(&s.storey.id))
+            .and_then(|s| Some(s.level.as_ref()?.id));
+    }
+    let unlimited = stored(plan_range::UNDERLAY_TOP) == Some("unlimited");
+    let up = stored(plan_range::UNDERLAY_LOOK) == Some("up");
     Some(Draft {
         view: id,
         cut: settings.cut,
         planes: plan_range::bounds(&object, &settings),
         base,
-        unlimited: stored(plan_range::UNDERLAY_TOP) == Some("unlimited"),
-        up: stored(plan_range::UNDERLAY_LOOK) == Some("up"),
+        unlimited,
+        up,
+        was: (base, unlimited, up),
     })
 }
 
@@ -184,6 +199,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                         .clicked();
                     if ok || apply {
                         made = Some(intent(draft));
+                        draft.was = (draft.base, draft.unlimited, draft.up);
                     }
                 });
             });
@@ -194,12 +210,16 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
 
 fn intent(d: &Draft) -> Intent {
     let [top, bottom, depth] = d.planes;
-    Intent::new(VIEW_SET_RANGE)
+    let planes = Intent::new(VIEW_SET_RANGE)
         .with("view", d.view.to_string())
         .with("cut", d.cut)
         .with("top", top.text())
         .with("bottom", bottom.text())
-        .with("depth", depth.text())
+        .with("depth", depth.text());
+    if (d.base, d.unlimited, d.up) == d.was {
+        return planes;
+    }
+    planes
         .with(
             "underlay_base",
             d.base.map_or_else(|| "none".to_owned(), |b| b.to_string()),

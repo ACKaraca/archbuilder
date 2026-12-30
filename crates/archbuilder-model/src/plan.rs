@@ -2242,6 +2242,11 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             WALL,
             crate::types::WALL_TYPE,
             crate::types::PHASE,
+            // Walls modeled in place bound rooms too.
+            crate::types::COMPONENT,
+            crate::types::FAMILY,
+            crate::types::FAMILY_TYPE,
+            crate::types::VARIABLE,
         ],
         Pass::Geometry | Pass::Floors => &[
             WALL,
@@ -2631,20 +2636,24 @@ fn reached(
         return Vec::new();
     };
     let top = top.unwrap_or(lowest);
-    spatial::get(snapshot, storey)
+    let storeys = spatial::get(snapshot, storey)
         .and_then(|s| s.header.owner)
         .map(|building| spatial::storeys(snapshot, building))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    storeys
         .iter()
-        .filter(|s| s.storey.id != storey)
-        .map(|s| (s.storey.id, s.elevation()))
-        .filter(|(_, at)| {
-            if *at < level {
-                depth.min(bottom) <= *at + 1.0e-6
+        .enumerate()
+        .filter(|(_, s)| s.storey.id != storey)
+        .filter(|(k, s)| {
+            if s.elevation() < level {
+                // Up to the next level there may be a roof or a terrace above the depth.
+                let next = storeys.get(k + 1).map_or(level, |n| n.elevation());
+                depth.min(bottom) < next - crate::view::MIN_BAND - 1.0e-6
             } else {
-                top > *at + crate::view::MIN_BAND
+                top > s.elevation() + crate::view::MIN_BAND
             }
         })
+        .map(|(_, s)| (s.storey.id, s.elevation()))
         .collect()
 }
 

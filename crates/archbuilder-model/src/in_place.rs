@@ -85,12 +85,17 @@ pub fn room_bounds(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall
                 let q = frame.to_world(&arc_base::math::Point2::new(p[0], p[1]));
                 [q.x, q.y]
             };
-            for (outer, _) in crate::cleanup::flatten_parts(&region) {
-                let outer: Vec<_> = outer.iter().map(flat).collect();
+            // A ring of wall bounds its room by the sides of its hole.
+            let parts = crate::cleanup::flatten_parts(&region);
+            for ring in parts
+                .iter()
+                .flat_map(|(outer, holes)| std::iter::once(outer).chain(holes))
+            {
+                let ring: Vec<_> = ring.iter().map(flat).collect();
                 // The facets of a round side are much shorter than a room needs.
-                let outer = crate::plan::presentation::straightened(&outer, CLOSE);
-                let next = outer.iter().cycle().skip(1);
-                out.extend(outer.iter().zip(next).map(|(a, b)| {
+                let ring = crate::plan::presentation::straightened(&ring, CLOSE);
+                let next = ring.iter().cycle().skip(1);
+                out.extend(ring.iter().zip(next).map(|(a, b)| {
                     let side = Separation { start: *a, end: *b };
                     (object.id, side.as_wall())
                 }));

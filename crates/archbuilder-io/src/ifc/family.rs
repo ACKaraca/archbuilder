@@ -525,7 +525,7 @@ impl Mapper<'_> {
             &name_of(object),
             storey_id,
         );
-        element.placement = frame.placement(component.offset);
+        element.placement = frame.placement(loaded::height_above_storey(self.snapshot, &component));
         element.predefined_type = assigned.predefined.clone();
         let size = placed.evaluation.size;
         element.overall_width = Some(size[0]).filter(|w| *w > 0.0);

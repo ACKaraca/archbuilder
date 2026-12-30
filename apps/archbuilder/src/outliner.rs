@@ -806,7 +806,7 @@ impl OutlinerPanel {
                 ui.close();
             }
             if *branch == Branch::Plan && ui.button(say(cx.localize, &VIEW_RANGE)).clicked() {
-                cx.actions.push(Action::Intent(
+                cx.actions.push(Action::Start(
                     Intent::new(crate::shortcuts::ui::PLAN_RANGE).with("view", id.clone()),
                 ));
                 ui.close();

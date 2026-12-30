@@ -556,3 +556,47 @@ fn a_void_that_ends_at_the_faces_of_a_solid_takes_all_of_its_part() {
         near(volume(&def), want, 1e-6);
     }
 }
+
+#[test]
+fn a_void_through_the_second_of_two_joined_bodies_cuts_them() {
+    let mut def = empty();
+    let level = FormFrame::default();
+    let block = |def: &mut Definition, x: f64| {
+        put(
+            def,
+            &on(level, vec![rect(x, 0.0, 2.0, 1.0)]),
+            &straight(0.0, 1.0),
+            FormKind::Solid,
+        )
+        .remove(0)
+    };
+    let (a, b) = (block(&mut def, 0.0), block(&mut def, 2.0));
+    forming::join(&mut def, &[a, b], true).unwrap();
+    put(
+        &mut def,
+        &on(level, vec![rect(3.0, 0.25, 0.5, 0.5)]),
+        &straight(-1.0, 2.0),
+        FormKind::Void,
+    );
+    // As families from before the frames were stored.
+    for form in &mut def.forms {
+        form.frame = None;
+    }
+    near(volume(&def), 3.75, 1e-9);
+}
+
+#[test]
+fn copies_and_twists_that_would_be_too_large_are_refused_before_they_are_made() {
+    let mut def = empty();
+    let key = put(
+        &mut def,
+        &on(FormFrame::default(), vec![rect(0.0, 0.0, 1.0, 1.0)]),
+        &straight(0.0, 1.0),
+        FormKind::Solid,
+    );
+    let many: Vec<String> = std::iter::repeat_n(key[0].clone(), 10).collect();
+    let by = forming::shift([2.0, 0.0, 0.0]);
+    let error = forming::copy(&mut def, &many, &by, 200).unwrap_err();
+    assert!(reason(&error).contains("too_large"), "{error:?}");
+    assert_eq!(def.forms.len(), 1);
+}

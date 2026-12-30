@@ -536,6 +536,17 @@ fn base(snapshot: &Snapshot, component: &Component, elevation: f64) -> f64 {
         })
 }
 
+/// The height of a component's insertion point above its storey's level: its offset, from its
+/// work plane when it has one.
+#[must_use]
+pub fn height_above_storey(snapshot: &Snapshot, component: &Component) -> f64 {
+    let level = component
+        .storey
+        .and_then(|s| spatial::get(snapshot, s))
+        .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
+    base(snapshot, component, level) - level + component.offset
+}
+
 /// The rows of the matrix that takes the frame of a component's family to the project.
 fn placement(snapshot: &Snapshot, component: &Component) -> [[f64; 4]; 4] {
     let elevation = component
@@ -772,10 +783,8 @@ pub fn standing(snapshot: &Snapshot, component: &Component) -> Option<Standing> 
         let q = transform.transform_point(&Point3::new(x, y, 0.0));
         [q.x, q.y]
     });
-    Some((
-        corners.to_vec(),
-        (lo[2] + component.offset, hi[2] + component.offset),
-    ))
+    let at = height_above_storey(snapshot, component);
+    Some((corners.to_vec(), (lo[2] + at, hi[2] + at)))
 }
 
 /// A connector of a placed component, in project coordinates.

@@ -391,6 +391,11 @@ const STATISTICS_REPORT: Message = Message {
 struct Message {
     message_id: &'static str,
 }
+/// The question of a tab whose session of in-place modeling would be lost.
+const DRAFT_LOST: Message = Message {
+    message_id: "ab-dialog-in-place-unfinished",
+};
+
 const MOVED: Message = Message {
     message_id: "ab-notice-moved",
 };
@@ -1152,6 +1157,8 @@ pub struct WallInteraction {
     band: Option<band::Drag>,
     /// The point under the pointer in a section or elevation, on the plane of its line.
     side_point: Option<Point3>,
+    /// The crossing of the shown plane's grid near the pointer of the last event.
+    crossing: Option<[f64; 2]>,
     /// An annotation being dragged: it, where the drag started and where the pointer is.
     annotate_drag: Option<(ObjectId, [f64; 2], Option<[f64; 2]>)>,
     /// The end of the dragged dimension that goes to another reference; none moves the whole.
@@ -1316,6 +1323,7 @@ impl WallInteraction {
             annotate_hover: Vec::new(),
             band: None,
             side_point: None,
+            crossing: None,
             annotate_drag: None,
             annotate_end: None,
             annotate_clicked: false,
@@ -2571,6 +2579,11 @@ impl Interaction for WallInteraction {
         self.habit_key(cx, input)
     }
 
+    fn unfinished(&self, cx: &InteractionContext<'_>) -> Option<&'static str> {
+        let lost = crate::in_place::with(cx.tab(), |s| s.changed() || s.drawing());
+        (lost == Some(true)).then_some(DRAFT_LOST.message_id)
+    }
+
     fn closing(&mut self, cx: &InteractionContext<'_>) {
         // What was not finished goes with its tab.
         crate::in_place::close(cx.tab());
@@ -3355,6 +3368,34 @@ fn open_view_of(cx: &InteractionContext<'_>, snapshot: &arc_doc::Snapshot) -> Op
         .or_else(|| crate::plan_state::model_in(cx.tab(), snapshot))
 }
 
+/// The elements the open plan does not show, which its picture does not offer to a click: those
+/// of other storeys lie above and below what is seen. Empty when no plan is open.
+fn off_plan(cx: &InteractionContext<'_>, snapshot: &arc_doc::Snapshot) -> Vec<ObjectId> {
+    let Some((view, (storey, _))) = crate::plan_state::current_in(cx.tab(), snapshot)
+        .and_then(|v| Some((v, crate::plan_state::storey_of(snapshot, v)?)))
+    else {
+        return Vec::new();
+    };
+    let drawn = crate::plan_state::drawn(snapshot, view);
+    let here = |id: ObjectId| {
+        // Up the owners: a door is owned by its wall, the wall by the storey.
+        std::iter::successors(spatial::get(snapshot, id), |o| {
+            spatial::get(snapshot, o.header.owner?)
+        })
+        .take(4)
+        .any(|o| o.id == storey)
+    };
+    snapshot
+        .iter()
+        .map(|(_, o)| o.id)
+        .filter(|id| {
+            spatial::type_of(snapshot, *id)
+                .is_some_and(|k| archbuilder_model::types::is_element(&k))
+                && !(here(*id) && drawn.as_ref().is_none_or(|d| d.contains(id)))
+        })
+        .collect()
+}
+
 /// The work plane the open view shows.
 fn shown_plane(cx: &InteractionContext<'_>) -> Option<archbuilder_model::datum::Plane> {
     let snapshot = cx.document().ok()?.snapshot();
@@ -3398,7 +3439,10 @@ impl WallInteraction {
         let in_plan = crate::plan_state::current_in(cx.tab(), &snapshot).is_some();
         let ray = event.model.and_then(|m| view_ray(cx, m));
         let selected = cx.selection().first().copied();
-        let (taken, made) = crate::face_tool::pointer(&snapshot, event, ray, selected, in_plan)?;
+        let mut hidden = self.habits.lists.hidden.clone();
+        hidden.extend(off_plan(cx, &snapshot));
+        let (taken, made) =
+            crate::face_tool::pointer(&snapshot, event, ray, selected, in_plan, &hidden)?;
         if let Some(made) = made {
             let made = match open_view_of(cx, &snapshot) {
                 Some(view) => made.with("view", view.to_string()),
@@ -3414,7 +3458,12 @@ impl WallInteraction {
 
     /// A tool clicked into a section or elevation that has no work plane: the window asks for one.
     fn ask_for_plane(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
-        if event.kind != PointerKind::Click || self.side_point.is_none() || !self.line_active() {
+        // A session has a plane of its own.
+        if event.kind != PointerKind::Click
+            || self.side_point.is_none()
+            || !self.line_active()
+            || self.in_place.open
+        {
             return false;
         }
         let unset = cx.document().ok().is_some_and(|d| {
@@ -3428,39 +3477,27 @@ impl WallInteraction {
         unset
     }
 
-    /// The event with its point on the grid of the shown plane, when a tool runs and the grid
-    /// crossing is near.
-    // shortcut: a near grid crossing wins over object snaps; rank them together if it gets in
-    // the way.
-    fn on_plane_grid(&self, cx: &InteractionContext<'_>, event: &PointerEvent) -> PointerEvent {
-        let snapped = || {
-            let (at, ppu) = (event.model?, event.pixels_per_unit.filter(|p| *p > 0.0)?);
-            if !self.line_active() {
-                return None;
-            }
-            let plane = shown_plane(cx)?;
-            let (n, u, o) = (plane.normal, plane.u, plane.origin);
-            let v = [
-                n[1] * u[2] - n[2] * u[1],
-                n[2] * u[0] - n[0] * u[2],
-                n[0] * u[1] - n[1] * u[0],
-            ];
-            let d = [at.x - o[0], at.y - o[1], at.z - o[2]];
-            let along = |a: [f64; 3]| d[0] * a[0] + d[1] * a[1] + d[2] * a[2];
-            let (s, t) = (along(u), along(v));
-            let (ds, dt) = (s.round() - s, t.round() - t);
-            (ds.hypot(dt) * ppu < 10.0).then(|| {
-                Point3::new(
-                    at.x + u[0] * ds + v[0] * dt,
-                    at.y + u[1] * ds + v[1] * dt,
-                    at.z + u[2] * ds + v[2] * dt,
-                )
-            })
-        };
-        PointerEvent {
-            model: snapped().or(event.model),
-            ..*event
+    /// The crossing of the grid of the shown plane near the pointer, while a tool runs. The
+    /// snaps take it where no object is near.
+    fn grid_crossing(&self, cx: &InteractionContext<'_>, event: &PointerEvent) -> Option<[f64; 2]> {
+        let (at, ppu) = (event.model?, event.pixels_per_unit.filter(|p| *p > 0.0)?);
+        // A session draws on a plane of its own.
+        if !self.line_active() || self.in_place.open {
+            return None;
         }
+        let plane = shown_plane(cx)?;
+        let (n, u, o) = (plane.normal, plane.u, plane.origin);
+        let v = [
+            n[1] * u[2] - n[2] * u[1],
+            n[2] * u[0] - n[0] * u[2],
+            n[0] * u[1] - n[1] * u[0],
+        ];
+        let d = [at.x - o[0], at.y - o[1], at.z - o[2]];
+        let along = |a: [f64; 3]| d[0] * a[0] + d[1] * a[1] + d[2] * a[2];
+        let (s, t) = (along(u), along(v));
+        let (ds, dt) = (s.round() - s, t.round() - t);
+        (ds.hypot(dt) * ppu < 10.0)
+            .then(|| [at.x + u[0] * ds + v[0] * dt, at.y + u[1] * ds + v[1] * dt])
     }
 
     #[allow(clippy::too_many_lines, reason = "one branch per tool in use")]
@@ -3482,7 +3519,7 @@ impl WallInteraction {
         if self.ask_for_plane(cx, event) {
             return true;
         }
-        let event = &self.on_plane_grid(cx, event);
+        self.crossing = self.grid_crossing(cx, event);
         let level_event = PointerEvent {
             model: event.model.filter(|_| self.side_point.is_none()),
             ..*event

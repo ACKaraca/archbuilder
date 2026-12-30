@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use arc_app::application::TabId;
-use arc_app::shell::{Action, PanelContext};
+use arc_app::shell::PanelContext;
 use arc_base::ObjectId;
 use arc_doc::{Snapshot, Value};
 use arc_ui::Intent;
@@ -347,6 +347,6 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                 }
             });
         w.open = stays;
-        cx.actions.extend(made.map(Action::Intent));
+        cx.actions.extend(made.map(crate::shortcuts::action));
     });
 }

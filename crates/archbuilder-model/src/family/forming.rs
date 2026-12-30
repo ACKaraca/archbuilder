@@ -620,6 +620,15 @@ pub fn copy(
     if !motion.valid() {
         return Err(refused("body", "frame"));
     }
+    // Refused before any copy is made: each one searches the definition for free names.
+    if def
+        .forms
+        .len()
+        .saturating_add(keys.len().saturating_mul(count))
+        > limits::FORMS
+    {
+        return Err(refused("body", "too_large"));
+    }
     let mut new = def.clone();
     let mut made = Vec::new();
     let mut before: Vec<String> = keys.to_vec();

@@ -726,13 +726,16 @@ fn set_work_plane(ctx: &mut Context<'_>, p: SetWorkPlane) -> Result<WorkPlaneSet
     });
     if let Some(found) = named_plane {
         let shown = p.shown.unwrap_or(p.view.is_none());
-        for other in spatial::children(ctx.snapshot(), WORK_PLANE, building) {
-            let active = Some(Value::Bool(other.id == found.id));
+        // A plane set for one view leaves the building's plane, which the others follow.
+        if p.view.is_none() {
+            for other in spatial::children(ctx.snapshot(), WORK_PLANE, building) {
+                let active = Some(Value::Bool(other.id == found.id));
+                ctx.txn()?
+                    .modify(other.id, FieldPath::new("active"), active)?;
+            }
             ctx.txn()?
-                .modify(other.id, FieldPath::new("active"), active)?;
+                .modify(found.id, FieldPath::new("shown"), Some(Value::Bool(shown)))?;
         }
-        ctx.txn()?
-            .modify(found.id, FieldPath::new("shown"), Some(Value::Bool(shown)))?;
         ensure_valid(ctx)?;
         let made = WorkPlaneSet {
             work_plane: IdParam(found.id),
@@ -785,16 +788,19 @@ fn set_work_plane(ctx: &mut Context<'_>, p: SetWorkPlane) -> Result<WorkPlaneSet
         })
         .flatten();
     // The others stop being active.
+    let for_all = p.view.is_none();
     for other in spatial::children(&snapshot, WORK_PLANE, building) {
-        if existing.as_ref().is_none_or(|e| e.id != other.id) {
+        if for_all && existing.as_ref().is_none_or(|e| e.id != other.id) {
             ctx.txn()?
                 .modify(other.id, FieldPath::new("active"), Some(Value::Bool(false)))?;
         }
     }
     let (id, name) = if let Some(found) = existing {
-        let txn = ctx.txn()?;
-        txn.modify(found.id, FieldPath::new("active"), Some(Value::Bool(true)))?;
-        txn.modify(found.id, FieldPath::new("shown"), Some(Value::Bool(shown)))?;
+        if for_all {
+            let txn = ctx.txn()?;
+            txn.modify(found.id, FieldPath::new("active"), Some(Value::Bool(true)))?;
+            txn.modify(found.id, FieldPath::new("shown"), Some(Value::Bool(shown)))?;
+        }
         (
             found.id,
             types::text(&found.values, 0).unwrap_or_default().to_owned(),
@@ -820,8 +826,8 @@ fn set_work_plane(ctx: &mut Context<'_>, p: SetWorkPlane) -> Result<WorkPlaneSet
                 values.push((source == Source::Points).then(|| types::length(v)));
             }
         }
-        values.push(Some(Value::Bool(true)));
-        values.push(Some(Value::Bool(shown)));
+        values.push(Some(Value::Bool(for_all)));
+        values.push(Some(Value::Bool(for_all && shown)));
         values.push(
             target
                 .filter(|_| source == Source::Face)

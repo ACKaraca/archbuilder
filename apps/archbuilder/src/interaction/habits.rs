@@ -794,6 +794,7 @@ impl WallInteraction {
         input.object_snaps = self.habits.snap_on && !event.modifiers.alt;
         self.snap_session().apply(&mut input);
         input.tracked = tracked;
+        input.crossing = self.crossing;
         input.keep = self.last_point.filter(|_| event.modifiers.shift);
         input
     }

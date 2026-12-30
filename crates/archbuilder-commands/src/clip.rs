@@ -172,6 +172,22 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
         };
         let key = spatial::type_of(snapshot, *id).unwrap_or_default();
         match key.as_str() {
+            types::COMPONENT
+                if archbuilder_model::family::loaded::Component::of(&object)
+                    .is_some_and(|c| c.work_plane.is_some()) =>
+            {
+                let values = Json::Array(object.values.iter().map(encode).collect());
+                push(&mut items, *id, None, values, types::COMPONENT);
+                // The height above the storey, for a paste onto another one.
+                if let Some(c) = archbuilder_model::family::loaded::Component::of(&object)
+                    && let Some(item) = items.last_mut().and_then(Json::as_object_mut)
+                {
+                    let height =
+                        archbuilder_model::family::loaded::height_above_storey(snapshot, &c);
+                    item.insert("height".to_owned(), json!(height));
+                    item.insert("storey".to_owned(), json!(c.storey.map(|s| s.to_string())));
+                }
+            }
             WALL => {
                 walls.push(*id);
                 let mut values = object.values.clone();
@@ -878,7 +894,7 @@ pub(crate) fn paste_content(
         }
         created.push(crate::foreign::paste_foreign(ctx, &values, &xf, storey)?);
     }
-    for (key, _, _, values) in decoded.iter().cloned() {
+    for (key, old, _, values) in decoded.iter().cloned() {
         if key != types::COMPONENT {
             continue;
         }
@@ -894,6 +910,22 @@ pub(crate) fn paste_content(
         ] {
             if let Some(v) = values.get_mut(slot) {
                 *v = Some(types::length(m));
+            }
+        }
+        // A work plane does not follow to another storey.
+        let item = items
+            .iter()
+            .find(|i| i.get("id").and_then(Json::as_str) == Some(old.to_string().as_str()));
+        if let Some(item) = item
+            && let Some(height) = item.get("height").and_then(Json::as_f64)
+            && item.get("storey").and_then(Json::as_str) != Some(storey.to_string().as_str())
+            && height.is_finite()
+        {
+            if let Some(v) = values.get_mut(types::component::OFFSET) {
+                *v = Some(types::length(height));
+            }
+            if let Some(v) = values.get_mut(types::component::WORK_PLANE) {
+                *v = None;
             }
         }
         crate::element_type::rebind(ctx, types::COMPONENT, &mut values)?;

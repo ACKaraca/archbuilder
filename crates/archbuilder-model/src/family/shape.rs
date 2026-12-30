@@ -402,6 +402,11 @@ pub(super) fn drawn_out(
         .enumerate()
         .map(|(k, l)| wound(l, k > 0))
         .collect();
+    // Refused before anything quadratic or a section is made: `loft` would be too late.
+    let outlines: usize = loops.iter().map(Vec::len).sum();
+    if outlines + change.end.as_ref().map_or(0, Vec::len) > MAX_LOFT / 2 {
+        return Err("too_large");
+    }
     let first = loops.first().ok_or("profile")?;
     let middle = center(first);
     if change
@@ -462,6 +467,10 @@ pub(super) fn drawn_out(
     } else {
         1
     };
+    let points: usize = loops.iter().map(Vec::len).sum();
+    if points.saturating_mul(steps + 1) > MAX_LOFT {
+        return Err("too_large");
+    }
     // The frame of the plane is right-handed along the axis: down from it the way is mirrored.
     let back = to < from;
     let (u, v) = axis.plane_axes();
@@ -736,6 +745,12 @@ pub(super) fn carried(
     let whole = ways[legs];
     if !carry.rise.is_finite() || (!open && carry.rise != 0.0) {
         return Err("rise");
+    }
+    let points = section.len()
+        + carry.end.as_ref().map_or(0, Vec::len)
+        + carry.holes.iter().map(Vec::len).sum::<usize>();
+    if points.saturating_mul(n) > MAX_LOFT {
+        return Err("too_large");
     }
     let mut outer = wound(section.to_vec(), false);
     let mut end = None;

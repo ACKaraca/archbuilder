@@ -146,7 +146,10 @@ pub fn elevation(snapshot: &Snapshot, storey: ObjectId, bound: Bound, low: bool)
             .map_or(level - crate::view::DEFAULT_TOP, |s| s.elevation()),
         Anchor::Level(id) => spatial::get(snapshot, id)
             .and_then(|l| of(&l))
-            .unwrap_or(level),
+            .unwrap_or_else(|| {
+                let way = if low { -1.0 } else { 1.0 };
+                level + way * crate::view::DEFAULT_TOP
+            }),
         Anchor::Unlimited => {
             return level + if low { -UNLIMITED } else { UNLIMITED };
         }

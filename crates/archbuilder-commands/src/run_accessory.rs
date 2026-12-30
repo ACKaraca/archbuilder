@@ -157,6 +157,8 @@ fn into(
         0.0
     };
     component.mirror = false;
+    // The run gives the height, above the storey.
+    component.work_plane = None;
     component.rotation = (b[1] - a[1]).atan2(b[0] - a[0]) + turned;
     // The connectors of a trial at the origin say where the family lies about its own origin.
     (component.origin, component.offset) = ([0.0; 2], 0.0);

@@ -786,7 +786,7 @@ impl Session {
         }
         let component = Component::of(&object).ok_or_else(mismatch)?;
         let def = archbuilder_commands::in_place_session::begin(snapshot, &component)?;
-        let place = archbuilder_commands::in_place_session::frame_of(&component);
+        let place = archbuilder_commands::in_place_session::frame_of(snapshot, &component);
         let mut session = Self::with(snapshot, Target::Element(id), storey, def, place);
         session.others = archbuilder_model::in_place::copies_of(snapshot, &component);
         Ok(session)
@@ -805,6 +805,18 @@ impl Session {
     #[must_use]
     pub fn changed(&self) -> bool {
         self.def != self.first
+    }
+
+    /// Whether an outline is being drawn or changed that [`Self::def`] does not have yet.
+    #[must_use]
+    pub fn drawing(&self) -> bool {
+        match &self.tool {
+            Tool::Draw(d) => {
+                d.stage != Stage::Base || !d.loops.is_empty() || !d.open.points.is_empty()
+            }
+            Tool::Reshape(_) => true,
+            _ => false,
+        }
     }
 
     /// Why the forms make no body together.
@@ -1008,15 +1020,20 @@ impl Session {
         }
     }
 
-    /// Lays the plane on the active work plane of the building.
+    /// Lays the plane on the work plane of `view`, else the active one of the building.
     ///
     /// # Errors
     /// `ab.cmd.no_work_plane` when there is none.
-    pub fn use_work_plane(&mut self, snapshot: &Snapshot) -> Result<()> {
+    pub fn use_work_plane(&mut self, snapshot: &Snapshot, view: Option<ObjectId>) -> Result<()> {
         let building = spatial::get(snapshot, self.storey).and_then(|s| s.header.owner);
-        let plane = building
-            .and_then(|b| archbuilder_model::datum::active(snapshot, b))
-            .and_then(|(_, plane)| plane)
+        let own = view.and_then(|v| archbuilder_model::datum::of_view(snapshot, v));
+        let plane = own
+            .map(|(_, plane)| plane)
+            .or_else(|| {
+                building
+                    .and_then(|b| archbuilder_model::datum::active(snapshot, b))
+                    .and_then(|(_, plane)| plane)
+            })
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_WORK_PLANE))?;
         let normal = unit(plane.normal).ok_or_else(|| refused("plane"))?;
         self.set_plane(forming::plane_at(plane.origin, normal), false);
