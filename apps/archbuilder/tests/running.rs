@@ -89,3 +89,36 @@ fn a_location_line_chosen_in_the_ribbon_reaches_the_next_wall() {
     assert!(archbuilder::running::read(tab).is_none());
     assert!(!texts(&mut ui).contains("Place wall"));
 }
+
+#[test]
+fn the_palette_of_the_column_tool_gives_the_next_column_its_section() {
+    let mut ui = Ui::new("running-column");
+    arc_app::shell::platform::install_fonts(ui.ctx());
+    ui.menu("archbuilder.column.create");
+    ui.frame(Vec::new(), Vec::new());
+    let said = texts(&mut ui);
+    assert!(said.contains("New columns"), "{said}");
+    assert!(said.contains("Section"), "{said}");
+    let tab = ui.app.active().unwrap();
+    assert!(archbuilder::running::tool(tab).is_some());
+    // What the palette asks for reaches the command of the running tool.
+    archbuilder::running::change(
+        tab,
+        archbuilder::running::Change::Param("section", "40x60".into()),
+    );
+    ui.frame(Vec::new(), Vec::new());
+    click_model(&mut ui, 2.0, 2.0);
+    let snapshot = ui.snapshot();
+    let columns = spatial::objects(&snapshot, archbuilder_model::types::COLUMN);
+    assert_eq!(columns.len(), 1);
+    let section = archbuilder_model::structural::Column::from_values(&columns[0].values)
+        .and_then(|c| spatial::get(&snapshot, c.section))
+        .unwrap();
+    let name = archbuilder_model::types::text(&section.values, 0).unwrap();
+    assert!(name.contains("40"), "{name}");
+    ui.menu("archbuilder.railing.create");
+    ui.frame(Vec::new(), Vec::new());
+    let said = texts(&mut ui);
+    assert!(said.contains("Place Railing"), "{said}");
+    assert!(said.contains("New railings"), "{said}");
+}

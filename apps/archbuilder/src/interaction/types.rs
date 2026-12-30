@@ -200,7 +200,11 @@ impl WallInteraction {
             });
         }
         if !changes.is_empty() {
-            let result = if self.tool.active() {
+            let result = if self.rooms.running() {
+                self.with_rooms(cx, |tool, env, run| tool.adjust(env, run, &changes))
+            } else if self.stairs.running() {
+                self.with_stairs(cx, |tool, env, run| tool.adjust(env, run, &changes))
+            } else if self.tool.active() {
                 self.with_tool(cx, |tool, env, run| tool.adjust(env, run, &changes))
             } else if self.floors.running() {
                 self.with_floors(cx, |tool, env, run| tool.adjust(env, run, &changes))
@@ -221,6 +225,15 @@ impl WallInteraction {
             None
         };
         running::publish(cx.tab(), shown);
+        let one = if self.rooms.running() {
+            self.rooms.values()
+        } else {
+            self.stairs
+                .running()
+                .then(|| self.stairs.values())
+                .flatten()
+        };
+        running::publish_tool(cx.tab(), one);
         let strip = self.strip(cx);
         running::publish_strip(cx.tab(), strip);
     }
@@ -237,10 +250,13 @@ impl WallInteraction {
                 }
                 _ => Drawing::Floor,
             }
-        } else if self.stairs.running()
-            && self.stairs.command() == archbuilder_commands::spaces::SEPARATION_CREATE
-        {
-            Drawing::Separation
+        } else if self.stairs.running() {
+            match self.stairs.command() {
+                archbuilder_commands::spaces::SEPARATION_CREATE => Drawing::Separation,
+                RAILING_CREATE => Drawing::Railing,
+                archbuilder_commands::structural::BEAM_CREATE => Drawing::Beam,
+                _ => return None,
+            }
         } else {
             return None;
         };

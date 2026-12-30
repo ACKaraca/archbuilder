@@ -65,11 +65,25 @@ impl Running {
     }
 }
 
+/// A tool that runs one command whose parameters are its values: columns, beams, stairs,
+/// railings and components.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tool {
+    /// The command it runs.
+    pub command: &'static str,
+    /// The storey the next element stands on.
+    pub storey: ObjectId,
+    /// The parameters chosen in the palette.
+    pub chosen: serde_json::Map<String, serde_json::Value>,
+}
+
 /// One change of the options of the running tool.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
     /// The storey the element stands on.
     Storey(ObjectId),
+    /// A parameter of the command of a [`Tool`].
+    Param(&'static str, serde_json::Value),
     /// A wall's location line.
     Location(&'static str),
     /// The base's offset from the storey's level.
@@ -134,6 +148,10 @@ pub enum Drawing {
     Ceiling,
     /// Room separation lines.
     Separation,
+    /// Railings.
+    Railing,
+    /// Beams.
+    Beam,
 }
 
 /// What the ribbon tab of a drawing tool shows.
@@ -164,6 +182,7 @@ pub struct Strip {
 #[derive(Default)]
 struct Tab {
     shown: Option<Running>,
+    tool: Option<Tool>,
     strip: Option<Strip>,
     changes: Vec<Change>,
 }
@@ -192,6 +211,17 @@ pub fn publish(tab: TabId, shown: Option<Running>) {
 #[must_use]
 pub fn read(tab: TabId) -> Option<Running> {
     with(tab, |t| t.shown.clone())
+}
+
+/// The one-command tool running in `tab`; `None` when there is none.
+pub fn publish_tool(tab: TabId, tool: Option<Tool>) {
+    with(tab, |t| t.tool = tool);
+}
+
+/// The published one-command tool of `tab`.
+#[must_use]
+pub fn tool(tab: TabId) -> Option<Tool> {
+    with(tab, |t| t.tool.clone())
 }
 
 /// What the ribbon tab of `tab`'s drawing tool shows; `None` when no such tool runs.

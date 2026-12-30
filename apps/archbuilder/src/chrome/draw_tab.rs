@@ -34,7 +34,19 @@ const FIELDS: [&str; 6] = ["offset", "radius", "join", "location", "top", "heigh
 /// The shapes in one row of the grid.
 const COLUMNS: usize = 7;
 
-const TABS: [(Drawing, Message); 5] = [
+const TABS: [(Drawing, Message); 7] = [
+    (
+        Drawing::Railing,
+        Message {
+            message_id: "ab-tab-place-railing",
+        },
+    ),
+    (
+        Drawing::Beam,
+        Message {
+            message_id: "ab-tab-place-beam",
+        },
+    ),
     (
         Drawing::Wall,
         Message {

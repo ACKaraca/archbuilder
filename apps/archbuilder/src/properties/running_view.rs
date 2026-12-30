@@ -380,3 +380,291 @@ pub(crate) fn show(
     }
     edit_type
 }
+
+/// How a parameter of a one-command tool is edited, with what it shows before a choice.
+#[derive(Clone, Copy)]
+enum Param {
+    Length(f64),
+    /// The height of the level above the storey, else 3 m.
+    Above,
+    Text(&'static str),
+    RailingType,
+}
+
+/// A parameter of a tool: its name, its label and how it is edited.
+type Row = (&'static str, Message, Param);
+
+const SECTION: Message = Message {
+    message_id: "ab-new-section",
+};
+const TOOLS: [(&str, Message, &[Row]); 6] = [
+    (
+        archbuilder_commands::room::ROOM_PLACE,
+        Message {
+            message_id: "ab-new-rooms",
+        },
+        &[
+            (
+                "name",
+                Message {
+                    message_id: "ab-prop-name",
+                },
+                Param::Text(""),
+            ),
+            (
+                "department",
+                Message {
+                    message_id: "ab-prop-department",
+                },
+                Param::Text(""),
+            ),
+        ],
+    ),
+    (
+        archbuilder_commands::structural::COLUMN_CREATE,
+        Message {
+            message_id: "ab-new-columns",
+        },
+        &[
+            ("section", SECTION, Param::Text("30x30")),
+            (
+                "base_offset",
+                Message {
+                    message_id: "ab-prop-base-offset",
+                },
+                Param::Length(0.0),
+            ),
+            (
+                "top_offset",
+                Message {
+                    message_id: "ab-prop-top-offset",
+                },
+                Param::Length(0.0),
+            ),
+        ],
+    ),
+    (
+        archbuilder_commands::structural::BEAM_CREATE,
+        Message {
+            message_id: "ab-new-beams",
+        },
+        &[
+            ("section", SECTION, Param::Text("30x50")),
+            (
+                "z",
+                Message {
+                    message_id: "ab-prop-height",
+                },
+                Param::Above,
+            ),
+        ],
+    ),
+    (
+        archbuilder_commands::stair::STAIR_CREATE,
+        Message {
+            message_id: "ab-new-stairs",
+        },
+        &[
+            (
+                "width",
+                Message {
+                    message_id: "ab-prop-width",
+                },
+                Param::Length(archbuilder_model::stair::DEFAULT_WIDTH),
+            ),
+            (
+                "tread",
+                Message {
+                    message_id: "ab-new-tread",
+                },
+                Param::Length(archbuilder_model::stair::DEFAULT_TREAD),
+            ),
+            (
+                "max_riser",
+                Message {
+                    message_id: "ab-new-max-riser",
+                },
+                Param::Length(archbuilder_model::stair::DEFAULT_MAX_RISER),
+            ),
+        ],
+    ),
+    (
+        archbuilder_commands::circulation::RAILING_CREATE,
+        Message {
+            message_id: "ab-new-railings",
+        },
+        &[(
+            "railing_type",
+            Message {
+                message_id: "ab-new-railing-type",
+            },
+            Param::RailingType,
+        )],
+    ),
+    (
+        archbuilder_commands::family_project::COMPONENT_PLACE,
+        Message {
+            message_id: "ab-new-components",
+        },
+        &[],
+    ),
+];
+
+/// The heading of the palette for a one-command tool; `None` for a command without one.
+pub(crate) fn tool_heading(localize: &dyn Localize, command: &str) -> Option<String> {
+    TOOLS
+        .iter()
+        .find(|(c, ..)| *c == command)
+        .map(|(_, title, _)| say(localize, title))
+}
+
+/// Draws the storey and the parameters of a one-command tool.
+pub(crate) fn show_tool(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    grid: &mut PropertyGrid,
+    snapshot: &Snapshot,
+    tool: &running::Tool,
+) {
+    let (Some(tab), Some((.., rows))) = (cx.tab, TOOLS.iter().find(|(c, ..)| *c == tool.command))
+    else {
+        return;
+    };
+    let localize = cx.localize;
+    let mut storeys = spatial::objects(snapshot, STOREY);
+    storeys.sort_by(|a, b| {
+        spatial::storey_elevation(snapshot, a).total_cmp(&spatial::storey_elevation(snapshot, b))
+    });
+    storeys.truncate(MAX_LEVELS);
+    let at = storeys.iter().position(|s| s.id == tool.storey);
+    let names = storeys
+        .iter()
+        .map(|s| {
+            types::text(&s.values, storey::NAME)
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    let levels = choice("storey", names, at.unwrap_or(0), Vec::new());
+    let railings = et_names(snapshot, types::RAILING_TYPE);
+    let mut fields = vec![levels.field];
+    let mut values = vec![Some(levels.value)];
+    let length = |v: f64| Value::Quantity(arc_base::Quantity::new(v, Dimension::LENGTH));
+    for (name, _, param) in *rows {
+        let chosen = tool.chosen.get(*name);
+        let number = |default: f64| {
+            chosen
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(default)
+        };
+        let (field, value) = match param {
+            Param::Length(default) => (
+                FieldDecl::new(*name, ValueType::Quantity(Dimension::LENGTH)),
+                length(number(*default)),
+            ),
+            Param::Above => {
+                let above = spatial::get(snapshot, tool.storey).and_then(|s| {
+                    let top = archbuilder_model::room::levels_above(snapshot, &s);
+                    Some(
+                        spatial::storey_elevation(snapshot, top.first()?)
+                            - spatial::storey_elevation(snapshot, &s),
+                    )
+                });
+                (
+                    FieldDecl::new(*name, ValueType::Quantity(Dimension::LENGTH)),
+                    length(number(above.unwrap_or(3.0))),
+                )
+            }
+            Param::Text(default) => (
+                FieldDecl::new(*name, ValueType::String),
+                Value::String(
+                    chosen
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(default)
+                        .to_owned(),
+                ),
+            ),
+            Param::RailingType => {
+                let at = chosen
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|c| railings.iter().position(|n| n == c));
+                let c = choice(name, railings.clone(), at.unwrap_or(0), Vec::new());
+                (c.field, c.value)
+            }
+        };
+        fields.push(field);
+        values.push(Some(value));
+    }
+    let object = PropertyObject {
+        id: tool.storey,
+        fields: &fields,
+        values: &values,
+        read_only: &[],
+        overridden: &[],
+    };
+    let Ok(model) = PropertyModel::build(&[object]) else {
+        return;
+    };
+    let units = spatial::unit_settings(snapshot).display_units();
+    let label = |name: &str| {
+        if name == "storey" {
+            return say(localize, &LABELS_STOREY);
+        }
+        rows.iter()
+            .find(|(n, ..)| *n == name)
+            .map_or_else(|| name.to_owned(), |(_, m, _)| say(localize, m))
+    };
+    let context = GridContext {
+        localize,
+        label: &label,
+        units: &units,
+        decimal_separator: crate::labels::decimal_separator(cx.language),
+        edit_command: "archbuilder.running",
+    };
+    let edit = ScrollArea::vertical()
+        .id_salt("archbuilder-running-tool")
+        .auto_shrink([false, false])
+        .show(ui, |ui| grid.show(ui, &model, &context))
+        .inner;
+    let Some((field, value)) = edit.as_ref().and_then(|e| {
+        Some((
+            e.params.get("field")?.as_str()?,
+            e.params.get("value")?.clone(),
+        ))
+    }) else {
+        return;
+    };
+    let code = || usize::try_from(value.as_u64()?).ok();
+    let change = if field == "storey" {
+        code()
+            .and_then(|at| storeys.get(at))
+            .map(|s| Change::Storey(s.id))
+    } else {
+        rows.iter()
+            .find(|(n, ..)| *n == field)
+            .and_then(|(name, _, param)| {
+                let value = match param {
+                    Param::RailingType => serde_json::Value::from(railings.get(code()?)?.as_str()),
+                    _ => value.clone(),
+                };
+                Some(Change::Param(name, value))
+            })
+    };
+    if let Some(change) = change {
+        running::change(tab, change);
+        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+    }
+}
+
+const LABELS_STOREY: Message = Message {
+    message_id: "ab-prop-storey",
+};
+
+/// The names of the types of the record type `key`.
+fn et_names(snapshot: &Snapshot, key: &str) -> Vec<String> {
+    spatial::objects(snapshot, key)
+        .iter()
+        .take(MAX_LEVELS)
+        .filter_map(|t| types::text(&t.values, 0).map(str::to_owned))
+        .collect()
+}

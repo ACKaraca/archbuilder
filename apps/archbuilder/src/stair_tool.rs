@@ -21,6 +21,9 @@ use archbuilder_commands::outline;
 use archbuilder_commands::roof_extrusion::PROFILE_PROMPT;
 use archbuilder_commands::spaces::SEPARATION_CREATE;
 use archbuilder_commands::stair::{STAIR_CREATE, previewed};
+
+use crate::running::Change;
+use archbuilder_model::spatial;
 use archbuilder_model::stair::Stair;
 use serde_json::{Map, Value};
 
@@ -45,6 +48,8 @@ pub struct StairTool {
     error: Option<Error>,
     /// The shape, turn, width and tread of the last stair made, which the next one starts with.
     last: Map<String, Value>,
+    /// What the palette chose for the command: its parameters.
+    chosen: Map<String, Value>,
     /// The parameters of a one-shot command; `None` for the repeating stair, railing and ramp.
     once: Option<Map<String, Value>>,
     /// A railing or ramp type the tool gives what it creates (create similar): the parameter
@@ -318,6 +323,9 @@ impl StairTool {
         command: &'static str,
         once: Option<Map<String, Value>>,
     ) -> Result<()> {
+        if self.command != command {
+            self.chosen.clear();
+        }
         self.command = command;
         self.once = once;
         self.made = 0;
@@ -336,7 +344,9 @@ impl StairTool {
             return Ok(());
         };
         let preset = if let Some(once) = &self.once {
-            once.clone()
+            let mut preset = once.clone();
+            preset.extend(self.chosen.clone());
+            preset
         } else {
             let mut preset = if self.command == STAIR_CREATE {
                 self.last.clone()
@@ -354,6 +364,7 @@ impl StairTool {
             if let Some((key, id)) = &self.similar {
                 preset.insert((*key).into(), Value::from(id.clone()));
             }
+            preset.extend(self.chosen.clone());
             preset
         };
         let localized = BTreeMap::new();
@@ -566,6 +577,59 @@ impl StairTool {
         self.line.cancel();
         self.next(env, run)?;
         self.give_again(env, run, keep);
+        Ok(())
+    }
+
+    /// What the palette shows of the running command: its storey and chosen parameters.
+    #[must_use]
+    pub fn values(&self) -> Option<crate::running::Tool> {
+        let (storey, _) = self.storey?;
+        Some(crate::running::Tool {
+            command: self.command,
+            storey,
+            chosen: self.chosen.clone(),
+        })
+    }
+
+    /// Changes the storey or a parameter of the next element, keeping the points already given.
+    ///
+    /// # Errors
+    /// The errors of the command line.
+    pub fn adjust(&mut self, env: &Env<'_>, run: Runner<'_>, changes: &[Change]) -> Result<()> {
+        if self.storey.is_none() || changes.is_empty() {
+            return Ok(());
+        }
+        let points: Vec<PromptInput> = self
+            .line
+            .active()
+            .into_iter()
+            .flat_map(|s| s.answers().iter())
+            .filter(|a| matches!(a.input, PromptInput::Point(_)))
+            .map(|a| a.input.clone())
+            .collect();
+        for change in changes {
+            match change {
+                Change::Storey(id) => {
+                    let snapshot = env.document.snapshot();
+                    if let Some(storey) = spatial::get(&snapshot, *id) {
+                        let elevation = spatial::storey_elevation(&snapshot, &storey);
+                        self.storey = Some((*id, elevation));
+                    }
+                }
+                Change::Param(name, value) => {
+                    self.chosen.insert((*name).to_owned(), value.clone());
+                }
+                _ => {}
+            }
+        }
+        self.line.cancel();
+        self.next(env, run)?;
+        for point in points {
+            if self.line.active().is_none() {
+                break;
+            }
+            self.step(env, run, LineStep::Answer(point))?;
+        }
         Ok(())
     }
 

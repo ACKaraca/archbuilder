@@ -7128,6 +7128,12 @@ impl Panel for PropertiesPanel {
             self.window = None;
         }
         let running = cx.tab.and_then(crate::running::read);
+        // A tool of one command, unless an element tool runs.
+        let one = cx
+            .tab
+            .filter(|_| running.is_none())
+            .and_then(crate::running::tool)
+            .and_then(|t| Some((running_view::tool_heading(cx.localize, t.command)?, t)));
         let switch = (running.as_ref().map(|r| r.kind), selected.clone());
         if self.switched.0 != switch {
             self.switched = (switch, false);
@@ -7141,17 +7147,18 @@ impl Panel for PropertiesPanel {
             })
             .into_iter()
             .collect();
-        if running.is_some() || !selected.is_empty() {
-            let first = match &running {
-                Some(run) => running_view::heading(cx.localize, run.kind),
-                None => selection_name(&snapshot, cx.localize, &selected),
+        if running.is_some() || one.is_some() || !selected.is_empty() {
+            let first = match (&running, &one) {
+                (Some(run), _) => running_view::heading(cx.localize, run.kind),
+                (None, Some((heading, _))) => heading.clone(),
+                (None, None) => selection_name(&snapshot, cx.localize, &selected),
             };
             let second = storey_view
                 .first()
                 .map(|id| view_name(&snapshot, cx.localize, *id));
             match second {
                 Some(second) => view_switch(ui, &first, &second, &mut self.switched.1),
-                None if running.is_some() => kit::padded(ui, |ui| {
+                None if running.is_some() || one.is_some() => kit::padded(ui, |ui| {
                     ui.label(arc_ui::fonts::title(first));
                 }),
                 None => {}
@@ -7161,6 +7168,10 @@ impl Panel for PropertiesPanel {
             if let Some((kind, id)) = running_view::show(ui, cx, &mut self.grid, &snapshot, &run) {
                 self.window = Some(crate::type_panel::TypeWindow::new(kind, id));
             }
+            return;
+        }
+        if let Some((_, tool)) = one.filter(|_| !self.switched.1) {
+            running_view::show_tool(ui, cx, &mut self.grid, &snapshot, &tool);
             return;
         }
         if self.switched.1 {
