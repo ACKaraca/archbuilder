@@ -5,6 +5,7 @@
 mod common;
 
 use arc_base::ObjectId;
+use arc_doc::Snapshot;
 use arc_draft::display::Shape;
 use archbuilder_model::family::loaded::{Component, place};
 use archbuilder_model::floor::signed_area;
@@ -121,11 +122,11 @@ fn curved_rows_stand_around_the_stage() {
     let seats = usize::try_from(made["seats"].as_u64().unwrap()).unwrap();
     assert!(all.len() > seats + 2, "the steps of the aisles are missing");
     // The plan has the outline of the rows, a piece of a ring, and that of a turned seat.
-    let outline = |id: &Value| {
+    let outline = |snapshot: &Snapshot, id: &Value| {
         let id: ObjectId = id.as_str().unwrap().parse().unwrap();
-        let view = spatial::objects(&snapshot, types::PLAN_VIEW).remove(0);
+        let view = spatial::objects(snapshot, types::PLAN_VIEW).remove(0);
         let (filter, cancel) = (plan::Filter::default(), arc_base::Cancel::new());
-        let built = plan::build(&snapshot, &view, &filter, &cancel).unwrap();
+        let built = plan::build(snapshot, &view, &filter, &cancel).unwrap();
         let drawn = &built.geometry;
         let mut own = drawn.primitives_of(id).into_iter();
         let k = own
@@ -136,7 +137,10 @@ fn curved_rows_stand_around_the_stage() {
             _ => 0.0,
         }
     };
-    let (rows, seat) = (outline(&all[0]), outline(&all[all.len() - 1]));
+    let (rows, seat) = (
+        outline(&snapshot, &all[0]),
+        outline(&snapshot, &all[all.len() - 1]),
+    );
     let ring = (10.0_f64 / 12.0).asin() * (18.4 * 18.4 - 144.0);
     assert!((rows - ring).abs() < ring * 0.03, "{rows} {ring}");
     let [w, d] = archbuilder_model::seating::Kind::Stand.seat();
@@ -154,6 +158,19 @@ fn curved_rows_stand_around_the_stage() {
             c.origin
         );
     }
+    // Rows whose first one lies on the floor, at another place.
+    let hall = env
+        .run(
+            "archbuilder.seating.place",
+            json!({"start": [0.0, -40.0], "end": [20.0, -40.0],
+                "seating": {"kind": "hall", "rows": 10, "curve": 14.0}}),
+        )
+        .unwrap()
+        .value;
+    let (half, depth) = ((10.0_f64 / 14.0).asin(), 1.0);
+    let ring = half * ((14.0_f64 + 10.0 * depth).powi(2) - (14.0_f64 + depth).powi(2));
+    let rows = outline(&env.snapshot(), &hall["placed"][0]);
+    assert!((rows - ring).abs() < ring * 0.03, "{rows} {ring}");
     env.run(
         "archbuilder.seating.place",
         json!({"start": [0.0, 0.0], "end": [30.0, 0.0], "seating": {"curve": 12.0}}),

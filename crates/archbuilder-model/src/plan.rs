@@ -1592,7 +1592,7 @@ impl PlanSource<'_> {
     }
 }
 
-/// The outline in plan of `solids`: that of the one that covers the others, as curved as it is,
+/// The outline in plan of `solids`: that of the one that covers nearly all, as curved as it is,
 /// else the convex outline of all.
 fn around<'a>(solids: impl Iterator<Item = &'a arc_geom::Polyhedron>) -> Vec<[f64; 2]> {
     use crate::floor::signed_area;
@@ -1606,7 +1606,7 @@ fn around<'a>(solids: impl Iterator<Item = &'a arc_geom::Polyhedron>) -> Vec<[f6
     let area = signed_area(&all).abs();
     solids
         .iter()
-        .filter(|s| signed_area(&hull(&[**s])).abs() > area * (1.0 - 1.0e-6))
+        .filter(|s| signed_area(&hull(&[**s])).abs() > area * 0.9)
         .find_map(|s| from_above(s))
         .unwrap_or(all)
 }
@@ -1614,9 +1614,23 @@ fn around<'a>(solids: impl Iterator<Item = &'a arc_geom::Polyhedron>) -> Vec<[f6
 /// The outer line of `solid` seen from above: the edges that only one of its faces that look up
 /// has. `None` for a solid whose upper faces do not meet in plan.
 fn from_above(solid: &arc_geom::Polyhedron) -> Option<Vec<[f64; 2]>> {
-    type Key = [i64; 2];
-    #[allow(clippy::cast_possible_truncation, reason = "micrometers")]
-    let key = |p: &arc_base::math::Point3| [p.x, p.y].map(|c| (c * 1.0e6).round() as i64);
+    type Key = ([i64; 2], usize);
+    // Corners above each other are one place, also when they differ in the last digits.
+    let mut places: BTreeMap<[i64; 2], Vec<[f64; 2]>> = BTreeMap::new();
+    let mut key = |p: &arc_base::math::Point3| -> Key {
+        #[allow(clippy::cast_possible_truncation, reason = "tenths of a millimeter")]
+        let cell = [p.x, p.y].map(|c| (c * 1.0e4).round() as i64);
+        for (i, j) in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i, j))) {
+            let near = [cell[0] + i, cell[1] + j];
+            let same = |q: &[f64; 2]| (q[0] - p.x).hypot(q[1] - p.y) < 1.0e-5;
+            if let Some(n) = places.get(&near).and_then(|q| q.iter().position(same)) {
+                return (near, n);
+            }
+        }
+        let here = places.entry(cell).or_default();
+        here.push([p.x, p.y]);
+        (cell, here.len() - 1)
+    };
     let corner = |v: u32| solid.vertices().get(usize::try_from(v).ok()?);
     let mut next: BTreeMap<Key, Vec<(Key, [f64; 2])>> = BTreeMap::new();
     for (k, face) in solid.faces().iter().enumerate() {
