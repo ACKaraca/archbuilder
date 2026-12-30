@@ -287,7 +287,16 @@ pub fn seats(snapshot: &Snapshot, storey: ObjectId) -> Vec<Seat> {
         }
         if matches!(need.why, Why::Exit | Why::Stair | Why::Turn) && !shown(&need, &signs) {
             // Before a stair it faces the longest way of the room.
-            let facing = need.from.unwrap_or([c, s]);
+            // It hangs square to the room, toward the side one comes from.
+            let facing = need.from.map_or([c, s], |f| {
+                [[c, s], [-s, c], [-c, -s], [s, -c]]
+                    .into_iter()
+                    .max_by(|a, b| {
+                        let along = |d: &P| d[0] * f[0] + d[1] * f[1];
+                        along(a).total_cmp(&along(b))
+                    })
+                    .unwrap_or(f)
+            });
             let at = if door.is_some() {
                 inside
             } else {

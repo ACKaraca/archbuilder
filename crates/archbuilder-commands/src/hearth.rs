@@ -460,6 +460,9 @@ fn pool(ctx: &mut Context<'_>, p: CreatePool) -> Result<PoolCreated> {
     })
 }
 
+/// How far the water stays off its basin, in meters.
+const FREE: f64 = 0.005;
+
 /// The water of a basin, with its material.
 fn water(
     ctx: &mut Context<'_>,
@@ -491,8 +494,10 @@ fn water(
         .fold([f64::INFINITY; 2], |l, p| [l[0].min(p[0]), l[1].min(p[1])]);
     let name = free_name(ctx.snapshot(), base);
     let mut def = empty(ctx, None, name)?;
-    let own = points.iter().map(|p| [p[0] - low[0], p[1] - low[1]]);
-    prism(&mut def, own.collect(), [0.0, high], slot);
+    // A hair off the walls and the bottom: faces in one plane flicker through each other.
+    let own = outward(points, -FREE);
+    let own = own.iter().map(|p| [p[0] - low[0], p[1] - low[1]]);
+    prism(&mut def, own.collect(), [FREE, high], slot);
     let kind = load(ctx, &def)?.1;
     put(
         ctx,

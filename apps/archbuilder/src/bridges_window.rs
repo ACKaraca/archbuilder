@@ -214,7 +214,7 @@ fn body(
         section(ui, j, report.needed, texture, say);
     }
     ui.separator();
-    let ready = report.factors.iter().any(Option::is_some);
+    let ready = !report.junctions.is_empty();
     if kit::primary(ui, &say.text(&TAKE), ready)
         .on_hover_text(say.text(&TAKE_HINT))
         .clicked()

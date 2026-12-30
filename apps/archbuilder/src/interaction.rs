@@ -157,6 +157,17 @@ const REPEATED: [&str; 36] = [
     archbuilder_commands::planting::PLANT,
 ];
 
+/// The commands whose window sends what was set there and leaves the parameter named here to be
+/// asked in the view.
+const PLACED: [(&str, &str); 6] = [
+    (archbuilder_commands::numbering::RENUMBER_ALONG, "points"),
+    (archbuilder_commands::landscape::ENCLOSE, "points"),
+    (archbuilder_commands::seating::SEATING_PLACE, "start"),
+    (archbuilder_commands::lettering::LETTERING_PLACE, "point"),
+    (archbuilder_commands::hearth::FIREPLACE_PLACE, "point"),
+    (archbuilder_commands::hearth::POOL_CREATE, "points"),
+];
+
 /// The commands that read the file of a record again, each with the kind of the record.
 const RELOADS: [(&str, &str); 6] = [
     (
@@ -1595,14 +1606,17 @@ impl WallInteraction {
             selection: cx.selection(),
             seed: mixed(self.seed),
         };
-        // The members a selection set command chose become the tab's selection, which the shell
-        // applies only for commands it runs itself.
+        // The members a selection set command chose, and what a tool made once, become the tab's
+        // selection, which the shell applies only for commands it runs itself.
+        let selects = self.stairs.selects();
         let mut chosen: Option<Vec<arc_base::ObjectId>> = None;
         let mut read: Option<(String, serde_json::Value)> = None;
         let result = step(&mut self.stairs, &env, &mut |invocation| {
             let outcome = invoke_in_folder(cx, registry, invocation)?;
             if outcome.command == SET_SELECT {
                 chosen.clone_from(&outcome.selection);
+            } else if selects {
+                chosen = made(document, outcome.txn_id);
             }
             if matches!(outcome.command.as_str(), COORDINATES_QUERY | MEASURE) {
                 read = Some((outcome.command.clone(), outcome.value.clone()));
@@ -1998,6 +2012,20 @@ const FILE_COMMANDS: [&str; 4] = [
 /// Whether `command` has a file dialog ([`crate::path_dialogs`]).
 fn takes_file(command: &str) -> bool {
     crate::path_dialogs().iter().any(|(c, _)| *c == command)
+}
+
+/// What the command of the transaction `txn` left selected.
+fn made(
+    document: &arc_doc::Document,
+    txn: Option<arc_base::TransactionId>,
+) -> Option<Vec<arc_base::ObjectId>> {
+    let text = document.with_journal(|journal| {
+        let entry = journal.get(txn?)?;
+        entry.record().selection_after.clone()
+    })?;
+    let ids: Vec<String> = serde_json::from_str(&text).ok()?;
+    let ids: Vec<_> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+    (!ids.is_empty()).then_some(ids)
 }
 
 /// Invokes what a prompt completed. A command with a file `path` (answered at "Enter path.", or
@@ -4902,12 +4930,14 @@ impl WallInteraction {
                 )
             });
         }
-        if command == archbuilder_commands::numbering::RENUMBER_ALONG
-            && !intent.params.contains_key("points")
+        if let Some((command, _)) = PLACED
+            .into_iter()
+            .find(|(c, _)| *c == command)
+            .filter(|(_, asked)| !intent.params.contains_key(*asked))
         {
             self.stop_all();
             let mut preset = intent.params.clone();
-            // The line is drawn in the plan of one storey, and numbers that one.
+            // It is drawn in the plan of one storey, and goes there.
             let snapshot = cx.document()?.snapshot();
             if let Some((storey, _)) = self.working_storey(&snapshot, cx.selection()) {
                 preset
@@ -4915,12 +4945,7 @@ impl WallInteraction {
                     .or_insert_with(|| storey.to_string().into());
             }
             return self.with_stairs(cx, |tool, env, run| {
-                tool.begin_once(
-                    env,
-                    run,
-                    archbuilder_commands::numbering::RENUMBER_ALONG,
-                    preset,
-                )
+                tool.begin_once(env, run, command, preset)
             });
         }
         if let Some(command) = DETAILS
@@ -5092,11 +5117,7 @@ impl WallInteraction {
             || command == archbuilder_commands::run::PIPE_CREATE
             || command == archbuilder_commands::run::TRAY_CREATE
             || command == archbuilder_commands::run::CONDUIT_CREATE
-            || command == archbuilder_commands::walk::VIEW_CREATE_WALK
-            || command == archbuilder_commands::seating::SEATING_PLACE
-            || command == archbuilder_commands::lettering::LETTERING_PLACE
-            || command == archbuilder_commands::hearth::FIREPLACE_PLACE
-            || command == archbuilder_commands::hearth::POOL_CREATE)
+            || command == archbuilder_commands::walk::VIEW_CREATE_WALK)
             && let Some((storey, _)) = self.working_storey(&snapshot, cx.selection())
         {
             preset.insert("storey".into(), serde_json::Value::from(storey.to_string()));

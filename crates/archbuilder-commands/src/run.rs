@@ -729,80 +729,297 @@ const KEY_ELEVATION: Msg = Msg {
     message_id: "ab-keyword-run-elevation",
 };
 
+const PROMPT_DIAMETER: Msg = Msg {
+    message_id: "ab-prompt-run-diameter",
+};
+const PROMPT_WIDTH: Msg = Msg {
+    message_id: "ab-prompt-run-width",
+};
+const PROMPT_HEIGHT: Msg = Msg {
+    message_id: "ab-prompt-run-height",
+};
+const PROMPT_SYSTEM: Msg = Msg {
+    message_id: "ab-prompt-run-system",
+};
+const KEY_SIZE: Msg = Msg {
+    message_id: "ab-keyword-run-size",
+};
+const KEY_SHAPE: Msg = Msg {
+    message_id: "ab-keyword-run-shape",
+};
+const KEY_SYSTEM: Msg = Msg {
+    message_id: "ab-keyword-run-system",
+};
+
 /// The prompts of the run create commands: points until Enter; the keyword `elevation` asks a
-/// new height, which puts a riser at the last point.
+/// new height, which puts a riser at the last point; `size`, `shape` and `system` change what is
+/// drawn. A run that starts on another one is put in its system unless one was given.
 #[derive(Debug)]
 pub struct RunPrompts(pub Domain);
 
-impl PromptMachine for RunPrompts {
-    fn next(&self, state: &PromptState<'_>) -> Result<Step> {
-        let mut z = state
+/// What is typed for no system.
+const NONE: &str = "-";
+
+/// What a keyword of the run prompts asks next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Asks {
+    Elevation,
+    Diameter,
+    Width,
+    Height,
+    System,
+}
+
+/// The answers of the run prompts so far.
+struct Drawn {
+    start: f64,
+    z: f64,
+    points: Vec<[f64; 3]>,
+    asks: Option<Asks>,
+    done: bool,
+    /// The parameters of the run besides its points.
+    set: Map<String, Json>,
+}
+
+impl Drawn {
+    fn of(domain: Domain, state: &PromptState<'_>) -> Self {
+        let z = state
             .preset
             .get("elevation")
             .and_then(Json::as_f64)
-            .unwrap_or_else(|| self.0.default_z());
-        let mut points: Vec<[f64; 3]> = Vec::new();
-        let mut asking = false;
+            .unwrap_or_else(|| domain.default_z());
+        let keys = [
+            "storey",
+            "shape",
+            "width",
+            "height",
+            "diameter",
+            "insulation",
+            "system",
+            "run_type",
+        ];
+        let mut out = Self {
+            start: z,
+            z,
+            points: Vec::new(),
+            asks: None,
+            done: false,
+            set: keys
+                .iter()
+                .filter_map(|k| Some(((*k).to_owned(), state.preset.get(*k)?.clone())))
+                .collect(),
+        };
         for answer in state.answers {
-            match &answer.input {
-                PromptInput::Point(p) => points.push([p.x, p.y, z]),
-                PromptInput::Keyword(k) if k == "elevation" => asking = true,
-                PromptInput::Distance(d) => {
-                    z = *d;
-                    asking = false;
-                    if let Some(last) = points.last().copied() {
-                        points.push([last[0], last[1], z]);
-                    }
-                }
-                PromptInput::Keyword(k) if k == "done" && points.len() >= 2 => {
-                    let mut params = Map::new();
-                    params.insert(
-                        "points".into(),
-                        Json::Array(points.iter().map(|p| Json::from(p.to_vec())).collect()),
-                    );
-                    for key in [
-                        "storey",
-                        "shape",
-                        "width",
-                        "height",
-                        "diameter",
-                        "insulation",
-                        "system",
-                        "run_type",
-                    ] {
-                        if let Some(v) = state.preset.get(key) {
-                            params.insert(key.into(), v.clone());
-                        }
-                    }
-                    return Ok(Step::Done(params));
-                }
-                _ => {}
-            }
+            out.take(domain, &answer.input);
         }
-        let key = state.answers.len();
-        if asking {
-            return Ok(Step::Ask(
+        out
+    }
+
+    fn take(&mut self, domain: Domain, input: &PromptInput) {
+        match input {
+            PromptInput::Point(p) => self.points.push([p.x, p.y, self.z]),
+            PromptInput::Keyword(k) => match k.as_str() {
+                "elevation" => self.asks = Some(Asks::Elevation),
+                "size" if self.shape(domain) == Shape::Round => self.asks = Some(Asks::Diameter),
+                "size" => self.asks = Some(Asks::Width),
+                "shape" => {
+                    let all = domain.shapes();
+                    let now = self.shape(domain);
+                    let next = all.iter().cycle().skip_while(|s| **s != now).nth(1);
+                    let name = next.copied().unwrap_or(now).name();
+                    self.set.insert("shape".into(), Json::from(name));
+                }
+                "system" => self.asks = Some(Asks::System),
+                "done" => self.done = self.points.len() >= 2,
+                _ => {}
+            },
+            PromptInput::Distance(d) => match self.asks.take() {
+                Some(Asks::Diameter) => self.size("diameter", *d),
+                Some(Asks::Width) => {
+                    self.size("width", *d);
+                    self.asks = Some(Asks::Height);
+                }
+                Some(Asks::Height) => self.size("height", *d),
+                _ => {
+                    self.z = *d;
+                    match self.points.last().copied() {
+                        Some(last) => self.points.push([last[0], last[1], *d]),
+                        None => self.start = *d,
+                    }
+                }
+            },
+            PromptInput::Text(t) => {
+                self.asks = None;
+                let name = Some(t.trim()).filter(|t| *t != NONE).unwrap_or_default();
+                self.set.insert("system".into(), Json::from(name));
+            }
+            _ => {}
+        }
+    }
+
+    fn size(&mut self, key: &str, value: f64) {
+        self.set.insert(key.to_owned(), Json::from(value));
+    }
+
+    fn shape(&self, domain: Domain) -> Shape {
+        let first = domain.shapes().first().copied().unwrap_or_default();
+        let given = self.set.get("shape").and_then(Json::as_str);
+        given.and_then(Shape::parse).unwrap_or(first)
+    }
+
+    /// A size in effect, in meters.
+    fn number(&self, key: &str, usual: f64) -> f64 {
+        self.set.get(key).and_then(Json::as_f64).unwrap_or(usual)
+    }
+
+    /// The size in effect as the prompt says it, in millimeters.
+    fn size_text(&self, domain: Domain) -> String {
+        let (w, h, d) = domain.default_size();
+        let mm = |key: &str, usual: f64| format!("{:.0}", self.number(key, usual) * 1000.0);
+        if self.shape(domain) == Shape::Round {
+            format!("\u{2300}{}", mm("diameter", d))
+        } else {
+            format!("{}\u{d7}{}", mm("width", w), mm("height", h))
+        }
+    }
+
+    /// The name of the system the run will be in; empty without one.
+    fn system(&self, domain: Domain, snapshot: &Snapshot) -> String {
+        match self.set.get("system").and_then(Json::as_str) {
+            Some(text) => named(snapshot, SYSTEM, text)
+                .ok()
+                .and_then(|id| spatial::get(snapshot, id))
+                .and_then(|o| run::System::of(&o))
+                .map_or_else(String::new, |s| s.name),
+            None => self
+                .points
+                .first()
+                .and_then(|p| system_at(snapshot, domain, self.storey(), *p))
+                .unwrap_or_default(),
+        }
+    }
+
+    fn storey(&self) -> Option<ObjectId> {
+        self.set.get("storey")?.as_str()?.parse().ok()
+    }
+
+    fn params(mut self, domain: Domain, snapshot: &Snapshot) -> Map<String, Json> {
+        let system = self.system(domain, snapshot);
+        self.set.insert("system".into(), Json::from(system));
+        // A point at the height the run starts with is given in plan, so an end near a connector
+        // takes its place.
+        let points = self.points.iter().map(|p| {
+            if p[2].to_bits() == self.start.to_bits() {
+                Json::from(vec![p[0], p[1]])
+            } else {
+                Json::from(p.to_vec())
+            }
+        });
+        let points = Json::Array(points.collect());
+        self.set.insert("points".into(), points);
+        self.set.insert("elevation".into(), Json::from(self.start));
+        self.set
+    }
+}
+
+/// The system of the run of `domain` that passes through `at` in plan, when it has one.
+fn system_at(
+    snapshot: &Snapshot,
+    domain: Domain,
+    storey: Option<ObjectId>,
+    at: [f64; 3],
+) -> Option<String> {
+    let runs = spatial::objects(snapshot, RUN);
+    runs.iter()
+        .filter(|o| storey.is_none() || o.header.owner == storey)
+        .filter_map(|o| Run::from_values(&o.values))
+        .filter(|r| r.domain == domain && r.system.is_some())
+        .find(|r| {
+            r.path.windows(2).any(|w| {
+                archbuilder_model::join::segment_distance(
+                    [at[0], at[1]],
+                    [w[0][0], w[0][1]],
+                    [w[1][0], w[1][1]],
+                ) <= SNAP / 2.0
+            })
+        })
+        .and_then(|r| spatial::get(snapshot, r.system?))
+        .and_then(|o| run::System::of(&o))
+        .map(|s| s.name)
+}
+
+impl RunPrompts {
+    /// The prompt for what a keyword asked.
+    fn asked(&self, key: usize, drawn: &Drawn, asks: Asks, snapshot: &Snapshot) -> Prompt {
+        let (w, h, d) = self.0.default_size();
+        let distance = |message: &str, (min, max): (f64, f64), usual: f64| {
+            let accept = Accept::Distance {
+                min: Some(min),
+                max: Some(max),
+            };
+            Prompt::new(format!("value-{key}"), message, accept)
+                .with_default(PromptInput::Distance(usual))
+        };
+        let size = run::SIZE_RANGE;
+        match asks {
+            Asks::Elevation => distance(PROMPT_ELEVATION.message_id, run::Z_RANGE, drawn.z),
+            Asks::Diameter => distance(
+                PROMPT_DIAMETER.message_id,
+                size,
+                drawn.number("diameter", d),
+            ),
+            Asks::Width => distance(PROMPT_WIDTH.message_id, size, drawn.number("width", w)),
+            Asks::Height => distance(PROMPT_HEIGHT.message_id, size, drawn.number("height", h)),
+            Asks::System => {
+                let names: Vec<String> = spatial::objects(snapshot, SYSTEM)
+                    .iter()
+                    .filter_map(|o| run::System::of(o))
+                    .filter(|s| s.class.carries(self.0))
+                    .map(|s| s.name)
+                    .take(12)
+                    .collect();
                 Prompt::new(
-                    format!("elevation-{key}"),
-                    PROMPT_ELEVATION.message_id,
-                    Accept::Distance {
-                        min: Some(run::Z_RANGE.0),
-                        max: Some(run::Z_RANGE.1),
+                    format!("system-{key}"),
+                    PROMPT_SYSTEM.message_id,
+                    Accept::Text {
+                        min_chars: 0,
+                        max_chars: Some(200),
                     },
                 )
-                .with_default(PromptInput::Distance(z)),
-            ));
+                .with_arg("names", names.join(", "))
+                .with_default(PromptInput::Text(drawn.system(self.0, snapshot)))
+            }
         }
-        let message = if points.is_empty() {
+    }
+}
+
+impl PromptMachine for RunPrompts {
+    fn next(&self, state: &PromptState<'_>) -> Result<Step> {
+        let drawn = Drawn::of(self.0, state);
+        if drawn.done {
+            return Ok(Step::Done(drawn.params(self.0, state.snapshot)));
+        }
+        let key = state.answers.len();
+        if let Some(asks) = drawn.asks {
+            return Ok(Step::Ask(self.asked(key, &drawn, asks, state.snapshot)));
+        }
+        let message = if drawn.points.is_empty() {
             PROMPT_FIRST.message_id
         } else {
             PROMPT_NEXT.message_id
         };
-        let mut keywords =
-            vec![KeywordOption::new("elevation", KEY_ELEVATION.message_id).with_shortcut('e')];
-        if points.len() >= 2 {
+        let mut keywords = vec![
+            KeywordOption::new("elevation", KEY_ELEVATION.message_id).with_shortcut('e'),
+            KeywordOption::new("size", KEY_SIZE.message_id).with_shortcut('s'),
+        ];
+        if self.0.shapes().len() > 1 {
+            keywords.push(KeywordOption::new("shape", KEY_SHAPE.message_id).with_shortcut('h'));
+        }
+        keywords.push(KeywordOption::new("system", KEY_SYSTEM.message_id).with_shortcut('y'));
+        if drawn.points.len() >= 2 {
             keywords.push(KeywordOption::new("done", KEY_DONE.message_id).with_shortcut('d'));
         }
+        let system = drawn.system(self.0, state.snapshot);
         let mut prompt = Prompt::new(
             format!("point-{key}"),
             message,
@@ -810,15 +1027,33 @@ impl PromptMachine for RunPrompts {
                 dims: PointDims::Two,
             },
         )
-        .with_arg("elevation", format!("{z}"))
+        .with_arg("elevation", format!("{}", drawn.z))
+        .with_arg("size", drawn.size_text(self.0))
+        .with_arg(
+            "system",
+            if system.is_empty() {
+                "\u{2013}".to_owned()
+            } else {
+                system
+            },
+        )
         .or(Accept::keywords(keywords));
-        if points.len() >= 2 {
+        if drawn.points.len() >= 2 {
             prompt = prompt.with_default(PromptInput::Keyword("done".to_owned()));
         }
         Ok(Step::Ask(prompt))
     }
 
     fn check(&self, state: &PromptState<'_>, _: &Prompt, input: &PromptInput) -> Result<()> {
+        if let PromptInput::Text(name) = input
+            && !matches!(name.trim(), "" | NONE)
+        {
+            let id = named(state.snapshot, SYSTEM, name)?;
+            let carried = spatial::get(state.snapshot, id)
+                .and_then(|o| run::System::of(&o))
+                .is_some_and(|s| s.class.carries(self.0));
+            return if carried { Ok(()) } else { Err(invalid()) };
+        }
         let last = state.answers.iter().rev().find_map(|a| match &a.input {
             PromptInput::Point(p) => Some(p),
             _ => None,

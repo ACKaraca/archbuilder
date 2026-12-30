@@ -180,6 +180,13 @@ impl StairTool {
                     MEASURE,
                     archbuilder_commands::walk::VIEW_CREATE_WALK,
                     archbuilder_commands::numbering::RENUMBER_ALONG,
+                    archbuilder_commands::landscape::ENCLOSE,
+                    archbuilder_commands::hearth::POOL_CREATE,
+                    archbuilder_commands::seating::SEATING_PLACE,
+                    archbuilder_commands::run::DUCT_CREATE,
+                    archbuilder_commands::run::PIPE_CREATE,
+                    archbuilder_commands::run::TRAY_CREATE,
+                    archbuilder_commands::run::CONDUIT_CREATE,
                 ]
                 .contains(&c)
                     || crate::interaction::DETAILS.contains(&c)) =>
@@ -243,6 +250,12 @@ impl StairTool {
             *p = [p[0] + at[0], p[1] + at[1]];
         }
         Some(Sketch { lines })
+    }
+
+    /// Whether the tool makes one thing and ends, so that what it made is selected.
+    #[must_use]
+    pub fn selects(&self) -> bool {
+        self.once.is_some() && self.command != DETAIL_COMPONENT
     }
 
     /// The command the tool runs, while it runs.
