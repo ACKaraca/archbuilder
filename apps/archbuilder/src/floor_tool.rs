@@ -20,6 +20,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::running::{Change, Running};
 use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{Accept, Point, PromptInput};
 use arc_command::{CommandLine, LineStep, Submitted, Target};
@@ -29,7 +30,9 @@ use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::opening::{SHAFT_CREATE, VERTICAL_OPENING_CREATE};
 use archbuilder_commands::outline;
 use archbuilder_commands::roof::ROOF_CREATE;
+use archbuilder_model::element_type::TypeKind;
 use archbuilder_model::floor;
+use archbuilder_model::spatial;
 use archbuilder_model::units::UnitSettings;
 use serde_json::{Map, Value};
 
@@ -73,6 +76,10 @@ pub struct State {
     pub command: &'static str,
     /// The floor, roof or ceiling a vertical opening is cut in.
     pub host: Option<ObjectId>,
+    /// A floor's or ceiling's offset from the level, or a roof's base offset, in meters.
+    pub offset: Option<f64>,
+    /// A roof's overhang in meters.
+    pub overhang: Option<f64>,
 }
 
 fn target<'a>(env: &'a Env<'_>, localized: &'a BTreeMap<String, String>) -> Target<'a> {
@@ -218,6 +225,61 @@ impl FloorTool {
         own
     }
 
+    /// What the next floor, roof or ceiling gets; `None` for the tools of openings.
+    #[must_use]
+    pub fn values(&self) -> Option<Running> {
+        let state = self.state.as_ref().filter(|s| s.hole_in.is_none())?;
+        let kind = if state.roof {
+            TypeKind::Roof
+        } else if state.command == CEILING_CREATE {
+            TypeKind::Ceiling
+        } else if state.command == FLOOR_CREATE {
+            TypeKind::Floor
+        } else {
+            return None;
+        };
+        let mut out = Running::new(kind, state.storey);
+        if state.roof {
+            out.base_offset = Some(state.offset.unwrap_or(0.0));
+            out.overhang = Some(state.overhang.unwrap_or(ROOF_OVERHANG));
+        } else {
+            out.offset = Some(state.offset.unwrap_or(0.0));
+        }
+        Some(out)
+    }
+
+    /// Changes the options of the next element, keeping what was already given.
+    ///
+    /// # Errors
+    /// The errors of the command line.
+    pub fn adjust(&mut self, env: &Env<'_>, run: Runner<'_>, changes: &[Change]) -> Result<()> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let snapshot = env.document.snapshot();
+        let answers = self.answers();
+        let Some(state) = &mut self.state else {
+            return Ok(());
+        };
+        for change in changes {
+            match change {
+                Change::Storey(id) => {
+                    if let Some(storey) = spatial::get(&snapshot, *id) {
+                        state.storey = *id;
+                        state.elevation = spatial::storey_elevation(&snapshot, &storey);
+                    }
+                }
+                Change::Offset(v) | Change::BaseOffset(v) => state.offset = Some(*v),
+                Change::Overhang(v) => state.overhang = Some(*v),
+                _ => {}
+            }
+        }
+        self.line.cancel();
+        self.next(env, run)?;
+        self.give_again(env, run, answers);
+        Ok(())
+    }
+
     fn give_again(&mut self, env: &Env<'_>, run: Runner<'_>, answers: Vec<PromptInput>) {
         give(&mut self.line, env, run, answers);
         self.replayed = self.answers().len();
@@ -249,6 +311,8 @@ impl FloorTool {
             roof: false,
             command: FLOOR_CREATE,
             host: None,
+            offset: None,
+            overhang: None,
         });
         self.next(env, run)
     }
@@ -281,6 +345,8 @@ impl FloorTool {
             roof: false,
             command,
             host,
+            offset: None,
+            overhang: None,
         });
         self.next(env, run)
     }
@@ -305,6 +371,8 @@ impl FloorTool {
             roof: true,
             command: ROOF_CREATE,
             host: None,
+            offset: None,
+            overhang: None,
         });
         self.next(env, run)
     }
@@ -317,6 +385,13 @@ impl FloorTool {
         };
         let mut preset = Map::new();
         preset.insert("storey".into(), Value::from(state.storey.to_string()));
+        if let Some(offset) = state.offset {
+            let key = if state.roof { "base_offset" } else { "offset" };
+            preset.insert(key.into(), Value::from(offset));
+        }
+        if let Some(overhang) = state.overhang {
+            preset.insert("overhang".into(), Value::from(overhang));
+        }
         let command = match state.hole_in {
             Some(floor) => {
                 preset.insert("floor".into(), Value::from(floor.to_string()));
@@ -884,6 +959,9 @@ const SHAPES: [(&str, &str, &str); 4] = [
         }),
     ),
 ];
+
+/// The overhang of a roof whose tool was given none, in meters.
+const ROOF_OVERHANG: f64 = 0.5;
 
 /// Puts the shape buttons first in the strip, the one in use pressed, in place of the shape
 /// keywords of the prompt. The circle is left out where the edges cannot be arcs.

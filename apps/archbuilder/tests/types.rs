@@ -403,3 +403,67 @@ fn a_document_from_before_the_label_place_opens_with_the_automatic_place_and_kee
     assert_eq!(kept.point, room.point);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_data_of_a_type_is_added_to_an_old_document_in_one_step_and_reaches_ifc() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-type-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join("pre-types.archb");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/pre-types.archb"
+        ),
+        &old,
+    )
+    .unwrap();
+    let mut first = app(&dir);
+    let tab = first.open(&old).unwrap();
+    // The controller's one starting step gives an old document its types.
+    let opened = first.tab(tab).unwrap().document().snapshot();
+    let upgrade = archbuilder::interaction::upgrade_invocation(&opened).unwrap();
+    let starting = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
+    first.invoke(tab, &starting, upgrade).unwrap();
+    let snapshot = first.tab(tab).unwrap().document().snapshot();
+    let kind = TypeKind::Wall;
+    let id = et::of_kind(&snapshot, kind)[0].id;
+    let data = |snapshot: &Snapshot, name: &str| {
+        et::data(snapshot, &spatial::get(snapshot, id).unwrap(), name)
+    };
+    assert_eq!(data(&snapshot, "manufacturer"), "");
+    let session = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
+    let set = |first: &mut Application, data: serde_json::Value| {
+        first.invoke(
+            tab,
+            &session,
+            Invocation::new(
+                archbuilder_commands::element_type::TYPE_SET,
+                json!({"type": id.to_string(), "data": data}),
+            ),
+        )
+    };
+    set(
+        &mut first,
+        json!({"manufacturer": "Kiln Works", "type_mark": "W1", "fire_rating": "90", "cost": "12,5"}),
+    )
+    .unwrap();
+    assert!(set(&mut first, json!({"fire_rating": "long"})).is_err());
+    let after = first.tab(tab).unwrap().document().snapshot();
+    assert_eq!(data(&after, "fire_rating"), "90");
+    assert_eq!(data(&after, "cost"), "12.5");
+
+    let exported =
+        archbuilder_io::export_ifc(&after, &archbuilder_io::ExportOptions::default()).unwrap();
+    let text = String::from_utf8_lossy(&exported.bytes);
+    for part in ["Pset_ManufacturerTypeInformation", "Kiln Works", "'W1'"] {
+        assert!(text.contains(part), "{part}");
+    }
+
+    // One undo takes the four values back.
+    first.undo(tab).unwrap();
+    let back = first.tab(tab).unwrap().document().snapshot();
+    assert_eq!(data(&back, "manufacturer"), "");
+    assert_eq!(data(&back, "cost"), "");
+    let _ = std::fs::remove_dir_all(&dir);
+}

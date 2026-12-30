@@ -208,3 +208,32 @@ fn a_balcony_is_a_thermal_bridge() {
         json!({"bridge_edge": factor}),
     );
 }
+
+#[test]
+fn a_wall_may_say_for_itself_that_it_bounds_no_room_and_stand_above_its_level() {
+    let env = Env::new();
+    let c = [[0.0, 0.0], [0.0, 6.0], [10.0, 6.0], [10.0, 0.0]];
+    let wall = |k: usize, more: Value| {
+        let mut p = json!({"start": c[k], "end": c[(k + 1) % 4], "thickness": 0.2});
+        p.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        env.run("archbuilder.wall.create", p).unwrap().value["wall"].clone()
+    };
+    for k in 0..3 {
+        wall(k, json!({}));
+    }
+    let open = wall(3, json!({"room_bounding": false, "top_offset": 0.25}));
+    let rooms = |points: Value| env.run("archbuilder.room.place", json!({"points": points}));
+    assert!(rooms(json!([[5.0, 3.0]])).is_err(), "the region is open");
+    let snapshot = env.snapshot();
+    let id = open.as_str().unwrap().parse().unwrap();
+    let found = archbuilder_model::spatial::get(&snapshot, id).unwrap();
+    assert!((archbuilder_model::wall::top_offset(&found.values) - 0.25).abs() < 1.0e-9);
+    env.run(
+        "archbuilder.property.set",
+        json!({"objects": [open], "field": "room_bounding", "value": true}),
+    )
+    .unwrap();
+    rooms(json!([[5.0, 3.0]])).unwrap();
+}

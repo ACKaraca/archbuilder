@@ -12,6 +12,7 @@ use arc_command::{CommandLine, LineStep, Submitted, Target};
 use archbuilder_commands::room::ROOM_PLACE;
 use serde_json::{Map, Value};
 
+use crate::running::Change;
 use crate::wall_tool::{Env, Runner};
 
 /// The state of the room tool of one tab.
@@ -20,6 +21,8 @@ pub struct RoomTool {
     line: CommandLine,
     storey: Option<ObjectId>,
     error: Option<Error>,
+    /// What the palette chose for the next rooms.
+    chosen: Map<String, Value>,
 }
 
 fn target<'a>(env: &'a Env<'_>, localized: &'a BTreeMap<String, String>) -> Target<'a> {
@@ -81,7 +84,7 @@ impl RoomTool {
         let Some(storey) = self.storey else {
             return Ok(());
         };
-        let mut preset = Map::new();
+        let mut preset = self.chosen.clone();
         preset.insert("storey".into(), Value::from(storey.to_string()));
         let localized = BTreeMap::new();
         let step = LineStep::Start {
@@ -150,6 +153,40 @@ impl RoomTool {
             return Ok(());
         }
         self.step(env, run, LineStep::Submit(text))
+    }
+
+    /// What the palette shows of the running command.
+    #[must_use]
+    pub fn values(&self) -> Option<crate::running::Tool> {
+        Some(crate::running::Tool {
+            command: ROOM_PLACE,
+            storey: self.storey?,
+            chosen: self.chosen.clone(),
+        })
+    }
+
+    /// Changes the storey or a parameter of the next room.
+    ///
+    /// # Errors
+    /// The errors of the command line.
+    pub fn adjust(&mut self, env: &Env<'_>, run: Runner<'_>, changes: &[Change]) -> Result<()> {
+        if self.storey.is_none() || changes.is_empty() {
+            return Ok(());
+        }
+        for change in changes {
+            match change {
+                Change::Storey(id) => self.storey = Some(*id),
+                Change::Param(name, value) if value.as_str() == Some("") => {
+                    self.chosen.remove(*name);
+                }
+                Change::Param(name, value) => {
+                    self.chosen.insert((*name).to_owned(), value.clone());
+                }
+                _ => {}
+            }
+        }
+        self.line.cancel();
+        self.next(env, run)
     }
 
     /// Ends the tool. Rooms already placed stay.

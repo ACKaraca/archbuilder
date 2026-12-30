@@ -553,6 +553,12 @@ pub struct DrawWalls {
     /// Which line of the wall the shape is. A closed shape reads it against the enclosed side.
     #[serde(default)]
     pub location_line: Option<LocationLineParam>,
+    /// How far the top of each wall stands above (or below) the level that holds it.
+    #[serde(default)]
+    pub top_offset: Option<QuantityParam>,
+    /// Whether the walls bound rooms, where it differs from their type.
+    #[serde(default)]
+    pub room_bounding: Option<bool>,
     /// Whether the walls are flipped. A closed shape is not flipped: its exterior faces out.
     #[serde(default)]
     pub flip: Option<bool>,
@@ -593,6 +599,10 @@ pub struct WallsDrawn {
 }
 
 /// The shape `fillet`: the two walls are cut back and an arc wall like the first joins them.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one corner of the shape, start to end"
+)]
 fn fillet(ctx: &mut Context<'_>, p: &DrawWalls) -> Result<WallsDrawn> {
     let storey = wall::storey_for(ctx, p.storey)?.id;
     let &[first, other] = p.points.as_slice() else {
@@ -662,6 +672,8 @@ fn fillet(ctx: &mut Context<'_>, p: &DrawWalls) -> Result<WallsDrawn> {
             bulge: Some(corner.arc.bulge),
             through: None,
             join: p.join,
+            top_offset: None,
+            room_bounding: p.room_bounding,
         },
     )?;
     // The top is the first wall's too: its offset from the level, or the roof it stops under.
@@ -770,6 +782,8 @@ fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
                 bulge: Some(segment.bulge),
                 through: None,
                 join: p.join,
+                top_offset: p.top_offset.clone(),
+                room_bounding: p.room_bounding,
             },
         )?;
         walls.push(made.wall);

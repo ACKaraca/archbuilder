@@ -185,6 +185,8 @@ fn build(ctx: &mut Context<'_>, p: BuildScan) -> Result<ScanBuilt> {
                 bulge: None,
                 through: None,
                 join: None,
+                top_offset: None,
+                room_bounding: None,
             },
         )?;
         elements.push(made.wall);

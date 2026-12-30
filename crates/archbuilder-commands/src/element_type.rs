@@ -1395,6 +1395,12 @@ pub struct SetType {
     /// Family types: values by parameter key, each a literal or `{"formula", "unit"}`.
     #[serde(default)]
     pub values: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    /// Element types: identity data by field name (`keynote`, `manufacturer`, `product_model`,
+    /// `type_mark`, `description`, `comments`, `url`, `ifc_predefined_type`, `fire_rating` in
+    /// minutes and `cost`); empty text clears a field.
+    #[serde(default)]
+    #[schemars(length(max = 10))]
+    pub data: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl SetType {
@@ -1420,8 +1426,39 @@ impl SetType {
             rafter_cut: None,
             fascia_depth: None,
             values: None,
+            data: None,
         }
     }
+}
+
+/// The field and value of one datum of a type; empty text clears the field.
+fn datum(name: &str, text: &str) -> Result<(&'static str, Option<Value>)> {
+    let invalid = || Error::new(arc_command::error::codes::PARAMS_INVALID);
+    let text = text.trim();
+    let filled = (!text.is_empty()).then_some(text);
+    if name == et::FIRE_RATING_FIELD {
+        let minutes = filled
+            .map(|t| t.parse().map_err(|_| invalid()))
+            .transpose()?;
+        return Ok((et::FIRE_RATING_FIELD, minutes.map(Value::I64)));
+    }
+    if name == et::COST_FIELD {
+        let cost = filled
+            .map(|t| {
+                t.replace(',', ".")
+                    .parse()
+                    .ok()
+                    .filter(|c: &f64| c.is_finite())
+                    .ok_or_else(invalid)
+            })
+            .transpose()?;
+        return Ok((et::COST_FIELD, cost.map(Value::F64)));
+    }
+    let (field, _) = et::DATA_TEXTS
+        .into_iter()
+        .find(|(field, _)| *field == name)
+        .ok_or_else(invalid)?;
+    Ok((field, filled.map(|t| Value::String(t.to_owned()))))
 }
 
 /// What a type command returns.
@@ -1464,6 +1501,9 @@ pub(crate) fn set_type(ctx: &mut Context<'_>, p: SetType) -> Result<TypeChanged>
     let mut fields: Vec<(&str, Option<Value>)> = Vec::new();
     if let Some(name) = &p.name {
         fields.push(("name", Some(Value::String(name.trim().to_owned()))));
+    }
+    for (name, text) in p.data.iter().flatten() {
+        fields.push(datum(name, text)?);
     }
     if kind != TypeKind::Roof && (p.rafter_cut.is_some() || p.fascia_depth.is_some()) {
         return Err(Error::new(codes::KIND_MISMATCH));
