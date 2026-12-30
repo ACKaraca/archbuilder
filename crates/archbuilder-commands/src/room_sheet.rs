@@ -166,6 +166,7 @@ fn one(ctx: &mut Context<'_>, id: ObjectId) -> Result<ObjectId> {
             x: Some(x),
             y: Some(y),
             title: None,
+            duplicate: false,
         };
         place_view(ctx, at)?;
     }

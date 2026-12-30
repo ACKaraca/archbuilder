@@ -1418,6 +1418,25 @@ pub(crate) fn sheet_stream(
     let mut failed = Vec::new();
     let mut notes = Vec::new();
     let mut frames = Vec::new();
+    let mut over = crate::sheet_items::sheet_item_items(
+        snapshot,
+        fonts,
+        id,
+        l.separator,
+        (l.language, l.total),
+        &mut notes,
+    )?;
+    // Imported files sent to the back lie under the views.
+    let back: Vec<ObjectId> = sheet::items(snapshot, id)
+        .iter()
+        .filter(|(_, i)| i.kind == sheet::ItemKind::File && i.order <= 0)
+        .map(|(o, _)| o.id)
+        .collect();
+    if !back.is_empty() {
+        let (under, rest) = over.into_iter().partition(|i| back.contains(&i.source));
+        items = under;
+        over = rest;
+    }
     for placed in sheet::viewports(snapshot, id) {
         match viewport_items(
             snapshot,
@@ -1434,14 +1453,7 @@ pub(crate) fn sheet_stream(
             None => *skipped += 1,
         }
     }
-    items.extend(crate::sheet_items::sheet_item_items(
-        snapshot,
-        fonts,
-        id,
-        l.separator,
-        (l.language, l.total),
-        &mut notes,
-    )?);
+    items.extend(over);
     items.push(rectangle(
         id,
         (BORDER, paper.width - BORDER),
@@ -1500,6 +1512,8 @@ pub struct Handle {
     pub viewport: bool,
     /// Whether it is the colour legend of a plan, whose identifier is then the view.
     pub legend: bool,
+    /// Whether it lies under the viewports: an imported file sent to the back.
+    pub under: bool,
     /// The extent it covers: min x, min y, max x, max y in millimeters from the lower left.
     pub rect: [f64; 4],
     /// Its authored position, in millimeters (the one `set_view` and `set_item` take).
@@ -1512,6 +1526,8 @@ pub struct PreviewPicture {
     /// Its corners in millimeters from the lower left corner of the page, from its own lower left
     /// counterclockwise.
     pub corners: [[f64; 2]; 4],
+    /// The share of the width and, from the bottom, the height of the picture at each corner.
+    pub shares: [[f64; 2]; 4],
     /// The pixels.
     pub pixels: std::sync::Arc<arc_base::bitmap::Bitmap>,
 }
@@ -1590,6 +1606,7 @@ fn handles(
                 id: *id,
                 viewport: true,
                 legend: false,
+                under: false,
                 rect: *rect,
                 at: [p.viewport.x, p.viewport.y],
             })
@@ -1601,6 +1618,7 @@ fn handles(
                 id: record.id,
                 viewport: false,
                 legend: false,
+                under: false,
                 rect: *rect,
                 at: [item.x, item.y],
             });
@@ -1615,6 +1633,7 @@ fn handles(
                 id: view,
                 viewport: false,
                 legend: true,
+                under: false,
                 rect: *rect,
                 at: [rect[0], rect[3]],
             });
@@ -1703,8 +1722,22 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
                 ..
             } => {
                 let (p, w, h) = (image.position, image.width, image.height);
+                let mut corners = [p, p + w, p + w + h, p + h];
+                // A cut picture shows its boundary alone.
+                if let [a, b, c, d] = image.boundary.vertices()
+                    && !image.is_whole()
+                {
+                    corners = [a.point, b.point, c.point, d.point];
+                }
+                // An imported picture is picked and moved by what it shows.
+                if spatial::type_of(snapshot, item.source).as_deref() == Some(types::SHEET_ITEM) {
+                    for q in corners {
+                        cover(item.source, [q.x, q.y]);
+                    }
+                }
                 pictures.push(PreviewPicture {
-                    corners: [p, p + w, p + w + h, p + h].map(|q| [q.x, q.y]),
+                    shares: corners.map(|q| image.unit(q)),
+                    corners: corners.map(|q| [q.x, q.y]),
                     pixels: pixels.clone(),
                 });
             }

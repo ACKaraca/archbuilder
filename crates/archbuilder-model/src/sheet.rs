@@ -356,6 +356,8 @@ pub enum ItemKind {
     Programme,
     /// The certificate of the last interim payment ([`crate::payment`]).
     Payment,
+    /// A picture, a page of a PDF file or a CAD drawing read from a file.
+    File,
 }
 
 impl ItemKind {
@@ -378,6 +380,7 @@ impl ItemKind {
             Self::Hardware => "hardware",
             Self::Payment => "payment",
             Self::Programme => "programme",
+            Self::File => "file",
         }
     }
 
@@ -400,6 +403,7 @@ impl ItemKind {
             Self::Hardware,
             Self::Payment,
             Self::Programme,
+            Self::File,
         ]
         .into_iter()
         .find(|k| k.name() == name)
@@ -424,9 +428,28 @@ pub struct Item {
     /// A schedule's tallest column, a north arrow's height and the width of a list of keynotes in millimeters; a scale bar's
     /// length in meters of the model (0: a round length that fits).
     pub size: f64,
-    /// The order of placing on the sheet.
+    /// The order of placing on the sheet; an imported file at 0 or below lies under the views.
     pub order: i64,
+    /// The shape of an imported file (kind [`ItemKind::File`]).
+    pub file: Option<FileShape>,
 }
+
+/// How an imported file lies on its sheet. Its `size` is the width of the whole content in
+/// millimeters and `x`, `y` are the middle of the whole content, so cutting leaves it in place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FileShape {
+    /// The height of the content per unit of width.
+    pub aspect: f64,
+    /// How far it is turned, counterclockwise, in radians.
+    pub rotation: f64,
+    /// The shares cut off at the left, bottom, right and top.
+    pub crop: [f64; 4],
+}
+
+/// The width of an imported file that states none, in millimeters.
+pub const DEFAULT_FILE_WIDTH: f64 = 100.0;
+/// The least share of the width or height a cut leaves.
+pub const LEAST_SHOWN: f64 = 0.02;
 
 /// The tallest column of a schedule when none is given, in millimeters.
 pub const DEFAULT_COLUMN_HEIGHT: f64 = 200.0;
@@ -455,10 +478,57 @@ impl Item {
                 Some(Some(Value::I64(n))) => *n,
                 _ => 0,
             },
+            file: FileShape::from_values(values),
         })
     }
 
-    /// The values of a sheet item record.
+    /// The sheet point (millimeters) of the share `(u, v)` of the width and height of an imported
+    /// file, from its own lower left corner.
+    #[must_use]
+    pub fn point_of(&self, [u, v]: [f64; 2]) -> [f64; 2] {
+        let Some(f) = self.file else {
+            return [self.x, self.y];
+        };
+        let w = self.width_mm();
+        let (dx, dy) = ((u - 0.5) * w, (v - 0.5) * w * f.aspect);
+        let (s, c) = f.rotation.sin_cos();
+        [self.x + dx * c - dy * s, self.y + dx * s + dy * c]
+    }
+
+    /// The share of width and height under the sheet point `p`: the inverse of [`Item::point_of`].
+    #[must_use]
+    pub fn share_at(&self, p: [f64; 2]) -> [f64; 2] {
+        let Some(f) = self.file else {
+            return [0.5; 2];
+        };
+        let w = self.width_mm();
+        let (dx, dy) = (p[0] - self.x, p[1] - self.y);
+        let (s, c) = f.rotation.sin_cos();
+        [
+            (dx * c + dy * s) / w + 0.5,
+            (-dx * s + dy * c) / (w * f.aspect) + 0.5,
+        ]
+    }
+
+    /// The width of the whole content of an imported file, in millimeters.
+    #[must_use]
+    pub fn width_mm(&self) -> f64 {
+        if self.size > 0.0 {
+            self.size
+        } else {
+            DEFAULT_FILE_WIDTH
+        }
+    }
+
+    /// The corners of the part of an imported file that shows, counterclockwise from its own
+    /// lower left, in millimeters.
+    #[must_use]
+    pub fn corners(&self) -> Option<[[f64; 2]; 4]> {
+        let [l, b, r, t] = self.file?.crop;
+        Some([[l, b], [1.0 - r, b], [1.0 - r, 1.0 - t], [l, 1.0 - t]].map(|s| self.point_of(s)))
+    }
+
+    /// The values of a sheet item record, without those of an imported file.
     #[must_use]
     pub fn values(&self) -> Vec<Option<Value>> {
         vec![
@@ -470,6 +540,37 @@ impl Item {
             (self.size > 0.0).then_some(Value::F64(self.size)),
             Some(Value::I64(self.order)),
         ]
+    }
+}
+
+impl FileShape {
+    fn from_values(values: &[Option<Value>]) -> Option<Self> {
+        let Some(Some(Value::Geometry(bytes))) = values.get(sheet_item::DRAWING) else {
+            return None;
+        };
+        // The corners stand at the head of the stored drawing: see `underlay::Drawing::encode`.
+        let at = |i: usize| {
+            let part = bytes.0.get(i * 8..)?.first_chunk::<8>()?;
+            Some(f64::from_le_bytes(*part)).filter(|v| v.is_finite())
+        };
+        let (wide, high) = (at(4)? - at(2)?, at(5)? - at(3)?);
+        let aspect = if wide > 0.0 && high > 0.0 {
+            high / wide
+        } else {
+            1.0
+        };
+        let rotation = match values.get(sheet_item::ROTATION) {
+            Some(Some(Value::Quantity(q))) if q.value().is_finite() => q.value(),
+            _ => 0.0,
+        };
+        let crop = std::array::from_fn(|i| {
+            real(values, sheet_item::CROP + i).map_or(0.0, |v| v.clamp(0.0, 1.0 - LEAST_SHOWN))
+        });
+        Some(Self {
+            aspect,
+            rotation,
+            crop,
+        })
     }
 }
 
@@ -522,6 +623,7 @@ pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error
             .viewport
             .and_then(|v| spatial::get(snapshot, v))
             .is_some_and(|v| v.header.owner == object.header.owner),
+        ItemKind::File => item.file.is_some(),
     };
     (!ok).then(|| Error::new(codes::SHEET_ITEM_INVALID))
 }

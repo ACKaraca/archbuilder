@@ -17,6 +17,7 @@ use archbuilder_commands::graphics::SET_DISPLAY;
 use archbuilder_commands::model_view::{
     VIEW_CREATE_3D, VIEW_PRESENT, VIEW_SET_CAMERA, VIEW_SET_SECTION_BOX,
 };
+use archbuilder_commands::sheet::SHEET_PLACE_3D_VIEW;
 use archbuilder_model::model_view::{self as mv, ModelView, VisualStyle};
 use archbuilder_model::phase::{Display, PhaseFilter, Phasing};
 use archbuilder_model::spatial;
@@ -478,6 +479,52 @@ impl WallInteraction {
             }),
         )?;
         self.open_made(cx, &made)
+    }
+
+    /// The default 3D view as `archbuilder.view.create_3d` takes it: its style and display
+    /// settings, and the camera while it is the view shown.
+    fn default_3d(&self, cx: &InteractionContext<'_>, shown: bool) -> serde_json::Value {
+        let look: std::collections::BTreeMap<_, _> = self
+            .habits
+            .look_3d
+            .changes()
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|v| (key.to_string(), v)))
+            .collect();
+        let mut out = serde_json::json!({"style": self.habits.style_3d.name(), "look": look});
+        if shown {
+            let camera = camera_of(cx.camera());
+            out["eye"] = serde_json::json!(camera.eye);
+            out["target"] = serde_json::json!(camera.target);
+            out["perspective"] = serde_json::json!(camera.perspective);
+            out["fov"] = serde_json::json!(camera.fov);
+        }
+        out
+    }
+
+    /// Saves a copy of the default 3D view and opens it.
+    pub(super) fn duplicate_default_3d(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        intent: &Intent,
+    ) -> Result<()> {
+        let shown = intent.params.get("shown") == Some(&true.into());
+        let params = self.default_3d(cx, shown);
+        let made = self.run(cx, VIEW_CREATE_3D, params)?;
+        self.open_made(cx, &made)
+    }
+
+    /// Saves a copy of the default 3D view and places it on a sheet, in one step. The camera is
+    /// taken while that view is the one shown; else the copy frames the whole model.
+    pub(super) fn place_default_3d(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        intent: &Intent,
+    ) -> Result<()> {
+        let shown = self.habits.model.is_none() && self.habits.shown_plan.is_none();
+        let mut params = intent.params.clone();
+        params.insert("view".to_owned(), self.default_3d(cx, shown));
+        self.run(cx, SHEET_PLACE_3D_VIEW, params.into()).map(drop)
     }
 
     /// Makes the presentation view `intent` asks for and opens it.

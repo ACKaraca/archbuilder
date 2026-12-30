@@ -283,6 +283,7 @@ pub(crate) fn draw_with(ctx: &mut Context<'_>, p: DrawSet, listed: Listed) -> Re
             x: Some(x),
             y: Some(y),
             title: None,
+            duplicate: false,
         };
         place_view(ctx, at)?;
     }
@@ -402,6 +403,7 @@ fn place_solid(
         x: Some(x),
         y: Some(y),
         title: None,
+        duplicate: false,
     };
     place_view(ctx, at).map(|_| ())
 }
@@ -580,6 +582,7 @@ pub(crate) fn list_sheet(
     name: &str,
 ) -> Result<ObjectId> {
     let item = |(_, _, height): &(&str, f64, f64)| Item {
+        file: None,
         kind: ItemKind::Schedule,
         schedule: Some(schedule),
         viewport: None,

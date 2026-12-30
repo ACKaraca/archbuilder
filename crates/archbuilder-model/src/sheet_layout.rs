@@ -707,6 +707,7 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
                         | ItemKind::Drains
                         | ItemKind::Hardware
                         | ItemKind::Road
+                        | ItemKind::File
                 )
             })
         {
@@ -760,6 +761,12 @@ pub fn frame(width: f64, height: f64) -> [f64; 4] {
 pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
     let point = [item.x, item.y, item.x, item.y];
     match item.kind {
+        ItemKind::File => item.corners().map_or(point, |corners| {
+            corners.iter().fold(
+                [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
+                |[x0, y0, x1, y1], [x, y]| [x0.min(*x), y0.min(*y), x1.max(*x), y1.max(*y)],
+            )
+        }),
         ItemKind::NorthArrow => {
             let h = if item.size > 0.0 {
                 item.size

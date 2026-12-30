@@ -1789,6 +1789,16 @@ pub mod sheet_item {
     pub const SIZE: usize = 5;
     /// The order of placing on the sheet.
     pub const ORDER: usize = 6;
+    /// The file an imported picture, PDF page or CAD drawing was read from.
+    pub const PATH: usize = 7;
+    /// The page of an imported PDF file.
+    pub const PAGE: usize = 8;
+    /// What was read from the file (see [`crate::underlay::Drawing`]).
+    pub const DRAWING: usize = 9;
+    /// How far an imported file is turned, counterclockwise.
+    pub const ROTATION: usize = 10;
+    /// The part cut off at the left, as a share of the width; then bottom, right and top.
+    pub const CROP: usize = 11;
 }
 
 /// Field positions of `archbuilder.publication`.
@@ -3510,6 +3520,13 @@ fn sheet_item_fields() -> Vec<FieldDecl> {
     let mut viewport = reference_to(SHEET_VIEWPORT);
     viewport.rule.on_delete = OnDelete::Cascade;
     viewport.rule.cardinality = Cardinality::Optional;
+    let crop = |name: &str| {
+        FieldDecl::new(name, ValueType::F64)
+            .optional()
+            .with_bound(real((0.0, 1.0)))
+            .in_aspect("geometry")
+            .since_minor(1)
+    };
     vec![
         text_field("kind", 16),
         position("x"),
@@ -3527,6 +3544,25 @@ fn sheet_item_fields() -> Vec<FieldDecl> {
         FieldDecl::new("order", ValueType::I64)
             .with_default(Value::I64(0))
             .in_aspect("data"),
+        text_field("path", 4096).since_minor(1),
+        FieldDecl::new("page", ValueType::I64)
+            .optional()
+            .since_minor(1),
+        FieldDecl::new(
+            "drawing",
+            ValueType::Geometry(arc_doc::GeometryEncoding {
+                name: crate::underlay::ENCODING.0.to_owned(),
+                version: crate::underlay::ENCODING.1,
+            }),
+        )
+        .optional()
+        .in_aspect("geometry")
+        .since_minor(1),
+        angle_field("rotation").optional().since_minor(1),
+        crop("crop_left"),
+        crop("crop_bottom"),
+        crop("crop_right"),
+        crop("crop_top"),
     ]
 }
 

@@ -85,3 +85,70 @@ fn the_sheet_menus_make_sheets_keep_sets_and_align_viewports() {
         json!({"viewport": placed.to_string(), "with": others[0].0.to_string()}),
     );
 }
+
+/// Where the browser or the dialog shows exactly `text`, the leftmost when it shows twice.
+fn at(ui: &mut Ui, text: &str) -> arc_ui::egui::Pos2 {
+    ui.frame(Vec::new(), Vec::new());
+    ui.placed
+        .iter()
+        .filter(|(t, _)| t == text)
+        .map(|(_, r)| r.center())
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap_or_else(|| panic!("{text} not shown in {:?}", ui.painted))
+}
+
+#[test]
+fn views_and_schedules_are_dragged_onto_a_sheet_row_and_a_placed_view_asks_for_a_copy() {
+    let mut ui = Ui::new("sheet-drag");
+    ui.draw_walls();
+    ui.invoke("archbuilder.sheet.create", json!({"number": "A-101"}));
+    ui.invoke(
+        "archbuilder.schedule.create",
+        json!({"name": "Walls listed", "category": "walls"}),
+    );
+    let view =
+        archbuilder_model::spatial::objects(&snapshot(&ui), archbuilder_model::types::PLAN_VIEW)[0]
+            .clone();
+    let name = archbuilder_model::types::text(&view.values, 0)
+        .unwrap()
+        .to_owned();
+    let on = sheet::sheets(&snapshot(&ui))[0].id;
+    let views = |ui: &Ui| {
+        let plans = archbuilder_model::types::PLAN_VIEW;
+        archbuilder_model::spatial::objects(&snapshot(ui), plans).len()
+    };
+    let placed = |ui: &Ui| sheet::viewports(&snapshot(ui), on).len();
+    // A new sheet opens its window: the paper takes the drop.
+    let paper = at(
+        &mut ui,
+        "Drag a view here from the project browser, or right-click the paper",
+    );
+    let drop = |ui: &mut Ui, what: &str, to| {
+        let from = at(ui, what);
+        ui.drag(from, to);
+        ui.drop_at(to);
+        ui.frame(Vec::new(), Vec::new());
+    };
+    let base = views(&ui);
+
+    drop(&mut ui, &name, paper);
+    assert_eq!((views(&ui), placed(&ui)), (base, 1));
+    drop(&mut ui, &name, paper);
+    assert_eq!((views(&ui), placed(&ui)), (base, 1), "asked first");
+    let yes = at(&mut ui, "Duplicate and place");
+    ui.frame(common::click_at(yes), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    assert_eq!((views(&ui), placed(&ui)), (base + 1, 2));
+    ui.menu("app.edit.undo");
+    assert_eq!((views(&ui), placed(&ui)), (base, 1), "one step");
+
+    // With the views closed the schedules and the sheets are in sight: a schedule goes on the
+    // row of a sheet.
+    let head = at(&mut ui, "Views");
+    ui.frame(common::click_at(head), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    let row = at(&mut ui, "A-101");
+    drop(&mut ui, "Walls listed", row);
+    assert_eq!(sheet::items(&snapshot(&ui), on).len(), 1);
+}

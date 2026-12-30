@@ -1560,6 +1560,8 @@ impl WallInteraction {
             ui::VIEW_STYLE => self.set_style(cx, intent),
             ui::VIEW_DISPLAY => self.set_display(cx, intent),
             ui::NEW_VIEW_3D => self.new_view_3d(cx),
+            ui::DUPLICATE_DEFAULT_3D => self.duplicate_default_3d(cx, intent),
+            ui::PLACE_DEFAULT_3D => self.place_default_3d(cx, intent),
             ui::SAVE_CAMERA => self.save_camera(cx),
             ui::ADD_CAMERA => self.add_camera(cx),
             ui::PLAY => self.play(cx),

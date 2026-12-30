@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arc_app::application::TabId;
-use arc_app::shell::{Action, Panel, PanelContext};
+use arc_app::shell::{Action, Panel, PanelContext, ShellAction};
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use arc_ui::Localize;
@@ -16,11 +16,13 @@ use arc_ui::egui::{self, Ui};
 use arc_ui::{Intent, matches_filter};
 use archbuilder_commands::structure::{OBJECT_RENAME, OBJECT_SELECT, PROJECT_NEW};
 use archbuilder_model::model_view::{ModelView, ViewKind};
-use archbuilder_model::spatial;
+use archbuilder_model::plan::{BROWSER_GROUPS, GROUP_SETTING, browser_group};
 use archbuilder_model::types::{self, BUILDING, SITE};
+use archbuilder_model::{spatial, view_settings};
 
 use crate::kept::Kept;
 use crate::properties::kit::{self, Row};
+use crate::sheet_panel::{Dragged, drop_on_sheet, placed_on};
 
 /// A message of the application.
 struct Message {
@@ -99,6 +101,141 @@ const VIEW_PLACE: Message = Message {
 const VIEW_DELETE: Message = Message {
     message_id: "ab-view-delete",
 };
+
+const MOVE_GROUP: Message = Message {
+    message_id: "ab-browser-group-move",
+};
+const NEW_GROUP: Message = Message {
+    message_id: "ab-browser-group-new",
+};
+const RENAME_GROUP: Message = Message {
+    message_id: "ab-browser-group-rename",
+};
+const NOT_ON_SHEET: Message = Message {
+    message_id: "ab-browser-not-on-sheet",
+};
+/// The labels of [`BROWSER_GROUPS`], in their order.
+const GROUP_LABELS: [Message; 6] = [
+    Message {
+        message_id: "ab-browser-group-architecture",
+    },
+    Message {
+        message_id: "ab-browser-group-structure",
+    },
+    Message {
+        message_id: "ab-browser-group-mechanical",
+    },
+    Message {
+        message_id: "ab-browser-group-electrical",
+    },
+    Message {
+        message_id: "ab-browser-group-plumbing",
+    },
+    Message {
+        message_id: "ab-browser-group-coordination",
+    },
+];
+
+/// What a group of the browser is called.
+fn group_label(localize: &dyn Localize, group: &str) -> String {
+    BROWSER_GROUPS
+        .iter()
+        .position(|g| *g == group)
+        .and_then(|i| GROUP_LABELS.get(i))
+        .map_or_else(|| group.to_owned(), |m| say(localize, m))
+}
+
+/// The group a typed name stands for: a built-in one when it is its name.
+fn typed_group(localize: &dyn Localize, name: &str) -> String {
+    BROWSER_GROUPS
+        .iter()
+        .find(|g| {
+            g.eq_ignore_ascii_case(name)
+                || archbuilder_model::names::same(&group_label(localize, g), name)
+        })
+        .map_or_else(|| name.to_owned(), |g| (*g).to_owned())
+}
+
+/// The groups there are to move to: the built-in ones, then those typed, by name.
+fn groups(snapshot: &Snapshot) -> Vec<String> {
+    let custom: BTreeSet<String> = all_views(snapshot)
+        .filter_map(|v| view_settings::of_view(snapshot, v, GROUP_SETTING))
+        .filter(|g| !BROWSER_GROUPS.contains(&g.as_str()))
+        .collect();
+    BROWSER_GROUPS
+        .iter()
+        .map(|g| (*g).to_owned())
+        .chain(custom)
+        .collect()
+}
+
+fn all_views(snapshot: &Snapshot) -> impl Iterator<Item = ObjectId> {
+    let plans = archbuilder_model::view::all(snapshot).into_iter();
+    let models = archbuilder_model::model_view::all(snapshot).into_iter();
+    plans.chain(models).map(|v| v.id)
+}
+
+fn move_to(views: Vec<ObjectId>, group: &str) -> Action {
+    Action::Intent(
+        Intent::new(archbuilder_commands::view::VIEW_SET_GROUP)
+            .with("views", arc_ui::object_list(&views))
+            .with("group", group),
+    )
+}
+
+/// The square that says whether a view or schedule is on a sheet: filled when it is.
+fn mark(ui: &mut Ui, localize: &dyn Localize, on: Option<&Vec<String>>) {
+    let t = arc_ui::theme::tokens(ui);
+    let side = t.metrics.icon * 0.6;
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
+    let color = if on.is_some() {
+        t.colors.accent
+    } else {
+        t.colors.text_muted
+    };
+    if on.is_some() {
+        ui.painter().rect_filled(rect, 1.0, color);
+    }
+    let stroke = egui::Stroke::new(1.0, color);
+    ui.painter()
+        .rect_stroke(rect, 1.0, stroke, egui::StrokeKind::Inside);
+    let said = match on {
+        Some(_) => crate::sheet_panel::marked(localize, "", on)
+            .trim()
+            .to_owned(),
+        None => say(localize, &NOT_ON_SHEET),
+    };
+    response.on_hover_text(said);
+}
+
+/// The submenu that puts `dragged` on a sheet.
+fn sheet_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot, dragged: Dragged) {
+    ui.menu_button(say(cx.localize, &VIEW_PLACE), |ui| {
+        for s in archbuilder_model::sheet::sheets(snapshot) {
+            let label = archbuilder_model::sheet::Sheet::from_values(&s.values)
+                .map(|p| p.label())
+                .unwrap_or_default();
+            if ui.button(label).clicked() {
+                drop_on_sheet(ui.ctx(), cx, snapshot, s.id, dragged, None);
+                ui.close();
+            }
+        }
+    });
+}
+
+/// Makes `row` one that can be dragged onto a sheet or a group.
+fn draggable(row: &egui::Response, dragged: Dragged) {
+    row.interact(egui::Sense::click_and_drag())
+        .dnd_set_drag_payload(dragged);
+}
+
+/// A name being typed for a group of the browser.
+enum Grouping {
+    /// The new group of a view.
+    New(ObjectId, String),
+    /// The new name of a group.
+    Rename(String, String),
+}
 
 fn say(localize: &dyn Localize, message: &Message) -> String {
     localize
@@ -356,6 +493,8 @@ pub struct OutlinerPanel {
     anchor: Option<ObjectId>,
     /// The object being renamed, with the text typed so far.
     renaming: Option<(ObjectId, String)>,
+    /// The group name being typed.
+    grouping: Option<Grouping>,
     /// The Sheets branch.
     sheets: crate::sheet_panel::SheetsBranch,
 }
@@ -384,6 +523,21 @@ enum Branch {
     Elevation,
 }
 
+/// A view of the browser: its record (or the storey of a default plan view), whether it is a
+/// record, and its branch.
+type ViewRow = (std::sync::Arc<arc_doc::Object>, bool, Branch);
+
+/// Makes `view` (the default 3D view for none) the view of the viewport. The controller carries
+/// the switch out; it is no command of the document, so the history does not list it.
+fn open_view(view: Option<ObjectId>) -> Action {
+    Action::Line(arc_ui::LineAction::Invoke(
+        Intent::new(crate::shortcuts::ui::OPEN_VIEW).with(
+            "view",
+            view.map_or_else(|| "3d".to_owned(), |i| i.to_string()),
+        ),
+    ))
+}
+
 const BRANCHES: [(Branch, Message, &str); 4] = [
     (Branch::ThreeD, VIEWS_3D, "view-3d"),
     (Branch::Plan, PLANS, "plan-view"),
@@ -393,30 +547,21 @@ const BRANCHES: [(Branch, Message, &str); 4] = [
 
 impl OutlinerPanel {
     /// The Views branch: the 3D view, the plan views and the model views (saved 3D views,
-    /// sections, elevations). A click, a double click or Open makes a
-    /// view the view of the viewport; the property grid shows the settings of the open plan view
-    /// while nothing is selected.
-    #[allow(clippy::too_many_lines, reason = "one row per view with its menu")]
-    fn views(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId, snapshot: &Snapshot) {
+    /// sections, elevations). Plans stand in groups by discipline; other views do when they are
+    /// moved into one. A click, a double click or Open makes a view the view of the viewport; the
+    /// property grid shows the settings of the open plan view while nothing is selected.
+    #[allow(clippy::too_many_lines, reason = "the branches and their groups")]
+    fn views(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut PanelContext<'_>,
+        tab: TabId,
+        snapshot: &Snapshot,
+        placed: &BTreeMap<ObjectId, Vec<String>>,
+    ) {
         use crate::shortcuts::ui as cmd;
-        use archbuilder_commands::view as vc;
         let current = crate::plan_state::current_in(tab, snapshot)
             .or_else(|| crate::plan_state::model_in(tab, snapshot));
-        // The controller carries the switch out; it is no command of the document, so the history
-        // does not list it.
-        let open = |id: Option<ObjectId>| {
-            Action::Line(arc_ui::LineAction::Invoke(
-                Intent::new(cmd::OPEN_VIEW).with(
-                    "view",
-                    id.map_or_else(|| "3d".to_owned(), |i| i.to_string()),
-                ),
-            ))
-        };
-        let open_storey = |storey: ObjectId| {
-            Action::Line(arc_ui::LineAction::Invoke(
-                Intent::new(cmd::OPEN_VIEW).with("storey", storey.to_string()),
-            ))
-        };
         let filter = self.filter.trim().to_owned();
         let matching = |text: &str| matches_filter(text, &filter, cx.language);
         // A storey without a view (a document from before plan views) is listed by its
@@ -430,7 +575,7 @@ impl OutlinerPanel {
         let plans = archbuilder_model::view::all(snapshot).into_iter();
         let models = archbuilder_model::model_view::all(snapshot).into_iter();
         // The plan views, then the saved 3D views, sections and elevations.
-        let rows: Vec<(std::sync::Arc<arc_doc::Object>, bool, Branch)> = defaults
+        let rows: Vec<ViewRow> = defaults
             .chain(plans.map(|v| (v, true, Branch::Plan)))
             .chain(models.map(|v| {
                 let branch = match ModelView::from_values(&v.values).map(|m| m.kind) {
@@ -476,7 +621,8 @@ impl OutlinerPanel {
             if !kit::group(ui, message.message_id, head, forced, |_| {}).0 {
                 continue;
             }
-            let row = |ui: &mut Ui, label: &str, on: bool| {
+            if let Some(label) = first {
+                let on = current.is_none();
                 let row = Row {
                     label,
                     icon: Some(icon),
@@ -487,105 +633,287 @@ impl OutlinerPanel {
                     tree_item: true,
                     ..Row::default()
                 };
-                kit::row(ui, &row, |_| {})
-            };
-            if let Some(label) = first {
-                let r = row(ui, label, current.is_none());
+                let r = kit::row(ui, &row, |ui| mark(ui, cx.localize, None));
+                draggable(&r, Dragged::Default3d);
                 if r.clicked() || r.double_clicked() {
-                    cx.actions.push(open(None));
-                }
-            }
-            for (v, real, _) in inside {
-                let name = name(v);
-                let (v_id, real_row) = (v.id, *real);
-                let opening = || {
-                    if real_row {
-                        open(Some(v_id))
-                    } else {
-                        open_storey(v_id)
-                    }
-                };
-                if let Some((id, text)) = self.renaming.as_mut()
-                    && *id == v.id
-                {
-                    if rename_field(ui, 3, text) {
-                        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            cx.actions.push(Action::Intent(
-                                Intent::new(vc::VIEW_RENAME)
-                                    .with("view", v.id.to_string())
-                                    .with("name", text.trim()),
-                            ));
-                        }
-                        self.renaming = None;
-                    }
-                    continue;
-                }
-                let r = row(ui, &name, current == Some(v.id));
-                // A view that is on no sheet is dragged onto the open one.
-                if crate::sheet_panel::fits_sheet(snapshot, v.id) {
-                    r.interact(egui::Sense::click_and_drag())
-                        .dnd_set_drag_payload(crate::sheet_panel::DraggedView(v.id));
-                }
-                if r.clicked() || r.double_clicked() {
-                    cx.actions.push(opening());
+                    cx.actions.push(open_view(None));
                 }
                 r.context_menu(|ui| {
-                    let id = v.id.to_string();
                     if ui.button(say(cx.localize, &VIEW_OPEN)).clicked() {
-                        cx.actions.push(opening());
+                        cx.actions.push(open_view(None));
                         ui.close();
                     }
                     if ui.button(say(cx.localize, &VIEW_DUPLICATE)).clicked() {
-                        cx.actions.push(Action::Intent(
-                            Intent::new(vc::VIEW_DUPLICATE).with("view", id.clone()),
-                        ));
+                        // The camera shown is that of the default view only while it is open.
+                        cx.actions.push(Action::Line(arc_ui::LineAction::Invoke(
+                            Intent::new(cmd::DUPLICATE_DEFAULT_3D).with("shown", current.is_none()),
+                        )));
                         ui.close();
                     }
-                    if ui.button(say(cx.localize, &VIEW_RENAME)).clicked() {
-                        self.renaming = Some((v.id, name.clone()));
-                        ui.close();
-                    }
-                    // A view that is on no sheet goes onto one.
-                    if *real && crate::sheet_panel::fits_sheet(snapshot, v.id) {
-                        ui.menu_button(say(cx.localize, &VIEW_PLACE), |ui| {
-                            for s in archbuilder_model::sheet::sheets(snapshot) {
-                                let label = archbuilder_model::sheet::Sheet::from_values(&s.values)
-                                    .map(|p| p.label())
-                                    .unwrap_or_default();
-                                if ui.button(label).clicked() {
-                                    cx.actions.push(Action::Intent(
-                                        Intent::new(archbuilder_commands::sheet::SHEET_PLACE_VIEW)
-                                            .with("sheet", s.id.to_string())
-                                            .with("view", v.id.to_string()),
-                                    ));
-                                    ui.close();
-                                }
-                            }
-                        });
-                    }
-                    // The last view of a storey stays; a default view is none to delete.
-                    if *real && ui.button(say(cx.localize, &VIEW_DELETE)).clicked() {
-                        cx.actions.push(Action::Intent(
-                            Intent::new(vc::VIEW_DELETE).with("view", id),
-                        ));
-                        ui.close();
-                    }
+                    sheet_menu(ui, cx, snapshot, Dragged::Default3d);
                 });
+            }
+            // Plans always stand in a group; the other views when they were moved into one.
+            let mut grouped: BTreeMap<String, Vec<&ViewRow>> = BTreeMap::new();
+            for view in inside {
+                let id = view.0.id;
+                if *branch == Branch::Plan
+                    || view_settings::of_view(snapshot, id, GROUP_SETTING).is_some()
+                {
+                    let group = browser_group(snapshot, id);
+                    grouped.entry(group).or_default().push(view);
+                } else {
+                    self.view_row(ui, cx, snapshot, view, (icon, current), placed);
+                }
+            }
+            let order = |g: &str| {
+                let at = BROWSER_GROUPS.iter().position(|b| *b == g);
+                (at.unwrap_or(BROWSER_GROUPS.len()), g.to_owned())
+            };
+            let mut grouped: Vec<_> = grouped.into_iter().collect();
+            grouped.sort_by_key(|(g, _)| order(g));
+            for (group, members) in grouped {
+                let label = group_label(cx.localize, &group);
+                let head = Row {
+                    label: &label,
+                    note: &members.len().to_string(),
+                    depth: 2,
+                    tree: true,
+                    ..Row::default()
+                };
+                let salt = format!("{}-{group}", message.message_id);
+                let (open, r) = kit::group(ui, &salt, head, forced, |_| {});
+                if r.dnd_hover_payload::<Dragged>().is_some() {
+                    let stroke = egui::Stroke::new(2.0, cx.colors.accent);
+                    ui.painter()
+                        .rect_stroke(r.rect, 0.0, stroke, egui::StrokeKind::Inside);
+                }
+                if let Some(dragged) = r.dnd_release_payload::<Dragged>()
+                    && let Dragged::View(view) = *dragged
+                {
+                    cx.actions.push(move_to(vec![view], &group));
+                }
+                if !BROWSER_GROUPS.contains(&group.as_str()) {
+                    r.context_menu(|ui| {
+                        if ui.button(say(cx.localize, &RENAME_GROUP)).clicked() {
+                            self.grouping = Some(Grouping::Rename(group.clone(), group.clone()));
+                            ui.close();
+                        }
+                    });
+                }
+                if let Some(Grouping::Rename(from, text)) = self.grouping.as_mut()
+                    && *from == group
+                    && rename_field(ui, 2, text)
+                {
+                    let typed = text.trim();
+                    if ui.input(|i| i.key_pressed(egui::Key::Enter)) && !typed.is_empty() {
+                        let views = all_views(snapshot)
+                            .filter(|v| {
+                                view_settings::of_view(snapshot, *v, GROUP_SETTING).as_ref()
+                                    == Some(from)
+                            })
+                            .collect();
+                        cx.actions
+                            .push(move_to(views, &typed_group(cx.localize, typed)));
+                    }
+                    self.grouping = None;
+                }
+                if open {
+                    for view in members {
+                        self.view_row(ui, cx, snapshot, view, (icon, current), placed);
+                    }
+                }
             }
         }
     }
 
-    /// The Schedules branch: a click selects the schedule, which the schedule panel then shows.
-    fn schedules(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot) {
+    /// One view of the Views branch with its menu.
+    fn view_row(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut PanelContext<'_>,
+        snapshot: &Snapshot,
+        (v, real, _): &ViewRow,
+        (icon, current): (&str, Option<ObjectId>),
+        placed: &BTreeMap<ObjectId, Vec<String>>,
+    ) {
+        use archbuilder_commands::view as vc;
+        let name = name(v);
+        let (v_id, real_row) = (v.id, *real);
+        let opening = || {
+            if real_row {
+                open_view(Some(v_id))
+            } else {
+                Action::Line(arc_ui::LineAction::Invoke(
+                    Intent::new(crate::shortcuts::ui::OPEN_VIEW).with("storey", v_id.to_string()),
+                ))
+            }
+        };
+        if let Some((id, text)) = self.renaming.as_mut()
+            && *id == v.id
+        {
+            if rename_field(ui, 3, text) {
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    cx.actions.push(Action::Intent(
+                        Intent::new(vc::VIEW_RENAME)
+                            .with("view", v.id.to_string())
+                            .with("name", text.trim()),
+                    ));
+                }
+                self.renaming = None;
+            }
+            return;
+        }
+        let on = current == Some(v.id);
+        let row = Row {
+            label: &name,
+            icon: Some(icon),
+            tint: on.then_some(cx.colors.accent),
+            depth: 3,
+            selected: on,
+            strong: on,
+            tree_item: true,
+            ..Row::default()
+        };
+        let r = kit::row(ui, &row, |ui| mark(ui, cx.localize, placed.get(&v.id)));
+        draggable(&r, Dragged::View(v.id));
+        if r.clicked() || r.double_clicked() {
+            cx.actions.push(opening());
+        }
+        r.context_menu(|ui| {
+            let id = v.id.to_string();
+            if ui.button(say(cx.localize, &VIEW_OPEN)).clicked() {
+                cx.actions.push(opening());
+                ui.close();
+            }
+            if ui.button(say(cx.localize, &VIEW_DUPLICATE)).clicked() {
+                cx.actions.push(Action::Intent(
+                    Intent::new(vc::VIEW_DUPLICATE).with("view", id.clone()),
+                ));
+                ui.close();
+            }
+            if ui.button(say(cx.localize, &VIEW_RENAME)).clicked() {
+                self.renaming = Some((v.id, name.clone()));
+                ui.close();
+            }
+            sheet_menu(ui, cx, snapshot, Dragged::View(v.id));
+            ui.menu_button(say(cx.localize, &MOVE_GROUP), |ui| {
+                for group in groups(snapshot) {
+                    if ui.button(group_label(cx.localize, &group)).clicked() {
+                        cx.actions.push(move_to(vec![v.id], &group));
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui.button(say(cx.localize, &NEW_GROUP)).clicked() {
+                    self.grouping = Some(Grouping::New(v.id, String::new()));
+                    ui.close();
+                }
+            });
+            // The last view of a storey stays; a default view is none to delete.
+            if *real && ui.button(say(cx.localize, &VIEW_DELETE)).clicked() {
+                cx.actions.push(Action::Intent(
+                    Intent::new(vc::VIEW_DELETE).with("view", id),
+                ));
+                ui.close();
+            }
+        });
+        if let Some(Grouping::New(of, text)) = self.grouping.as_mut()
+            && *of == v.id
+            && rename_field(ui, 3, text)
+        {
+            let typed = text.trim();
+            if ui.input(|i| i.key_pressed(egui::Key::Enter)) && !typed.is_empty() {
+                let group = typed_group(cx.localize, typed);
+                cx.actions.push(move_to(vec![v.id], &group));
+            }
+            self.grouping = None;
+        }
+    }
+
+    /// The Schedules branch: a click selects the schedule and brings the schedule panel to the
+    /// front; a drag puts it on a sheet.
+    fn schedules(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut PanelContext<'_>,
+        snapshot: &Snapshot,
+        placed: &BTreeMap<ObjectId, Vec<String>>,
+    ) {
+        use archbuilder_commands::schedules as sc;
+        let filter = self.filter.trim();
+        let mut rows = archbuilder_model::schedule::all(snapshot);
+        rows.retain(|s| matches_filter(&s.name, filter, cx.language));
+        if rows.is_empty() {
+            return;
+        }
+        let head = Row {
+            label: &say(cx.localize, &SCHEDULES),
+            note: &rows.len().to_string(),
+            strong: true,
+            tree: true,
+            ..Row::default()
+        };
+        if !kit::group(ui, SCHEDULES.message_id, head, !filter.is_empty(), |_| {}).0 {
+            return;
+        }
         let selected = cx.view.as_deref().map(|v| v.selection().to_vec());
-        let rows: Vec<_> = archbuilder_model::schedule::all(snapshot)
-            .into_iter()
-            .map(|s| {
-                let on = selected.as_ref().is_some_and(|sel| sel.contains(&s.id));
-                (s.name, String::new(), on, vec![s.id.to_string()])
-            })
-            .collect();
-        self.branch(ui, cx, &SCHEDULES, "schedule", rows);
+        for schedule in rows {
+            let id = schedule.id;
+            if let Some((renamed, text)) = self.renaming.as_mut()
+                && *renamed == id
+            {
+                if rename_field(ui, 2, text) {
+                    if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(sc::SCHEDULE_UPDATE)
+                                .with("schedule", id.to_string())
+                                .with("name", text.trim()),
+                        ));
+                    }
+                    self.renaming = None;
+                }
+                continue;
+            }
+            let row = Row {
+                label: &schedule.name,
+                icon: Some("schedule"),
+                depth: 2,
+                selected: selected.as_ref().is_some_and(|s| s.contains(&id)),
+                tree_item: true,
+                ..Row::default()
+            };
+            let r = kit::row(ui, &row, |ui| mark(ui, cx.localize, placed.get(&id)));
+            draggable(&r, Dragged::Schedule(id));
+            let open = |cx: &mut PanelContext<'_>| {
+                cx.actions.push(Action::Intent(
+                    Intent::new(OBJECT_SELECT).with("objects", vec![id.to_string()]),
+                ));
+                cx.actions.push(Action::Shell(ShellAction::ShowPanel(
+                    crate::SCHEDULES.to_owned(),
+                )));
+            };
+            if r.clicked() {
+                open(cx);
+            }
+            r.context_menu(|ui| {
+                if ui.button(say(cx.localize, &VIEW_OPEN)).clicked() {
+                    open(cx);
+                    ui.close();
+                }
+                if ui.button(say(cx.localize, &VIEW_RENAME)).clicked() {
+                    self.renaming = Some((id, schedule.name.clone()));
+                    ui.close();
+                }
+                sheet_menu(ui, cx, snapshot, Dragged::Schedule(id));
+                if ui.button(say(cx.localize, &VIEW_DELETE)).clicked() {
+                    cx.actions.push(Action::Intent(
+                        Intent::new(sc::SCHEDULE_DELETE).with("schedule", id.to_string()),
+                    ));
+                    ui.close();
+                }
+            });
+        }
     }
 
     /// The Selection sets branch: a click selects the members; the menu draws the set and changes
@@ -932,9 +1260,10 @@ impl Panel for OutlinerPanel {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                self.views(ui, cx, tab_id, &snapshot);
+                let placed = placed_on(&snapshot);
+                self.views(ui, cx, tab_id, &snapshot, &placed);
+                self.schedules(ui, cx, &snapshot, &placed);
                 self.sheets.show(ui, cx, &snapshot, self.filter.trim());
-                self.schedules(ui, cx, &snapshot);
                 self.sets(ui, cx, &snapshot);
                 self.systems(ui, cx, &snapshot);
                 self.families(ui, cx, &snapshot);
