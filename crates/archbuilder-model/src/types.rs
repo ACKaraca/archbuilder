@@ -4043,7 +4043,7 @@ fn sashes_field() -> FieldDecl {
     text_field("sashes", crate::sash::MAX_BYTES).in_aspect("geometry")
 }
 
-fn fire_rating_field() -> FieldDecl {
+pub(crate) fn fire_rating_field() -> FieldDecl {
     let (min, max) = crate::egress::RATING_RANGE;
     FieldDecl::new("fire_rating", ValueType::I64)
         .optional()
@@ -5261,7 +5261,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             "conditions",
             crate::filter_rule::MAX_BYTES,
         )]],
-        DOOR_TYPE | WINDOW_TYPE => vec![vec![sashes_field()]],
+        DOOR_TYPE | WINDOW_TYPE => vec![vec![sashes_field()], crate::element_type::data_fields()],
         FAMILY_TYPE => vec![vec![text_field("photometry", crate::photometry::MAX_BYTES)]],
         PROJECT => vec![
             vec![text_field("performance", 1024)],
@@ -5463,6 +5463,9 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![precast_field()],
         ],
         FLOOR => vec![vec![precast_field()]],
+        WALL_TYPE | FLOOR_TYPE | ROOF_TYPE | CEILING_TYPE => {
+            vec![crate::element_type::data_fields()]
+        }
         DOOR | WINDOW => vec![
             vec![fire_rating_field()],
             vec![sashes_field()],
@@ -6574,14 +6577,20 @@ mod tests {
             let values = usize::from(PARAMETER_HOSTS.contains(&key) || TYPE_KEYS.contains(&key));
             // A physical element then names its two phases and its design option.
             let phases = 3 * usize::from(PARAMETER_HOSTS.contains(&key));
+            // The identity data of an element type is not listed with each type.
+            let data = if key == WALL_TYPE || key == DOOR_TYPE {
+                crate::element_type::data_fields().len()
+            } else {
+                0
+            };
             // The fields a type got later stand behind those and are listed with its own.
             let late: usize = late_fields(key).iter().map(Vec::len).sum();
             assert_eq!(
                 decl.schema.fields.len(),
-                fields.len() + stored + values + phases,
+                fields.len() + stored + values + phases + data,
                 "{key}"
             );
-            let fields = &fields[..fields.len() - late];
+            let fields = &fields[..fields.len() - (late - data)];
             if stored == 1 {
                 assert_eq!(decl.schema.fields[fields.len()].name, "work_plane", "{key}");
             }

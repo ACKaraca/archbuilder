@@ -410,6 +410,197 @@ const THERMAL_UNKNOWN: Message = Message {
     message_id: "ab-types-thermal-unknown",
 };
 
+/// The most keynotes listed at once.
+const MAX_LISTED: usize = 500;
+/// The groups of the type data, by the index a row names.
+const DATA_GROUPS: [Message; 4] = [
+    Message {
+        message_id: "ab-types-group-identity",
+    },
+    Message {
+        message_id: "ab-types-group-codes",
+    },
+    Message {
+        message_id: "ab-types-group-performance",
+    },
+    Message {
+        message_id: "ab-types-group-cost",
+    },
+];
+/// The type data: the field, its label and its group.
+const DATA_ROWS: [(&str, Message, usize); 10] = [
+    (
+        "type_mark",
+        Message {
+            message_id: "ab-type-data-type-mark",
+        },
+        0,
+    ),
+    (
+        "manufacturer",
+        Message {
+            message_id: "ab-type-data-manufacturer",
+        },
+        0,
+    ),
+    (
+        "product_model",
+        Message {
+            message_id: "ab-type-data-product-model",
+        },
+        0,
+    ),
+    (
+        "url",
+        Message {
+            message_id: "ab-type-data-url",
+        },
+        0,
+    ),
+    (
+        "description",
+        Message {
+            message_id: "ab-type-data-description",
+        },
+        0,
+    ),
+    (
+        "comments",
+        Message {
+            message_id: "ab-type-data-comments",
+        },
+        0,
+    ),
+    (
+        "keynote",
+        Message {
+            message_id: "ab-type-data-keynote",
+        },
+        1,
+    ),
+    (
+        "ifc_predefined_type",
+        Message {
+            message_id: "ab-type-data-ifc-predefined",
+        },
+        1,
+    ),
+    (
+        et::FIRE_RATING_FIELD,
+        Message {
+            message_id: "ab-type-data-fire-rating",
+        },
+        2,
+    ),
+    (
+        et::COST_FIELD,
+        Message {
+            message_id: "ab-type-data-cost",
+        },
+        3,
+    ),
+];
+const DATA: Message = Message {
+    message_id: "ab-types-data",
+};
+const DATA_SEARCH: Message = Message {
+    message_id: "ab-types-data-search",
+};
+const DATA_SORTED: Message = Message {
+    message_id: "ab-types-data-az",
+};
+const ASSEMBLY_CODE: Message = Message {
+    message_id: "ab-type-data-assembly-code",
+};
+
+/// The identity data of the type: searched by label, in foldable groups or from A to Z. The
+/// assembly code is the classification of the type, set by its own command.
+fn type_data(
+    ui: &mut Ui,
+    snapshot: &Snapshot,
+    localize: &dyn Localize,
+    id: ObjectId,
+    values: &mut [String],
+) {
+    let state = egui::Id::unique("archbuilder-types-data-view");
+    let (mut search, mut sorted): (String, bool) =
+        ui.data_mut(|d| d.get_temp(state)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        let label = ui.label(say(localize, &DATA_SEARCH, &[])).id;
+        let width = ui.spacing().interact_size.x * 3.0;
+        ui.add(kit::edit(&mut search).desired_width(width))
+            .labelled_by(label);
+        ui.checkbox(&mut sorted, say(localize, &DATA_SORTED, &[]));
+    });
+    ui.data_mut(|d| d.insert_temp(state, (search.clone(), sorted)));
+    let wanted = search.trim().to_lowercase();
+    let mut rows: Vec<(String, &str, usize, &mut String)> = DATA_ROWS
+        .iter()
+        .zip(values)
+        .map(|((field, label, group), value)| (say(localize, label, &[]), *field, *group, value))
+        .filter(|(label, ..)| label.to_lowercase().contains(&wanted))
+        .collect();
+    let codes = archbuilder_model::classification::all(snapshot);
+    let own = id.to_string();
+    let code = codes
+        .iter()
+        .filter(|c| c.of == own)
+        .map(|c| format!("{} {}", c.system, c.code))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let assembly = say(localize, &ASSEMBLY_CODE, &[]);
+    let coded = !code.is_empty() && assembly.to_lowercase().contains(&wanted);
+    let notes = archbuilder_model::keynote::all(snapshot);
+    let row = |ui: &mut Ui, label: &str, field: &str, value: &mut String| {
+        if field != "keynote" || notes.is_empty() {
+            text_field(ui, label, value);
+            return;
+        }
+        kit::field(ui, label, |ui, label| {
+            kit::combo("archbuilder-types-keynote")
+                .selected_text(value.clone())
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(value, String::new(), "");
+                    for note in notes.iter().take(MAX_LISTED) {
+                        let shown = format!("{} {}", note.key, note.text);
+                        ui.selectable_value(value, note.key.clone(), shown);
+                    }
+                })
+                .response
+                .labelled_by(label);
+        });
+    };
+    if sorted {
+        rows.sort_by_key(|(label, ..)| label.to_lowercase());
+        for (label, field, _, value) in rows {
+            row(ui, &label, field, value);
+        }
+        if coded {
+            kit::note(ui, &format!("{assembly}: {code}"));
+        }
+        return;
+    }
+    for (group, title) in DATA_GROUPS.iter().enumerate() {
+        let coded = coded && group == 1;
+        if !coded && rows.iter().all(|(_, _, g, _)| *g != group) {
+            continue;
+        }
+        egui::CollapsingHeader::new(say(localize, title, &[]))
+            .id_salt(("archbuilder-types-data", group))
+            .default_open(true)
+            .open((!wanted.is_empty()).then_some(true))
+            .show(ui, |ui| {
+                for (label, field, _, value) in rows.iter_mut().filter(|r| r.2 == group) {
+                    row(ui, label, field, value);
+                }
+                if coded {
+                    kit::note(ui, &format!("{assembly}: {code}"));
+                }
+            });
+    }
+}
+
 pub(crate) fn say(
     localize: &dyn Localize,
     message: &Message,
@@ -447,6 +638,8 @@ struct Draft {
     /// Roof types: how the eave ends are cut, and the fascia depth in millimeters as typed.
     rafter_cut: RafterCut,
     fascia: String,
+    /// The type data as typed, in the order of [`DATA_ROWS`].
+    data: Vec<String>,
 }
 
 fn mm(meters: f64) -> String {
@@ -485,6 +678,10 @@ impl Draft {
             sashes: None,
             rafter_cut: RafterCut::Plumb,
             fascia: mm(EaveCut::default().fascia_depth),
+            data: DATA_ROWS
+                .iter()
+                .map(|(field, ..)| et::data(snapshot, &object, field))
+                .collect(),
         };
         if kind == TypeKind::Roof {
             let cut = EaveCut::from_values(&object.values);
@@ -572,7 +769,18 @@ impl Draft {
         };
         if kind == TypeKind::Family {
             // Only the name is edited here.
-        } else if kind.layered() {
+            return Ok(params);
+        }
+        map.insert(
+            "data".into(),
+            DATA_ROWS
+                .iter()
+                .zip(&self.data)
+                .map(|((field, ..), value)| ((*field).to_owned(), value.clone().into()))
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+        );
+        if kind.layered() {
             let layers = self.layers(localize)?;
             map.insert(
                 "layers".into(),
@@ -1357,6 +1565,11 @@ impl TypePanel {
                         };
                         let door = kind == TypeKind::Door;
                         crate::sash_panel::edit(ui, localize, &mut draft.sashes, outer, door);
+                    });
+                }
+                if kind != TypeKind::Family {
+                    kit::section(ui, "types-data", &say(localize, &DATA, &[]), |ui| {
+                        type_data(ui, &snapshot, localize, id, &mut draft.data);
                     });
                 }
             });
