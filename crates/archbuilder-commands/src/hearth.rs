@@ -372,6 +372,7 @@ fn outward(points: &[P], by: f64) -> Vec<P> {
         .collect()
 }
 
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn pool(ctx: &mut Context<'_>, p: CreatePool) -> Result<PoolCreated> {
     let storey = crate::wall::storey_for(ctx, p.storey)?.id;
     let snapshot = ctx.snapshot().clone();

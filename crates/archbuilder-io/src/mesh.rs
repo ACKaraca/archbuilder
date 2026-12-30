@@ -1290,6 +1290,7 @@ pub(crate) fn model_mesh(snapshot: &Snapshot, limits: &Limits) -> Result<TriMesh
 /// `ab.io.mesh_unit_unsupported` for glTF in another unit than meters, `ab.io.mesh_empty` when
 /// no element has a body to write, and the `io.mesh.*` codes and `base.cancelled` of the writers.
 #[allow(clippy::too_many_lines, reason = "collect, report, write: one pass")]
+#[allow(clippy::cognitive_complexity, reason = "one step after the other")]
 pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExport> {
     if options.format.is_gltf() && options.unit != Unit::Meter {
         return Err(Error::new(crate::error::codes::MESH_UNIT_UNSUPPORTED));

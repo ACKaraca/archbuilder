@@ -232,6 +232,7 @@ pub(super) fn rename_label() -> &'static str {
 /// The command a typed word names that is not a command of the tools, with its arguments.
 /// The words of the model views: a visual style, a new saved 3D view, saving the camera and the
 /// section box.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
     Some(match (first, rest) {
         ("display" | "gosterim" | "gösterim", []) => Intent::new(ui::VIEW_DISPLAY),

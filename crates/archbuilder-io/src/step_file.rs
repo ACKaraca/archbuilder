@@ -2,6 +2,7 @@
 //! a solid with plane faces, a body that is not closed is a surface, and each has its name and its
 //! color. Triangles in one plane are one face.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
@@ -303,10 +304,10 @@ fn body(file: &mut File, points: &[Point3], body: &Body, name: &str) -> usize {
                     *curve
                 } else {
                     for v in [low, high] {
-                        if !corners.contains_key(&v) {
+                        if let Entry::Vacant(corner) = corners.entry(v) {
                             let at = file.point(points[v]);
                             let vertex = file.add(&format!("VERTEX_POINT('',#{at})"));
-                            corners.insert(v, (at, vertex));
+                            corner.insert((at, vertex));
                         }
                     }
                     let (from, to) = (corners[&low], corners[&high]);

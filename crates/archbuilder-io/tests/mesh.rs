@@ -2,6 +2,7 @@
 
 #![allow(
     clippy::unwrap_used,
+    clippy::panic,
     clippy::too_many_lines,
     clippy::cognitive_complexity,
     clippy::cast_possible_truncation,
