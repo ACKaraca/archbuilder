@@ -592,7 +592,8 @@ pub fn next_item_order(snapshot: &Snapshot, sheet: ObjectId) -> i64 {
         .iter()
         .map(|(_, i)| i.order)
         .max()
-        .map_or(1, |o| o.saturating_add(1))
+        // Never 0 or less: that is the place of a file under the views.
+        .map_or(1, |o| o.saturating_add(1).max(1))
 }
 
 /// The rules of a sheet item that one record cannot hold: a schedule item shows a schedule and a
