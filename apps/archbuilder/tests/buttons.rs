@@ -197,18 +197,27 @@ fn no_button_of_the_command_tabs_is_refused_for_missing_parameters() {
             _ => None,
         })
         .collect();
-    let mut dead = Vec::new();
-    for line in lines {
-        let mut ui = Ui::new("dead-buttons");
-        ui.draw_walls();
-        ui.line(&line);
-        // A prompt derived from the parameters ("Enter center.") takes no click; a path is typed.
-        let prompt = ui.prompt();
-        let derived = prompt.starts_with("Enter ") && prompt != "Enter path.";
-        if derived || ui.labels().contains("parameter values are not valid") {
-            dead.push(line);
+    // A window for each button takes long, so four go beside each other.
+    let refused = &|part: usize| {
+        let mut dead = Vec::new();
+        for line in lines.iter().skip(part).step_by(4) {
+            let mut ui = Ui::new(&format!("dead-buttons-{part}"));
+            ui.draw_walls();
+            ui.line(line);
+            // A prompt derived from the parameters ("Enter center.") takes no click; a path is
+            // typed.
+            let prompt = ui.prompt();
+            let derived = prompt.starts_with("Enter ") && prompt != "Enter path.";
+            if derived || ui.labels().contains("parameter values are not valid") {
+                dead.push(line.clone());
+            }
         }
-    }
+        dead
+    };
+    let dead: Vec<String> = std::thread::scope(|s| {
+        let parts: Vec<_> = (0..4).map(|k| s.spawn(move || refused(k))).collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+    });
     assert!(dead.is_empty(), "buttons that are refused: {dead:?}");
 }
 

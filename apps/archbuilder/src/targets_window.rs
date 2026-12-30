@@ -12,6 +12,7 @@ use arc_doc::Snapshot;
 use arc_ui::Intent;
 use arc_ui::egui::{self, RichText, Ui, Vec2};
 use archbuilder_commands::targets::SET_TARGETS;
+use archbuilder_model::code_needs::{self, Needs, Usage};
 use archbuilder_model::land_shares::{self, Entry, Land, Share};
 use archbuilder_model::names::fold;
 use archbuilder_model::targets::{self, Found, Line, Ratios, Targets, Unit};
@@ -174,6 +175,51 @@ const SHARES_EXTRAS: Message = Message {
 const SHARES_FACTOR: Message = Message {
     message_id: "ab-targets-shares-factor",
 };
+const NEEDS: Message = Message {
+    message_id: "ab-targets-needs",
+};
+const NEEDS_USE: Message = Message {
+    message_id: "ab-targets-needs-use",
+};
+const NEEDS_STALLS: Message = Message {
+    message_id: "ab-targets-needs-stalls",
+};
+const NEEDS_HAS: Message = Message {
+    message_id: "ab-targets-needs-has",
+};
+const NEEDS_PARKING: Message = Message {
+    message_id: "ab-targets-needs-parking",
+};
+const NEEDS_CHARGING: Message = Message {
+    message_id: "ab-targets-needs-charging",
+};
+const NEEDS_SHELTER: Message = Message {
+    message_id: "ab-targets-needs-shelter",
+};
+const NEEDS_AREA: Message = Message {
+    message_id: "ab-targets-needs-area",
+};
+const NEEDS_NONE: Message = Message {
+    message_id: "ab-targets-needs-none",
+};
+const NEEDS_PEOPLE: Message = Message {
+    message_id: "ab-targets-needs-people",
+};
+const NEEDS_LARGE: Message = Message {
+    message_id: "ab-targets-needs-large",
+};
+const NEEDS_LOW: Message = Message {
+    message_id: "ab-targets-needs-low",
+};
+const NEEDS_USES: Message = Message {
+    message_id: "ab-targets-needs-uses",
+};
+const NEEDS_TOLD: Message = Message {
+    message_id: "ab-targets-needs-told",
+};
+const NEEDS_HINT: Message = Message {
+    message_id: "ab-targets-needs-hint",
+};
 const RUNNING: Message = Message {
     message_id: "ab-performance-running",
 };
@@ -190,14 +236,18 @@ struct Figures {
     ratios: Ratios,
     units: Vec<Unit>,
     program: Vec<Found>,
+    needs: Needs,
 }
 
 impl Figures {
     fn of(snapshot: &Snapshot) -> Self {
         let targets = Targets::of(snapshot);
+        let ratios = targets::ratios(snapshot, &targets);
+        let units = targets::units(snapshot);
         Self {
-            ratios: targets::ratios(snapshot, &targets),
-            units: targets::units(snapshot),
+            needs: code_needs::of(snapshot, &units, &ratios, &targets.land),
+            ratios,
+            units,
             program: targets::program(snapshot, &targets),
             targets,
         }
@@ -210,6 +260,7 @@ enum Tab {
     Ratios,
     Program,
     Shares,
+    Needs,
 }
 
 struct Window {
@@ -315,6 +366,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                         (Tab::Ratios, &RATIOS),
                         (Tab::Program, &PROGRAM),
                         (Tab::Shares, &SHARES),
+                        (Tab::Needs, &NEEDS),
                     ] {
                         ui.selectable_value(&mut w.tab, tab, say.text(name));
                     }
@@ -336,6 +388,12 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                     Tab::Shares => {
                         if let Some(figures) = figures {
                             shares(ui, &snapshot, &figures.units, &mut w.edited.land, &say);
+                        }
+                    }
+                    Tab::Needs => {
+                        if let Some(figures) = figures {
+                            let turkish = cx.language.starts_with("tr");
+                            needs(ui, figures, &mut w.edited.land, turkish, &say);
                         }
                     }
                     Tab::Ratios => {
@@ -386,6 +444,7 @@ fn keep(targets: &Targets) -> Intent {
                 "factor": u.factor,
                 "extras": u.extras,
                 "common": u.common,
+                "usage": u.usage,
             })
         })
         .collect();
@@ -709,6 +768,104 @@ fn shares(ui: &mut Ui, snapshot: &Snapshot, units: &[Unit], land: &mut Land, say
         let lines: Vec<String> = found.iter().map(line).collect();
         ui.ctx().copy_text(lines.join("\n"));
     }
+}
+
+/// What the building needs for its cars and its people, with the use of every unit in the fields.
+fn needs(ui: &mut Ui, f: &Figures, land: &mut Land, turkish: bool, say: &Say<'_>) {
+    let n = &f.needs;
+    if n.rows.is_empty() {
+        kit::note(ui, &say.text(&SHARES_NONE));
+        return;
+    }
+    let count = |v: usize| v.to_string();
+    let rows: Vec<_> = (n.rows.iter())
+        .map(|r| {
+            let numbers = [
+                ("units", count(r.units)),
+                ("area", say.number(r.gross, 1)),
+                ("stalls", count(r.stalls)),
+            ];
+            let name = r.usage.name(turkish).to_owned();
+            (name, say.with(&NEEDS_USE, &numbers))
+        })
+        .collect();
+    list(ui, "targets-needs", &rows);
+    let numbers = [("needed", count(n.stalls)), ("has", count(n.has_stalls))];
+    figure(
+        ui,
+        &say.text(&NEEDS_STALLS),
+        say.with(&NEEDS_HAS, &numbers),
+        n.has_stalls < n.stalls,
+    );
+    let numbers = [("area", say.number(n.parking_area, 0))];
+    kit::note(ui, &say.with(&NEEDS_PARKING, &numbers));
+    if n.charging > 0 {
+        let numbers = [("charging", count(n.charging))];
+        kit::note(ui, &say.with(&NEEDS_CHARGING, &numbers));
+    }
+    if let Some(s) = &n.shelter {
+        let numbers = [
+            ("needed", say.number(s.area, 0)),
+            ("has", say.number(n.has_shelter, 1)),
+        ];
+        let text = say.with(&NEEDS_AREA, &numbers);
+        figure(ui, &say.text(&NEEDS_SHELTER), text, n.has_shelter < s.area);
+        let numbers = [
+            ("people", count(s.people)),
+            ("toilets", count(s.toilets)),
+            ("air", say.number(s.air, 0)),
+        ];
+        kit::note(ui, &say.with(&NEEDS_PEOPLE, &numbers));
+        if s.large {
+            kit::note(ui, &say.text(&NEEDS_LARGE));
+        }
+        if let Some(low) = n.low {
+            let height = [("height", say.number(low, 2))];
+            kit::note(ui, &say.with(&NEEDS_LOW, &height));
+        }
+    } else {
+        kit::note(ui, &say.text(&NEEDS_NONE));
+    }
+    kit::fold(ui, "targets-uses", &say.text(&NEEDS_USES), false, |ui| {
+        uses(ui, &f.units, land, turkish, say)
+    });
+    kit::note(ui, &say.text(&NEEDS_HINT));
+}
+
+/// A field with the use of every unit.
+fn uses(ui: &mut Ui, units: &[Unit], land: &mut Land, turkish: bool, say: &Say<'_>) {
+    egui::ScrollArea::vertical()
+        .max_height(arc_ui::theme::tokens(ui).metrics.row_height * 8.0)
+        .show(ui, |ui| {
+            for unit in units.iter().filter(|u| !u.name.is_empty()) {
+                let mut entry = land.entry(&unit.name);
+                if entry.common {
+                    continue;
+                }
+                let (_, told) = code_needs::usage_of(land, &unit.name);
+                let name = |usage: Usage| {
+                    if usage == Usage::Auto {
+                        let told = told.name(turkish).to_owned();
+                        say.with(&NEEDS_TOLD, &[("usage", told)])
+                    } else {
+                        usage.name(turkish).to_owned()
+                    }
+                };
+                let before = entry.usage;
+                kit::field(ui, &unit.name, |ui, _| {
+                    kit::combo(("targets-use", &unit.name))
+                        .selected_text(name(before))
+                        .show_ui(ui, |ui| {
+                            for usage in Usage::ALL {
+                                ui.selectable_value(&mut entry.usage, usage, name(usage));
+                            }
+                        });
+                });
+                if entry.usage != before {
+                    land.keep(entry);
+                }
+            }
+        });
 }
 
 /// The fields of a unit; what they hold after a change.

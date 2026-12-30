@@ -75,6 +75,9 @@ const HEAT_AIR: Message = Message {
 const PLACE: Message = Message {
     message_id: "ab-plant-place",
 };
+const PIPES: Message = Message {
+    message_id: "ab-plant-pipes",
+};
 const PLACE_HINT: Message = Message {
     message_id: "ab-plant-place-hint",
 };
@@ -88,6 +91,8 @@ struct Window {
     /// The people typed; zero takes those the rooms tell.
     people: f64,
     room: Option<ObjectId>,
+    /// Whether the machines are joined with pipes.
+    pipes: bool,
     worked: Worked<Basis>,
 }
 
@@ -97,6 +102,7 @@ thread_local! {
         wanted: Wanted::default(),
         people: 0.0,
         room: None,
+        pipes: true,
         worked: Worked::new(),
     });
 }
@@ -139,6 +145,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                     wanted,
                     people,
                     room,
+                    pipes,
                     worked,
                     ..
                 } = w;
@@ -151,7 +158,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
                     return;
                 };
                 tall(ui, |ui| {
-                    made = body(ui, basis, (wanted, people, room), &say);
+                    made = body(ui, basis, (wanted, people, room, pipes), &say);
                 });
             });
         w.open = stays;
@@ -169,7 +176,7 @@ fn number(ui: &mut Ui, title: &str, value: &mut f64, range: (f64, f64), speed: f
 fn body(
     ui: &mut Ui,
     basis: &Basis,
-    (wanted, people, room): (&mut Wanted, &mut f64, &mut Option<ObjectId>),
+    (wanted, people, room, pipes): (&mut Wanted, &mut f64, &mut Option<ObjectId>, &mut bool),
     say: &Say<'_>,
 ) -> Option<Action> {
     let chosen = basis
@@ -244,7 +251,7 @@ fn body(
         }
     }
     ui.separator();
-    let made = place(ui, chosen.map(|r| r.id), wanted, &plant, say);
+    let made = place(ui, chosen.map(|r| r.id), wanted, &plant, pipes, say);
     kit::note(ui, &say.text(&LIMITS));
     made
 }
@@ -294,8 +301,10 @@ fn place(
     room: Option<ObjectId>,
     wanted: &Wanted,
     plant: &Plant,
+    pipes: &mut bool,
     say: &Say<'_>,
 ) -> Option<Action> {
+    ui.checkbox(pipes, say.text(&PIPES));
     let some = plant.water.is_some() || plant.heating.is_some();
     let clicked = kit::primary(ui, &say.text(&PLACE), some && room.is_some())
         .on_hover_text(say.text(&PLACE_HINT))
@@ -309,7 +318,8 @@ fn place(
         .with("pressure", wanted.pressure)
         .with("winter", wanted.winter)
         .with("water", wanted.water)
-        .with("heating", wanted.heating);
+        .with("heating", wanted.heating)
+        .with("pipes", *pipes);
     if let Some(people) = wanted.people {
         intent = intent.with("people", people);
     }

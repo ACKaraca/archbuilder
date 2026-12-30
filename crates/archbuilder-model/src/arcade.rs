@@ -1,7 +1,10 @@
-//! Arcades: a row of columns with arches between them, and a flat roof behind it for a portico.
+//! Arcades: a row of columns with arches between them, straight or along a part of a circle, and a
+//! flat roof behind it for a portico.
 //! Its width runs along x, its front lies at y = 0 and it is built in meters.
 
 use serde::{Deserialize, Serialize};
+
+use crate::bend::Bend;
 
 /// The lengths between the middles of the outer columns.
 pub const LENGTH_RANGE: (f64, f64) = (1.0, 200.0);
@@ -61,6 +64,10 @@ pub struct Arcade {
     pub crown: f64,
     /// The depth of the roof behind it; 0 for none.
     pub cover: f64,
+    /// The radius of the circle the middles of the columns lie on, whose own middle is before the
+    /// arcade, or behind it when negative; 0 for a straight one.
+    #[serde(default)]
+    pub curve: f64,
 }
 
 impl Default for Arcade {
@@ -74,6 +81,7 @@ impl Default for Arcade {
             spring: 2.2,
             crown: 0.4,
             cover: 0.0,
+            curve: 0.0,
         }
     }
 }
@@ -89,22 +97,18 @@ pub enum Part {
     Roof,
 }
 
-/// A body: an outline moved along an axis.
+/// A body: an outline moved along a line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
     /// What it belongs to.
     pub part: Part,
-    /// Whether the outline lies flat, as x and y, and rises; else it stands, as x and z, and goes
-    /// back.
-    pub flat: bool,
+    /// `None` for an outline that lies flat, as x and y, and rises; else it stands, as the way
+    /// along the direction from the point, and z, and goes back to the left of it.
+    pub stands: Option<(P, P)>,
     /// The outline.
     pub outline: Vec<P>,
     /// From where to where it goes.
     pub span: P,
-}
-
-fn square(x: P, y: P) -> Vec<P> {
-    vec![[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]]
 }
 
 impl Arcade {
@@ -113,7 +117,17 @@ impl Arcade {
     pub fn bay(&self) -> f64 {
         #[allow(clippy::cast_precision_loss, reason = "at most forty")]
         let bays = self.bays.max(1) as f64;
-        self.length / bays
+        if self.curve == 0.0 {
+            return self.length / bays;
+        }
+        let half = (self.length / 2.0 / self.curve.abs()).min(1.0).asin();
+        2.0 * self.curve.abs() * (half / bays).sin()
+    }
+
+    /// The line of the middles of the columns; `None` when the radius is too small.
+    fn line(&self) -> Option<Bend> {
+        let s = self.size / 2.0;
+        Bend::new([s, s], [s + self.length, s], self.curve)
     }
 
     /// The clear width of an arch.
@@ -140,7 +154,7 @@ impl Arcade {
         self.spring + self.rise() + self.crown
     }
 
-    /// Its width and its depth.
+    /// Its width and its depth, of a straight one of its length.
     #[must_use]
     pub fn plan(&self) -> P {
         [self.length + self.size, self.size + self.cover]
@@ -157,10 +171,15 @@ impl Arcade {
             && within(self.crown, CROWN_RANGE)
             && within(self.cover, COVER_RANGE)
             && self.clear() >= LEAST
+            && self.line().is_some()
+            // Something is left of the circle inside the arcade.
+            && (self.curve == 0.0
+                || self.curve.abs() - self.size / 2.0 - if self.curve < 0.0 { self.cover } else { 0.0 }
+                    >= LEAST)
     }
 
     /// The under side of an arch over `clear`, from its left end to its right one.
-    fn curve(&self) -> Vec<P> {
+    fn arch_line(&self) -> Vec<P> {
         let (c, rise) = (self.clear(), self.rise());
         // The middle and the radius of the circle its left half is a part of.
         let (middle, down, radius) = match self.arch {
@@ -189,26 +208,32 @@ impl Arcade {
     pub fn bodies(&self) -> Vec<Body> {
         let (s, spring, top) = (self.size, self.spring, self.height());
         let mut out = Vec::new();
+        let Some(line) = self.line() else {
+            return out;
+        };
         let mut flat = |part, outline, span| {
             out.push(Body {
                 part,
-                flat: true,
+                stands: None,
                 outline,
                 span,
             });
         };
         #[allow(clippy::cast_precision_loss, reason = "at most forty")]
-        let middles: Vec<f64> = (0..=self.bays)
-            .map(|k| s / 2.0 + self.bay() * k as f64)
+        let middles: Vec<(P, P)> = (0..=self.bays)
+            .map(|k| line.at(line.length() * k as f64 / self.bays.max(1) as f64))
             .collect();
-        for x in &middles {
-            let whole = square([x - s / 2.0, x + s / 2.0], [0.0, s]);
+        for (m, a) in &middles {
+            let h = s / 2.0;
+            let whole: Vec<P> = [[-h, -h], [h, -h], [h, h], [-h, h]]
+                .map(|[x, y]| [m[0] + a[0] * x - a[1] * y, m[1] + a[1] * x + a[0] * y])
+                .to_vec();
             if self.round {
                 let foot = (s * 0.4).min(spring * 0.2);
                 let r = s * 0.42;
                 let ring = (0..SIDES).map(|k| {
                     let t = std::f64::consts::TAU * f64::from(k) / f64::from(SIDES);
-                    [x + r * t.cos(), s / 2.0 + r * t.sin()]
+                    [m[0] + r * t.cos(), m[1] + r * t.sin()]
                 });
                 flat(Part::Column, whole.clone(), [0.0, foot]);
                 flat(Part::Column, ring.collect(), [foot, spring - foot]);
@@ -218,25 +243,31 @@ impl Arcade {
             }
         }
         if self.cover > 0.0 {
-            let [w, d] = self.plan();
-            flat(Part::Roof, square([0.0, w], [0.0, d]), [top, top + SLAB]);
+            let (from, to) = (-s / 2.0, line.length() + s / 2.0);
+            let mut outline = line.way(from, to, -s / 2.0);
+            outline.extend(line.way(to, from, s / 2.0 + self.cover));
+            flat(Part::Roof, outline, [top, top + SLAB]);
         }
         let last = self.bays.saturating_sub(1);
+        let bay = self.bay();
         for (k, pair) in middles.windows(2).enumerate() {
-            // The outer arches reach to the ends of the outer columns.
-            let left = if k == 0 { pair[0] - s / 2.0 } else { pair[0] };
-            let right = if k == last {
-                pair[1] + s / 2.0
-            } else {
-                pair[1]
-            };
+            let (m, n) = (pair[0].0, pair[1].0);
+            let a = [(n[0] - m[0]) / bay, (n[1] - m[1]) / bay];
+            // The outer arches reach to the ends of the outer columns, the others until their
+            // outer edges meet over a column.
+            let turn = a[0] * pair[0].1[0] + a[1] * pair[0].1[1];
+            let meet = s / 2.0 * (1.0 - turn * turn).max(0.0).sqrt() / turn.max(0.1);
+            let left = if k == 0 { -s / 2.0 } else { -meet };
+            let right = bay + if k == last { s / 2.0 } else { meet };
             let mut outline = vec![[left, spring]];
-            let from = pair[0] + s / 2.0;
-            outline.extend(self.curve().iter().map(|p| [from + p[0], spring + p[1]]));
+            let arch = self.arch_line().into_iter();
+            outline.extend(arch.map(|p| [s / 2.0 + p[0], spring + p[1]]));
             outline.extend([[right, spring], [right, top], [left, top]]);
+            // It begins at the front.
+            let foot = [m[0] + a[1] * s / 2.0, m[1] - a[0] * s / 2.0];
             out.push(Body {
                 part: Part::Wall,
-                flat: false,
+                stands: Some((foot, a)),
                 outline,
                 span: [0.0, s],
             });
@@ -258,7 +289,7 @@ mod tests {
                 ..Arcade::default()
             };
             assert!(a.valid());
-            let curve = a.curve();
+            let curve = a.arch_line();
             let near = |p: P, q: P| {
                 assert!(
                     (p[0] - q[0]).abs() < 1.0e-9 && (p[1] - q[1]).abs() < 1.0e-9,
@@ -282,5 +313,43 @@ mod tests {
             ..Arcade::default()
         };
         assert!(!tight.valid());
+    }
+
+    #[test]
+    fn a_curved_arcade_keeps_its_ends() {
+        for curve in [6.0, -6.0] {
+            let a = Arcade {
+                curve,
+                bays: 6,
+                cover: 2.0,
+                ..Arcade::default()
+            };
+            assert!(a.valid());
+            let bodies = a.bodies();
+            // The first and the last column stand where those of a straight one do.
+            let middle = |b: &Body| {
+                let n = f64::from(u32::try_from(b.outline.len()).unwrap_or(1));
+                [0, 1].map(|i| b.outline.iter().map(|p| p[i]).sum::<f64>() / n)
+            };
+            let columns: Vec<P> = bodies
+                .iter()
+                .filter(|b| b.part == Part::Column)
+                .map(middle)
+                .collect();
+            let ends = [columns[0], columns[columns.len() - 1]];
+            for (got, x) in ends.iter().zip([0.2, 9.2]) {
+                assert!((got[0] - x).abs() < 1.0e-9 && (got[1] - 0.2).abs() < 1.0e-9);
+            }
+            // It bulges back with the middle of the circle before it, and forth otherwise.
+            assert!((columns[9][1] - 0.2) * curve > 0.0);
+            let walls = bodies.iter().filter(|b| b.stands.is_some()).count();
+            assert_eq!(walls, 6);
+        }
+        let deep = Arcade {
+            curve: -5.0,
+            cover: 5.0,
+            ..Arcade::default()
+        };
+        assert!(!deep.valid());
     }
 }

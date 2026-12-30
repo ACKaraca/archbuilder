@@ -80,7 +80,7 @@ impl Page {
         self.items.iter().any(|(_, i)| {
             matches!(
                 i.kind,
-                ItemKind::Schedule | ItemKind::SingleLine | ItemKind::Risers
+                ItemKind::Schedule | ItemKind::SingleLine | ItemKind::Risers | ItemKind::Programme
             )
         })
     }

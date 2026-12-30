@@ -385,6 +385,9 @@ pub fn build_pictorial(
     view: &Arc<Object>,
     cancel: &Cancel,
 ) -> Option<Arc<ViewResult>> {
+    if let Some(seen) = crate::design_option::seen_by(snapshot, view.id) {
+        return build_pictorial(&seen, view, cancel);
+    }
     let settings = crate::model_view::effective(snapshot, view).filter(|v| !v.is_drawing())?;
     let source = source_of(snapshot, view, settings.scale);
     let key = Filter::default().key();

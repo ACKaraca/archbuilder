@@ -619,6 +619,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-low-voltage-nothing",
     };
+    /// No stack or downpipe ends at the ground of a building.
+    pub const NO_OUTLET: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_outlet",
+        category: Category::Conflict,
+        message_id: "ab-cmd-no-outlet",
+    };
     /// No gutter lacks a downpipe, or none can be given one.
     pub const NO_DOWNPIPE: ErrorCode = ErrorCode {
         code: "ab.cmd.no_downpipe",

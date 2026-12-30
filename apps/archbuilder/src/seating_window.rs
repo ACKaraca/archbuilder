@@ -7,6 +7,7 @@ use arc_app::shell::{Action, PanelContext};
 use arc_ui::Intent;
 use arc_ui::egui::{self, Pos2, Sense, Shape, Stroke, Ui, Vec2};
 use archbuilder_commands::seating::SEATING_PLACE;
+use archbuilder_model::bend::RADIUS_RANGE;
 use archbuilder_model::seating::{self, Finding, Kind, Plan, Wanted};
 use archbuilder_model::units;
 use serde_json::json;
@@ -52,6 +53,15 @@ const BETWEEN: Message = Message {
 };
 const ENDS: Message = Message {
     message_id: "ab-seating-ends",
+};
+const CURVE: Message = Message {
+    message_id: "ab-seating-curve",
+};
+const CURVE_HINT: Message = Message {
+    message_id: "ab-seating-curve-hint",
+};
+const TIGHT: Message = Message {
+    message_id: "ab-seating-tight",
 };
 const OPEN_BELOW: Message = Message {
     message_id: "ab-seating-open-below",
@@ -146,11 +156,17 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
     });
 }
 
-fn number(ui: &mut Ui, title: &str, value: &mut f64, range: (f64, f64), speed: f64) {
+fn number(
+    ui: &mut Ui,
+    title: &str,
+    value: &mut f64,
+    range: (f64, f64),
+    speed: f64,
+) -> egui::Response {
     kit::field(ui, title, |ui, label| {
         let field = kit::number(value).range(range.0..=range.1).speed(speed);
-        ui.add(field.max_decimals(2)).labelled_by(label);
-    });
+        ui.add(field.max_decimals(2)).labelled_by(label)
+    })
 }
 
 fn count(ui: &mut Ui, title: &str, value: &mut usize, range: (usize, usize)) {
@@ -172,6 +188,14 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
         }
     });
     number(ui, &say.text(&WIDTH), &mut of.width, (1.0, 200.0), 0.1);
+    number(
+        ui,
+        &say.text(&CURVE),
+        &mut of.curve,
+        (0.0, RADIUS_RANGE.1),
+        0.1,
+    )
+    .on_hover_text(say.text(&CURVE_HINT));
     count(ui, &say.text(&ROWS), &mut of.rows, (1, 80));
     number(ui, &say.text(&DEPTH), &mut of.depth, (0.6, 3.0), 0.01);
     number(
@@ -196,6 +220,10 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
     ui.checkbox(&mut w.open_below, say.text(&OPEN_BELOW));
     ui.checkbox(&mut w.guards, say.text(&GUARDS));
     ui.separator();
+    if !of.valid() {
+        let error = arc_ui::theme::tokens(ui).colors.error;
+        ui.colored_label(error, say.text(&TIGHT));
+    }
     let plan = seating::plan(of);
     section(ui, of, &plan, say);
     let seats = [
@@ -224,7 +252,7 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
         };
         ui.colored_label(error, say.text(line));
     }
-    let clicked = kit::primary(ui, &say.text(&PLACE), !plan.seats.is_empty())
+    let clicked = kit::primary(ui, &say.text(&PLACE), of.valid() && !plan.seats.is_empty())
         .on_hover_text(say.text(&PLACE_HINT))
         .clicked();
     kit::note(ui, &say.text(&LIMITS));
@@ -250,6 +278,7 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
                         "aisle": of.aisle,
                         "between": of.between,
                         "end_aisles": of.ends,
+                        "curve": of.curve,
                     }),
                 ),
         )

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use arc_base::{Error, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
 use arc_doc::{FieldPath, Value};
+use archbuilder_model::code_needs::{self, Usage};
 use archbuilder_model::land_shares::{self, Entry};
 use archbuilder_model::targets::{self, Line, Targets};
 use schemars::JsonSchema;
@@ -26,6 +27,9 @@ pub const RATIOS: &str = "archbuilder.model.ratios";
 pub const PROGRAM: &str = "archbuilder.model.program";
 /// The identifier of the report of the shares of the plot.
 pub const LAND_SHARES: &str = "archbuilder.model.land_shares";
+
+/// The identifier of the report of the parking and the shelter the building needs.
+pub const CODE_NEEDS: &str = "archbuilder.model.code_needs";
 
 /// One line of the room program.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -117,6 +121,12 @@ pub struct LandUnit {
     /// Whether it belongs to all owners together and has no share.
     #[serde(default)]
     pub common: bool,
+    /// What it is used for, for the parking and the shelter it asks for: `dwelling`, `shop`,
+    /// `market`, `office`, `restaurant`, `hall`, `school`, `dormitory`, `hospital`, `health`,
+    /// `worship`, `public`, `industry`, or `auto`, which tells it from its name.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    pub usage: Usage,
 }
 
 /// What `archbuilder.project.set_targets` returns.
@@ -174,6 +184,7 @@ fn set(ctx: &mut Context<'_>, p: SetTargets) -> Result<TargetsSet> {
             factor: u.factor.unwrap_or(1.0),
             extras: u.extras.trim().to_owned(),
             common: u.common,
+            usage: u.usage,
         };
         new.land.units = units.into_iter().map(of).collect();
     }
@@ -343,6 +354,86 @@ fn shares(ctx: &Context<'_>) -> ShareReport {
     }
 }
 
+/// The units of one use.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UsageRow {
+    /// The use.
+    #[schemars(with = "String")]
+    pub usage: Usage,
+    /// How many units.
+    pub units: usize,
+    /// Their gross area in square meters.
+    pub gross: f64,
+    /// The stalls they need.
+    pub stalls: usize,
+    /// The people the shelter counts for them.
+    pub people: usize,
+}
+
+/// The shelter a building needs.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ShelterRow {
+    /// The people it is for.
+    pub people: usize,
+    /// Its net area without toilets and kitchen, in square meters.
+    pub area: f64,
+    /// Its toilets, half of them for women.
+    pub toilets: usize,
+    /// Whether it needs a kitchen niche and a second way out.
+    pub large: bool,
+    /// The outside air of its ventilation, in cubic meters an hour.
+    pub air: f64,
+}
+
+/// What `archbuilder.model.code_needs` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct NeedsReport {
+    /// The units by use.
+    pub rows: Vec<UsageRow>,
+    /// The stalls needed.
+    pub stalls: usize,
+    /// The stalls of the model.
+    pub has_stalls: usize,
+    /// How many of the stalls need a charging point.
+    pub charging: usize,
+    /// The floor area for the stalls with the room to turn, in square meters.
+    pub parking_area: f64,
+    /// The shelter; absent when none is needed.
+    pub shelter: Option<ShelterRow>,
+    /// The net area of the rooms called a shelter, in square meters.
+    pub has_shelter: f64,
+    /// The lowest clear height of these rooms when it is too low, in meters.
+    pub low: Option<f64>,
+}
+
+fn needs(ctx: &Context<'_>) -> NeedsReport {
+    let n = code_needs::needs(ctx.snapshot());
+    NeedsReport {
+        rows: (n.rows.into_iter())
+            .map(|r| UsageRow {
+                usage: r.usage,
+                units: r.units,
+                gross: r.gross,
+                stalls: r.stalls,
+                people: r.people,
+            })
+            .collect(),
+        stalls: n.stalls,
+        has_stalls: n.has_stalls,
+        charging: n.charging,
+        parking_area: n.parking_area,
+        shelter: n.shelter.map(|s| ShelterRow {
+            people: s.people,
+            area: s.area,
+            toilets: s.toilets,
+            large: s.large,
+            air: s.air,
+        }),
+        has_shelter: n.has_shelter,
+        low: n.low,
+    }
+}
+
 /// A line of the program with what the model has of it.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ProgramRow {
@@ -460,6 +551,22 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             }
             .message_id,
             |ctx: &mut Context<'_>, _: ReportParams| Ok(shares(ctx)),
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read]),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            CODE_NEEDS,
+            Msg {
+                message_id: "ab-cmd-model-code-needs-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-model-code-needs-description",
+            }
+            .message_id,
+            |ctx: &mut Context<'_>, _: ReportParams| Ok(needs(ctx)),
         )
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read]),

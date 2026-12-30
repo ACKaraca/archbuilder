@@ -192,6 +192,8 @@ pub struct Modified {
 /// The movable objects a command works on.
 #[derive(Debug, Default)]
 pub(crate) struct Set {
+    /// The design option whose elements they are, and the one their copies go to.
+    pub(crate) option: Option<(ObjectId, ObjectId)>,
     /// The walls.
     pub(crate) walls: Vec<ObjectId>,
     /// The floors.
@@ -1268,6 +1270,9 @@ pub(crate) fn copy_set(
     }
     // The regions of the faces of a copied element are copied with it.
     crate::face::copy_regions(ctx, &snapshot, &copy_of, xf.reflects(), None)?;
+    if let Some((from, to)) = set.option {
+        crate::options::retag(ctx, &created, from, to)?;
+    }
     let meets = ensure_valid_lenient(ctx)?;
     ctx.set_selection_after(created.clone());
     Ok(Modified {

@@ -980,6 +980,8 @@ pub mod insert {
     pub const SASHES: usize = 17;
     /// What stands out from the wall around it ([`crate::surround::Surround`]).
     pub const SURROUND: usize = 18;
+    /// The rise of an arched top, which counts in the height; none for a rectangle.
+    pub const RISE: usize = 19;
 }
 
 /// Field positions of `archbuilder.wall_type` and `archbuilder.floor_type` (a floor type has the
@@ -5442,6 +5444,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![fire_rating_field()],
             vec![sashes_field()],
             vec![text_field("surround", crate::surround::MAX_BYTES).in_aspect("geometry")],
+            vec![optional_length("rise", crate::insert::RISE_RANGE)],
         ],
         _ => Vec::new(),
     }
@@ -5966,6 +5969,7 @@ mod tests {
             ("fire_rating", insert::FIRE_RATING),
             ("sashes", insert::SASHES),
             ("surround", insert::SURROUND),
+            ("rise", insert::RISE),
         ];
         let expect: [(&str, &[(&str, usize)]); 35] = [
             (

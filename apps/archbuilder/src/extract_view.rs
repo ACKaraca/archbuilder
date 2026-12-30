@@ -213,7 +213,8 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
     // A storey's extraction derives its rooms here, on the workers, so the interface finds them
     // ready (room tags, areas) instead of deriving them on its own thread.
     if spatial::type_of(snapshot, object.id).as_deref() == Some(STOREY) {
-        warm_rooms(snapshot, object.id, cancel);
+        let seen = archbuilder_model::design_option::seen_by(snapshot, object.id);
+        warm_rooms(seen.as_ref().unwrap_or(snapshot), object.id, cancel);
     }
     if !crate::plan_state::is_open_in(snapshot, object.id) {
         return Ok(Extraction::default());

@@ -4,16 +4,24 @@
 //! rooms, quantities and exports all follow the shown alternative.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use arc_base::ObjectId;
-use arc_doc::{Object, Snapshot, Value};
+use arc_doc::{Object, Snapshot, Value, WorkingSet};
 
 use crate::spatial;
 use crate::types::{MASS, OPTION, OPTION_SET, PARAMETER_HOSTS, design_option as field, option_set};
 
 /// The name of the element field.
 pub const FIELD: &str = "option";
+
+/// The named setting of a view with the options it shows in place of those the model shows.
+pub const VIEW_KEY: &str = "options";
+
+/// The snapshots kept with other options shown.
+const SEEN: usize = 6;
+type Seen = (Snapshot, Vec<ObjectId>, Snapshot);
+static SEEN_BY: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
 
 fn reference(values: &[Option<Value>], at: usize) -> Option<ObjectId> {
     match values.get(at) {
@@ -125,4 +133,59 @@ pub fn hidden_elements(snapshot: &Snapshot) -> BTreeSet<ObjectId> {
         .filter(|o| hidden(snapshot, o, &visible))
         .map(|o| o.id)
         .collect()
+}
+
+/// The options the view `view` chooses for itself, one of a set at most; the other sets follow the
+/// model.
+#[must_use]
+pub fn of_view(snapshot: &Snapshot, view: ObjectId) -> Vec<ObjectId> {
+    let Some(text) = crate::view_settings::of_view(snapshot, view, VIEW_KEY) else {
+        return Vec::new();
+    };
+    let mut found: Vec<ObjectId> = text
+        .split(',')
+        .filter_map(|id| id.parse().ok())
+        .filter(|id| spatial::type_of(snapshot, *id).as_deref() == Some(OPTION))
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// The model as `view` sees it, when the view shows other options than the model: a copy that
+/// lives beside the document, with the revision after it. `None` when both show the same.
+#[must_use]
+pub fn seen_by(snapshot: &Snapshot, view: ObjectId) -> Option<Snapshot> {
+    let mut chosen = of_view(snapshot, view);
+    if chosen.is_empty() {
+        return None;
+    }
+    let visible = visible(snapshot);
+    chosen.retain(|id| !visible.contains(id));
+    if chosen.is_empty() {
+        return None;
+    }
+    if let Ok(kept) = SEEN_BY.lock()
+        && let Some((_, _, seen)) = kept
+            .iter()
+            .find(|(of, ids, _)| of.ptr_eq(snapshot) && *ids == chosen)
+    {
+        return Some(seen.clone());
+    }
+    let mut work = WorkingSet::new(snapshot);
+    for id in &chosen {
+        let set = set_of(spatial::get(snapshot, *id)?.as_ref())?;
+        let handle = snapshot.resolve(set).ok()?;
+        let mut values = snapshot.get(handle).ok()?.values.clone();
+        *values.get_mut(option_set::SHOWN)? = Some(Value::Reference(*id));
+        work.replace_values(handle, values).ok()?;
+    }
+    let seen = work.current().clone();
+    if let Ok(mut kept) = SEEN_BY.lock() {
+        if kept.len() >= SEEN {
+            kept.remove(0);
+        }
+        kept.push((snapshot.clone(), chosen, seen.clone()));
+    }
+    Some(seen)
 }

@@ -119,7 +119,7 @@ impl Filter {
 }
 
 /// What a view is drawn from: the two passes of a storey's drawing.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Built {
     /// The document revision the drawing was resolved against.
     pub source_revision: u64,
@@ -2422,6 +2422,13 @@ pub fn build(
     filter: &Filter,
     cancel: &Cancel,
 ) -> Option<Arc<Built>> {
+    if let Some(seen) = crate::design_option::seen_by(snapshot, view.id) {
+        let built = build(&seen, view, filter, cancel)?;
+        return Some(Arc::new(Built {
+            source_revision: snapshot.revision(),
+            ..(*built).clone()
+        }));
+    }
     let settings = crate::view::settings_of(snapshot, view)?;
     let (storey, level, above) = crate::view::levels_of(snapshot, view)?;
     let range = settings.range(level, above);
@@ -2514,6 +2521,9 @@ pub fn underlay(
     view: &Arc<Object>,
     cancel: &Cancel,
 ) -> Option<Arc<ViewResult>> {
+    if let Some(seen) = crate::design_option::seen_by(snapshot, view.id) {
+        return underlay(&seen, view, cancel);
+    }
     let settings = crate::view::settings_of(snapshot, view)?;
     let (storey, level, _) = crate::view::levels_of(snapshot, view)?;
     let building = spatial::get(snapshot, storey)?.header.owner?;
@@ -2931,6 +2941,9 @@ pub fn build_vertical(
     filter: &Filter,
     cancel: &Cancel,
 ) -> Option<Arc<ViewResult>> {
+    if let Some(seen) = crate::design_option::seen_by(snapshot, view.id) {
+        return build_vertical(&seen, view, filter, cancel);
+    }
     let settings = crate::model_view::effective(snapshot, view)
         .filter(crate::model_view::ModelView::is_drawing)?;
     let building = view.header.owner?;

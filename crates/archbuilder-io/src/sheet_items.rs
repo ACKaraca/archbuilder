@@ -614,7 +614,7 @@ fn items_of(
         Kind::Schedule => schedule_items(snapshot, fonts, id, item, separator, texts, notes),
         Kind::NorthArrow => north_arrow_items(snapshot, fonts, id, item, notes),
         Kind::ScaleBar => scale_bar_items(snapshot, fonts, id, item, separator, notes),
-        Kind::SingleLine | Kind::Risers | Kind::Isometric => {
+        Kind::SingleLine | Kind::Risers | Kind::Isometric | Kind::Programme => {
             single_line_items(snapshot, fonts, id, item, notes)
         }
         Kind::Keynotes => keynote_items(snapshot, fonts, id, item, texts.0, notes),
@@ -715,6 +715,7 @@ pub fn default_position(
         | Kind::Figures
         | Kind::Columns
         | Kind::Road
+        | Kind::Programme
         | Kind::Payment => (BORDER + 5.0, height - BORDER - 5.0),
         Kind::Keynotes => (
             width - BORDER - 5.0 - archbuilder_model::keynote::DEFAULT_WIDTH,

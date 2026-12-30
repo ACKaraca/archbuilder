@@ -1,17 +1,20 @@
 //! Arcades and surrounds: `archbuilder.arcade.create` builds a row of columns with arches
 //! ([`archbuilder_model::arcade`]) along a line, `archbuilder.arcade.change` gives it another
 //! design, and `archbuilder.insert.surround` puts a surround around doors and windows
-//! ([`archbuilder_model::surround`]) or takes it away.
+//! ([`archbuilder_model::surround`]) or takes it away. `archbuilder.insert.arch` gives doors and
+//! windows an arched top.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::error::codes::PARAMS_INVALID;
 use arc_command::{CommandSpec, Context, IdParam, Registry};
-use arc_doc::{FieldPath, Snapshot, Value};
+use arc_doc::{FieldPath, Object, Snapshot, Value};
 use archbuilder_model::arcade::{Arcade, Arch, Part};
-use archbuilder_model::family::def::{Axis, Definition, FormDef};
+use archbuilder_model::family::def::{Axis, Definition, FormDef, ProfileDef, origin_key};
 use archbuilder_model::family::loaded::{self, Component, FamilyType, Loaded};
+use archbuilder_model::insert::RISE_RANGE;
 use archbuilder_model::surround::{Faces, Surround, Top};
 use archbuilder_model::types::{self, DOOR, WINDOW};
 use archbuilder_model::{element_type, spatial};
@@ -22,7 +25,7 @@ use crate::error::codes;
 use crate::family_project::{CommitFamily, commit};
 use crate::fire_water::place as put;
 use crate::hearth::{free_name, prism};
-use crate::in_place::{empty, form, load, number, profile, turkish};
+use crate::in_place::{empty, form, load, profile, turkish, vertices};
 use crate::structure::ensure_valid;
 
 /// The identifier of the command that builds an arcade.
@@ -31,6 +34,8 @@ pub const ARCADE_CREATE: &str = "archbuilder.arcade.create";
 pub const ARCADE_CHANGE: &str = "archbuilder.arcade.change";
 /// The identifier of the command that gives doors and windows a surround.
 pub const SURROUND: &str = "archbuilder.insert.surround";
+/// The identifier of the command that gives doors and windows an arched top.
+pub const ARCH: &str = "archbuilder.insert.arch";
 
 /// What the source of a family of an arcade begins with.
 const SOURCE: &str = "arcade ";
@@ -69,6 +74,9 @@ pub struct ArcadeParams {
     pub crown: Option<f64>,
     /// The depth of a flat roof behind it, in meters; 0 for none.
     pub cover: Option<f64>,
+    /// The radius of the circle the columns stand on, in meters, whose middle is on the open side,
+    /// or on the side of the roof when negative; 0 for a straight one.
+    pub curve: Option<f64>,
 }
 
 impl ArcadeParams {
@@ -87,6 +95,7 @@ impl ArcadeParams {
             spring: self.spring.unwrap_or(old.spring),
             crown: self.crown.unwrap_or(old.crown),
             cover: self.cover.unwrap_or(old.cover),
+            curve: self.curve.unwrap_or(old.curve),
         };
         if new.valid() {
             Ok(new)
@@ -184,7 +193,20 @@ pub struct SurroundParams {
     pub faces: FacesParam,
 }
 
-/// What `archbuilder.insert.surround` returns.
+/// Parameters of `archbuilder.insert.arch`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ArchParams {
+    /// The doors and windows; else those of the selection.
+    pub objects: Option<Vec<IdParam>>,
+    /// Every door and window of the types of the given ones as well.
+    pub same_type: bool,
+    /// How far the top rises over its ends in meters; half a circle without it, 0 for a straight
+    /// top. The height of the door or window stays.
+    pub rise: Option<f64>,
+}
+
+/// What `archbuilder.insert.surround` and `archbuilder.insert.arch` return.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SurroundDone {
     /// The doors and windows that changed.
@@ -223,20 +245,28 @@ fn shape(arcade: &Arcade, def: &mut Definition) -> Result<()> {
             Part::Wall => "Masonry",
             Part::Roof => "Slab",
         };
-        if body.flat {
+        let Some((foot, along)) = body.stands else {
             prism(def, body.outline, body.span, slot);
             continue;
-        }
+        };
         let k = def.forms.len() + 1;
         let key = format!("outline{k}");
-        // The first coordinate of a plane across the depth goes up.
-        let outline = body.outline.into_iter().map(|[x, z]| [z, x]).collect();
-        def.profiles.push(profile(key.clone(), Axis::Y, outline));
-        let base = archbuilder_model::family::def::origin_key(Axis::Y);
+        // It is carried back; what is on the right of that way is along the arcade.
+        def.profiles
+            .push(profile(key.clone(), Axis::X, body.outline));
+        let back = body
+            .span
+            .map(|d| [foot[0] - along[1] * d, foot[1] + along[0] * d]);
+        let path = format!("path{k}");
+        def.profiles.push(ProfileDef {
+            open: true,
+            vertices: vertices(back.to_vec(), None),
+            ..profile(path.clone(), Axis::Z, Vec::new())
+        });
         def.forms.push(FormDef {
-            depth: Some(number(body.span[1] - body.span[0])),
+            path: Some(path),
             material: slot.to_owned(),
-            ..form(format!("body{k}"), key, base)
+            ..form(format!("body{k}"), key, origin_key(Axis::Z))
         });
     }
     Ok(())
@@ -332,6 +362,66 @@ fn change(ctx: &mut Context<'_>, p: ChangeArcade) -> Result<ArcadeDone> {
     })
 }
 
+/// The doors and windows of `objects` or of the selection, with all others of their types when
+/// `same_type`.
+fn chosen(
+    ctx: &Context<'_>,
+    objects: Option<Vec<IdParam>>,
+    same_type: bool,
+) -> Result<Vec<Arc<Object>>> {
+    let snapshot = ctx.snapshot().clone();
+    let given: Vec<ObjectId> = match objects {
+        Some(list) => list.iter().map(|i| i.0).collect(),
+        None => ctx.selection().to_vec(),
+    };
+    let mut out = Vec::new();
+    for (key, kind) in [
+        (DOOR, element_type::TypeKind::Door),
+        (WINDOW, element_type::TypeKind::Window),
+    ] {
+        let all = spatial::objects(&snapshot, key);
+        let of =
+            |values: &[Option<Value>]| element_type::type_of(&snapshot, kind, values).map(|t| t.id);
+        let types: Vec<ObjectId> = all
+            .iter()
+            .filter(|o| same_type && given.contains(&o.id))
+            .filter_map(|o| of(&o.values))
+            .collect();
+        out.extend(
+            all.iter()
+                .filter(|o| {
+                    given.contains(&o.id) || of(&o.values).is_some_and(|t| types.contains(&t))
+                })
+                .cloned(),
+        );
+    }
+    if out.is_empty() {
+        return Err(Error::new(codes::SURROUND_CHOOSE));
+    }
+    Ok(out)
+}
+
+fn arch(ctx: &mut Context<'_>, p: ArchParams) -> Result<SurroundDone> {
+    if p.rise
+        .is_some_and(|r| r != 0.0 && !(RISE_RANGE.0..=RISE_RANGE.1).contains(&r))
+    {
+        return Err(Error::new(PARAMS_INVALID));
+    }
+    let mut changed = Vec::new();
+    for o in chosen(ctx, p.objects, p.same_type)? {
+        let width = types::meters(&o.values, types::insert::WIDTH).unwrap_or(0.0);
+        let rise = p.rise.unwrap_or(RISE_RANGE.1).min(width / 2.0);
+        let value = (rise > 0.0).then(|| types::length(rise));
+        if o.values.get(types::insert::RISE).cloned().flatten() == value {
+            continue;
+        }
+        ctx.txn()?.modify(o.id, FieldPath::new("rise"), value)?;
+        changed.push(IdParam(o.id));
+    }
+    ensure_valid(ctx)?;
+    Ok(SurroundDone { changed })
+}
+
 fn surround(ctx: &mut Context<'_>, p: SurroundParams) -> Result<SurroundDone> {
     let d = Surround::default();
     let new = Surround {
@@ -354,37 +444,8 @@ fn surround(ctx: &mut Context<'_>, p: SurroundParams) -> Result<SurroundDone> {
         return Err(Error::new(PARAMS_INVALID));
     }
     let text = (!p.remove).then(|| new.to_text());
-    let snapshot = ctx.snapshot().clone();
-    let given: Vec<ObjectId> = match p.objects {
-        Some(list) => list.iter().map(|i| i.0).collect(),
-        None => ctx.selection().to_vec(),
-    };
-    let mut chosen = Vec::new();
-    for (key, kind) in [
-        (DOOR, element_type::TypeKind::Door),
-        (WINDOW, element_type::TypeKind::Window),
-    ] {
-        let all = spatial::objects(&snapshot, key);
-        let of =
-            |values: &[Option<Value>]| element_type::type_of(&snapshot, kind, values).map(|t| t.id);
-        let types: Vec<ObjectId> = all
-            .iter()
-            .filter(|o| p.same_type && given.contains(&o.id))
-            .filter_map(|o| of(&o.values))
-            .collect();
-        chosen.extend(
-            all.iter()
-                .filter(|o| {
-                    given.contains(&o.id) || of(&o.values).is_some_and(|t| types.contains(&t))
-                })
-                .cloned(),
-        );
-    }
-    if chosen.is_empty() {
-        return Err(Error::new(codes::SURROUND_CHOOSE));
-    }
     let mut changed = Vec::new();
-    for o in chosen {
+    for o in chosen(ctx, p.objects, p.same_type)? {
         if types::text(&o.values, types::insert::SURROUND) == text.as_deref() {
             continue;
         }
@@ -440,5 +501,17 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         label.message_id,
         description.message_id,
         surround,
+    ))?;
+    let label = Msg {
+        message_id: "ab-cmd-insert-arch-label",
+    };
+    let description = Msg {
+        message_id: "ab-cmd-insert-arch-description",
+    };
+    registry.register(CommandSpec::new(
+        ARCH,
+        label.message_id,
+        description.message_id,
+        arch,
     ))
 }

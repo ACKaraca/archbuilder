@@ -72,6 +72,37 @@ fn a_kitchen_fills_the_walls_and_a_second_one_replaces_it() {
 }
 
 #[test]
+fn an_island_stands_in_a_large_room_and_furniture_keeps_its_place() {
+    let env = Env::new();
+    let corners = [[0.0, 0.0], [6.0, 0.0], [6.0, 5.0], [0.0, 5.0]];
+    for k in 0..4 {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": corners[k], "end": corners[(k + 1) % 4]}),
+        )
+        .unwrap();
+    }
+    let room = env
+        .run("archbuilder.room.place", json!({"points": [[3.0, 2.5]]}))
+        .unwrap()
+        .value["rooms"][0]
+        .clone();
+    let units = |island: bool| {
+        let out = env.run(
+            "archbuilder.kitchen.lay_out",
+            json!({"room": room, "shape": "line", "island": island}),
+        );
+        let out = out.unwrap().value;
+        out["components"].as_array().unwrap().len()
+    };
+    let plain = units(false);
+    // The units of the first kitchen are replaced and are not in the way of the second.
+    let with = units(true);
+    assert!(with >= plain + 4, "{plain} {with}");
+    assert_eq!(units(true), with);
+}
+
+#[test]
 fn every_unit_has_the_types_the_plan_asks_for() {
     use archbuilder_model::family::library::definition;
     let widths = |unit: Unit| -> &'static [f64] {

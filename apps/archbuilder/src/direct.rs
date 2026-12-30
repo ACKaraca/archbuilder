@@ -33,6 +33,10 @@
 //! - **Rotation handle** of a selection with walls, floors or stairs: the selection turns about the
 //!   center of its bounds in steps of 15 degrees (free with Shift).
 //! - **Flip handles** of a selected door or window flip its hand and its facing on a click.
+//! - **Edge handles** of a selected door, window or opening: a square at each jamb moves the jamb
+//!   (the width), and beside the plan a diamond at the head moves the head (the height) and one at
+//!   the bottom of a window or opening moves its sill; the edge across stays. Steps of
+//!   [`EDGE_STEP`], fine with Shift (Alt in the plan).
 //! - **Ramp handles** of a selected ramp: a square at the foot moves the foot (the end of the first
 //!   run stays, so the run turns and changes length), a square at the end of the first sloped run
 //!   moves that end (the foot stays), a diamond at the middle of the left edge sets the width.
@@ -66,7 +70,9 @@ use arc_ui::{
     DynamicEvent, DynamicField, HAlign, LabelSize, Localize, OverlayColor, ProductOverlay,
     QuantityField, VAlign,
 };
-use archbuilder_commands::insert::{INSERT_FLIP_FACING, INSERT_FLIP_HAND, INSERT_REHOST};
+use archbuilder_commands::insert::{
+    INSERT_FLIP_FACING, INSERT_FLIP_HAND, INSERT_MOVE_EDGE, INSERT_REHOST,
+};
 use archbuilder_commands::meet::{FixedHint, Gesture, Plan, Request};
 use archbuilder_commands::modify::{MODIFY_COPY, MODIFY_MOVE, MODIFY_ROTATE};
 use archbuilder_commands::structure::PROPERTY_SET;
@@ -74,7 +80,7 @@ use archbuilder_commands::wall::WALL_MOVE_END;
 use archbuilder_commands::wall_shape::WALL_SET_ARC;
 use archbuilder_model::datum::{Grid, RefPlane};
 use archbuilder_model::floor::Floor;
-use archbuilder_model::insert::{self, Insert};
+use archbuilder_model::insert::{self, Edge, Insert};
 use archbuilder_model::model_view::Grip;
 use archbuilder_model::spatial;
 use archbuilder_model::transform::Xform;
@@ -141,6 +147,8 @@ const HANDLE_HALF: f64 = 4.5;
 const KEEP_PIXELS: f64 = 10.0;
 /// How far the rotation handle stands from the center of the selection, in pixels.
 const ROTATE_ARM: f64 = 34.0;
+/// The step of an edge of a door, window or opening being dragged.
+pub const EDGE_STEP: f64 = 0.05;
 /// The steps of a dragged wall height, in meters.
 pub const HEIGHT_STEP: f64 = 0.05;
 /// The angular step of a dragged rotation, in degrees.
@@ -281,6 +289,13 @@ pub enum HandleKind {
     FlipHand(ObjectId),
     /// The facing of a door or window.
     FlipFacing(ObjectId),
+    /// An edge of the opening of a door, window or wall opening.
+    Edge {
+        /// The door, window or opening.
+        insert: ObjectId,
+        /// The edge.
+        edge: Edge,
+    },
     /// The foot of a ramp.
     RampStart(ObjectId),
     /// The end of the first sloped run of a ramp.
@@ -435,6 +450,11 @@ enum What {
     },
     Top {
         wall: ObjectId,
+    },
+    /// An edge of a door, window or opening.
+    Edge {
+        insert: ObjectId,
+        edge: Edge,
     },
     MemberEnd {
         member: ObjectId,
@@ -1112,6 +1132,7 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
                         kind: HandleKind::FlipFacing(*id),
                         at: [facing[0], facing[1], z],
                     });
+                    out.extend(edge_handles(*id, &item, &w, frame));
                 }
             }
             Some(RAMP) => out.extend(ramp_handles(snapshot, *id)),
@@ -1225,10 +1246,123 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
     out
 }
 
-/// The handles that can be taken in a section or elevation: the tops of walls.
+/// The places the edges of an opening are held at.
+fn edge_handles(id: ObjectId, item: &Insert, w: &W, frame: &Frame) -> Vec<Handle> {
+    let (from, to) = item.extent();
+    let z = f64::midpoint(item.sill, item.top());
+    let mut edges = Vec::new();
+    // A wall seen from its end shows both jambs in one place; along an arc they do not go straight.
+    let seen =
+        axes(&w.wall).is_some_and(|(u, _)| dot3([u[0], u[1], 0.0], frame.forward).abs() < 0.95);
+    if seen && !w.wall.is_arc() && item.profile.is_none() {
+        edges.extend([(Edge::Start, from, z), (Edge::End, to, z)]);
+    }
+    if !frame.top && item.profile.is_none() {
+        edges.push((Edge::Head, item.distance, item.top()));
+        if item.kind != insert::Kind::Door {
+            edges.push((Edge::Sill, item.distance, item.sill));
+        }
+    }
+    let place = |(edge, along, up): (Edge, f64, f64)| {
+        let p = w.wall.point_at(along);
+        let (_, n) = axes(&w.wall).unwrap_or(([1.0, 0.0], [0.0, 1.0]));
+        let across = if w.wall.is_arc() {
+            0.0
+        } else {
+            middle(&w.wall)
+        };
+        Handle {
+            kind: HandleKind::Edge { insert: id, edge },
+            at: [p[0] + n[0] * across, p[1] + n[1] * across, w.base + up],
+        }
+    };
+    edges.into_iter().map(place).collect()
+}
+
+/// An edge of an opening on its way: where it goes, the outline as the ghost and the new size.
+fn drag_edge(i: &Input<'_>, at: V2, id: ObjectId, edge: Edge) -> Option<Out> {
+    let slide = slide_of(i.snapshot, id)?;
+    let host = spatial::get(i.snapshot, id)?.header.owner?;
+    let w = wall_of(i.snapshot, host)?;
+    let handle = edge_handles(id, &slide.item, &w, &i.frame)
+        .into_iter()
+        .find(|h| h.kind == HandleKind::Edge { insert: id, edge })?;
+    let fine = if i.side.is_some() { i.shift } else { i.free };
+    let step = if fine { 0.001 } else { EDGE_STEP };
+    let item = &slide.item;
+    let (from, to) = item.extent();
+    let least = step.max(0.05);
+    let (put, size) = if edge.is_jamb() {
+        let (u, _) = axes(&w.wall)?;
+        let along = match i.ray {
+            Some(ray) => {
+                let start = if edge == Edge::Start { from } else { to };
+                start + along_way(handle.at, [u[0], u[1], 0.0], ray)?
+            }
+            None => (at[0] - w.wall.start[0]) * u[0] + (at[1] - w.wall.start[1]) * u[1],
+        };
+        // The width goes in whole steps, not the place of the jamb.
+        let wide = if edge == Edge::Start {
+            to - along
+        } else {
+            along - from
+        };
+        let wide = (wide / step).round().max(1.0) * step;
+        let wide = wide.max(least);
+        (
+            if edge == Edge::Start {
+                to - wide
+            } else {
+                from + wide
+            },
+            wide,
+        )
+    } else {
+        let z = i
+            .side
+            .or_else(|| height_on([handle.at[0], handle.at[1]], i.ray?))?
+            - w.base;
+        let z = (z / step).round() * step;
+        if edge == Edge::Head {
+            let z = z.max(item.sill + least);
+            (z, z - item.sill)
+        } else {
+            let z = z.clamp(0.0, (item.top() - least).max(0.0));
+            (z, z)
+        }
+    };
+    let moved = item.with_edge(edge, put);
+    let changed = |a: f64, b: f64| (a - b).abs() > 1.0e-9;
+    let ghost = Slide {
+        item: moved.clone(),
+        ..slide.clone()
+    };
+    let mut label = handle.at;
+    if edge.is_jamb() {
+        let p = at_wall(&w.wall, put, middle(&w.wall));
+        (label[0], label[1]) = (p[0], p[1]);
+    } else {
+        label[2] = w.base + put;
+    }
+    Some(Out {
+        height: put,
+        valid: changed(moved.width, item.width)
+            || changed(moved.height, item.height)
+            || changed(moved.sill, item.sill),
+        ghost: ghost.outline(moved.distance),
+        label: Some((
+            Point3::new(label[0], label[1], label[2]),
+            length_text(size, i.unit, i.separator),
+        )),
+        ..Out::default()
+    })
+}
+
+/// The handles that can be taken in a section or elevation: the tops of walls and the edges of
+/// doors, windows and openings.
 fn side_handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Vec<Handle> {
     let mut found = handles(snapshot, selection, frame);
-    found.retain(|h| matches!(h.kind, HandleKind::Top { .. }));
+    found.retain(|h| matches!(h.kind, HandleKind::Top { .. } | HandleKind::Edge { .. }));
     found
 }
 
@@ -2212,6 +2346,7 @@ fn live_distances(
 }
 
 /// A door or window sliding along its wall: the range its center may take.
+#[derive(Clone)]
 struct Slide {
     item: Insert,
     wall: Wall,
@@ -2467,6 +2602,7 @@ impl Direct {
             return Some(match d.what {
                 _ if d.out.refused.is_some() => CursorIcon::NotAllowed,
                 What::Top { .. } => CursorIcon::ResizeVertical,
+                What::Edge { edge, .. } if !edge.is_jamb() => CursorIcon::ResizeVertical,
                 What::Move { .. } if d.out.copy => CursorIcon::Copy,
                 What::Move { .. } | What::Lift { .. } | What::Label(Some(_)) => {
                     CursorIcon::Grabbing
@@ -2604,6 +2740,7 @@ impl Direct {
         let what = match hit {
             Hit::Handle(HandleKind::End { wall, end }) => end_drag(i, wall, end),
             Hit::Handle(HandleKind::Top { wall }) => What::Top { wall },
+            Hit::Handle(HandleKind::Edge { insert, edge }) => What::Edge { insert, edge },
             Hit::Handle(HandleKind::Pull { mass, grip }) => What::Pull { mass, grip },
             Hit::Handle(HandleKind::MemberEnd { member, end }) => What::MemberEnd {
                 member,
@@ -2933,6 +3070,12 @@ impl Direct {
             }
             What::Bulge { wall } => {
                 let Some(dragged) = drag_bulge(drag, i, at, *wall) else {
+                    return;
+                };
+                out = dragged;
+            }
+            What::Edge { insert, edge } => {
+                let Some(dragged) = drag_edge(i, at, *insert, *edge) else {
                     return;
                 };
                 out = dragged;
@@ -3419,6 +3562,12 @@ impl Direct {
                     params: json!({"mass": mass.to_string(), "at": at, "by": by}),
                 }
             }
+            What::Edge { insert, edge } => Command {
+                name: INSERT_MOVE_EDGE,
+                params: json!({
+                    "insert": insert.to_string(), "edge": edge.name(), "to": out.height
+                }),
+            },
             What::Top { wall } => Command {
                 name: PROPERTY_SET,
                 params: json!({
@@ -3678,6 +3827,7 @@ impl Direct {
                 | What::Bulge { wall }
                 | What::Pull { mass: wall, .. }
                 | What::Top { wall }
+                | What::Edge { insert: wall, .. }
                 | What::RoofVertex { roof: wall, .. }
                 | What::RoofEdge { roof: wall, .. }
                 | What::RampEnd { ramp: wall, .. }
@@ -3945,7 +4095,11 @@ fn draw_dim(
 fn shape(frame: &Frame, h: &Handle) -> Vec<Point3> {
     let r = HANDLE_HALF;
     let offsets: Vec<[f64; 2]> = match h.kind {
-        HandleKind::End { .. } => vec![[-r, -r], [r, -r], [r, r], [-r, r]],
+        HandleKind::End { .. }
+        | HandleKind::Edge {
+            edge: Edge::Start | Edge::End,
+            ..
+        } => vec![[-r, -r], [r, -r], [r, r], [-r, r]],
         HandleKind::ArcMiddle(_) => vec![
             [0.0, -r - 1.0],
             [r + 1.0, 0.0],
@@ -3953,7 +4107,7 @@ fn shape(frame: &Frame, h: &Handle) -> Vec<Point3> {
             [-r - 1.0, 0.0],
         ],
         HandleKind::ArcCenter(_) => vec![[-r, 0.0], [0.0, r], [r, 0.0], [0.0, -r]],
-        HandleKind::Top { .. } => vec![
+        HandleKind::Top { .. } | HandleKind::Edge { .. } => vec![
             [0.0, -r - 2.0],
             [r + 2.0, 0.0],
             [0.0, r + 2.0],

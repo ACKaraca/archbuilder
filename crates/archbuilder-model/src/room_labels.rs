@@ -273,6 +273,9 @@ fn plan_of(snapshot: &Snapshot, view: ObjectId) -> Option<(ObjectId, f64)> {
 /// anything that is not a plan view. Derives the rooms when they are not yet.
 #[must_use]
 pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
+    if let Some(seen) = crate::design_option::seen_by(snapshot, view) {
+        return labels(&seen, view);
+    }
     let Some((storey, scale)) = plan_of(snapshot, view) else {
         return Vec::new();
     };
@@ -326,6 +329,9 @@ fn cropped(snapshot: &Snapshot, view: ObjectId, mut labels: Vec<RoomLabel>) -> V
 /// interface thread never derives them itself).
 #[must_use]
 pub fn labels_ready(snapshot: &Snapshot, view: ObjectId) -> Option<Vec<RoomLabel>> {
+    if let Some(seen) = crate::design_option::seen_by(snapshot, view) {
+        return labels_ready(&seen, view);
+    }
     let (storey, scale) = plan_of(snapshot, view)?;
     if let Some(scheme) = crate::area::of_view(snapshot, view) {
         let labels = area_labels(snapshot, storey, scheme, scale);

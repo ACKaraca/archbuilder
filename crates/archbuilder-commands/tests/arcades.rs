@@ -6,7 +6,7 @@ mod common;
 
 use arc_base::ObjectId;
 use archbuilder_model::family::loaded::{Component, place};
-use archbuilder_model::insert::{Insert, Role, pieces};
+use archbuilder_model::insert::{Insert, Role, pieces, wall_solid};
 use archbuilder_model::spatial;
 use archbuilder_model::wall::Wall;
 use common::Env;
@@ -77,6 +77,18 @@ fn an_arcade_follows_its_line_and_keeps_it_when_changed() {
         size(&made["component"]),
         ([4.8, 19.8, 0.0], [8.2, 29.2, height + 0.15]),
     );
+    // On a part of a circle: it bulges toward the roof, away from the middle on the open side.
+    let made = run(
+        "archbuilder.arcade.create",
+        json!({"start": [0.0, 40.0], "end": [9.0, 40.0], "design": {"bays": 5, "curve": 6.0}}),
+    );
+    let bulge = 6.0 - (36.0_f64 - 20.25).sqrt();
+    let (low, high) = size(&made["component"]);
+    assert!(
+        (high[1] - 40.0 - bulge) > 0.0 && (high[1] - 40.0 - bulge) < 0.25,
+        "{high:?}"
+    );
+    assert!(low[1] > 39.6 && low[0] > -0.3 && high[0] < 9.3, "{low:?}");
     let tight = json!({"start": [0.0, 0.0], "end": [2.0, 0.0], "design": {"bays": 9}});
     let refused = env.run("archbuilder.arcade.create", tight).unwrap_err();
     assert!(format!("{refused:?}").contains("arcade_invalid"));
@@ -131,4 +143,86 @@ fn a_surround_stands_out_around_the_window() {
     assert!(size(&first).is_none() && size(&second).is_some());
     env.run("archbuilder.insert.surround", json!({"objects": [wall]}))
         .unwrap_err();
+}
+
+#[test]
+fn an_arched_window_keeps_its_height_and_its_frame_follows_the_arch() {
+    let env = Env::new();
+    let run = |c: &str, p: Value| env.run(c, p).unwrap().value;
+    let wall = run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [6.0, 0.0], "height": 3.0, "thickness": 0.2}),
+    )["wall"]
+        .clone();
+    let window = run(
+        "archbuilder.window.place",
+        json!({"wall": wall, "distance": 1.5, "width": 1.0, "height": 1.5, "sill": 0.9}),
+    )["insert"]
+        .clone();
+    let door = run(
+        "archbuilder.door.place",
+        json!({"wall": wall, "distance": 4.0, "width": 1.0, "height": 2.2}),
+    )["insert"]
+        .clone();
+    let look = |of: &Value| {
+        let snapshot = env.snapshot();
+        let item = Insert::of(&snapshot, &spatial::get(&snapshot, id(of)).unwrap()).unwrap();
+        let host = Wall::of(&snapshot, &spatial::get(&snapshot, id(&wall)).unwrap()).unwrap();
+        (item, pieces(&host, 0.0, &item).unwrap())
+    };
+    let volume = || {
+        let snapshot = env.snapshot();
+        let object = spatial::get(&snapshot, id(&wall)).unwrap();
+        wall_solid(&snapshot, &object).unwrap().unwrap().volume()
+    };
+    let glass = |made: &[(Role, arc_geom::Polyhedron)]| -> f64 {
+        let panes = made.iter().filter(|(r, _)| *r == Role::Glass);
+        panes.map(|(_, s)| s.volume()).sum::<f64>() / 0.01
+    };
+    let (straight, full) = (volume(), glass(&look(&window).1));
+    run(
+        "archbuilder.insert.surround",
+        json!({"objects": [window], "keystone": true}),
+    );
+    run(
+        "archbuilder.insert.arch",
+        json!({"objects": [window, door]}),
+    );
+    let (item, made) = look(&window);
+    assert!((item.rise - 0.5).abs() < 1.0e-9);
+    // Half a circle takes the two corners of a square half a meter wide away.
+    let corners = 0.5 - std::f64::consts::PI / 8.0;
+    assert!((item.area() - (1.5 - corners)).abs() < 1.0e-9);
+    let more = volume() - straight;
+    assert!(
+        (more - 2.0 * corners * 0.2).abs() < 0.002,
+        "{more} {corners}"
+    );
+    let frame = || {
+        made.iter()
+            .filter(|(r, _)| *r == Role::Frame)
+            .map(|(_, s)| s)
+    };
+    let (low, high) = around(frame());
+    assert!((low[0] - 1.0).abs() < 1e-6 && (high[0] - 2.0).abs() < 1e-6);
+    assert!((high[2] - 2.4).abs() < 1e-3, "{high:?}");
+    let inner = 0.5 - item.frame_width;
+    let lost = 2.0 * inner * inner - std::f64::consts::PI * inner * inner / 2.0;
+    assert!((full - glass(&made) - lost).abs() < 0.003, "{full} {lost}");
+    // A low arch with panes and a door leaf under it.
+    run(
+        "archbuilder.insert.arch",
+        json!({"objects": [door], "rise": 0.2}),
+    );
+    let (_, made) = look(&door);
+    let leaf = made
+        .iter()
+        .filter(|(r, _)| *r == Role::Panel)
+        .map(|(_, s)| s);
+    assert!(around(leaf).1[2] < 2.2);
+    run(
+        "archbuilder.insert.arch",
+        json!({"objects": [window, door], "rise": 0.0}),
+    );
+    assert!((volume() - straight).abs() < 1.0e-9);
 }

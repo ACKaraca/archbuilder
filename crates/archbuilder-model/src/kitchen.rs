@@ -3,12 +3,20 @@
 //! The units run along one wall, or around one or two corners of the room. Doors and windows
 //! that reach below the worktop keep their place free, the sink goes under a window when there is
 //! one, the hob keeps away from the sink and the refrigerator stands at the far end. The rest is
-//! filled with cabinets of the widths they are sold in.
+//! filled with cabinets of the widths they are sold in. Two lines can face each other, and an
+//! island stands in the middle where there is room to walk around it. Columns and furniture that
+//! stand in the room keep their places.
 
+use std::collections::BTreeSet;
+
+use arc_base::ObjectId;
 use arc_doc::Snapshot;
 
+use crate::family::loaded::{self, Component};
 use crate::room::Entry;
 use crate::tiling::{self, Sheet};
+use crate::types::{COLUMN, COMPONENT};
+use crate::{maintenance, spatial, structural};
 
 type P = [f64; 2];
 
@@ -28,6 +36,10 @@ pub const CORNER: f64 = 0.9;
 pub const WALL_CORNER: f64 = 0.65;
 /// The room a door beside the corner needs in front of its wall.
 const PASSAGE: f64 = 0.95;
+/// The way between two lines that face each other and around an island.
+const AISLE: f64 = 1.0;
+/// The shortest and the longest island.
+const ISLAND: (f64, f64) = (1.2, 2.4);
 /// The longest run along one wall.
 const LONGEST: f64 = 4.8;
 /// The steps the widths of cabinets go in.
@@ -49,6 +61,8 @@ pub enum Shape {
     Corner,
     /// Around two corners.
     TwoCorners,
+    /// Along two walls that face each other.
+    Facing,
 }
 
 /// What is wanted.
@@ -65,6 +79,8 @@ pub struct Wanted {
     pub tall_oven: bool,
     /// Cabinets on the wall.
     pub wall_cabinets: bool,
+    /// An island in the middle of the room.
+    pub island: bool,
 }
 
 /// What a unit is.
@@ -230,9 +246,32 @@ fn square(a: &Sheet, b: &Sheet) -> bool {
     (u[0] * v[0] + u[1] * v[1]).abs() < 0.02 && u[0] * v[1] - u[1] * v[0] < 0.0
 }
 
+/// The stretch of the wall `sheet` that a thing with the corners `thing` stands in front of,
+/// within the depth of the units.
+fn in_front(sheet: &Sheet, thing: &[P]) -> Option<(f64, f64)> {
+    let (foot, u, _) = sheet.foot?;
+    let wide = (f64::INFINITY, f64::NEG_INFINITY);
+    let span = |of: &dyn Fn(P) -> f64| {
+        thing
+            .iter()
+            .map(|p| of(*p))
+            .fold(wide, |r, v| (r.0.min(v), r.1.max(v)))
+    };
+    let x = span(&|p| (p[0] - foot[0]) * u[0] + (p[1] - foot[1]) * u[1]);
+    let y = span(&|p| (p[0] - foot[0]) * u[1] - (p[1] - foot[1]) * u[0]);
+    (y.0 < DEPTH - 0.02 && y.1 > 0.05).then_some((x.0 - 0.02, x.1 + 0.02))
+}
+
+/// How far the wall `b` stands in front of the wall `a`, when the two face each other.
+fn across(a: &Sheet, b: &Sheet) -> Option<f64> {
+    let ((p, u, _), (q, v, _)) = (a.foot?, b.foot?);
+    let away = (q[0] - p[0]) * u[1] - (q[1] - p[1]) * u[0];
+    (u[0] * v[0] + u[1] * v[1] < -0.999 && away > 0.0).then_some(away)
+}
+
 /// Where units can stand along each wall: what is no door, no low window and no way through a
 /// door beside the corner.
-fn stretches(sheets: &[Sheet]) -> Vec<Vec<(f64, f64)>> {
+fn stretches(sheets: &[Sheet], things: &[Vec<P>]) -> Vec<Vec<(f64, f64)>> {
     let n = sheets.len();
     let low = |s: &Sheet| -> Vec<(f64, f64)> {
         openings(s)
@@ -256,6 +295,7 @@ fn stretches(sheets: &[Sheet]) -> Vec<Vec<(f64, f64)>> {
             if low(after).iter().any(|(a, _)| *a < DEPTH + STEP) {
                 taken.push((length - PASSAGE, length));
             }
+            taken.extend(things.iter().filter_map(|t| in_front(here, t)));
             free(0.0, length, taken)
         })
         .collect()
@@ -266,9 +306,9 @@ fn stretches(sheets: &[Sheet]) -> Vec<Vec<(f64, f64)>> {
     clippy::too_many_lines,
     reason = "one search over the walls and their corners"
 )]
-fn legs<'a>(sheets: &'a [Sheet], shape: Shape) -> Vec<Leg<'a>> {
+fn legs<'a>(sheets: &'a [Sheet], shape: Shape, things: &[Vec<P>]) -> Vec<Leg<'a>> {
     let n = sheets.len();
-    let open = stretches(sheets);
+    let open = stretches(sheets, things);
     let near = 1.0e-3;
     let first = |k: usize| open[k].first().copied().filter(|s| s.0 < near);
     let last = |k: usize| {
@@ -373,6 +413,9 @@ fn legs<'a>(sheets: &'a [Sheet], shape: Shape) -> Vec<Leg<'a>> {
             found.push((score, vec![one, middle, three]));
         }
     }
+    if shape == Shape::Facing {
+        found = facing(sheets, &open);
+    }
     let mut best: Option<(f64, Vec<Leg<'a>>)> = None;
     for one in found {
         if best.as_ref().is_none_or(|b| one.0 > b.0 + near) {
@@ -380,6 +423,43 @@ fn legs<'a>(sheets: &'a [Sheet], shape: Shape) -> Vec<Leg<'a>> {
         }
     }
     best.map(|b| b.1).unwrap_or_default()
+}
+
+/// Two lines in front of each other, with how good they are.
+fn facing<'a>(sheets: &'a [Sheet], open: &[Vec<(f64, f64)>]) -> Vec<(f64, Vec<Leg<'a>>)> {
+    let mut found = Vec::new();
+    for (k, one) in sheets.iter().enumerate() {
+        for (m, two) in sheets.iter().enumerate().skip(k + 1) {
+            if across(one, two).is_none_or(|d| d < 2.0 * DEPTH + AISLE) {
+                continue;
+            }
+            let (Some((p, u, _)), Some((q, _, _))) = (one.foot, two.foot) else {
+                continue;
+            };
+            // Where the first wall's `x` lies along the second.
+            let turn = (q[0] - p[0]) * u[0] + (q[1] - p[1]) * u[1];
+            for a in &open[k] {
+                for b in &open[m] {
+                    // The part both have, so that nobody works alone at one end.
+                    let (from, to) = (a.0.max(turn - b.1), a.1.min(turn - b.0));
+                    let long = (to - from).min(LONGEST);
+                    if long < 1.4 {
+                        continue;
+                    }
+                    let leg = |sheet, from, to| Leg {
+                        sheet,
+                        from,
+                        to,
+                        corners: (false, false),
+                    };
+                    let first = leg(one, from, from + long);
+                    let second = leg(two, turn - from - long, turn - from);
+                    found.push((long, vec![first, second]));
+                }
+            }
+        }
+    }
+    found
 }
 
 /// The `widths` that fill `length` as far as whole cabinets can, with the fewest of them.
@@ -644,14 +724,185 @@ fn wall_units(leg: &Leg<'_>, run: &Run, corners: (bool, bool)) -> Run {
     out
 }
 
-/// The units of a kitchen in the room `entry`; none when no wall has room for a sink and a hob.
-#[must_use]
-pub fn plan(snapshot: &Snapshot, entry: &Entry, wanted: Wanted) -> Vec<Placed> {
-    lay(&tiling::wall_sheets(snapshot, entry, None), wanted)
+/// The corners in plan of what stands on the floor of the storey of the room and is in the way of
+/// units: columns, and components but those in `without`.
+fn things(snapshot: &Snapshot, entry: &Entry, without: &BTreeSet<ObjectId>) -> Vec<Vec<P>> {
+    let Some(storey) = spatial::get(snapshot, entry.id).and_then(|r| r.header.owner) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Vec<P>> = spatial::children(snapshot, COMPONENT, storey)
+        .iter()
+        .filter(|o| !without.contains(&o.id))
+        .filter_map(|o| loaded::standing(snapshot, &Component::of(o)?))
+        .filter(|(_, (low, high))| *low < WORKTOP && *high > 0.05)
+        .map(|(corners, _)| corners)
+        .collect();
+    for object in spatial::children(snapshot, COLUMN, storey) {
+        let column = structural::Column::from_values(&object.values);
+        out.extend(column.and_then(|c| {
+            let section = structural::section(snapshot, c.section)?;
+            c.plan_loops(&section).into_iter().next()
+        }));
+    }
+    out
 }
 
-fn lay(sheets: &[Sheet], wanted: Wanted) -> Vec<Placed> {
-    let legs = legs(sheets, wanted.shape);
+/// The units of a kitchen in the room `entry`, whose old units `without` make place for them;
+/// none when no wall has room for a sink and a hob.
+#[must_use]
+pub fn plan(
+    snapshot: &Snapshot,
+    entry: &Entry,
+    wanted: Wanted,
+    without: &BTreeSet<ObjectId>,
+) -> Vec<Placed> {
+    let things = things(snapshot, entry, without);
+    let mut out = lay(&tiling::wall_sheets(snapshot, entry, None), wanted, &things);
+    if wanted.island {
+        let island = island(&out, &things, &|p| maintenance::holds(entry, p));
+        out.extend(island);
+    }
+    out
+}
+
+/// The corners of the rectangle of `p` on the floor.
+fn corners(p: &Placed) -> [P; 4] {
+    let (d, _) = p.unit.size();
+    let (n, h) = (p.inward, p.width / 2.0);
+    let u = [-n[1], n[0]];
+    [(-h, 0.0), (h, 0.0), (h, d), (-h, d)]
+        .map(|(x, y)| [p.at[0] + u[0] * x + n[0] * y, p.at[1] + u[1] * x + n[1] * y])
+}
+
+/// An island in front of the units `placed`, the largest that leaves a way around it: cabinets to
+/// both sides, or to the side of the units alone. `inside` says whether a point is in the room.
+fn island(placed: &[Placed], things: &[Vec<P>], inside: &dyn Fn(P) -> bool) -> Vec<Placed> {
+    let floor = |p: &&Placed| p.unit.size().1 > TOP - UNDER;
+    let Some(first) = placed
+        .iter()
+        .find(|p| matches!(p.unit, Unit::Hob | Unit::HobDrawers))
+    else {
+        return Vec::new();
+    };
+    let n = first.inward;
+    let u = [-n[1], n[0]];
+    let local = |p: P| {
+        let d = [p[0] - first.at[0], p[1] - first.at[1]];
+        [d[0] * u[0] + d[1] * u[1], d[0] * n[0] + d[1] * n[1]]
+    };
+    let around = |points: &[P]| {
+        let mut b = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for q in points.iter().map(|p| local(*p)) {
+            b = [
+                b[0].min(q[0]),
+                b[1].min(q[1]),
+                b[2].max(q[0]),
+                b[3].max(q[1]),
+            ];
+        }
+        b
+    };
+    let taken: Vec<[f64; 4]> = placed
+        .iter()
+        .filter(floor)
+        .map(|p| around(&corners(p)))
+        .chain(things.iter().map(|t| around(t)))
+        .collect();
+    // The middle of the units along the wall of the hob: the island stands in front of it.
+    let row: Vec<&[f64; 4]> = taken.iter().filter(|b| b[1].abs() < 0.05).collect();
+    let middle = f64::midpoint(
+        row.iter().fold(f64::INFINITY, |m, b| m.min(b[0])),
+        row.iter().fold(f64::NEG_INFINITY, |m, b| m.max(b[2])),
+    );
+    let fits = |x: f64, y: f64, long: f64, deep: f64| {
+        let wide = [x - AISLE, y - AISLE, x + long + AISLE, y + deep + AISLE];
+        let clear = |b: &[f64; 4]| {
+            let e = 1.0e-6;
+            b[2] < wide[0] + e || b[0] > wide[2] - e || b[3] < wide[1] + e || b[1] > wide[3] - e
+        };
+        let at = |k: u32, a: f64, b: f64| a + 0.01 + (b - a - 0.02) * f64::from(k) / 12.0;
+        let point = |a: f64, b: f64| {
+            inside([
+                first.at[0] + u[0] * a + n[0] * b,
+                first.at[1] + u[1] * a + n[1] * b,
+            ])
+        };
+        taken.iter().all(clear)
+            && (0..=12).all(|k| {
+                let (a, b) = (at(k, wide[0], wide[2]), at(k, wide[1], wide[3]));
+                point(a, wide[1] + 0.01)
+                    && point(a, wide[3] - 0.01)
+                    && point(wide[0] + 0.01, b)
+                    && point(wide[2] - 0.01, b)
+            })
+    };
+    let steps = |from: f64, to: f64| {
+        let count = ((to - from) / 0.1).round().max(0.0);
+        (0_u32..200)
+            .map(f64::from)
+            .take_while(move |k| *k <= count)
+            .map(move |k| from + k * 0.1)
+    };
+    for deep in [2.0 * DEPTH, DEPTH] {
+        for less in steps(0.0, ISLAND.1 - ISLAND.0) {
+            let long = ISLAND.1 - less;
+            // As near to the middle of the units as the ways allow.
+            for off in steps(0.0, 1.5) {
+                for x in [middle - long / 2.0 + off, middle - long / 2.0 - off] {
+                    let Some(y) =
+                        steps(DEPTH + AISLE, DEPTH + AISLE + 1.0).find(|y| fits(x, *y, long, deep))
+                    else {
+                        continue;
+                    };
+                    return cabinets_of(first.at, (u, n), [x, y, long, deep]);
+                }
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// The cabinets of the island whose corner lies `x` along and `y` in front of `at`.
+fn cabinets_of(at: P, (u, n): (P, P), [x, y, long, deep]: [f64; 4]) -> Vec<Placed> {
+    let mut out = Vec::new();
+    let place = |a: f64, b: f64| [at[0] + u[0] * a + n[0] * b, at[1] + u[1] * a + n[1] * b];
+    let double = deep > DEPTH + 0.1;
+    let widths = fill(long, &WIDTHS);
+    let mut from = x;
+    for (k, width) in widths.into_iter().enumerate() {
+        let unit = match (k % 2, width >= 0.69) {
+            (1, _) if width >= 0.4 => Unit::Drawers,
+            (_, true) => Unit::BaseDouble,
+            _ => Unit::Base,
+        };
+        let mid = from + width / 2.0;
+        // The fronts of the first row look at the units on the wall.
+        out.push(Placed {
+            unit,
+            width,
+            at: place(mid, y + DEPTH),
+            inward: [-n[0], -n[1]],
+        });
+        if double {
+            out.push(Placed {
+                unit,
+                width,
+                at: place(mid, y + DEPTH),
+                inward: n,
+            });
+        }
+        from += width;
+    }
+    out
+}
+
+fn lay(sheets: &[Sheet], wanted: Wanted, things: &[Vec<P>]) -> Vec<Placed> {
+    let legs = legs(sheets, wanted.shape, things);
     let Some(runs) = floor_units(&legs, wanted) else {
         // An automatic choice falls back on a single wall.
         return if wanted.shape == Shape::Auto {
@@ -661,6 +912,7 @@ fn lay(sheets: &[Sheet], wanted: Wanted) -> Vec<Placed> {
                     shape: Shape::Line,
                     ..wanted
                 },
+                things,
             )
         } else {
             Vec::new()
@@ -688,7 +940,9 @@ fn lay(sheets: &[Sheet], wanted: Wanted) -> Vec<Placed> {
                     .any(|(x, z)| z.0 < TOP && z.1 > UNDER && x.0 < to && x.1 > from)
             };
             let (a, b) = (&pair[0], &pair[1]);
-            clear(a, a.to - WALL_CORNER, a.to) && clear(b, b.from, b.from + WALL_CORNER)
+            a.corners.1
+                && clear(a, a.to - WALL_CORNER, a.to)
+                && clear(b, b.from, b.from + WALL_CORNER)
         })
         .collect();
     for (k, (leg, run)) in legs.iter().zip(&runs).enumerate() {
@@ -751,6 +1005,7 @@ mod tests {
         dishwasher: true,
         tall_oven: false,
         wall_cabinets: true,
+        island: false,
     };
 
     /// The stretch of the wall a unit takes, as its two ends in plan.
@@ -776,7 +1031,7 @@ mod tests {
         // A window in the north wall, a door in the east wall beside its corner with the south.
         let sheets = room(&[(0, 1.2, 2.4, 1.0, 2.2), (1, 1.9, 2.8, 0.0, 2.1)]);
         for shape in [Shape::Auto, Shape::Line, Shape::Corner] {
-            let units = lay(&sheets, Wanted { shape, ..ALL });
+            let units = lay(&sheets, Wanted { shape, ..ALL }, &[]);
             for unit in [Unit::Sink, Unit::Hob, Unit::Refrigerator, Unit::Dishwasher] {
                 let count = units.iter().filter(|p| p.unit == unit).count();
                 assert_eq!(count, 1, "{shape:?} {unit:?}");
@@ -806,7 +1061,7 @@ mod tests {
     fn units_on_the_floor_stand_beside_each_other() {
         let sheets = room(&[(0, 1.2, 2.4, 1.0, 2.2)]);
         for shape in [Shape::Line, Shape::Corner, Shape::TwoCorners] {
-            let units = lay(&sheets, Wanted { shape, ..ALL });
+            let units = lay(&sheets, Wanted { shape, ..ALL }, &[]);
             assert!(!units.is_empty(), "{shape:?}");
             let floor: Vec<_> = units
                 .iter()
@@ -843,6 +1098,54 @@ mod tests {
         let doors: Vec<_> = (0..4)
             .map(|k| (k, 0.7, if k % 2 == 0 { 3.3 } else { 2.3 }, 0.0, 2.1))
             .collect();
-        assert!(lay(&room(&doors), ALL).is_empty());
+        assert!(lay(&room(&doors), ALL, &[]).is_empty());
+    }
+
+    #[test]
+    fn two_lines_face_each_other_and_a_column_keeps_its_place() {
+        let sheets = room(&[(0, 1.2, 2.4, 1.0, 2.2), (1, 1.0, 1.9, 0.0, 2.1)]);
+        let wanted = Wanted {
+            shape: Shape::Facing,
+            ..ALL
+        };
+        let units = lay(&sheets, wanted, &[]);
+        for unit in [Unit::Sink, Unit::Hob, Unit::Refrigerator] {
+            assert_eq!(units.iter().filter(|p| p.unit == unit).count(), 1);
+        }
+        assert!(units.iter().any(|p| p.at[1] > 2.9) && units.iter().any(|p| p.at[1] < 0.1));
+        assert!(units.iter().all(|p| p.inward[0].abs() < 1e-9));
+        // A column in front of the north wall.
+        let column = vec![[2.8, 2.7], [3.1, 2.7], [3.1, 3.0], [2.8, 3.0]];
+        let line = Wanted {
+            shape: Shape::Line,
+            ..ALL
+        };
+        for p in lay(&sheets, line, &[column]) {
+            let [a, b] = ends(&p).map(|e| e[0]);
+            let north = p.at[1] > 2.9 && p.unit.size().1 > 0.8;
+            assert!(!north || a.max(b) <= 2.8 || a.min(b) >= 3.1, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn an_island_leaves_a_way_around_it() {
+        // Six by five meters with the units along the north wall.
+        let hob = Placed {
+            unit: Unit::Hob,
+            width: 0.6,
+            at: [3.0, 5.0],
+            inward: [0.0, -1.0],
+        };
+        let inside = |p: P| (0.0..6.0).contains(&p[0]) && (0.0..5.0).contains(&p[1]);
+        let units = island(&[hob], &[], &inside);
+        assert!(!units.is_empty());
+        for c in units.iter().flat_map(corners) {
+            assert!((1.0 - 1e-6..=5.0 + 1e-6).contains(&c[0]), "{c:?}");
+            assert!((1.0 - 1e-6..=3.4 + 1e-6).contains(&c[1]), "{c:?}");
+        }
+        let length: f64 = units.iter().map(|p| p.width).sum();
+        assert!((length - 4.8).abs() < 1e-6, "{length}");
+        // Too narrow a room has none.
+        assert!(island(&[hob], &[], &|p| inside(p) && p[1] > 3.0).is_empty());
     }
 }

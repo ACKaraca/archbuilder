@@ -20,6 +20,8 @@ const GUARD: f64 = 1.1;
 const FRONT_GUARD: f64 = 0.8;
 /// From this fall on the first row has a guard.
 const FALL: f64 = 0.5;
+/// The gap behind a seat.
+pub const BEHIND: f64 = 0.02;
 /// What is less than this is nothing.
 const HAIR: f64 = 1.0e-6;
 
@@ -93,6 +95,8 @@ pub struct Wanted {
     pub between: usize,
     /// Whether an aisle runs along both ends of the rows.
     pub ends: bool,
+    /// The radius of the front row around the stage; 0 for straight rows.
+    pub curve: f64,
 }
 
 impl Wanted {
@@ -112,6 +116,7 @@ impl Wanted {
             aisle: 1.2,
             between: if hall { 14 } else { 20 },
             ends: hall,
+            curve: 0.0,
         }
     }
 
@@ -128,6 +133,21 @@ impl Wanted {
             && within(self.first, 0.0, 10.0)
             && within(self.aisle, 0.6, 5.0)
             && (2..=60).contains(&self.between)
+            && (self.curve == 0.0
+                || within(
+                    self.curve,
+                    crate::bend::RADIUS_RANGE.0,
+                    crate::bend::RADIUS_RANGE.1,
+                ) && self.width <= std::f64::consts::PI * self.curve + HAIR)
+    }
+
+    /// How much longer the row `k` is than the front, where the fronts of its seats stand.
+    fn longer(&self, k: usize) -> f64 {
+        if self.curve <= 0.0 {
+            return 1.0;
+        }
+        let front = self.depth * count_f64(k + 1) - BEHIND - self.kind.seat()[1];
+        1.0 + front.max(0.0) / self.curve
     }
 }
 
@@ -200,6 +220,9 @@ fn blocks(w: &Wanted) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
     let count = |long: f64| (long / seat + HAIR).floor();
     #[allow(clippy::cast_precision_loss, reason = "a few seats")]
     let most = w.between as f64;
+    // The aisles are as wide in the last row as in the first one.
+    let far = w.longer(w.rows.saturating_sub(1));
+    let last_row = |part: f64, aisles: f64| part * far + aisles * w.aisle * (far - 1.0);
     for blocks in 1_u32..=200 {
         let n = f64::from(blocks);
         // Without aisles at the ends the outer blocks have one aisle and half the seats.
@@ -209,7 +232,9 @@ fn blocks(w: &Wanted) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
             break;
         }
         let part = free / parts;
-        if count(part) > most || (!w.ends && count(part / 2.0) > (most / 2.0).floor()) {
+        if count(last_row(part, 1.0)) > most
+            || (!w.ends && count(last_row(part / 2.0, 0.5)) > (most / 2.0).floor())
+        {
             continue;
         }
         let (mut walk, mut sit) = (Vec::new(), Vec::new());
@@ -250,20 +275,26 @@ pub fn plan(w: &Wanted) -> Plan {
     }
     let (aisles, blocks) = blocks(w);
     let [seat, _] = w.kind.seat();
-    let mut row = Vec::new();
-    for [a, b] in &blocks {
-        let count = ((b - a) / seat + HAIR).floor();
-        let first = f64::midpoint(*a, *b) - count * seat / 2.0;
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a few hundred seats"
-        )]
-        row.extend((0..count.max(0.0) as u32).map(|k| first + seat * (f64::from(k) + 0.5)));
+    let mut seats: Vec<(usize, f64)> = Vec::new();
+    for k in 0..levels.len() {
+        // In the measure of the front row a seat and half an aisle are smaller farther out.
+        let long = w.longer(k);
+        let (seat, more) = (seat / long, w.aisle / 2.0 * (1.0 - 1.0 / long));
+        for [a, b] in &blocks {
+            let a = a - if *a > HAIR { more } else { 0.0 };
+            let b = b + if *b < w.width - HAIR { more } else { 0.0 };
+            let count = ((b - a) / seat + HAIR).floor();
+            let first = f64::midpoint(a, b) - count * seat / 2.0;
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a few hundred seats"
+            )]
+            seats.extend(
+                (0..count.max(0.0) as u32).map(|n| (k, first + seat * (f64::from(n) + 0.5))),
+            );
+        }
     }
-    let mut seats: Vec<(usize, f64)> = (0..levels.len())
-        .flat_map(|k| row.iter().map(move |u| (k, *u)))
-        .collect();
     // One place in a hundred, two at least, side by side at the first aisle with room for them.
     let wanted = seats.len().div_ceil(100).max(2);
     let mut wheelchairs = Vec::new();
@@ -294,7 +325,7 @@ pub fn plan(w: &Wanted) -> Plan {
     if passage < w.kind.passage() - HAIR {
         findings.push(Finding::Narrow);
     }
-    if row.is_empty() {
+    if seats.is_empty() {
         findings.push(Finding::NoSeats);
     }
     Plan {
@@ -360,6 +391,34 @@ pub fn outline(levels: &[f64], depth: f64, slab: Option<f64>, aisle: bool) -> Ve
         }
     }
     out.push([from, 0.0]);
+    out
+}
+
+/// The steps the aisles have on the treads of the rows, each `[v, v]` and `[z, z]`.
+#[must_use]
+pub fn steps(levels: &[f64], depth: f64) -> Vec<([f64; 2], [f64; 2])> {
+    let mut out = Vec::new();
+    for (k, pair) in levels.windows(2).enumerate() {
+        let rise = pair[1] - pair[0];
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a few steps"
+        )]
+        let parts = (rise / STEP - HAIR).ceil().max(1.0) as u32;
+        let from = depth * count_f64(k);
+        for s in 1..parts {
+            let part = f64::from(s) / f64::from(parts);
+            out.push((
+                [from + depth * part, from + depth],
+                // Each lies on the one before.
+                [
+                    pair[0] + rise * f64::from(s - 1) / f64::from(parts),
+                    pair[0] + rise * part,
+                ],
+            ));
+        }
+    }
     out
 }
 
@@ -479,6 +538,33 @@ mod tests {
             ..Wanted::of(Kind::Hall)
         };
         assert!(plan(&short).findings.contains(&Finding::NoSeats));
+    }
+
+    #[test]
+    fn curved_rows_hold_more_seats_farther_out() {
+        let w = Wanted {
+            curve: 10.0,
+            width: 24.0,
+            rows: 12,
+            ..Wanted::of(Kind::Hall)
+        };
+        assert!(w.valid());
+        let p = plan(&w);
+        let row = |k: usize| p.seats.iter().filter(|s| s.0 == k).count();
+        assert!(row(11) > row(1) + 10, "{} {}", row(1), row(11));
+        assert!(row(11) <= w.between * p.blocks.len());
+        // No seat stands in an aisle or in its neighbor.
+        let half = w.kind.seat()[0] / 2.0 - 1.0e-6;
+        for (k, u) in &p.seats {
+            let long = w.longer(*k);
+            assert!(p.aisles.iter().all(|a| {
+                let away = (f64::midpoint(a[0], a[1]) - u).abs() * long;
+                away >= half + w.aisle / 2.0
+            }));
+        }
+        let steps = steps(&p.levels, w.depth);
+        assert!(steps.iter().all(|(_, z)| z[1] - z[0] <= STEP + HAIR));
+        assert!(!Wanted { curve: 7.0, ..w }.valid());
     }
 
     #[test]

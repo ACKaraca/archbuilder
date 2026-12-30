@@ -96,3 +96,44 @@ fn guards_stand_around_a_raised_stand() {
     assert!((low[1] + 0.05).abs() < 1.0e-6 && (high[1] - 4.05).abs() < 1.0e-6);
     assert!((high[2] - top - 1.1).abs() < 1.0e-6, "{high:?}");
 }
+
+#[test]
+fn curved_rows_stand_around_the_stage() {
+    let env = Env::new();
+    let made = env
+        .run(
+            "archbuilder.seating.place",
+            json!({"start": [-10.0, 0.0], "end": [10.0, 0.0], "guards": true, "open_below": true,
+                "seating": {"kind": "stand", "rows": 8, "curve": 12.0}}),
+        )
+        .unwrap()
+        .value;
+    // The middle of the circle lies before the line; the last row ends 6.4 m behind the first.
+    let middle = -(144.0_f64 - 100.0).sqrt();
+    let (_, low, high) = placed(&env, &made["placed"][0]);
+    assert!((high[1] - (middle + 18.4)).abs() < 0.02, "{high:?}");
+    assert!(low[0] < -15.0 && (low[0] + high[0]).abs() < 0.01, "{low:?}");
+    // Every seat faces the middle.
+    let snapshot = env.snapshot();
+    let all = made["placed"].as_array().unwrap();
+    let seats = usize::try_from(made["seats"].as_u64().unwrap()).unwrap();
+    assert!(all.len() > seats + 2, "the steps of the aisles are missing");
+    for id in all.iter().rev().take(seats) {
+        let id: ObjectId = id.as_str().unwrap().parse().unwrap();
+        let c = Component::of(&spatial::get(&snapshot, id).unwrap()).unwrap();
+        let away = c.origin[0].hypot(c.origin[1] - middle);
+        assert!(away > 12.0 && away < 18.4, "{:?}", c.origin);
+        let front = [c.rotation.sin(), -c.rotation.cos()];
+        let to = [-c.origin[0] / away, (middle - c.origin[1]) / away];
+        assert!(
+            front[0] * to[0] + front[1] * to[1] > 0.999,
+            "{:?}",
+            c.origin
+        );
+    }
+    env.run(
+        "archbuilder.seating.place",
+        json!({"start": [0.0, 0.0], "end": [30.0, 0.0], "seating": {"curve": 12.0}}),
+    )
+    .unwrap_err();
+}

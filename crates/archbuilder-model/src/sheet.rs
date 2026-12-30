@@ -348,6 +348,8 @@ pub enum ItemKind {
     Columns,
     /// The long section and the cross sections of a road.
     Road,
+    /// The bar chart of the construction programme ([`crate::programme`]).
+    Programme,
     /// The certificate of the last interim payment ([`crate::payment`]).
     Payment,
 }
@@ -369,6 +371,7 @@ impl ItemKind {
             Self::Columns => "columns",
             Self::Road => "road",
             Self::Payment => "payment",
+            Self::Programme => "programme",
         }
     }
 
@@ -388,6 +391,7 @@ impl ItemKind {
             Self::Columns,
             Self::Road,
             Self::Payment,
+            Self::Programme,
         ]
         .into_iter()
         .find(|k| k.name() == name)
@@ -502,6 +506,7 @@ pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error
         | ItemKind::Risers
         | ItemKind::Figures
         | ItemKind::Payment
+        | ItemKind::Programme
         | ItemKind::Columns => true,
         ItemKind::ScaleBar | ItemKind::Legend | ItemKind::Keynotes => item
             .viewport

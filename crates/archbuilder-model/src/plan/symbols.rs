@@ -324,7 +324,9 @@ impl Sign {
             "ALARMPANEL" => return Some(Self::AlarmPanel),
             "HOSEREEL" => return Some(Self::HoseReel),
             "FIREEXTINGUISHER" => return Some(Self::Extinguisher),
-            "MANIFOLD" | "GASHOB" | "GRILLE" | "FLUETERMINAL" => return None,
+            "MANIFOLD" | "GASHOB" | "FLUETERMINAL" => return None,
+            // A grille without a duct lets air through a wall or a door.
+            "GRILLE" if connectors.is_empty() => return None,
             _ => {}
         }
         if let Some((_, sign)) = BY_TYPE.iter().find(|(name, _)| *name == named) {

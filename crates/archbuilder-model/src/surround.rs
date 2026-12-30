@@ -7,7 +7,7 @@ use arc_geom::Polyhedron;
 use serde::{Deserialize, Serialize};
 
 use crate::dormer::thick;
-use crate::insert::{Axes, Insert, Kind};
+use crate::insert::{Arch, Axes, Insert, Kind};
 
 /// The longest text of a surround, in bytes.
 pub const MAX_BYTES: u64 = 256;
@@ -113,11 +113,16 @@ impl Surround {
         let (z0, z1) = (item.sill, item.top());
         let (w, d) = (self.width, self.depth);
         let square = |x: P, z: P| vec![[x[0], z[0]], [x[1], z[0]], [x[1], z[1]], [x[0], z[1]]];
-        let mut out = vec![
-            (square([x0 - w, x0], [z0, z1]), d),
-            (square([x1, x1 + w], [z0, z1]), d),
-            (square([x0 - w, x1 + w], [z1, z1 + w]), d),
-        ];
+        let mut out = if let Some(arch) = Arch::of(item) {
+            let band = arch.band(-w, 0.0, z0).into_iter();
+            band.map(|outline| (outline, d)).collect()
+        } else {
+            vec![
+                (square([x0 - w, x0], [z0, z1]), d),
+                (square([x1, x1 + w], [z0, z1]), d),
+                (square([x0 - w, x1 + w], [z1, z1 + w]), d),
+            ]
+        };
         if self.sill && item.kind == Kind::Window {
             let x = [x0 - w - LEDGE, x1 + w + LEDGE];
             out.push((square(x, [z0 - SILL_HEIGHT, z0]), d + LEDGE));

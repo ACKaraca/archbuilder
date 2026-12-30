@@ -53,6 +53,19 @@ fn a_plant_room_takes_its_machines() {
     let made = run("archbuilder.plant.place", json!({"people": 80}));
     assert_eq!(made["left_out"], json!([]));
     assert!(made["placed"].as_array().unwrap().len() >= 5);
+    // The tanks reach the pumps, the pumps the store and the boilers, and those each other.
+    assert!(made["pipes"].as_array().unwrap().len() >= 5, "{made}");
+    let net = archbuilder_model::network::Network::of(&env.snapshot());
+    let placed: Vec<arc_base::ObjectId> = (made["placed"].as_array().unwrap().iter())
+        .map(|id| id.as_str().unwrap().parse().unwrap())
+        .collect();
+    let together = net.connected();
+    assert!(
+        together
+            .iter()
+            .any(|set| placed.iter().all(|id| set.contains(id))),
+        "{together:?}"
+    );
     let twice = env.run("archbuilder.plant.place", json!({"people": -1}));
     assert!(twice.is_err());
 }

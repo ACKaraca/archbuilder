@@ -43,7 +43,7 @@ pub const GROUPS: [&str; 10] = [
 ];
 
 /// The families: key, group, English name, Turkish name.
-pub const FAMILIES: [(&str, &str, &str, &str); 142] = [
+pub const FAMILIES: [(&str, &str, &str, &str); 146] = [
     ("tower_crane", "building_site", "Tower crane", "Kule vinç"),
     (
         "site_office",
@@ -413,6 +413,20 @@ pub const FAMILIES: [(&str, &str, &str, &str); 142] = [
         "Havalandırma menfezi",
     ),
     ("water_tank", "services", "Water tank", "Su deposu"),
+    (
+        "garage_extract",
+        "services",
+        "Car park extract fan",
+        "Otopark egzoz fanı",
+    ),
+    (
+        "garage_supply",
+        "services",
+        "Car park supply fan",
+        "Otopark taze hava fanı",
+    ),
+    ("jet_fan", "services", "Jet fan", "Jet fan"),
+    ("manhole", "services", "Manhole", "Rögar"),
     ("booster_set", "services", "Booster set", "Hidrofor"),
     ("hot_water_store", "services", "Hot water store", "Boyler"),
     (

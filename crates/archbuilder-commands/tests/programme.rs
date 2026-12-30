@@ -67,6 +67,23 @@ fn a_programme_from_the_model_raises_it_storey_by_storey() {
         (8, 2)
     );
 
+    // Two days without work move the end, and the chart on the sheet follows.
+    let chart = || programme::chart(&env.snapshot(), 0.0);
+    let before = chart();
+    assert!(before.height > 30.0 && before.lines.len() > 20);
+    let sheet = run("archbuilder.programme.draw", json!({}))["sheet"].clone();
+    let sheet = sheet.as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        archbuilder_model::sheet::items(&env.snapshot(), sheet).len(),
+        1
+    );
+    let with_holidays = json!({"start": "2027-03-01",
+        "holidays": ["2027-03-02..2027-03-03"],
+        "tasks": [{"id": 1, "name": "A", "days": 2}]});
+    let moved = run("archbuilder.programme.set", with_holidays);
+    assert_eq!(moved["finish"], "2027-03-04");
+    assert_ne!(chart(), before);
+
     let circle = json!({"start": "2027-03-01", "tasks": [
         {"id": 1, "name": "A", "days": 1, "after": [2]},
         {"id": 2, "name": "B", "days": 1, "after": [1]},
