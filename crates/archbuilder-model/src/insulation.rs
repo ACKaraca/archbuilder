@@ -218,34 +218,16 @@ const DISTRICTS: [(&str, &str, u8); 65] = [
     ("Urfa", "Urfa", 2),
 ];
 
-/// `text` in small letters without the marks of Turkish letters.
-fn plain(text: &str) -> String {
-    names::fold(text)
-        .chars()
-        .filter_map(|c| match c {
-            'ç' => Some('c'),
-            'ğ' => Some('g'),
-            'ö' => Some('o'),
-            'ş' => Some('s'),
-            'ü' => Some('u'),
-            'â' => Some('a'),
-            // The dot a capital İ may leave behind.
-            '\u{307}' => None,
-            c => Some(c),
-        })
-        .collect()
-}
-
 /// The zone of the place an address names, from 1 to 6: the last province in it, and its district
 /// where that has another zone.
 #[must_use]
 pub fn zone_of(address: &str) -> Option<u8> {
-    let address = plain(address);
+    let address = names::plain(address);
     let words: Vec<&str> = address
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
-    let place = |name: &str| words.iter().rposition(|w| *w == plain(name));
+    let place = |name: &str| words.iter().rposition(|w| *w == names::plain(name));
     let district = DISTRICTS
         .iter()
         .filter(|(d, p, _)| place(d).is_some() && place(p).is_some())

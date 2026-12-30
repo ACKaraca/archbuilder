@@ -677,7 +677,7 @@ Manage tab > Shortcuts group has **Export keys** and **Import keys**
 
 ### 5.27 Mesh export in the window
 
-Exchange > Mesh > **Export mesh** (or File > Export). Pick `.obj`, `.stl`, `.gltf` or `.glb`; the
+Exchange > Mesh > **Export mesh** (or File > Export). Pick `.obj`, `.stl`, `.gltf`, `.glb`, `.step` or `.usda`; the
 extension names the format. With a selection only the selection is written; hidden elements are
 left out. **Expect:** `Wrote n elements as a mesh to <name>`; a notice when items did not fit (see
 the loss report). Open the file in any mesh viewer: dimensions match, an OBJ has a `.mtl`.
@@ -1116,7 +1116,7 @@ after a moment, the slice at the cut height in a plan. Move the link; save, clos
 **T-5.43.2 Moved scan.** Move the scan file to another folder and open the project. **Expect:** only the frame of the scan.
 Set the new path in Properties. **Expect:** the points are back.
 
-**T-5.43.3 Energy.** Open a house with rooms, press **Performance** in the Services tab. **Expect:** the year in kWh, twelve pairs
+**T-5.43.3 Energy.** Open a house with rooms, press **Performance** in the Calculations tab. **Expect:** the year in kWh, twelve pairs
 of bars and a list of the rooms. Under **Climate and values** lower the January temperature and press **Keep**. **Expect:** more
 heating; one Ctrl+Z takes it back.
 
@@ -1403,7 +1403,7 @@ does not show the inner layers.
 
 ### 5.63 Pressure losses, fan and pump, gas pipes
 
-1. Draw a supply duct from an air handling unit with two diffusers at different distances. Press **Pressure** on the Services tab: one
+1. Draw a supply duct from an air handling unit with two diffusers at different distances. Press **Pressure** on the Calculations tab: one
    circuit appears with flow, pressure, shaft power and motor. The farther diffuser is the hardest way, the nearer one names the
    pressure a damper takes away.
 2. Change Margin and Efficiency: pressure and power change. **Copy table** puts the ways on the clipboard.
@@ -1423,7 +1423,7 @@ does not show the inner layers.
 
 ### 5.65 Energy hour by hour
 
-1. Open a house with rooms and windows, press **Performance** on the Services tab and note heating and cooling.
+1. Open a house with rooms and windows, press **Performance** on the Calculations tab and note heating and cooling.
 2. Press **Weather file…** and choose an EPW file of the place. Expected: its name appears, and two lines tell the highest heating
    and cooling with their day and hour.
 3. Draw a tall wall close to the south windows. Expected: the cooling falls. Undo.
@@ -1871,6 +1871,18 @@ the first row** and click its two ends. **Expect:** the rows rise on the left of
 In a storey with a corridor and rooms open **Escape lighting**. **Expect:** the exits, turns and stretches without light or sign. Press **Hang
 what is missing**. **Expect:** signs over the exits, lights along the corridor, and "Nothing is missing".
 
+### 5.131 Arches, surrounds, cabinets, STEP and choices from IFC
+
+1. Type `arcade`, choose three round arches with a roof of 3 m and press **Place in the Plan**; click two points 9 m apart. Expected:
+   four columns, three arches, and a roof on the left of the line. Give it pointed arches with **Change the Selected One**.
+2. Select a window and press **Put Around the Selected** with a pediment and a keystone. Expected: the surround stands out on the outside
+   in 3D and shows its jambs in the plan. Move the window: the surround goes with it. One Ctrl+Z takes each step back.
+3. Type `cabinets`, divide the front, place it at a wall and save the cut list. Expected: the table opens in a spreadsheet, and every panel
+   has a place on a board.
+4. Export the model as `.step` and as `.usda` and open both in other programs. Expected: the size, the names and the colors are right.
+5. Type `ifcchoose` and pick an IFC file. Expected: its storeys and classes with their counts. Leave a storey out and import: only the others
+   come.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
@@ -2031,7 +2043,7 @@ extent) written again with its class, data and mesh. Do not commit sample files.
 
 ### 7.4 Mesh export
 
-`archbuilder-cli export-mesh $D/duplex.archb $D/duplex.obj` (or `.stl`, `.gltf`, `.glb`;
+`archbuilder-cli export-mesh $D/duplex.archb $D/duplex.obj` (or `.stl`, `.gltf`, `.glb`, `.step`, `.usda`;
 `--format F`, `--unit m|cm|mm|ft|in`, `--element ID` repeated, `--merge`, `--no-materials`).
 **Expect:** `bounds` of the model, a byte count, `elements: 4`, and loss items (for example
 `ab-io-loss-mesh-curves`, parameters and relations not in a mesh). An OBJ writes a `.mtl` beside

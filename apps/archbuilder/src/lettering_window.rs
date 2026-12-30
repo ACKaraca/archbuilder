@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use arc_app::shell::{Action, PanelContext};
 use arc_ui::Intent;
 use arc_ui::egui::{self, Ui, Vec2};
-use archbuilder_commands::lettering::{LETTERING_CHANGE, LETTERING_PLACE, SIGN_ROOMS};
+use archbuilder_commands::lettering::{LETTERING_CHANGE, LETTERING_PLACE, SIGN_EXPORT, SIGN_ROOMS};
 use archbuilder_model::units;
 
 use crate::performance_window::{Message, Say, tall};
@@ -62,6 +62,13 @@ const ROOMS: Message = Message {
 };
 const ROOMS_HINT: Message = Message {
     message_id: "ab-lettering-rooms-hint",
+};
+
+const LIST: Message = Message {
+    message_id: "ab-lettering-list",
+};
+const LIST_HINT: Message = Message {
+    message_id: "ab-lettering-list-hint",
 };
 
 /// The arrows with their names in the command; the first is none.
@@ -176,6 +183,10 @@ fn body(ui: &mut Ui, w: &mut Window, chosen: bool, say: &Say<'_>) -> Option<Acti
         .button(say.text(&ROOMS))
         .on_hover_text(say.text(&ROOMS_HINT))
         .clicked();
+    let list = ui
+        .button(say.text(&LIST))
+        .on_hover_text(say.text(&LIST_HINT))
+        .clicked();
     let with = |id: &str| {
         Intent::new(id)
             .with("text", w.text.trim_end())
@@ -190,7 +201,11 @@ fn body(ui: &mut Ui, w: &mut Window, chosen: bool, say: &Say<'_>) -> Option<Acti
             _ => intent,
         }))
     } else if change {
-        Some(Action::Intent(with(LETTERING_CHANGE)))
+        let arrow = ARROWS.get(w.arrow).map_or("", |a| a.0);
+        let arrow = if arrow.is_empty() { "none" } else { arrow };
+        Some(Action::Intent(with(LETTERING_CHANGE).with("arrow", arrow)))
+    } else if list {
+        Some(Action::Intent(Intent::new(SIGN_EXPORT)))
     } else {
         rooms.then(|| Action::Intent(Intent::new(SIGN_ROOMS)))
     }

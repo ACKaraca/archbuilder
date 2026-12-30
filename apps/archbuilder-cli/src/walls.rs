@@ -188,6 +188,7 @@ fn insert_of(kind: Kind, object: &Value) -> Option<Insert> {
         rise: 0.0,
         profile: None,
         sashes: None,
+        surround: None,
     })
 }
 

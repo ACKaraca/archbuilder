@@ -103,6 +103,9 @@ pub struct Settings {
     /// The boards on one phase, by identifier; others have three.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub single: BTreeSet<String>,
+    /// The lamps each switch turns on, by identifier.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub switches: BTreeMap<String, BTreeSet<String>>,
     /// What the building is fed by.
     #[serde(skip_serializing_if = "Supply::is_usual")]
     pub supply: Supply,
@@ -120,6 +123,7 @@ impl Default for Settings {
             desk: 0.85,
             rooms: BTreeMap::new(),
             single: BTreeSet::new(),
+            switches: BTreeMap::new(),
             supply: Supply::default(),
         }
     }
@@ -159,6 +163,7 @@ impl Settings {
             && self.supply.valid()
             && self.rooms.len() <= MAX_NAMED
             && self.single.len() <= MAX_NAMED
+            && self.switches.len() <= MAX_NAMED
             && self
                 .rooms
                 .values()
@@ -175,6 +180,22 @@ impl Settings {
     #[must_use]
     pub fn three_phase(&self, id: ObjectId) -> bool {
         self.single.is_empty() || !self.single.contains(&id.to_string())
+    }
+
+    /// The lamps the switch `id` turns on, whether they still exist or not.
+    pub fn lamps_of(&self, id: ObjectId) -> impl Iterator<Item = ObjectId> + '_ {
+        self.switches
+            .get(&id.to_string())
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l.parse().ok())
+    }
+
+    /// The lamps that have a switch.
+    #[must_use]
+    pub fn switched(&self) -> BTreeSet<ObjectId> {
+        let lamps = self.switches.values().flatten();
+        lamps.filter_map(|l| l.parse().ok()).collect()
     }
 
     /// The light wanted in the room `id` called `name`, in lux.

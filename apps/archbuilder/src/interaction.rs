@@ -159,7 +159,9 @@ const REPEATED: [&str; 36] = [
 
 /// The commands whose window sends what was set there and leaves the parameter named here to be
 /// asked in the view.
-const PLACED: [(&str, &str); 6] = [
+const PLACED: [(&str, &str); 8] = [
+    (archbuilder_commands::arcades::ARCADE_CREATE, "start"),
+    (archbuilder_commands::casework::CABINET_PLACE, "point"),
     (archbuilder_commands::numbering::RENUMBER_ALONG, "points"),
     (archbuilder_commands::landscape::ENCLOSE, "points"),
     (archbuilder_commands::seating::SEATING_PLACE, "start"),
@@ -5382,6 +5384,9 @@ impl WallInteraction {
             && let Some(text) = self.coordinates_text(cx, value)
         {
             self.push_notice(text);
+        }
+        if command == archbuilder_io::import::IFC_CONTENTS {
+            crate::ifc_choice_window::take(value);
         }
         if command == MEASURE
             && let Ok(measured) = serde_json::from_value(value.clone())

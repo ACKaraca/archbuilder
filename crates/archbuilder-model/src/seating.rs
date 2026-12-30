@@ -12,6 +12,14 @@ const STEP: f64 = 0.19;
 const WHEELCHAIR: f64 = 0.9;
 /// The steepest rake, in degrees.
 const STEEP: f64 = 35.0;
+/// The people that pass a meter of a stepped way in a minute.
+const FLOW: f64 = 66.0;
+/// The height of a guard at the sides and the back, and in front of the first row, where people
+/// look over it.
+const GUARD: f64 = 1.1;
+const FRONT_GUARD: f64 = 0.8;
+/// From this fall on the first row has a guard.
+const FALL: f64 = 0.5;
 /// What is less than this is nothing.
 const HAIR: f64 = 1.0e-6;
 
@@ -165,6 +173,8 @@ pub struct Plan {
     pub rake: f64,
     /// The free depth to pass a row.
     pub passage: f64,
+    /// How long everyone takes to leave along the aisles toward one end, in minutes.
+    pub leaving: f64,
     /// What a reader should know.
     pub findings: Vec<Finding>,
 }
@@ -270,6 +280,13 @@ pub fn plan(w: &Wanted) -> Plan {
     };
     seats.retain(|(k, u)| *k > 0 || free(*u));
     let passage = w.depth - w.kind.folded();
+    let wide: f64 = aisles.iter().map(|[a, b]| b - a).sum();
+    let people = count_f64(seats.len() + wheelchairs.len());
+    let leaving = if wide > 0.0 {
+        people / wide / FLOW
+    } else {
+        0.0
+    };
     let mut findings = Vec::new();
     if rake > STEEP {
         findings.push(Finding::Steep);
@@ -289,6 +306,7 @@ pub fn plan(w: &Wanted) -> Plan {
         wheelchairs,
         rake,
         passage,
+        leaving,
         findings,
     }
 }
@@ -342,6 +360,56 @@ pub fn outline(levels: &[f64], depth: f64, slab: Option<f64>, aisle: bool) -> Ve
         }
     }
     out.push([from, 0.0]);
+    out
+}
+
+/// The guards of the rows, each an outline `[v, z]` from `u` to `u`: a panel and a rail on it at
+/// both ends, behind the last row and, when the first row is raised, in front of it.
+#[must_use]
+pub fn guards(w: &Wanted, levels: &[f64]) -> Vec<([f64; 2], Vec<[f64; 2]>)> {
+    let Some((first, last)) = levels.first().zip(levels.last()) else {
+        return Vec::new();
+    };
+    // A band over the rows from `low` to `high` above each.
+    let band = |low: f64, high: f64| -> Vec<[f64; 2]> {
+        // The upper edge climbs a little earlier, or the rail would have no thickness there.
+        let edge = |by: f64, before: f64| {
+            let mut line: Vec<[f64; 2]> = Vec::new();
+            for (k, level) in levels.iter().enumerate() {
+                let z = level + by;
+                if line.last().is_some_and(|l| (l[1] - z).abs() < HAIR) {
+                    line.pop();
+                } else {
+                    let early = if k == 0 { 0.0 } else { before };
+                    line.push([w.depth * count_f64(k) - early, z]);
+                }
+                let early = if k + 1 == levels.len() { 0.0 } else { before };
+                line.push([w.depth * count_f64(k + 1) - early, z]);
+            }
+            line
+        };
+        let (mut out, top) = (edge(low, 0.0), edge(high, 0.05));
+        out.extend(top.into_iter().rev());
+        out
+    };
+    let level =
+        |v: [f64; 2], z: [f64; 2]| vec![[v[0], z[0]], [v[1], z[0]], [v[1], z[1]], [v[0], z[1]]];
+    // The panel stands in the middle under a rail of five centimeters.
+    let mut out = Vec::new();
+    for u in [-0.05, w.width] {
+        out.push(([u + 0.015, u + 0.035], band(-0.1, GUARD - 0.05)));
+        out.push(([u, u + 0.05], band(GUARD - 0.05, GUARD)));
+    }
+    let back = w.depth * count_f64(levels.len());
+    let mut across = vec![(back, *last, GUARD)];
+    if *first >= FALL {
+        across.push((-0.05, *first, FRONT_GUARD));
+    }
+    for (v, z, high) in across {
+        let (whole, top) = ([0.0, w.width], z + high);
+        out.push((whole, level([v + 0.015, v + 0.035], [z - 0.1, top - 0.05])));
+        out.push((whole, level([v, v + 0.05], [top - 0.05, top])));
+    }
     out
 }
 
@@ -411,6 +479,22 @@ mod tests {
             ..Wanted::of(Kind::Hall)
         };
         assert!(plan(&short).findings.contains(&Finding::NoSeats));
+    }
+
+    #[test]
+    fn guards_follow_the_rows() {
+        let w = Wanted::of(Kind::Stand);
+        let p = plan(&w);
+        let all = guards(&w, &p.levels);
+        assert_eq!(all.len(), 8);
+        let top = |k: usize| all[k].1.iter().map(|q| q[1]).fold(f64::MIN, f64::max);
+        let last = p.levels[w.rows - 1];
+        assert!((top(1) - last - GUARD).abs() < 1.0e-9 && (top(7) - w.first - 0.8).abs() < 1.0e-9);
+        // A rail of five centimeters over the whole depth and up every step.
+        let long = w.depth * count_f64(w.rows) + last - w.first;
+        assert!((area(&all[1].1) - 0.05 * long).abs() < 1.0e-9);
+        assert_eq!(guards(&Wanted::of(Kind::Hall), &[0.0, 0.0]).len(), 6);
+        assert!(p.leaving > 0.5 && p.leaving < 8.0, "{}", p.leaving);
     }
 
     #[test]

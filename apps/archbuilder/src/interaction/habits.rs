@@ -232,6 +232,7 @@ pub(super) fn rename_label() -> &'static str {
 /// The command a typed word names that is not a command of the tools, with its arguments.
 /// The words of the model views: a visual style, a new saved 3D view, saving the camera and the
 /// section box.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
     Some(match (first, rest) {
         ("display" | "gosterim" | "gösterim", []) => Intent::new(ui::VIEW_DISPLAY),
@@ -313,6 +314,15 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("furnish" | "tefris" | "tefriş", []) => Intent::new(ui::FURNISH),
         ("lettering" | "tabela" | "harf", []) => Intent::new(ui::LETTERING),
         ("fireplace" | "somine" | "şömine" | "pool" | "havuz", []) => Intent::new(ui::HEARTH),
+        ("radiators" | "radyator" | "radyatör" | "petek", []) => Intent::new(ui::RADIATORS),
+        ("ventilation" | "havalandirma" | "havalandırma", []) => Intent::new(ui::VENTILATION),
+        ("arcade" | "revak" | "kemer" | "surround" | "söve" | "sove", []) => {
+            Intent::new(ui::ARCADES)
+        }
+        ("cabinets" | "dolaplar" | "dolap", []) => Intent::new(ui::CABINETS),
+        ("ifcchoose" | "ifcsec" | "ifcseç", []) => Intent::new(ui::IFC_CHOICE),
+        ("switches" | "anahtarlar" | "vaviyen", []) => Intent::new(ui::SWITCHES),
+        ("findtool" | "aracbul" | "araçbul", []) => Intent::new(ui::FIND_TOOL),
         ("escapelights" | "acilaydinlatma" | "acilaydınlatma", []) => {
             Intent::new(ui::ESCAPE_LIGHTING)
         }
@@ -1722,6 +1732,34 @@ impl WallInteraction {
             }
             ui::HEARTH => {
                 crate::hearth_window::toggle();
+                Ok(())
+            }
+            ui::RADIATORS => {
+                crate::radiator_window::toggle();
+                Ok(())
+            }
+            ui::VENTILATION => {
+                crate::ventilation_window::toggle();
+                Ok(())
+            }
+            ui::ARCADES => {
+                crate::arcade_window::toggle();
+                Ok(())
+            }
+            ui::CABINETS => {
+                crate::cabinet_window::toggle();
+                Ok(())
+            }
+            ui::IFC_CHOICE => {
+                crate::ifc_choice_window::toggle();
+                Ok(())
+            }
+            ui::SWITCHES => {
+                crate::switch_window::toggle();
+                Ok(())
+            }
+            ui::FIND_TOOL => {
+                crate::find_window::toggle();
                 Ok(())
             }
             ui::ESCAPE_LIGHTING => {

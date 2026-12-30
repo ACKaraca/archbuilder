@@ -141,7 +141,7 @@ fn parse_mesh<'a>(args: &'a [OsString]) -> Result<MeshArgs<'a>> {
             Some("--format") => {
                 format = Some(
                     MeshFormat::of_extension(value("--format")?)
-                        .ok_or_else(|| usage("format:obj|stl|gltf|glb"))?,
+                        .ok_or_else(|| usage("format:obj|stl|gltf|glb|step|usda"))?,
                 );
             }
             Some("--unit") => {
@@ -167,7 +167,9 @@ fn parse_mesh<'a>(args: &'a [OsString]) -> Result<MeshArgs<'a>> {
         }
     }
     let [file, out] = paths[..] else {
-        return Err(usage("expected:<file.archb> <out.obj|stl|gltf|glb>"));
+        return Err(usage(
+            "expected:<file.archb> <out.obj|stl|gltf|glb|step|usda>",
+        ));
     };
     options.format = format
         .or_else(|| {
@@ -175,7 +177,7 @@ fn parse_mesh<'a>(args: &'a [OsString]) -> Result<MeshArgs<'a>> {
                 .and_then(|e| e.to_str())
                 .and_then(MeshFormat::of_extension)
         })
-        .ok_or_else(|| usage("format:obj|stl|gltf|glb"))?;
+        .ok_or_else(|| usage("format:obj|stl|gltf|glb|step|usda"))?;
     if !only.is_empty() {
         options.only = Some(only);
     }

@@ -978,6 +978,8 @@ pub mod insert {
     pub const FIRE_RATING: usize = 16;
     /// The division into panes, as its type has it ([`crate::sash::Sashes`]).
     pub const SASHES: usize = 17;
+    /// What stands out from the wall around it ([`crate::surround::Surround`]).
+    pub const SURROUND: usize = 18;
 }
 
 /// Field positions of `archbuilder.wall_type` and `archbuilder.floor_type` (a floor type has the
@@ -5436,7 +5438,11 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             vec![precast_field()],
         ],
         FLOOR => vec![vec![precast_field()]],
-        DOOR | WINDOW => vec![vec![fire_rating_field()], vec![sashes_field()]],
+        DOOR | WINDOW => vec![
+            vec![fire_rating_field()],
+            vec![sashes_field()],
+            vec![text_field("surround", crate::surround::MAX_BYTES).in_aspect("geometry")],
+        ],
         _ => Vec::new(),
     }
 }
@@ -5959,6 +5965,7 @@ mod tests {
             ("pinned", insert::PINNED),
             ("fire_rating", insert::FIRE_RATING),
             ("sashes", insert::SASHES),
+            ("surround", insert::SURROUND),
         ];
         let expect: [(&str, &[(&str, usize)]); 35] = [
             (

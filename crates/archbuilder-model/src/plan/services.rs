@@ -128,6 +128,7 @@ fn service_styles(color: Color, scale: f64) -> ClassStyles {
 /// A device a circuit connects.
 #[derive(Debug, Clone, Copy)]
 struct Node {
+    id: ObjectId,
     /// The middle of its symbol.
     at: [f64; 2],
     /// How far the symbol reaches.
@@ -275,6 +276,38 @@ fn wiring(nodes: &[Node], board: Option<[f64; 2]>, signs: &Signs, paper: f64) ->
     out
 }
 
+/// The device `id` as its symbol stands on the plan.
+fn node_of(snapshot: &Snapshot, signs: &Signs, id: ObjectId, paper: f64) -> Option<Node> {
+    let object =
+        spatial::get(snapshot, id).filter(|_| !crate::phase::is_demolished(snapshot, id))?;
+    let component = Component::of(&object)?;
+    let made = signs.place(snapshot, &component).map_or_else(
+        || {
+            let outline = crate::family::loaded::outline(snapshot, &component);
+            let count = f64::from(u32::try_from(outline.len().max(1)).unwrap_or(1));
+            let at = outline
+                .iter()
+                .fold([0.0, 0.0], |s, p| [s[0] + p[0], s[1] + p[1]]);
+            Node {
+                id,
+                at: [at[0] / count, at[1] / count],
+                r: 0.0,
+                into: None,
+            }
+        },
+        |p| {
+            let (at, r) = p.middle(paper);
+            Node {
+                id,
+                at,
+                r,
+                into: p.walled.then_some(p.into),
+            }
+        },
+    );
+    Some(made)
+}
+
 /// The devices of `circuit` on `storey` and where its board is.
 fn circuit_nodes(
     snapshot: &Snapshot,
@@ -282,34 +315,7 @@ fn circuit_nodes(
     circuit: &Circuit,
     paper: f64,
 ) -> (Vec<Node>, Option<[f64; 2]>) {
-    let node = |id: ObjectId| {
-        let object =
-            spatial::get(snapshot, id).filter(|_| !crate::phase::is_demolished(snapshot, id))?;
-        let component = Component::of(&object)?;
-        let made = signs.place(snapshot, &component).map_or_else(
-            || {
-                let outline = crate::family::loaded::outline(snapshot, &component);
-                let count = f64::from(u32::try_from(outline.len().max(1)).unwrap_or(1));
-                let at = outline
-                    .iter()
-                    .fold([0.0, 0.0], |s, p| [s[0] + p[0], s[1] + p[1]]);
-                Node {
-                    at: [at[0] / count, at[1] / count],
-                    r: 0.0,
-                    into: None,
-                }
-            },
-            |p| {
-                let (at, r) = p.middle(paper);
-                Node {
-                    at,
-                    r,
-                    into: p.walled.then_some(p.into),
-                }
-            },
-        );
-        Some(made)
-    };
+    let node = |id: ObjectId| node_of(snapshot, signs, id, paper);
     (
         circuit.loads.iter().filter_map(|id| node(*id)).collect(),
         circuit.panel.and_then(node).map(|n| n.at),
@@ -472,6 +478,8 @@ pub fn service_labels(snapshot: &Snapshot, view: &Arc<Object>) -> Arc<Vec<DatumT
         return cached(&LABELS, view.id, 1, deps, || contour_labels(snapshot, view));
     };
     deps.extend(spatial::objects(snapshot, types::ROOM));
+    // The switches of the lamps are kept with the settings of the project.
+    deps.extend(spatial::objects(snapshot, types::PROJECT));
     cached(&LABELS, view.id, 0, deps, || {
         made_labels(snapshot, view, electrical)
     })
@@ -735,6 +743,8 @@ fn circuit_labels(
     labels: &mut Labels,
 ) {
     let boards = board_names(snapshot);
+    // The letter of its switch follows the number of a lamp.
+    let mut letters = crate::switching::letters(snapshot, storey);
     let mut numbered = Vec::new();
     // Each board by its name, beside it.
     for (id, name) in &boards {
@@ -771,9 +781,16 @@ fn circuit_labels(
             let _placed = labels.put(circuit.id, &text, &places, &walls)
                 || labels.put(circuit.id, &text, &places, &[]);
         }
-        numbered.extend(nodes.iter().map(|n| (circuit.id, circuit.slot, *n)));
+        for n in nodes {
+            let letters = letters.remove(&n.id).unwrap_or_default();
+            numbered.push((circuit.id, format!("{}{letters}", circuit.slot), *n));
+        }
     }
-    for (id, slot, node) in numbered {
+    // The switches and lamps without a circuit have their letter alone.
+    for (id, letters) in letters {
+        numbered.extend(node_of(snapshot, signs, id, paper).map(|n| (id, letters, n)));
+    }
+    for (id, text, node) in numbered {
         let (gap, up) = (node.r + 1.2 * paper, node.r + 0.6 * paper);
         let [x, y] = node.at;
         // A device on a wall is numbered on the room side of it.
@@ -805,7 +822,7 @@ fn circuit_labels(
             .filter(|p| !signs.walls().iter().any(|w| super::inside(w, *p)))
             .map(|p| (p, 0.0))
             .collect();
-        labels.put(id, &slot.to_string(), &places, &walls);
+        labels.put(id, &text, &places, &walls);
     }
 }
 

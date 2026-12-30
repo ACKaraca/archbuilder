@@ -19,10 +19,12 @@ use arc_base::math::{Point3, Vector3};
 use arc_base::{Cancel, Error, Limits, ObjectId, Result, Tolerance};
 use arc_doc::{Object, Snapshot};
 use arc_geom::Polyhedron;
-use arc_io_common::loss::{Argument, LossItem, LossReport, Reason};
+use arc_io_common::loss::{
+    Argument, Direction, LossHeader, LossItem, LossReport, LossSummary, Reason,
+};
 use arc_io_mesh::{
     AlphaMode, Encoding, ImageSource, Material, MeshGroup, MeshPart, MeshScene, Node, Preserved,
-    TextureMap, Transform, WriteOptions, gltf, obj, stl,
+    TextureMap, Transform, WriteOptions, WriteOutput, gltf, obj, stl,
 };
 use arc_mesh::{AttributeKey, Channel, NormalWeighting, TriMesh};
 use archbuilder_model::cleanup::{self, PieceClass};
@@ -53,6 +55,10 @@ pub enum MeshFormat {
     Gltf,
     /// glTF 2.0 in one binary container.
     Glb,
+    /// `OpenUSD` text.
+    Usda,
+    /// STEP: solids with plane faces.
+    Step,
 }
 
 impl MeshFormat {
@@ -64,6 +70,8 @@ impl MeshFormat {
             "stl" => Some(Self::Stl),
             "gltf" => Some(Self::Gltf),
             "glb" => Some(Self::Glb),
+            "usda" | "usd" => Some(Self::Usda),
+            "step" | "stp" => Some(Self::Step),
             _ => None,
         }
     }
@@ -75,11 +83,27 @@ impl MeshFormat {
             Self::Obj => "obj",
             Self::Stl => "stl",
             Self::Gltf | Self::Glb => "gltf",
+            Self::Usda => "usd",
+            Self::Step => "step",
         }
     }
 
     const fn is_gltf(self) -> bool {
         matches!(self, Self::Gltf | Self::Glb)
+    }
+
+    /// Whether the file holds nodes with linear colors instead of plain meshes.
+    const fn has_nodes(self) -> bool {
+        self.is_gltf() || matches!(self, Self::Usda)
+    }
+
+    const fn records_unit(self) -> bool {
+        self.has_nodes() || matches!(self, Self::Step)
+    }
+
+    /// Whether the images over the materials go along.
+    const fn has_images(self) -> bool {
+        self.is_gltf() || matches!(self, Self::Obj)
     }
 }
 
@@ -109,6 +133,18 @@ impl Unit {
             Self::Millimeter => 1000.0,
             Self::Foot => 1.0 / 0.3048,
             Self::Inch => 1.0 / 0.0254,
+        }
+    }
+
+    /// How many meters it has.
+    #[must_use]
+    pub const fn meters(self) -> f64 {
+        match self {
+            Self::Meter => 1.0,
+            Self::Centimeter => 0.01,
+            Self::Millimeter => 0.001,
+            Self::Foot => 0.3048,
+            Self::Inch => 0.0254,
         }
     }
 }
@@ -182,7 +218,7 @@ pub struct MeshExport {
 
 /// The materials: a stable name, the color as linear RGB and the opacity. The names are
 /// identifiers, not messages, so a file reads the same in every language.
-const MATERIALS: [(&str, [f32; 3], f32); 33] = [
+const MATERIALS: [(&str, [f32; 3], f32); 34] = [
     ("terrain", [0.52, 0.45, 0.32], 1.0),
     ("structure.concrete", [0.55, 0.55, 0.53], 1.0),
     ("structure.steel", [0.35, 0.40, 0.48], 1.0),
@@ -198,6 +234,7 @@ const MATERIALS: [(&str, [f32; 3], f32); 33] = [
     ("door.handle", [0.85, 0.70, 0.20], 1.0),
     ("window.glass", [0.45, 0.72, 0.92], 0.35),
     ("insert.frame", [0.80, 0.78, 0.72], 1.0),
+    ("insert.surround", [0.88, 0.86, 0.81], 1.0),
     ("floor", [0.60, 0.70, 0.80], 1.0),
     ("floor_edge", [0.62, 0.62, 0.60], 1.0),
     ("roof", [0.62, 0.28, 0.20], 1.0),
@@ -336,6 +373,7 @@ fn insert_material(role: Role, window: bool) -> &'static str {
         Role::Glass if window => "window.glass",
         Role::Glass => "window.glass",
         Role::Handle => "door.handle",
+        Role::Surround => "insert.surround",
     }
 }
 
@@ -998,7 +1036,7 @@ fn scene_of(
     shades: &Shades,
     images: &BTreeMap<&str, String>,
 ) -> Result<MeshScene> {
-    let gltf_file = options.format.is_gltf();
+    let gltf_file = options.format.has_nodes();
     let mut scene = MeshScene::default();
     let used: BTreeSet<&str> = entries
         .iter()
@@ -1252,6 +1290,7 @@ pub(crate) fn model_mesh(snapshot: &Snapshot, limits: &Limits) -> Result<TriMesh
 /// `ab.io.mesh_unit_unsupported` for glTF in another unit than meters, `ab.io.mesh_empty` when
 /// no element has a body to write, and the `io.mesh.*` codes and `base.cancelled` of the writers.
 #[allow(clippy::too_many_lines, reason = "collect, report, write: one pass")]
+#[allow(clippy::cognitive_complexity, reason = "one step after the other")]
 pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExport> {
     if options.format.is_gltf() && options.unit != Unit::Meter {
         return Err(Error::new(crate::error::codes::MESH_UNIT_UNSUPPORTED));
@@ -1265,7 +1304,7 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
     let mut inserts = 0_i64;
     let library = Library::of(snapshot);
     let mut shades = Shades::new();
-    let textured = options.materials && options.format != MeshFormat::Stl;
+    let textured = options.materials && options.format.has_images();
     for key in BODY_KINDS {
         for object in spatial::objects(snapshot, key) {
             options.cancel.check()?;
@@ -1475,7 +1514,17 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
         name: String::new(),
         count,
     });
-    if !options.format.is_gltf() {
+    let covered = shades.values().filter(|l| l.covering.is_some()).count();
+    if options.materials && !textured && covered > 0 {
+        losses.push(Loss {
+            reason: reasons::MESH_IMAGES_NOT_CARRIED,
+            kind: options.format.name().to_owned(),
+            object: None,
+            name: String::new(),
+            count: i64::try_from(covered).unwrap_or(i64::MAX),
+        });
+    }
+    if !options.format.records_unit() {
         losses.push(Loss {
             reason: reasons::MESH_UNIT_NOT_RECORDED,
             kind: options.format.name().to_owned(),
@@ -1525,6 +1574,17 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
             write_options.encoding = Encoding::BinaryLittleEndian;
             gltf::write(&scene, &mut write_options)?
         }
+        MeshFormat::Usda | MeshFormat::Step => WriteOutput {
+            bytes: text_file(&scene, options, &project)?.into_bytes(),
+            mtl: None,
+            buffer: None,
+            report: LossReport {
+                header: LossHeader::new(options.format.name(), "", Direction::Export, None),
+                summary: LossSummary::default(),
+                items: Vec::new(),
+                truncated: false,
+            },
+        },
     };
     let mut report = written.report;
     report.header.file_name = Some(options.file_name.clone());
@@ -1544,6 +1604,28 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
         bounds: (triangles > 0).then_some(bounds),
         report,
     })
+}
+
+/// A file of the formats that are written here.
+fn text_file(scene: &MeshScene, options: &MeshOptions, project: &str) -> Result<String> {
+    let (application, meters) = (options.application.as_str(), options.unit.meters());
+    if options.format == MeshFormat::Usda {
+        let head = crate::usd_file::Head {
+            project,
+            application,
+            meters,
+        };
+        return Ok(crate::usd_file::write(scene, &head));
+    }
+    let head = crate::step_file::Head {
+        project,
+        application,
+        time: &options.timestamp,
+        file: &options.file_name,
+        meters,
+    };
+    crate::step_file::write(scene, &head)
+        .ok_or_else(|| Error::new(crate::error::codes::MESH_UNIT_UNSUPPORTED))
 }
 
 /// The key of a body kind as a static string, for the entry.

@@ -218,6 +218,8 @@ pub struct Tally {
     pub lost: u64,
     /// Matched to objects the document already has, by identifier.
     pub matched: u64,
+    /// Products left out by a choice.
+    pub left_out: u64,
 }
 
 /// The plan of an import.

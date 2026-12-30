@@ -59,6 +59,9 @@ const DRAW: Message = Message {
 const DRAW_HINT: Message = Message {
     message_id: "ab-hearth-draw-hint",
 };
+const STEPS: Message = Message {
+    message_id: "ab-hearth-steps",
+};
 const LIMITS: Message = Message {
     message_id: "ab-hearth-limits",
 };
@@ -71,6 +74,7 @@ struct Window {
     /// The depth of the pool, its walls and how far the water stays below the edge, in meters.
     pool: [f64; 3],
     turnover: f64,
+    steps: bool,
 }
 
 thread_local! {
@@ -81,6 +85,7 @@ thread_local! {
             chimney: true,
             pool: [1.5, 0.25, 0.1],
             turnover: 6.0,
+            steps: true,
         })
     };
 }
@@ -149,6 +154,7 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
     number(ui, &say.text(&THICKNESS), thick, (0.1, 1.0), 0.01);
     number(ui, &say.text(&BELOW), below, (0.0, 0.29), 0.01);
     number(ui, &say.text(&TURNOVER), &mut w.turnover, (0.5, 48.0), 0.1);
+    ui.checkbox(&mut w.steps, say.text(&STEPS));
     let draw = kit::primary(ui, &say.text(&DRAW), true)
         .on_hover_text(say.text(&DRAW_HINT))
         .clicked();
@@ -170,7 +176,8 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
                 .with("depth", depth)
                 .with("thickness", thickness)
                 .with("below", below)
-                .with("turnover", w.turnover),
+                .with("turnover", w.turnover)
+                .with("steps", w.steps),
         )
     })
 }

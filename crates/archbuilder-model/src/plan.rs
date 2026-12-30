@@ -1072,6 +1072,7 @@ impl PlanSource<'_> {
             for (k, (role, solid)) in pieces.into_iter().enumerate() {
                 let v = match role {
                     Role::Frame | Role::Handle => 0.5,
+                    Role::Surround => 0.75,
                     Role::Panel => 0.7,
                     Role::Glass => 0.8,
                 };

@@ -122,6 +122,33 @@ fn of_type(snapshot: &Snapshot, id: ObjectId, key: &str) -> Result<()> {
     }
 }
 
+/// Stores `new` in place of `before`; whether anything changed.
+pub(crate) fn keep(ctx: &mut Context<'_>, before: &Settings, mut new: Settings) -> Result<bool> {
+    let snapshot = ctx.snapshot().clone();
+    // What is gone from the model needs no setting.
+    let there = |id: &String| {
+        id.parse::<ObjectId>()
+            .is_ok_and(|id| spatial::get(&snapshot, id).is_some())
+    };
+    new.rooms.retain(|id, _| there(id));
+    new.single.retain(there);
+    new.switches.retain(|id, _| there(id));
+    new.switches
+        .values_mut()
+        .for_each(|lamps| lamps.retain(there));
+    if new == *before {
+        return Ok(false);
+    }
+    let text = Some(&new)
+        .filter(|s| s.valid())
+        .and_then(Settings::to_text)
+        .ok_or_else(invalid)?;
+    let id = project(&snapshot)?;
+    let value = Some(Value::String(text));
+    ctx.txn()?.modify(id, FieldPath::new("electric"), value)?;
+    Ok(true)
+}
+
 fn set(ctx: &mut Context<'_>, p: &SetElectric) -> Result<ElectricDone> {
     let snapshot = ctx.snapshot().clone();
     let before = Settings::of(&snapshot);
@@ -161,23 +188,9 @@ fn set(ctx: &mut Context<'_>, p: &SetElectric) -> Result<ElectricDone> {
             _ => return Err(invalid()),
         };
     }
-    // What is gone from the model needs no setting.
-    let there = |id: &String| {
-        id.parse::<ObjectId>()
-            .is_ok_and(|id| spatial::get(&snapshot, id).is_some())
-    };
-    new.rooms.retain(|id, _| there(id));
-    new.single.retain(there);
-    if new == before {
+    if !keep(ctx, &before, new)? {
         return Ok(ElectricDone::default());
     }
-    let text = Some(&new)
-        .filter(|s| s.valid())
-        .and_then(Settings::to_text)
-        .ok_or_else(invalid)?;
-    let id = project(&snapshot)?;
-    let value = Some(Value::String(text));
-    ctx.txn()?.modify(id, FieldPath::new("electric"), value)?;
     ensure_valid(ctx)?;
     // A panel of three phases takes three slots in the one that feeds it.
     let after = ctx.txn()?.snapshot().clone();

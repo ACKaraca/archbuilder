@@ -251,6 +251,102 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-risers",
     };
+    /// No device with connectors is chosen.
+    pub const CONNECT_NO_DEVICE: ErrorCode = ErrorCode {
+        code: "ab.cmd.connect_no_device",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-connect-no-device",
+    };
+    /// Every connector of the devices has a pipe or duct.
+    pub const CONNECT_NOTHING: ErrorCode = ErrorCode {
+        code: "ab.cmd.connect_nothing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-connect-nothing",
+    };
+    /// No run and no device of the class is near enough.
+    pub const CONNECT_NO_GOAL: ErrorCode = ErrorCode {
+        code: "ab.cmd.connect_no_goal",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-connect-no-goal",
+    };
+    /// No room lacks a radiator, or every radiator has its pipes.
+    pub const RADIATOR_NOTHING: ErrorCode = ErrorCode {
+        code: "ab.cmd.radiator_nothing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-radiator-nothing",
+    };
+    /// The rooms that lack heat have no free place for a radiator.
+    pub const RADIATOR_NO_SPACE: ErrorCode = ErrorCode {
+        code: "ab.cmd.radiator_no_space",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-radiator-no-space",
+    };
+    /// There is nothing that gives heating water.
+    pub const RADIATOR_NO_BOILER: ErrorCode = ErrorCode {
+        code: "ab.cmd.radiator_no_boiler",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-radiator-no-boiler",
+    };
+    /// No room lacks an air terminal, or every terminal has its duct.
+    pub const VENTILATION_NOTHING: ErrorCode = ErrorCode {
+        code: "ab.cmd.ventilation_nothing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-ventilation-nothing",
+    };
+    /// There is no air handling unit.
+    pub const VENTILATION_NO_UNIT: ErrorCode = ErrorCode {
+        code: "ab.cmd.ventilation_no_unit",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-ventilation-no-unit",
+    };
+    /// No switch, or no lamp, is chosen.
+    pub const SWITCH_CHOOSE: ErrorCode = ErrorCode {
+        code: "ab.cmd.switch_choose",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-switch-choose",
+    };
+    /// Every lamp has a switch, or there is none.
+    pub const SWITCH_NOTHING: ErrorCode = ErrorCode {
+        code: "ab.cmd.switch_nothing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-switch-nothing",
+    };
+    /// A cabinet of this size and division cannot be built.
+    pub const CABINET_INVALID: ErrorCode = ErrorCode {
+        code: "ab.cmd.cabinet_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-cabinet-invalid",
+    };
+    /// There is no cabinet.
+    pub const NO_CABINET: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_cabinet",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-cabinet",
+    };
+    /// An arcade of this size and division cannot be built.
+    pub const ARCADE_INVALID: ErrorCode = ErrorCode {
+        code: "ab.cmd.arcade_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-arcade-invalid",
+    };
+    /// The steps of a pool have no room.
+    pub const POOL_STEPS: ErrorCode = ErrorCode {
+        code: "ab.cmd.pool_steps",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-pool-steps",
+    };
+    /// There is no arcade.
+    pub const NO_ARCADE: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_arcade",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-arcade",
+    };
+    /// No door or window is chosen for a surround.
+    pub const SURROUND_CHOOSE: ErrorCode = ErrorCode {
+        code: "ab.cmd.surround_choose",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-surround-choose",
+    };
     /// Nothing of the gas installation can be added.
     pub const GAS_NOTHING: ErrorCode = ErrorCode {
         code: "ab.cmd.gas_nothing",

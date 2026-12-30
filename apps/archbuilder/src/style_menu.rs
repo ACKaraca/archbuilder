@@ -58,6 +58,7 @@ pub(crate) fn face(style: VisualStyle) -> (&'static str, &'static str) {
 
 /// The floating windows of the analyses, each drawn while it is open.
 fn windows(ui: &Ui, cx: &mut PanelContext<'_>) {
+    crate::find_window::show(ui, cx);
     crate::performance_window::show(ui, cx);
     crate::comfort_window::show(ui, cx);
     crate::maintenance_window::show(ui, cx);
@@ -95,6 +96,12 @@ fn windows(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::lettering_window::show(ui, cx);
     crate::hearth_window::show(ui, cx);
     crate::escape_window::show(ui, cx);
+    crate::radiator_window::show(ui, cx);
+    crate::ventilation_window::show(ui, cx);
+    crate::switch_window::show(ui, cx);
+    crate::ifc_choice_window::show(ui, cx);
+    crate::arcade_window::show(ui, cx);
+    crate::cabinet_window::show(ui, cx);
     crate::furnish_window::show(ui, cx);
     crate::bridges_window::show(ui, cx);
     crate::plant_room_window::show(ui, cx);

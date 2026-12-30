@@ -112,6 +112,9 @@ pub struct PlaceSeating {
     /// Whether the rows are a slab open below; solid when absent.
     #[serde(default)]
     pub open_below: bool,
+    /// Whether guards stand at the sides, behind the last row and before a raised first row.
+    #[serde(default)]
+    pub guards: bool,
     /// What is asked of the rows; their length is that of the line.
     #[serde(default)]
     pub seating: Option<RowsParams>,
@@ -134,6 +137,8 @@ pub struct SeatingReport {
     pub rake: f64,
     /// The free depth to pass a row, in meters.
     pub passage: f64,
+    /// How long everyone takes to leave along the aisles toward one end, in minutes.
+    pub leaving: f64,
     /// `too_steep`, `passage_narrow` or `no_seats`.
     pub findings: Vec<&'static str>,
     /// The body of the rows and the seats placed.
@@ -150,6 +155,7 @@ impl From<&Plan> for SeatingReport {
             aisles: p.aisles.len(),
             rake: p.rake,
             passage: p.passage,
+            leaving: p.leaving,
             findings: p.findings.iter().map(|f| f.name()).collect(),
             placed: Vec::new(),
         }
@@ -192,6 +198,17 @@ fn place(ctx: &mut Context<'_>, p: PlaceSeating) -> Result<SeatingReport> {
         let body = crate::in_place::beside(ctx, (storey, 0.0), (from, along), &bodies, name)?;
         report.placed.push(IdParam(body));
     }
+    if p.guards {
+        let bodies = seating::guards(&wanted, &plan.levels);
+        let base = if language(ctx).starts_with("tr") {
+            "Tribün korkuluğu"
+        } else {
+            "Stand guard"
+        };
+        let name = free(ctx, base);
+        let body = crate::in_place::beside(ctx, (storey, 0.0), (from, along), &bodies, name)?;
+        report.placed.push(IdParam(body));
+    }
     let library = LoadLibrary {
         category: None,
         families: vec![wanted.kind.family().to_owned()],
@@ -231,6 +248,10 @@ fn name(ctx: &Context<'_>, kind: Kind) -> String {
         (Kind::Stand, false) => "Stand",
         (Kind::Stand, true) => "Tribün",
     };
+    free(ctx, base)
+}
+
+fn free(ctx: &Context<'_>, base: &str) -> String {
     let families = archbuilder_model::family::loaded::families(ctx.snapshot());
     (1..=u32::MAX)
         .map(|n| format!("{base} {n}"))

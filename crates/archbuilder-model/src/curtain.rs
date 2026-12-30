@@ -1673,7 +1673,7 @@ impl Derived {
                         .enumerate()
                     {
                         let class = match role {
-                            Role::Frame => Class::Frame,
+                            Role::Frame | Role::Surround => Class::Frame,
                             Role::Panel => Class::Leaf,
                             Role::Glass => Class::Glass,
                             Role::Handle => Class::Handle,
@@ -2281,6 +2281,7 @@ fn leaf(
         rise: 0.0,
         profile: None,
         sashes: None,
+        surround: None,
     })
 }
 
@@ -2336,6 +2337,7 @@ fn opening_of(host: &Wall, curtain: &Wall) -> Option<Insert> {
         rise: 0.0,
         profile: None,
         sashes: None,
+        surround: None,
     })
 }
 

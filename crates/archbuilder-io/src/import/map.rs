@@ -18,6 +18,7 @@ use arc_mesh::Quantization;
 use archbuilder_model::insert::{Hand, Operation};
 use archbuilder_model::types::COORDINATE_RANGE;
 
+use super::choice::{Becomes, Choice};
 use super::data::{Class, Kept, Material, MaterialPart, Nom, Prop, PropKind, Pset, Qto, Qty};
 use super::geom::{self, Soup};
 use super::plan::{
@@ -29,7 +30,7 @@ use crate::error::reasons;
 
 /// What a class of the file is to the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Wall,
     Slab,
     Covering,
@@ -43,7 +44,7 @@ enum Kind {
     Other,
 }
 
-fn kind_of(class: &str) -> Kind {
+pub(super) fn kind_of(class: &str) -> Kind {
     match class {
         "IFCWALL" | "IFCWALLSTANDARDCASE" => Kind::Wall,
         "IFCSLAB" | "IFCSLABSTANDARDCASE" => Kind::Slab,
@@ -81,6 +82,8 @@ pub struct MapOptions<'a> {
     pub cancel: Cancel,
     /// The GlobalIds the document already holds: those products are matched, not made again.
     pub known: &'a dyn Fn(&str) -> bool,
+    /// What is taken and what it becomes.
+    pub choice: &'a Choice,
 }
 
 /// A wall that was mapped, for the doors and windows it hosts.
@@ -107,7 +110,7 @@ struct Mapper<'a> {
     storey_of: HashMap<u64, (usize, usize)>,
 }
 
-fn class_name(src: &Source, upper: &str) -> String {
+pub(super) fn class_name(src: &Source, upper: &str) -> String {
     src.file
         .tables()
         .and_then(|t| t.entity(upper))
@@ -1122,11 +1125,34 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
         Kind::Door | Kind::Window => 2,
         _ => 1,
     };
+    // The rule for a product, and what it is by it.
+    let ruled = |o: &ObjectView| {
+        let kind = kind_of(&o.type_name);
+        let predefined = o.effective_predefined_type.as_deref();
+        let rule = match kind {
+            Kind::Structure | Kind::Opening => None,
+            _ => options.choice.of(&o.type_name, predefined),
+        };
+        let kind = match rule {
+            // Rooms and grids have no body to make an element of.
+            Some(Becomes::Wall | Becomes::Floor | Becomes::Ceiling)
+                if matches!(kind, Kind::Space | Kind::Grid) =>
+            {
+                kind
+            }
+            Some(Becomes::Wall) => Kind::Wall,
+            Some(Becomes::Floor) => Kind::Slab,
+            Some(Becomes::Ceiling) => Kind::Covering,
+            Some(Becomes::AsIs) if !matches!(kind, Kind::Space | Kind::Grid) => Kind::Other,
+            _ => kind,
+        };
+        (kind, rule)
+    };
     let mut sorted = products.clone();
-    sorted.sort_by_key(|o| (order(kind_of(&o.type_name)), o.instance));
+    sorted.sort_by_key(|o| (order(ruled(o).0), o.instance));
     for o in sorted {
         options.cancel.check()?;
-        let kind = kind_of(&o.type_name);
+        let (kind, rule) = ruled(o);
         if kind == Kind::Structure {
             // Sites, buildings and storeys are the structure; the others carry no model data.
             if !matches!(
@@ -1151,6 +1177,12 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
             continue;
         }
         let (building, storey, assumed) = mapper.place(o);
+        let from = &mapper.buildings[building].storeys[storey].kept.global_id;
+        if rule == Some(Becomes::Nothing) || !options.choice.takes(from) {
+            mapper.lose(reasons::IMPORT_LEFT_OUT, &class_name(src, &o.type_name), o);
+            mapper.count(&o.type_name.clone(), |t| t.left_out += 1);
+            continue;
+        }
         let level = mapper.buildings[building].storeys[storey].elevation;
         if assumed {
             mapper.lose(
@@ -1165,7 +1197,9 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
                 .wall(o, (building, storey), level)
                 .or_else(|| Some(mapper.foreign(o, Some(reasons::IMPORT_SHAPE_NOT_RECOGNIZED)))),
             // A landing is part of its stair, which is kept as foreign elements, not a floor.
-            Kind::Slab if o.effective_predefined_type.as_deref() == Some("LANDING") => {
+            Kind::Slab
+                if rule.is_none() && o.effective_predefined_type.as_deref() == Some("LANDING") =>
+            {
                 Some(mapper.foreign(o, None))
             }
             Kind::Slab => {
@@ -1182,7 +1216,8 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
                 }
             }
             Kind::Covering => {
-                let ceiling = o.effective_predefined_type.as_deref() == Some("CEILING");
+                let ceiling = rule == Some(Becomes::Ceiling)
+                    || o.effective_predefined_type.as_deref() == Some("CEILING");
                 match Some(())
                     .filter(|()| ceiling)
                     .and_then(|()| mapper.slab(o, level, true))
@@ -1247,6 +1282,10 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
     }
     for (building, list) in grids {
         mapper.buildings[building].grids.extend(list);
+    }
+    for b in &mut mapper.buildings {
+        b.storeys
+            .retain(|s| options.choice.takes(&s.kept.global_id));
     }
     // Types without an occurrence and sites beyond the one the document has are listed.
     let used: BTreeSet<u64> = views.objects.iter().filter_map(|o| o.type_object).collect();

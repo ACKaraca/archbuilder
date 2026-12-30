@@ -644,6 +644,13 @@ pub mod reasons {
         severity: Severity::Info,
         message_id: "ab-io-loss-mesh-curves",
     };
+    /// The images over the materials are not in the file.
+    pub const MESH_IMAGES_NOT_CARRIED: Reason = Reason {
+        code: "ab.io.mesh.images_not_carried",
+        outcome: Outcome::Dropped,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-mesh-images",
+    };
     /// OBJ and STL record no unit.
     pub const MESH_UNIT_NOT_RECORDED: Reason = Reason {
         code: "ab.io.mesh.unit_not_recorded",
@@ -741,6 +748,13 @@ pub mod reasons {
         message_id: "ab-io-loss-import-not-carried",
     };
 
+    /// A product that a choice of the import leaves out.
+    pub const IMPORT_LEFT_OUT: Reason = Reason {
+        code: "ab.io.ifc.import_left_out",
+        outcome: Outcome::Dropped,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-import-left-out",
+    };
     /// A type object that no product uses.
     pub const IMPORT_TYPE_UNUSED: Reason = Reason {
         code: "ab.io.ifc.import_type_unused",

@@ -78,3 +78,21 @@ fn a_hall_rises_on_the_left_of_its_line() {
     )
     .unwrap_err();
 }
+
+#[test]
+fn guards_stand_around_a_raised_stand() {
+    let env = Env::new();
+    let made = env
+        .run(
+            "archbuilder.seating.place",
+            json!({"start": [0.0, 0.0], "end": [12.0, 0.0], "guards": true,
+                "seating": {"kind": "stand", "rows": 5}}),
+        )
+        .unwrap()
+        .value;
+    let (_, low, high) = placed(&env, &made["placed"][1]);
+    let top = made["levels"][4].as_f64().unwrap();
+    assert!((low[0] + 0.05).abs() < 1.0e-6 && (high[0] - 12.05).abs() < 1.0e-6);
+    assert!((low[1] + 0.05).abs() < 1.0e-6 && (high[1] - 4.05).abs() < 1.0e-6);
+    assert!((high[2] - top - 1.1).abs() < 1.0e-6, "{high:?}");
+}

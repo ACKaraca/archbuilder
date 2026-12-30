@@ -136,6 +136,10 @@ pub enum MeshFormatParam {
     Gltf,
     /// glTF 2.0 binary container.
     Glb,
+    /// `OpenUSD` text.
+    Usda,
+    /// STEP, solids with plane faces.
+    Step,
 }
 
 /// The unit of a mesh file as a command parameter.
@@ -169,7 +173,8 @@ pub struct ExportMeshParams {
     /// The format; by default the one the extension of the path names.
     #[serde(default)]
     pub format: Option<MeshFormatParam>,
-    /// The unit of the coordinates; meters by default. glTF is always in meters.
+    /// The unit of the coordinates; meters by default. glTF is always in meters, STEP in meters,
+    /// centimeters or millimeters.
     #[serde(default)]
     pub unit: Option<UnitParam>,
     /// Write only the selected elements.
@@ -231,6 +236,8 @@ pub(crate) fn export_mesh_command(
         Some(MeshFormatParam::Stl) => MeshFormat::Stl,
         Some(MeshFormatParam::Gltf) => MeshFormat::Gltf,
         Some(MeshFormatParam::Glb) => MeshFormat::Glb,
+        Some(MeshFormatParam::Usda) => MeshFormat::Usda,
+        Some(MeshFormatParam::Step) => MeshFormat::Step,
         None => path
             .extension()
             .and_then(|e| e.to_str())

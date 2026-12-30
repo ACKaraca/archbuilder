@@ -2,6 +2,7 @@
 
 #![allow(
     clippy::unwrap_used,
+    clippy::panic,
     clippy::too_many_lines,
     clippy::cognitive_complexity,
     clippy::cast_possible_truncation,
@@ -135,6 +136,7 @@ fn read_back(export: &MeshExport, format: MeshFormat) -> MeshScene {
         MeshFormat::Obj => obj::read(&export.bytes, export.mtl.as_deref(), &mut read),
         MeshFormat::Stl => stl::read(&export.bytes, &mut read),
         MeshFormat::Gltf | MeshFormat::Glb => gltf::read(&export.bytes, |_| None, &mut read),
+        MeshFormat::Usda | MeshFormat::Step => panic!("no reader"),
     }
     .unwrap()
     .scene
@@ -491,5 +493,38 @@ fn an_element_takes_a_material_and_its_texture_goes_with_the_file() {
             .unwrap()
             .images
             .is_empty()
+    );
+}
+
+#[test]
+fn step_holds_solids_and_usd_a_mesh_for_each_part() {
+    let model = Model::new();
+    let snapshot = model.snapshot();
+    let text = |format, unit| {
+        let export = export_mesh(
+            &snapshot,
+            &MeshOptions {
+                unit,
+                ..options(format)
+            },
+        );
+        export.map(|e| (String::from_utf8(e.bytes).unwrap(), e.elements))
+    };
+    let (step, elements) = text(MeshFormat::Step, Unit::Millimeter).unwrap();
+    let count = |of: &str, word: &str| of.matches(word).count();
+    assert!(count(&step, "MANIFOLD_SOLID_BREP(") >= elements);
+    assert_eq!(count(&step, "OPEN_SHELL("), 0);
+    assert!(step.contains("SI_UNIT(.MILLI.,.METRE.)"));
+    assert_eq!(
+        count(&step, "STYLED_ITEM("),
+        count(&step, "MANIFOLD_SOLID_BREP(")
+    );
+    text(MeshFormat::Step, Unit::Foot).unwrap_err();
+    let (usd, elements) = text(MeshFormat::Usda, Unit::Foot).unwrap();
+    assert_eq!(count(&usd, "kind = \"component\""), elements);
+    assert!(usd.contains("metersPerUnit = 0.3048"));
+    assert_eq!(
+        count(&usd, "def Mesh "),
+        count(&usd, "rel material:binding")
     );
 }

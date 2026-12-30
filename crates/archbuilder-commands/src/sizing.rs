@@ -158,6 +158,15 @@ fn apply(ctx: &mut Context<'_>, p: &SizeSystem) -> Result<SizeResult> {
     Ok(report(found))
 }
 
+/// Sizes the runs of `system` by friction.
+pub(crate) fn size_system(ctx: &mut Context<'_>, system: arc_base::ObjectId) -> Result<SizeResult> {
+    let p = SizeSystem {
+        system: Some(system.to_string()),
+        ..SizeSystem::default()
+    };
+    apply(ctx, &p)
+}
+
 /// The pressures a terminal can need, in pascals.
 const TERMINAL_RANGE: (f64, f64) = (0.0, 2.0e6);
 /// The margins, in percent.
