@@ -3,7 +3,10 @@
 //! texts. Each button submits the identifier of a command (or a typed word of the command line)
 //! as if the user typed it; the shell draws the tabs and the status bar.
 
+mod draw_tab;
 mod ribbon;
+
+pub(crate) use draw_tab::WORDS as DRAW_WORDS;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -34,8 +37,8 @@ use archbuilder_commands::structure::{STOREY_ADD, STOREY_ADD_BASEMENT, STOREY_DE
 use archbuilder_commands::wall::{OBJECT_DELETE, WALL_CREATE};
 
 /// A message of the application.
-struct Message {
-    message_id: &'static str,
+pub(crate) struct Message {
+    pub(crate) message_id: &'static str,
 }
 
 /// The ids of the prompts of the angle tool (first and second wall) and of the arc tools.
@@ -824,8 +827,14 @@ fn services_tab() -> CommandTab {
 /// The command tabs: Architecture, Modify, View, Manage and Exchange, and the Selection tab that
 /// shows while the active document has a selection.
 #[must_use]
-#[allow(clippy::too_many_lines, reason = "one entry per button")]
 pub fn command_tabs() -> Vec<CommandTab> {
+    let mut all = built_tabs();
+    all.extend(draw_tab::tabs());
+    all
+}
+
+#[allow(clippy::too_many_lines, reason = "one entry per button")]
+fn built_tabs() -> Vec<CommandTab> {
     let mut tabs = vec![
         CommandTab {
             label: Message {
@@ -4128,6 +4137,19 @@ pub fn icons() -> Vec<(String, String)> {
     }
     icons![
         "ifc-choice",
+        "draw-line",
+        "draw-single",
+        "draw-run",
+        "draw-rectangle",
+        "draw-polygon",
+        "draw-polygon-outside",
+        "draw-circle",
+        "draw-arc-center",
+        "draw-arc-ends",
+        "draw-arc-tangent",
+        "draw-fillet",
+        "draw-pick-line",
+        "draw-pick-face",
         "cabinets",
         "arcade",
         "switches",

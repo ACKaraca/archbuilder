@@ -8,6 +8,7 @@
 //! the pointer and the distance along it; a typed distance goes to the wall under the pointer, else
 //! to the wall of the selection.
 
+use crate::running::{Change, Running};
 use archbuilder_model::element_type::TypeKind;
 use std::collections::BTreeMap;
 
@@ -340,6 +341,53 @@ impl InsertTool {
         self.line.cancel();
         let result = self.start(env, run);
         self.follow(env, run, result)
+    }
+
+    /// What the next door or window gets; `None` for openings and hosted families.
+    #[must_use]
+    pub fn values(&self) -> Option<Running> {
+        let state = self.state.as_ref().filter(|s| s.family.is_none())?;
+        let kind = match state.kind {
+            Kind::Door => TypeKind::Door,
+            Kind::Window => TypeKind::Window,
+            Kind::Opening => return None,
+        };
+        let args = self
+            .line
+            .active()
+            .and_then(|s| s.prompt())
+            .map(|p| &p.message.args);
+        let number = |name: &str| args.and_then(|a| a.get(name)).and_then(|v| v.parse().ok());
+        let mut out = Running::new(kind, state.storey);
+        out.width = number("width_m").or(state.width);
+        out.height = number("height_m").or(state.height);
+        if kind == TypeKind::Window {
+            out.sill = number("sill_m").or(state.sill);
+        }
+        Some(out)
+    }
+
+    /// Changes the options of the next insert.
+    ///
+    /// # Errors
+    /// The errors of the command line.
+    pub fn adjust(&mut self, env: &Env<'_>, run: Runner<'_>, changes: &[Change]) -> Result<()> {
+        if self.state.is_none() || changes.is_empty() {
+            return Ok(());
+        }
+        self.remember();
+        let Some(state) = &mut self.state else {
+            return Ok(());
+        };
+        for change in changes {
+            match change {
+                Change::Width(v) => state.width = Some(*v),
+                Change::Height(v) => state.height = Some(*v),
+                Change::Sill(v) => state.sill = Some(*v),
+                _ => {}
+            }
+        }
+        self.retype(env, run)
     }
 
     /// Keeps the options the active prompt shows (width, height, sill, flips), so a refused

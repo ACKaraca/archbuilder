@@ -677,6 +677,36 @@ fn steps(library: &Library, layers: &Layers) -> Option<f64> {
 }
 
 /// The figures of the type `object` of `kind`.
+/// The U-value (W/m²K, with the surfaces), the resistance of the layers (m²K/W) and the heat
+/// they store (kJ/m²K); `None` when a material or its thermal values are unknown.
+#[must_use]
+pub fn thermal(
+    library: &Library,
+    layers: &Layers,
+    kind: TypeKind,
+    outside: bool,
+) -> Option<[f64; 3]> {
+    let surface = match kind {
+        TypeKind::Roof => INSIDE[1],
+        TypeKind::Floor => INSIDE[2],
+        _ => INSIDE[0],
+    };
+    let (mut heat, mut stored) = (0.0, 0.0);
+    for layer in &layers.layers {
+        let m = library.get(&layer.material)?;
+        if layer.thickness <= 0.0 {
+            continue;
+        }
+        if m.conductivity <= 0.0 {
+            return None;
+        }
+        heat += layer.thickness / m.conductivity;
+        stored += layer.thickness * m.density * m.heat_capacity / 1000.0;
+    }
+    let beyond = if outside { OUTSIDE } else { surface };
+    (heat > 0.0).then(|| [1.0 / (surface + heat + beyond), heat, stored])
+}
+
 fn figures(
     kind: TypeKind,
     object: &Object,

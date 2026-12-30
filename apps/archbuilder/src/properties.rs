@@ -27,6 +27,8 @@ use archbuilder_model::units::UnitKind;
 use archbuilder_model::view::PlanView;
 
 pub mod kit;
+pub(crate) mod picture;
+mod running_view;
 
 /// A message of the application.
 struct Message {
@@ -6918,12 +6920,69 @@ impl Heading<'_> {
     }
 }
 
+/// What the selection is called in the choice at the top of the palette.
+fn selection_name(
+    snapshot: &Snapshot,
+    localize: &dyn Localize,
+    ids: &[arc_base::ObjectId],
+) -> String {
+    let kind = ids
+        .first()
+        .and_then(|id| spatial::type_of(snapshot, *id))
+        .and_then(|key| kind_message(&key))
+        .and_then(|id| localize.message(id, &[]))
+        .unwrap_or_default();
+    format!("{kind} ({})", ids.len())
+}
+
+/// The open view's name in the choice at the top of the palette.
+fn view_name(snapshot: &Snapshot, localize: &dyn Localize, id: arc_base::ObjectId) -> String {
+    let key = spatial::type_of(snapshot, id).unwrap_or_default();
+    let shown = if key == STOREY {
+        types::PLAN_VIEW
+    } else {
+        &key
+    };
+    let kind = kind_message(shown)
+        .and_then(|m| localize.message(m, &[]))
+        .unwrap_or_default();
+    let name = spatial::get(snapshot, id)
+        .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+        .unwrap_or_default();
+    format!("{kind}: {name}")
+}
+
+/// The choice between what the palette follows and the open view.
+fn view_switch(ui: &mut Ui, first: &str, second: &str, view: &mut bool) {
+    kit::padded(ui, |ui| {
+        kit::combo("archbuilder-properties-shows")
+            .width(ui.available_width())
+            .selected_text(if *view { second } else { first })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(view, false, first);
+                ui.selectable_value(view, true, second);
+            });
+    });
+}
+
+const EDIT_TYPE: Message = Message {
+    message_id: "ab-types-edit",
+};
+
 /// The property grid panel.
 #[derive(Default)]
 pub struct PropertiesPanel {
     grid: PropertyGrid,
     held: Option<Held>,
+    /// The running tool and the selection the choice at the top belongs to, and whether it asks
+    /// for the open view instead.
+    switched: (Switch, bool),
+    /// The type window opened from the heading.
+    window: Option<crate::type_panel::TypeWindow>,
 }
+
+/// What the choice at the top of the palette stands for.
+type Switch = (Option<TypeKind>, Vec<arc_base::ObjectId>);
 
 /// What the grid shows of a selection. Making it reads every object and derives its quantities, so
 /// it is kept until the document, the selection or the language changes.
@@ -7055,16 +7114,57 @@ impl Panel for PropertiesPanel {
                 .unwrap_or_else(|| label_text(localize, name))
         };
         let snapshot = tab.document().snapshot();
-        // With nothing selected, the grid shows the settings of the open plan view.
-        let open_view: Vec<arc_base::ObjectId> = cx
+        let mut selected = view.selection().to_vec();
+        // The window shows over everything, so it is drawn whatever the palette shows.
+        if let Some(window) = &mut self.window
+            && !window.show(ui, cx)
+        {
+            self.window = None;
+        }
+        let running = cx.tab.and_then(crate::running::read);
+        let switch = (running.as_ref().map(|r| r.kind), selected.clone());
+        if self.switched.0 != switch {
+            self.switched = (switch, false);
+        }
+        // With nothing selected, or when asked for, the grid shows the open view.
+        let storey_view: Vec<arc_base::ObjectId> = cx
             .tab
-            .filter(|_| view.selection().is_empty())
             .and_then(|t| {
                 crate::plan_state::current_in(t, &snapshot)
                     .or_else(|| crate::plan_state::model_in(t, &snapshot))
             })
             .into_iter()
             .collect();
+        if running.is_some() || !selected.is_empty() {
+            let first = match &running {
+                Some(run) => running_view::heading(cx.localize, run.kind),
+                None => selection_name(&snapshot, cx.localize, &selected),
+            };
+            let second = storey_view
+                .first()
+                .map(|id| view_name(&snapshot, cx.localize, *id));
+            match second {
+                Some(second) => view_switch(ui, &first, &second, &mut self.switched.1),
+                None if running.is_some() => kit::padded(ui, |ui| {
+                    ui.label(arc_ui::fonts::title(first));
+                }),
+                None => {}
+            }
+        }
+        if let Some(run) = running.filter(|_| !self.switched.1) {
+            if let Some((kind, id)) = running_view::show(ui, cx, &mut self.grid, &snapshot, &run) {
+                self.window = Some(crate::type_panel::TypeWindow::new(kind, id));
+            }
+            return;
+        }
+        if self.switched.1 {
+            selected.clear();
+        }
+        let open_view = if selected.is_empty() {
+            storey_view
+        } else {
+            Vec::new()
+        };
         // A storey shown as its default view: its settings are those of a new view, and the first
         // edit makes the view (`archbuilder.view.set`).
         let default_view = open_view
@@ -7072,7 +7172,7 @@ impl Panel for PropertiesPanel {
             .copied()
             .filter(|id| spatial::type_of(&snapshot, *id).as_deref() == Some(STOREY));
         let shown_ids = if open_view.is_empty() {
-            view.selection()
+            selected.as_slice()
         } else {
             open_view.as_slice()
         };
@@ -7139,6 +7239,24 @@ impl Panel for PropertiesPanel {
             count: if mixed { 1 } else { count },
         };
         let chosen = head.show(ui, type_row.as_ref(), cx.localize);
+        // The one type of the selection: its picture, and the window that edits it.
+        if !mixed
+            && let Some((kind, Some(id))) = crate::tool_type::shown(&snapshot, shown_ids)
+            && let Some(object) = spatial::get(&snapshot, id)
+            && kind != TypeKind::Family
+        {
+            let edit = say(cx.localize, &EDIT_TYPE);
+            kit::padded(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let row = arc_ui::theme::tokens(ui).metrics.row_height;
+                    let size = arc_ui::egui::Vec2::new(row * 2.0, row * 1.5);
+                    picture::picture(ui, size, kind, &object);
+                    if ui.button(edit).clicked() {
+                        self.window = Some(crate::type_panel::TypeWindow::new(kind, id));
+                    }
+                });
+            });
+        }
         let retyped = type_row
             .as_ref()
             .zip(chosen)

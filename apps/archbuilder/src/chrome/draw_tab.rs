@@ -1,0 +1,344 @@
+//! The contextual ribbon tab of each tool that draws outlines: the shapes as icons, the options,
+//! the height, the location line, and finishing or cancelling. A button submits the word the
+//! command line takes; a field changes the options of the tool.
+
+use std::sync::Arc;
+
+use arc_app::application::TabId;
+use arc_app::shell::{CommandGroup, CommandTab, ContextProbe, CustomItem, ToolItem, ToolReply};
+use arc_ui::egui::{self, Color32, Ui, Vec2};
+use arc_ui::theme::tokens;
+
+use super::Message;
+use crate::properties::kit;
+use crate::running::{self, Change, Drawing, Entry, Strip};
+
+/// The icon of each word that chooses a shape.
+const SHAPE_ICONS: [(&str, &str); 13] = [
+    ("line", "draw-line"),
+    ("single", "draw-single"),
+    ("run", "draw-run"),
+    ("rectangle", "draw-rectangle"),
+    ("polygon", "draw-polygon"),
+    ("outer_polygon", "draw-polygon-outside"),
+    ("circle", "draw-circle"),
+    ("center_arc", "draw-arc-center"),
+    ("end_arc", "draw-arc-ends"),
+    ("tangent_arc", "draw-arc-tangent"),
+    ("fillet", "draw-fillet"),
+    ("pick_line", "draw-pick-line"),
+    ("pick_face", "draw-pick-face"),
+];
+/// The keywords of a prompt that a field of the tab stands for.
+const FIELDS: [&str; 6] = ["offset", "radius", "join", "location", "top", "height"];
+/// The shapes in one row of the grid.
+const COLUMNS: usize = 7;
+
+const TABS: [(Drawing, Message); 5] = [
+    (
+        Drawing::Wall,
+        Message {
+            message_id: "ab-tab-place-wall",
+        },
+    ),
+    (
+        Drawing::Floor,
+        Message {
+            message_id: "ab-tab-place-floor",
+        },
+    ),
+    (
+        Drawing::Roof,
+        Message {
+            message_id: "ab-tab-place-roof",
+        },
+    ),
+    (
+        Drawing::Ceiling,
+        Message {
+            message_id: "ab-tab-place-ceiling",
+        },
+    ),
+    (
+        Drawing::Separation,
+        Message {
+            message_id: "ab-tab-place-separation",
+        },
+    ),
+];
+const DRAW: Message = Message {
+    message_id: "ab-group-draw",
+};
+
+/// The fixed messages the tab shows, which the controller resolves with the prompt's.
+pub(crate) const WORDS: [Message; 18] = [
+    Message {
+        message_id: "ab-draw-close",
+    },
+    Message {
+        message_id: "ab-group-draw-options",
+    },
+    Message {
+        message_id: "ab-group-draw-height",
+    },
+    Message {
+        message_id: "ab-group-draw-place",
+    },
+    Message {
+        message_id: "ab-group-draw-end",
+    },
+    Message {
+        message_id: "ab-draw-offset",
+    },
+    Message {
+        message_id: "ab-draw-radius",
+    },
+    Message {
+        message_id: "ab-draw-join",
+    },
+    Message {
+        message_id: "ab-draw-finish",
+    },
+    Message {
+        message_id: "ab-draw-cancel",
+    },
+    Message {
+        message_id: "ab-new-unconnected",
+    },
+    Message {
+        message_id: "ab-prop-location-line",
+    },
+    Message {
+        message_id: "ab-location-center",
+    },
+    Message {
+        message_id: "ab-location-exterior",
+    },
+    Message {
+        message_id: "ab-location-interior",
+    },
+    Message {
+        message_id: "ab-location-core-center",
+    },
+    Message {
+        message_id: "ab-location-core-exterior",
+    },
+    Message {
+        message_id: "ab-location-core-interior",
+    },
+];
+
+/// The contextual tabs, one for each drawing tool.
+pub(super) fn tabs() -> Vec<CommandTab> {
+    TABS.iter()
+        .map(|(drawing, label)| {
+            let drawing = *drawing;
+            CommandTab {
+                label: label.message_id.to_owned(),
+                groups: vec![CommandGroup {
+                    label: DRAW.message_id.to_owned(),
+                    items: vec![ToolItem::Custom(CustomItem(Arc::new(panel)))],
+                }],
+                context: Some(ContextProbe(Arc::new(move |_, tab| {
+                    running::strip(tab).is_some_and(|s| s.tool == drawing)
+                }))),
+            }
+        })
+        .collect()
+}
+
+fn word<'a>(strip: &'a Strip, id: &'a str) -> &'a str {
+    strip.words.get(id).map_or(id, String::as_str)
+}
+
+/// A column of controls under its name.
+fn column(ui: &mut Ui, strip: &Strip, name: &str, add: impl FnOnce(&mut Ui)) {
+    ui.separator();
+    ui.vertical(|ui| {
+        add(ui);
+        kit::muted(ui, word(strip, name));
+    });
+}
+
+/// A length field that asks for a change when Enter or leaving it ends an edit.
+fn length(ui: &mut Ui, tab: TabId, strip: &Strip, name: &str, entry: Entry, value: &str, on: bool) {
+    ui.horizontal(|ui| {
+        let label = ui.label(word(strip, name)).id;
+        let id = ui.make_persistent_id(("archbuilder-draw", name));
+        let held = ui.data_mut(|d| d.get_temp::<String>(id));
+        let mut text = held.unwrap_or_else(|| value.to_owned());
+        let width = ui.spacing().interact_size.x * 2.0;
+        let response = ui
+            .add_enabled(on, kit::edit(&mut text).desired_width(width))
+            .labelled_by(label);
+        if response.has_focus() {
+            ui.data_mut(|d| d.insert_temp(id, text));
+        } else {
+            ui.data_mut(|d| d.remove::<String>(id));
+            if response.lost_focus() && text != value {
+                running::change(tab, Change::Typed(entry, text));
+                ui.ctx().request_repaint();
+            }
+        }
+    });
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "the groups of the tab, left to right"
+)]
+fn panel(ui: &mut Ui, tab: Option<TabId>) -> Option<ToolReply> {
+    let tab = tab?;
+    let strip = running::strip(tab)?;
+    let mut reply = None;
+    let line = |id: &str| Some(ToolReply::Line(id.to_owned()));
+    let side = tokens(ui).metrics.row_height;
+    let icon_color: Color32 = tokens(ui).colors.text;
+    ui.horizontal(|ui| {
+        // The shapes, each an icon; the one in use is pressed.
+        egui::Grid::new("archbuilder-draw-shapes")
+            .spacing(Vec2::ZERO)
+            .show(ui, |ui| {
+                let shapes = strip.options.options.iter().filter_map(|o| {
+                    let (_, icon) = SHAPE_ICONS.iter().find(|(w, _)| *w == o.id)?;
+                    Some((o, *icon))
+                });
+                for (at, (option, icon)) in shapes.enumerate() {
+                    let label = word(&strip, option.tooltip.as_ref().unwrap_or(&option.label));
+                    let button = match kit::icon(ui, icon, side * 0.75, icon_color) {
+                        Some(image) => egui::Button::image(image),
+                        None => egui::Button::new(word(&strip, &option.label)),
+                    };
+                    let response = ui
+                        .add(button.selected(option.selected).min_size(Vec2::splat(side)))
+                        .on_hover_text(label);
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::Role::Button,
+                            true,
+                            option.selected,
+                            word(&strip, &option.label),
+                        )
+                    });
+                    if response.clicked() {
+                        reply = line(&option.id);
+                    }
+                    if (at + 1) % COLUMNS == 0 {
+                        ui.end_row();
+                    }
+                }
+            });
+        column(ui, &strip, "ab-group-draw-options", |ui| {
+            if let Some([offset, radius]) = &strip.lengths {
+                let rounded = strip.rounds;
+                length(
+                    ui,
+                    tab,
+                    &strip,
+                    "ab-draw-offset",
+                    Entry::Offset,
+                    offset,
+                    rounded,
+                );
+                length(
+                    ui,
+                    tab,
+                    &strip,
+                    "ab-draw-radius",
+                    Entry::Radius,
+                    radius,
+                    rounded,
+                );
+            }
+            ui.horizontal(|ui| {
+                if let Some(mut join) = strip.join
+                    && ui
+                        .checkbox(&mut join, word(&strip, "ab-draw-join"))
+                        .changed()
+                {
+                    running::change(tab, Change::Join(join));
+                    ui.ctx().request_repaint();
+                }
+                // The other words of the prompt, such as flip.
+                let other = strip.options.options.iter().filter(|o| {
+                    !FIELDS.contains(&o.id.as_str())
+                        && o.id != "done"
+                        && o.id != "close"
+                        && !SHAPE_ICONS.iter().any(|(w, _)| *w == o.id)
+                });
+                for option in other {
+                    if ui.small_button(word(&strip, &option.label)).clicked() {
+                        reply = line(&option.id);
+                    }
+                }
+            });
+        });
+        if !strip.tops.is_empty() {
+            column(ui, &strip, "ab-group-draw-height", |ui| {
+                let name = |id: Option<arc_base::ObjectId>, shown: &str| match id {
+                    Some(_) => shown.to_owned(),
+                    None => word(&strip, "ab-new-unconnected").to_owned(),
+                };
+                let current = strip.tops.iter().find(|(id, _)| *id == strip.top);
+                let text = current.map_or_else(String::new, |(id, n)| name(*id, n));
+                kit::combo("archbuilder-draw-top")
+                    .selected_text(text)
+                    .show_ui(ui, |ui| {
+                        for (id, n) in &strip.tops {
+                            if ui
+                                .selectable_label(*id == strip.top, name(*id, n))
+                                .clicked()
+                                && *id != strip.top
+                            {
+                                running::change(tab, Change::TopLevel(*id));
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                    });
+                if let Some(height) = &strip.height {
+                    let label = "ab-group-draw-height";
+                    length(ui, tab, &strip, label, Entry::Height, height, true);
+                }
+            });
+        }
+        if let Some(current) = &strip.location {
+            column(ui, &strip, "ab-group-draw-place", |ui| {
+                let shown = |name: &str| {
+                    word(&strip, &format!("ab-location-{}", name.replace('_', "-"))).to_owned()
+                };
+                kit::combo("archbuilder-draw-location")
+                    .selected_text(shown(current))
+                    .show_ui(ui, |ui| {
+                        for l in archbuilder_model::wall::LocationLine::ALL {
+                            let on = l.name() == current;
+                            if ui.selectable_label(on, shown(l.name())).clicked() && !on {
+                                running::change(tab, Change::Location(l.name()));
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                    });
+                kit::muted(ui, word(&strip, "ab-prop-location-line"));
+            });
+        }
+        column(ui, &strip, "ab-group-draw-end", |ui| {
+            if strip.options.options.iter().any(|o| o.id == "close")
+                && ui.button(word(&strip, "ab-draw-close")).clicked()
+            {
+                reply = line("close");
+            }
+            if ui.button(word(&strip, "ab-draw-finish")).clicked() {
+                if strip.options.options.iter().any(|o| o.id == "done") {
+                    reply = line("done");
+                } else {
+                    running::change(tab, Change::Stop);
+                    ui.ctx().request_repaint();
+                }
+            }
+            if ui.button(word(&strip, "ab-draw-cancel")).clicked() {
+                running::change(tab, Change::Stop);
+                ui.ctx().request_repaint();
+            }
+        });
+    });
+    reply
+}

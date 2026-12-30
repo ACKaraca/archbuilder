@@ -161,6 +161,7 @@ mod results_window;
 pub mod roof_view;
 pub mod room_tool;
 pub mod room_view;
+pub mod running;
 mod sash_panel;
 mod scan_window;
 pub mod schedule_panel;

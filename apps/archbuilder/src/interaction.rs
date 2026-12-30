@@ -1095,6 +1095,23 @@ struct OutlineRun {
     walls: bool,
 }
 
+/// The keyword options of `prompt` as buttons.
+fn keyword_controls(prompt: Option<&arc_command::Prompt>) -> PromptControls {
+    prompt.map_or_else(PromptControls::default, |p| PromptControls {
+        options: p
+            .keyword_options()
+            .map(|o| OptionControl {
+                id: o.id.clone(),
+                label: o.label.clone(),
+                shortcut: o.shortcut,
+                tooltip: None,
+                selected: false,
+            })
+            .collect(),
+        parameters: Vec::new(),
+    })
+}
+
 /// The controller of a tab.
 pub struct WallInteraction {
     tool: Tool,
@@ -3157,30 +3174,12 @@ impl Interaction for WallInteraction {
             .or_else(|| self.geometry_prompt())
             .or_else(|| self.sketch_prompt())
             .map(|p| self.with_point_format(p));
-        let mut options =
-            prompt
-                .as_ref()
-                .map_or_else(PromptControls::default, |p| PromptControls {
-                    options: p
-                        .keyword_options()
-                        .map(|o| OptionControl {
-                            id: o.id.clone(),
-                            label: o.label.clone(),
-                            shortcut: o.shortcut,
-                            tooltip: None,
-                            selected: false,
-                        })
-                        .collect(),
-                    parameters: Vec::new(),
-                });
+        let mut options = keyword_controls(prompt.as_ref());
         let display = self
             .habits
             .shown_3d
             .map(|s| crate::display_dialog::preview(s.tab, s.view).unwrap_or((s.style, s.look)));
-        self.tool.controls(&mut options);
-        if let Some(run) = self.outline_run() {
-            crate::floor_tool::shape_buttons(&mut options, run.chosen, run.circle);
-        }
+        self.add_shapes(&mut options);
         if prompt.is_none() && options.is_empty() {
             options.options = self
                 .quick
@@ -5998,6 +5997,14 @@ impl WallInteraction {
         }
         unseen.sort_unstable();
         unseen
+    }
+
+    /// Puts the shape buttons of the running drawing tool first.
+    fn add_shapes(&self, options: &mut PromptControls) {
+        self.tool.controls(options);
+        if let Some(run) = self.outline_run() {
+            crate::floor_tool::shape_buttons(options, run.chosen, run.circle);
+        }
     }
 
     /// The running tool, when what it draws is an outline that takes the shapes.

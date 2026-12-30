@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::running::{Change, Running};
 use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{Point, PromptInput};
 use arc_command::{
@@ -31,6 +32,7 @@ use serde_json::{Map, Value};
 mod shapes;
 
 use shapes::ShapeOptions;
+pub(crate) use shapes::shapes;
 pub(crate) use shapes::{Measure, Typed, ValueBox};
 pub use shapes::{VALUE_PROMPT, shape_word};
 
@@ -88,6 +90,8 @@ pub struct Chain {
     pub location: Option<String>,
     /// Whether the next wall is flipped, once a wall carried it.
     pub flip: bool,
+    /// The offset of the next wall's base from the storey's level, in meters.
+    pub base_offset: Option<f64>,
     /// The start of each wall placed, in order: where the chain goes back to on undo. A shape
     /// drawn counts as one wall here and leaves no start.
     pub trail: Vec<Option<[f64; 2]>>,
@@ -280,6 +284,7 @@ impl Tool {
             top_level: None,
             location: None,
             flip: false,
+            base_offset: None,
             trail: Vec::new(),
             shape: ShapeOptions::default(),
             leaves: None,
@@ -416,6 +421,9 @@ impl Tool {
         if chain.flip {
             preset.insert("flip".into(), Value::from(true));
         }
+        if let Some(offset) = chain.base_offset {
+            preset.insert("base_offset".into(), Value::from(offset));
+        }
         if let Some(location) = &chain.location {
             preset.insert("location_line".into(), Value::from(location.as_str()));
         }
@@ -515,6 +523,10 @@ impl Tool {
             .and_then(Value::as_f64)
             .filter(|_| chain.top_level.is_none());
         chain.flip = wall.get("flip").and_then(Value::as_bool).unwrap_or(false);
+        chain.base_offset = wall
+            .get("base_offset")
+            .and_then(Value::as_f64)
+            .filter(|v| v.to_bits() != 0.0_f64.to_bits());
         chain.shape.join = wall.get("join").and_then(Value::as_bool).unwrap_or(true);
         chain.leaves =
             wall.get("leaves")
@@ -794,6 +806,100 @@ impl Tool {
         }
         self.line.cancel();
         self.next(env, run)
+    }
+
+    /// What the next wall gets; `None` while no wall is being drawn.
+    #[must_use]
+    pub fn running(&self) -> Option<Running> {
+        let chain = self.chain.as_ref()?;
+        let args = self
+            .line
+            .active()
+            .and_then(|s| s.prompt())
+            .map(|p| &p.message.args);
+        let arg = |name: &str| args.and_then(|a| a.get(name));
+        let location = arg("location")
+            .filter(|l| *l != "face")
+            .or(chain.location.as_ref());
+        let level = match arg("bound").map(String::as_str) {
+            Some("level") => arg("top_level").and_then(|id| id.parse().ok()),
+            Some(_) => None,
+            None => chain.top_level.as_deref().and_then(|id| id.parse().ok()),
+        };
+        let mut out = Running::new(TypeKind::Wall, chain.storey);
+        out.location = Some(location.map_or("center", String::as_str).to_owned());
+        out.base_offset = Some(chain.base_offset.unwrap_or(0.0));
+        out.top_level = Some(level);
+        out.height = arg("height_m")
+            .and_then(|v| v.parse().ok())
+            .or(chain.height);
+        Some(out)
+    }
+
+    /// Changes the options of the next wall, keeping the points already given.
+    ///
+    /// # Errors
+    /// The errors of the command line.
+    pub fn adjust(&mut self, env: &Env<'_>, run: Runner<'_>, changes: &[Change]) -> Result<()> {
+        if self.chain.is_none() || changes.is_empty() {
+            return Ok(());
+        }
+        let height = self.running().and_then(|r| r.height);
+        self.keep_options();
+        let points: Vec<PromptInput> = self
+            .line
+            .active()
+            .into_iter()
+            .flat_map(|s| s.answers().iter())
+            .filter(|a| matches!(a.input, PromptInput::Point(_)))
+            .map(|a| a.input.clone())
+            .collect();
+        let snapshot = env.document.snapshot();
+        let Some(chain) = &mut self.chain else {
+            return Ok(());
+        };
+        for change in changes {
+            match change {
+                Change::Storey(id) => {
+                    if let Some(storey) = spatial::get(&snapshot, *id) {
+                        chain.storey = *id;
+                        chain.elevation = spatial::storey_elevation(&snapshot, &storey);
+                        // The level that held the top may lie below the new storey.
+                        chain.top_level = None;
+                    }
+                }
+                Change::Location(line) => chain.location = Some((*line).to_owned()),
+                Change::BaseOffset(v) => chain.base_offset = Some(*v),
+                Change::TopLevel(Some(level)) => {
+                    chain.top_level = Some(level.to_string());
+                    chain.height = None;
+                }
+                Change::TopLevel(None) => {
+                    chain.top_level = None;
+                    chain.height = height;
+                }
+                Change::Height(v) => {
+                    chain.top_level = None;
+                    chain.height = Some(*v);
+                }
+                Change::ShapeOffset(v) => chain.shape.offset = *v,
+                Change::Radius(v) => chain.shape.radius = *v,
+                Change::Join(on) => chain.shape.join = *on,
+                _ => {}
+            }
+        }
+        self.line.cancel();
+        self.next(env, run)?;
+        for point in points {
+            if self.line.active().is_none() {
+                break;
+            }
+            let localized = BTreeMap::new();
+            let step = LineStep::Answer(point);
+            let result = self.line.drive(&target(env, &localized), step, run);
+            self.follow(env, run, result)?;
+        }
+        Ok(())
     }
 
     /// Enter or Escape: drops the segment in progress and ends the chain. The walls already

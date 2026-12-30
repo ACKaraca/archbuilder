@@ -319,6 +319,11 @@ pub(super) fn shape_named(text: &str) -> Option<(Option<DrawShape>, bool)> {
         .map(|v| (v.drawn, v.chained))
 }
 
+/// Every way to draw walls: the word that chooses it and what it says while in use.
+pub(crate) fn shapes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    VARIANTS.iter().map(|v| (v.word, v.now))
+}
+
 /// The word of a shape whose name is typed as the strip shows it, in any letter case.
 #[must_use]
 pub fn shape_word(text: &str, localizer: &Localizer) -> Option<&'static str> {
