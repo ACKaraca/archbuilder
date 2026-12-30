@@ -182,6 +182,15 @@ pub fn extract(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Result<
         .into_iter()
         .filter_map(|item| stand_up(item, &frame))
         .collect();
+    // The frame of a scan is in the drawing unless the view, a phase or a filter leaves it out.
+    let shown = |id| drawing.list.primitives.iter().any(|p| p.source == id);
+    crate::cloud_view::draw_vertical(
+        snapshot,
+        &settings,
+        &shown,
+        (frame.origin, frame.axes),
+        &mut extraction,
+    );
     Ok(extraction)
 }
 

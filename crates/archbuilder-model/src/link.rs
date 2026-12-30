@@ -10,14 +10,17 @@
 //! vertex; the record says how long its unit is and which axis is up.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
-use arc_base::Limits;
 use arc_base::math::{Matrix4, Point3, Transform3};
-use arc_doc::{GeometryBytes, Value};
+use arc_base::{Limits, ObjectId};
+use arc_doc::{GeometryBytes, Snapshot, Value};
 use arc_mesh::{Quantization, TriMesh};
 
+use crate::cleanup::{Store, cached};
 use crate::transform::Xform;
-use crate::types::{self, link as field};
+use crate::types::{self, LINK, link as field};
+use crate::{spatial, view};
 
 /// The kind of a link to a scan file.
 pub const SCAN: &str = "scan";
@@ -245,4 +248,155 @@ pub fn moved(values: &[Option<Value>], xf: &Xform) -> Option<Vec<Option<Value>>>
 #[must_use]
 pub fn angle(radians: f64) -> Value {
     Value::Quantity(arc_base::Quantity::new(radians, arc_base::Dimension::ANGLE))
+}
+
+/// How far below the level of a storey the edges of a link still attract, in meters.
+const BELOW: f64 = 0.3;
+/// The cosine of the angle from which two faces meet in an edge (about 20 degrees).
+const SHARP: f64 = 0.94;
+/// The shortest line of a link that attracts, in meters.
+const SHORTEST: f64 = 0.01;
+/// The size of the cells two corners of a mesh are the same in, in meters.
+const WELD: f64 = 1.0e-4;
+
+type Line = [[f64; 2]; 2];
+
+static LINES: Store<Vec<Line>> = Mutex::new(Vec::new());
+
+/// The lines of the links of `snapshot` within `reach` of `at`, at most `max`: what the pointer
+/// snaps to on the storey whose level is at `level`. `unseen` (sorted) names what the view does
+/// not show. The points of a scan are not among them.
+#[must_use]
+pub fn segments_near(
+    snapshot: &Snapshot,
+    level: f64,
+    unseen: &[ObjectId],
+    (at, reach): ([f64; 2], f64),
+    max: usize,
+) -> Vec<Line> {
+    let mut out = Vec::new();
+    for object in spatial::objects(snapshot, LINK) {
+        if unseen.binary_search(&object.id).is_ok() || is_scan(&object.values) {
+            continue;
+        }
+        let deps = vec![Arc::clone(&object)];
+        let all = cached(&LINES, object.id, level.to_bits(), deps, || {
+            placed(&object.values).map_or_else(Vec::new, |mesh| plan_lines(&mesh, level))
+        });
+        let close = |s: &&Line| {
+            (0..2).all(|i| {
+                s[0][i].min(s[1][i]) - reach <= at[i] && at[i] <= s[0][i].max(s[1][i]) + reach
+            })
+        };
+        let left = max.saturating_sub(out.len());
+        out.extend(all.iter().filter(close).take(left).copied());
+    }
+    out
+}
+
+/// The lines of `mesh` in the plan of the level at `level`: where the cut of a plan goes through
+/// it, and its edges between the level and the cut.
+fn plan_lines(mesh: &TriMesh, level: f64) -> Vec<Line> {
+    let cut = level + view::DEFAULT_CUT;
+    let points = mesh.positions();
+    let mut out = Vec::new();
+    let mut keep = |a: [f64; 2], b: [f64; 2]| {
+        if (a[0] - b[0]).hypot(a[1] - b[1]) >= SHORTEST {
+            out.push([a, b]);
+        }
+    };
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a cast of a float saturates"
+    )]
+    let place = |p: Point3| [p.x, p.y, p.z].map(|v| (v / WELD).round() as i64);
+    // An edge by its two corners, with the normals of the faces that meet in it.
+    let mut edges: HashMap<[[i64; 3]; 2], (Line, Vec<arc_base::math::Vector3>)> = HashMap::new();
+    for t in mesh.triangles() {
+        let corner = |i: usize| points.get(t[i] as usize).copied();
+        let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else {
+            continue;
+        };
+        let sides = [(a, b), (b, c), (c, a)];
+        let through: Vec<[f64; 2]> = sides
+            .iter()
+            .filter(|(p, q)| (p.z > cut) != (q.z > cut))
+            .map(|(p, q)| {
+                let t = (cut - p.z) / (q.z - p.z);
+                [p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t]
+            })
+            .collect();
+        if let [from, to] = through[..] {
+            keep(from, to);
+        }
+        let Some(normal) = (b - a).cross(&(c - a)).try_normalize(1.0e-12) else {
+            continue;
+        };
+        for (p, q) in sides {
+            if p.z.min(q.z) < level - BELOW || p.z.max(q.z) > cut {
+                continue;
+            }
+            let mut key = [place(p), place(q)];
+            key.sort_unstable();
+            edges
+                .entry(key)
+                .or_insert_with(|| ([[p.x, p.y], [q.x, q.y]], Vec::new()))
+                .1
+                .push(normal);
+        }
+    }
+    for (line, normals) in edges.into_values() {
+        // Two faces in one plane have no edge between them.
+        if !matches!(normals[..], [a, b] if a.dot(&b).abs() > SHARP) {
+            keep(line[0], line[1]);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "test code")]
+
+    use super::*;
+
+    #[test]
+    fn a_box_has_its_outline_in_the_plan_and_no_diagonals() {
+        let mesh = |low: [f64; 3], high: [f64; 3]| {
+            let points = (0..8)
+                .map(|i| {
+                    let at = |k: usize| if i >> k & 1 == 0 { low[k] } else { high[k] };
+                    Point3::new(at(0), at(1), at(2))
+                })
+                .collect();
+            let faces = [
+                [0, 2, 3, 1],
+                [4, 5, 7, 6],
+                [0, 1, 5, 4],
+                [2, 6, 7, 3],
+                [0, 4, 6, 2],
+                [1, 3, 7, 5],
+            ];
+            let triangles = faces
+                .iter()
+                .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*a, *c, *d]])
+                .collect();
+            TriMesh::new(points, triangles, &Limits::DEFAULT).unwrap()
+        };
+        let along = |lines: &[Line]| {
+            lines
+                .iter()
+                .all(|[a, b]| (a[0] - b[0]).abs() < 1e-9 || (a[1] - b[1]).abs() < 1e-9)
+        };
+        // A wall goes through the cut; its lower edges lie on the level.
+        let tall = plan_lines(&mesh([1.0, 2.0, 0.0], [5.0, 2.2, 3.0]), 0.0);
+        assert!(along(&tall), "{tall:?}");
+        assert!(tall.iter().any(|l| l.contains(&[1.0, 2.0])));
+        assert!(tall.iter().any(|l| l.contains(&[5.0, 2.2])));
+        // A table under the cut has edges only; one storey up there is nothing of it.
+        let low = plan_lines(&mesh([0.0, 0.0, 0.0], [1.0, 1.0, 0.7]), 0.0);
+        assert_eq!(low.len(), 8, "{low:?}");
+        assert!(along(&low));
+        assert!(plan_lines(&mesh([0.0, 0.0, 0.0], [1.0, 1.0, 0.7]), 3.0).is_empty());
+    }
 }

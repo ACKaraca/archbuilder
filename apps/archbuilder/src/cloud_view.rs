@@ -225,9 +225,7 @@ pub fn of_plan(snapshot: &Snapshot, built: &Built) -> Vec<(Arc<Object>, usize)> 
         .filter(|o| built.geometry.links.iter().any(|l| l.source == o.id))
         .map(|o| {
             let ready = points(&o.values).map_or(0, |c| Arc::as_ptr(&c) as usize);
-            let place = matrix(&o)
-                .iter()
-                .fold(0_u64, |h, v| h.rotate_left(7) ^ v.to_bits());
+            let place = place_key(&matrix(&o));
             #[expect(clippy::cast_possible_truncation, reason = "a key")]
             let key = ready ^ (place as usize);
             (o, key)
@@ -251,6 +249,114 @@ pub fn draw_slice(scans: &[(Arc<Object>, usize)], built: &Built, extraction: &mu
                 let p = put(&m, *p);
                 ((p[2] - cut).abs() <= SLICE).then_some(([p[0], p[1], built.level], *c))
             })
+            .collect();
+        let Some(([x, y, z], _)) = found.first().copied() else {
+            continue;
+        };
+        let origin = Point3::new(x, y, z);
+        dots(
+            extraction,
+            origin,
+            found.iter().map(|(p, c)| (relative(*p, origin), *c)),
+        );
+    }
+}
+
+/// The points of a scan within [`SLICE`] of a height, in plan, and what they were taken from.
+type Slice = ([u64; 3], Arc<Vec<[f64; 2]>>);
+/// The slices taken last; a pointer moves over the same few for long.
+static SLICES: Mutex<Vec<Slice>> = Mutex::new(Vec::new());
+/// The most slices kept.
+const MAX_SLICES: usize = 8;
+
+/// The faces of the scans around `at` in the slice a plan of the level at `level` shows: what the
+/// pointer snaps to. `unseen` (sorted) names what the view does not show.
+pub fn lines_near(
+    snapshot: &Snapshot,
+    level: f64,
+    unseen: &[arc_base::ObjectId],
+    at: [f64; 2],
+) -> Vec<[[f64; 2]; 2]> {
+    let cut = level + archbuilder_model::view::DEFAULT_CUT;
+    let mut out = Vec::new();
+    for object in spatial::objects(snapshot, LINK) {
+        if !link::is_scan(&object.values) || unseen.binary_search(&object.id).is_ok() {
+            continue;
+        }
+        let Some(cloud) = points(&object.values) else {
+            continue;
+        };
+        let m = matrix(&object);
+        let key = [Arc::as_ptr(&cloud) as u64, place_key(&m), cut.to_bits()];
+        let kept = SLICES
+            .lock()
+            .ok()
+            .and_then(|s| Some(Arc::clone(&s.iter().find(|(k, _)| *k == key)?.1)));
+        let slice = kept.unwrap_or_else(|| {
+            let slice: Vec<[f64; 2]> = cloud
+                .points
+                .iter()
+                .map(|p| put(&m, *p))
+                .filter(|p| (p[2] - cut).abs() <= SLICE)
+                .map(|p| [p[0], p[1]])
+                .collect();
+            let slice = Arc::new(slice);
+            if let Ok(mut all) = SLICES.lock() {
+                if all.len() >= MAX_SLICES {
+                    all.remove(0);
+                }
+                all.push((key, Arc::clone(&slice)));
+            }
+            slice
+        });
+        out.extend(archbuilder_model::scan_build::lines_near(&slice, at));
+    }
+    out
+}
+
+/// A number that changes with where a scan is.
+fn place_key(m: &Matrix4) -> u64 {
+    m.iter().fold(0_u64, |h, v| h.rotate_left(7) ^ v.to_bits())
+}
+
+/// Adds the points of the scans the section or elevation `settings` shows (`shown` says which), each
+/// where it is: of a section the slice at its cut, of an elevation all before its depth. The view
+/// looks from its line, `axes` are its directions to the right, up and to the eye.
+pub fn draw_vertical(
+    snapshot: &Snapshot,
+    settings: &archbuilder_model::model_view::ModelView,
+    shown: &dyn Fn(arc_base::ObjectId) -> bool,
+    (from, axes): (Point3, [arc_base::math::Vector3; 3]),
+    extraction: &mut Extraction,
+) {
+    let section = settings.kind == archbuilder_model::model_view::ViewKind::Section;
+    // shortcut: a stepped section takes its points at the first cut; follow the steps when asked for.
+    let deep = if section { SLICE } else { settings.depth };
+    let near = if section { SLICE } else { 0.0 };
+    let width = settings.width();
+    let inside = |p: [f64; 3]| {
+        let v = Point3::new(p[0], p[1], p[2]) - from;
+        let (x, z) = (v.dot(&axes[0]), v.dot(&axes[2]));
+        (-deep..=near).contains(&z)
+            && (!settings.crop
+                || (0.0..=width).contains(&x)
+                    && settings.bottom.is_none_or(|b| p[2] >= b)
+                    && settings.top.is_none_or(|t| p[2] <= t))
+    };
+    for object in spatial::objects(snapshot, LINK) {
+        if !link::is_scan(&object.values) || !shown(object.id) {
+            continue;
+        }
+        let Some(cloud) = points(&object.values) else {
+            continue;
+        };
+        let m = matrix(&object);
+        let found: Vec<_> = cloud
+            .points
+            .iter()
+            .zip(&cloud.colors)
+            .map(|(p, c)| (put(&m, *p), *c))
+            .filter(|(p, _)| inside(*p))
             .collect();
         let Some(([x, y, z], _)) = found.first().copied() else {
             continue;
