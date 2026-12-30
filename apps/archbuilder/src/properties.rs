@@ -4409,6 +4409,8 @@ const KEPT: &[(&str, &str)] = &[
     (types::COMPONENT, "upkeep"),
     (types::DOOR, "sashes"),
     (types::WINDOW, "sashes"),
+    (types::DOOR, "surround"),
+    (types::WINDOW, "surround"),
     (types::DOOR_TYPE, "sashes"),
     (types::WINDOW_TYPE, "sashes"),
     (types::PROJECT, "cad_layers"),

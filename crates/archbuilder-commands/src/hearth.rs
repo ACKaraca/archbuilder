@@ -113,12 +113,15 @@ pub struct CreatePool {
     /// The hours in which the pumps turn the water over once; 6 when absent.
     #[serde(default)]
     pub turnover: Option<f64>,
+    /// Whether steps lead down into the water at the middle of the first side.
+    #[serde(default)]
+    pub steps: bool,
 }
 
 /// What `archbuilder.pool.create` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PoolCreated {
-    /// The bottom, the walls and the water.
+    /// The bottom, the walls, the water and the steps.
     pub elements: Vec<IdParam>,
     /// The openings cut in floors.
     pub openings: Vec<IdParam>,
@@ -137,7 +140,7 @@ fn block(def: &mut Definition, [x, y, z]: [[f64; 2]; 3], slot: &str) {
 }
 
 /// Adds the upright prism over `outline` from `z` to `z`.
-fn prism(def: &mut Definition, outline: Vec<P>, z: [f64; 2], slot: &str) {
+pub(crate) fn prism(def: &mut Definition, outline: Vec<P>, z: [f64; 2], slot: &str) {
     let k = def.forms.len() + 1;
     let base = if z[0] == 0.0 {
         origin_key(Axis::Z).to_owned()
@@ -163,7 +166,7 @@ fn prism(def: &mut Definition, outline: Vec<P>, z: [f64; 2], slot: &str) {
 }
 
 /// The first free name of a family that begins with `base`.
-fn free_name(snapshot: &Snapshot, base: &str) -> Option<String> {
+pub(crate) fn free_name(snapshot: &Snapshot, base: &str) -> Option<String> {
     let taken = families(snapshot);
     (1..=u32::MAX)
         .map(|n| format!("{base} {n}"))
@@ -393,6 +396,17 @@ fn pool(ctx: &mut Context<'_>, p: CreatePool) -> Result<PoolCreated> {
     if area < 0.0 {
         points.reverse();
     }
+    let stairs = if p.steps {
+        // The side that was drawn first stays the first one.
+        let side = if area < 0.0 {
+            [points[points.len() - 2], points[points.len() - 1]]
+        } else {
+            [points[0], points[1]]
+        };
+        Some(PoolSteps::at(side, &points, depth)?)
+    } else {
+        None
+    };
     let level =
         spatial::get(&snapshot, storey).map_or(0.0, |s| spatial::storey_elevation(&snapshot, &s));
     let shell = outward(&points, thick);
@@ -409,6 +423,25 @@ fn pool(ctx: &mut Context<'_>, p: CreatePool) -> Result<PoolCreated> {
     }
     let quantity = |v: f64| Some(QuantityParam::Si(v));
     let turkish = language(ctx).starts_with("tr");
+    let base = if turkish {
+        "Havuz tabanı"
+    } else {
+        "Pool bottom"
+    };
+    let floors = spatial::objects(&snapshot, FLOOR);
+    let taken = |name: &str| {
+        floors
+            .iter()
+            .any(|f| archbuilder_model::types::text(&f.values, 0) == Some(name))
+    };
+    // The first pool has no number.
+    let name = if taken(base) {
+        (2..=u32::MAX)
+            .map(|n| format!("{base} {n}"))
+            .find(|n| !taken(n))
+    } else {
+        Some(base.to_owned())
+    };
     let made = crate::floor::create_floor(
         ctx,
         crate::floor::CreateFloor {
@@ -416,14 +449,7 @@ fn pool(ctx: &mut Context<'_>, p: CreatePool) -> Result<PoolCreated> {
             points: Some(shell),
             thickness: quantity(thick),
             offset: quantity(offset - depth),
-            name: Some(
-                if turkish {
-                    "Havuz tabanı"
-                } else {
-                    "Pool bottom"
-                }
-                .to_owned(),
-            ),
+            name,
             ..Default::default()
         },
     )?;
@@ -448,6 +474,14 @@ fn pool(ctx: &mut Context<'_>, p: CreatePool) -> Result<PoolCreated> {
         (depth - below, offset - depth),
         turkish,
     )?));
+    if let Some(steps) = stairs {
+        elements.push(IdParam(steps.build(
+            ctx,
+            storey,
+            offset - depth,
+            turkish,
+        )?));
+    }
     ensure_valid(ctx)?;
     ctx.set_selection_after(elements.iter().map(|e| e.0).collect());
     let volume = area.abs() * (depth - below);
@@ -458,6 +492,112 @@ fn pool(ctx: &mut Context<'_>, p: CreatePool) -> Result<PoolCreated> {
         volume,
         flow: volume / hours,
     })
+}
+
+/// The width of the steps of a pool, the depth of a tread and the highest riser, in meters.
+const STEPS_WIDE: f64 = 2.0;
+const TREAD: f64 = 0.3;
+const RISER: f64 = 0.2;
+
+/// Steps down into a pool: the corner at the edge, the direction along it and the measures.
+struct PoolSteps {
+    corner: P,
+    along: P,
+    width: f64,
+    count: u32,
+    riser: f64,
+}
+
+impl PoolSteps {
+    /// Steps at the middle of `side` of the counterclockwise outline `points`.
+    fn at([a, b]: [P; 2], points: &[P], depth: f64) -> Result<Self> {
+        let refused = || Error::new(codes::POOL_STEPS);
+        let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if long < 0.8 {
+            return Err(refused());
+        }
+        let along = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
+        let width = STEPS_WIDE.min(long - 2.0 * FREE);
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "at most thirty"
+        )]
+        let count = (depth / RISER - 1.0e-9).ceil().max(2.0) as u32;
+        let start = (long - width) / 2.0;
+        let corner = [
+            a[0] + along[0] * start - along[1] * FREE,
+            a[1] + along[1] * start + along[0] * FREE,
+        ];
+        let run = TREAD * f64::from(count - 1);
+        // They must not leave the basin: no side of it may cross theirs.
+        let reach = [0.0, width].map(|u| {
+            [
+                corner[0] + along[0] * u - along[1] * run,
+                corner[1] + along[1] * u + along[0] * run,
+            ]
+        });
+        let foot = [
+            corner,
+            [corner[0] + along[0] * width, corner[1] + along[1] * width],
+            reach[1],
+            reach[0],
+        ];
+        let inside = |p: P| archbuilder_model::wall::inside_outline(points, p);
+        let cross =
+            |a: P, b: P, c: P| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        let meets = |a: P, b: P, c: P, d: P| {
+            cross(a, b, c) * cross(a, b, d) < 0.0 && cross(c, d, a) * cross(c, d, b) < 0.0
+        };
+        let sides = |of: &[P]| -> Vec<[P; 2]> {
+            let next = of.iter().cycle().skip(1);
+            of.iter().zip(next).map(|(a, b)| [*a, *b]).collect()
+        };
+        let crossed = sides(&foot)
+            .iter()
+            .any(|s| sides(points).iter().any(|o| meets(s[0], s[1], o[0], o[1])));
+        if crossed || !foot.into_iter().all(inside) {
+            return Err(refused());
+        }
+        Ok(Self {
+            corner,
+            along,
+            width,
+            count,
+            riser: depth / f64::from(count),
+        })
+    }
+
+    fn build(
+        &self,
+        ctx: &mut Context<'_>,
+        storey: ObjectId,
+        offset: f64,
+        turkish: bool,
+    ) -> Result<ObjectId> {
+        let base = if turkish {
+            "Havuz basamağı"
+        } else {
+            "Pool steps"
+        };
+        let name = free_name(ctx.snapshot(), base);
+        let mut def = empty(ctx, None, name)?;
+        for k in 1..self.count {
+            let out = TREAD * f64::from(self.count - k);
+            let z = [k - 1, k].map(|n| self.riser * f64::from(n));
+            block(&mut def, [[0.0, self.width], [0.0, out], z], "Concrete");
+        }
+        let kind = load(ctx, &def)?.1;
+        let turn = self.along[1].atan2(self.along[0]);
+        put(
+            ctx,
+            storey,
+            kind,
+            (self.corner, turn, offset),
+            [0.0, 0.0],
+            BTreeMap::new(),
+        )
+    }
 }
 
 /// How far the water stays off its basin, in meters.
@@ -555,6 +695,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                     "below",
                     "offset",
                     "turnover",
+                    "steps",
                 ],
                 shapes: true,
             }),

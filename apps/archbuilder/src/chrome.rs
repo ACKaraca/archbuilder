@@ -118,6 +118,11 @@ pub const TYPED_WORDS: &[&str] = &[
     "escapelights",
     "findtool",
     "radiators",
+    "ifcchoose",
+    "cabinets",
+    "arcade",
+    "switches",
+    "ventilation",
     "furnish",
     "bridges",
     "solar",
@@ -755,6 +760,17 @@ fn services_tab() -> CommandTab {
                         }),
                         "electric",
                         "electric",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-switches",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-switches-hint",
+                        }),
+                        "switches",
+                        "switches",
                         ButtonSize::Large,
                     ),
                     icon_button(
@@ -3524,6 +3540,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-ifc-choice",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-ifc-choice-hint",
+                            }),
+                            "ifcchoose",
+                            "ifc-choice",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-export-ifc",
                             },
                             None,
@@ -4105,6 +4132,11 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "ifc-choice",
+        "cabinets",
+        "arcade",
+        "switches",
+        "ventilation",
         "stair-build",
         "room-survey",
         "floor-heating",

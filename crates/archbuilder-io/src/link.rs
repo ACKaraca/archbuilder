@@ -112,7 +112,13 @@ fn imported(bytes: Vec<u8>, file: String) -> Result<Snapshot> {
             "ab-cmd-link-add-label",
             "ab-cmd-link-add-description",
             move |ctx: &mut Context<'_>, _: Empty| {
-                crate::import::import_bytes(ctx, &bytes, &file, false)
+                crate::import::import_bytes(
+                    ctx,
+                    &bytes,
+                    &file,
+                    false,
+                    &crate::import::choice::Choice::default(),
+                )
             },
         )
         .with_permissions([Permission::Read, Permission::Edit]),

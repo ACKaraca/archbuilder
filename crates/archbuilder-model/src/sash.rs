@@ -393,6 +393,7 @@ pub fn parts(item: &Insert) -> Vec<(Insert, Sash)> {
                 operation,
                 hand: if right { Hand::Right } else { Hand::Left },
                 sashes: None,
+                surround: None,
                 ..*item
             };
             (part, sash)

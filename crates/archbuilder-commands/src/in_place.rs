@@ -244,7 +244,7 @@ pub(crate) fn number(v: f64) -> Stored {
     Stored::Literal(Evaluated::Number(v))
 }
 
-fn turkish(ctx: &Context<'_>) -> bool {
+pub(crate) fn turkish(ctx: &Context<'_>) -> bool {
     language(ctx).to_ascii_lowercase().starts_with("tr")
 }
 

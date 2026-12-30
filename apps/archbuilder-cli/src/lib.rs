@@ -26,7 +26,7 @@
 //! `import-ifc <file.archb> <in.ifc>` reads an IFC file into a document ([`import`]) and prints the
 //! loss report. `export-ifc <file.archb> <out.ifc> [--timestamp ISO8601]` writes the document as an IFC4 file
 //! ([`export`]) and prints the loss report; the shared `run` also has the command
-//! `archbuilder.file.export_ifc`. `export-mesh <file.archb> <out.obj|stl|gltf|glb> [options]` writes
+//! `archbuilder.file.export_ifc`. `export-mesh <file.archb> <out.obj|stl|gltf|glb|step|usda> [options]` writes
 //! the elements as a mesh ([`export::run_mesh`]) and prints the loss report. `publish-pdf <file.archb>
 //! <out.pdf> [--sheet NUMBER]... [--language tr|en]` writes the sheets as one PDF ([`export::run_publish`]);
 //! `publish-dxf <file.archb> <out.dxf> (--sheet NUMBER | --view NAME) [--language tr|en]` writes one sheet
@@ -172,7 +172,7 @@ where
         );
         let _ = writeln!(
             stderr,
-            "  export-mesh <file> <out.obj|stl|gltf|glb> [--format F] [--unit m|cm|mm|ft|in] [--element ID]... [--merge] [--no-materials]   write meshes; prints the loss report"
+            "  export-mesh <file> <out.obj|stl|gltf|glb|step|usda> [--format F] [--unit m|cm|mm|ft|in] [--element ID]... [--merge] [--no-materials]   write meshes; prints the loss report"
         );
         let _ = writeln!(
             stderr,

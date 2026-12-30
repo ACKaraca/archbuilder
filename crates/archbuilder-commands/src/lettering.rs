@@ -5,10 +5,14 @@
 //! bundled outline font and are an ordinary family.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::error::codes::PARAMS_INVALID;
-use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
+use arc_command::{
+    CommandSpec, Context, IdParam, Permission, QuantityParam, Registry, UndoBehavior,
+};
 use arc_doc::{FieldPath, Snapshot};
 use archbuilder_model::family::def::{
     Axis, Definition, FormDef, FormKind, PlaneDef, PlaneRole, ProfileDef, Vertex, limits,
@@ -38,6 +42,8 @@ pub const LETTERING_PLACE: &str = "archbuilder.lettering.place";
 pub const LETTERING_CHANGE: &str = "archbuilder.lettering.change";
 /// The identifier of the command that signs the rooms.
 pub const SIGN_ROOMS: &str = "archbuilder.sign.rooms";
+/// The identifier of the command that writes the list of the signs.
+pub const SIGN_EXPORT: &str = "archbuilder.sign.export_list";
 
 /// The height of a capital letter in the font, over its size.
 const CAPITAL: f64 = 0.714;
@@ -138,6 +144,58 @@ pub struct ChangeLettering {
     pub depth: Option<QuantityParam>,
     /// Whether they stand on a board.
     pub board: Option<bool>,
+    /// The arrow beside it, or none.
+    pub arrow: Option<ArrowChange>,
+}
+
+/// The arrow a text gets.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArrowChange {
+    /// No arrow.
+    None,
+    /// To the left.
+    Left,
+    /// To the right.
+    Right,
+    /// Up, straight on.
+    Up,
+    /// Down.
+    Down,
+}
+
+/// Parameters of `archbuilder.sign.export_list`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportSigns {
+    /// The file to write; its usual extension is `.csv`.
+    pub path: String,
+}
+
+/// A text of letters and how often it stands in the building.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct SignRow {
+    /// The text.
+    pub text: String,
+    /// The height of a capital, in meters.
+    pub height: f64,
+    /// The width and the height of the whole, in meters.
+    pub size: [f64; 2],
+    /// Whether it is on a board.
+    pub board: bool,
+    /// Its arrow.
+    pub arrow: Option<Arrow>,
+    /// How many there are.
+    pub count: usize,
+    /// The storeys they stand on.
+    pub storeys: Vec<String>,
+}
+
+/// The texts and signs of the building.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SignList {
+    /// One row for each text and size.
+    pub signs: Vec<SignRow>,
 }
 
 /// Parameters of `archbuilder.sign.rooms`.
@@ -588,6 +646,13 @@ fn change(ctx: &mut Context<'_>, p: ChangeLettering) -> Result<LettersPlaced> {
         // They keep their proportion unless it is given.
         depth: meters(ctx, p.depth.as_ref(), old.depth * height / old.height)?,
         board: p.board.unwrap_or(old.board),
+        arrow: p.arrow.map_or(old.arrow, |a| match a {
+            ArrowChange::None => None,
+            ArrowChange::Left => Some(Arrow::Left),
+            ArrowChange::Right => Some(Arrow::Right),
+            ArrowChange::Up => Some(Arrow::Up),
+            ArrowChange::Down => Some(Arrow::Down),
+        }),
         ..old.clone()
     }
     .checked()?;
@@ -761,6 +826,89 @@ fn ways(snapshot: &Snapshot, storey: ObjectId) -> BTreeMap<ObjectId, Vec<Way>> {
     out
 }
 
+/// The texts and signs of the building, by text.
+#[must_use]
+pub fn signs(snapshot: &Snapshot) -> Vec<SignRow> {
+    let mut out: Vec<SignRow> = Vec::new();
+    for family in families(snapshot) {
+        let Some(of) = Lettering::of(&family) else {
+            continue;
+        };
+        let components = archbuilder_model::family::loaded::components_of(snapshot, family.record);
+        let Ok((_, [wide, high])) = letters(&of) else {
+            continue;
+        };
+        let size = [wide, high].map(|v| v + 2.0 * of.margin());
+        for c in components {
+            let storey = c
+                .storey
+                .and_then(|id| spatial::get(snapshot, id))
+                .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+                .unwrap_or_default();
+            // A sign is written as one line.
+            let text = of.text.lines().collect::<Vec<_>>().join(" ");
+            let same = out.iter_mut().find(|r| {
+                r.text == text
+                    && r.height.to_bits() == of.height.to_bits()
+                    && (r.board, r.arrow) == (of.board, of.arrow)
+            });
+            let row = if let Some(row) = same {
+                row
+            } else {
+                out.push(SignRow {
+                    text,
+                    height: of.height,
+                    size,
+                    board: of.board,
+                    arrow: of.arrow,
+                    count: 0,
+                    storeys: Vec::new(),
+                });
+                let Some(row) = out.last_mut() else { continue };
+                row
+            };
+            row.count += 1;
+            if !row.storeys.contains(&storey) {
+                row.storeys.push(storey);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.text.cmp(&b.text).then(a.height.total_cmp(&b.height)));
+    out
+}
+
+/// The table of the signs, its sizes in millimeters.
+fn table(signs: &[SignRow], turkish: bool) -> String {
+    use crate::loads::quoted;
+    // The mark tells spreadsheets that the text is Unicode.
+    let mut out = String::from("\u{feff}");
+    out.push_str(if turkish {
+        "Yazı;Harf yüksekliği;Genişlik;Yükseklik;Pano;Ok;Adet;Katlar\n"
+    } else {
+        "Text;Letter height;Width;Height;Board;Arrow;Count;Storeys\n"
+    });
+    let pick = |en, tr| if turkish { tr } else { en };
+    for s in signs {
+        let [letter, wide, high] = [s.height, s.size[0], s.size[1]].map(|v| (v * 1000.0).round());
+        let arrow = match s.arrow {
+            None => "",
+            Some(Arrow::Left) => pick("left", "sola"),
+            Some(Arrow::Right) => pick("right", "sağa"),
+            Some(Arrow::Up) => pick("straight on", "düz"),
+            Some(Arrow::Down) => pick("down", "aşağı"),
+        };
+        let board = if s.board { pick("yes", "var") } else { "" };
+        let _ = writeln!(
+            out,
+            "{};{letter};{wide};{high};{board};{arrow};{};{}",
+            quoted(&s.text),
+            s.count,
+            quoted(&s.storeys.join(", ")),
+        );
+    }
+    out
+}
+
 struct Msg {
     message_id: &'static str,
 }
@@ -805,5 +953,29 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         label.message_id,
         description.message_id,
         sign,
-    ))
+    ))?;
+    let label = Msg {
+        message_id: "ab-cmd-sign-export-list-label",
+    };
+    let description = Msg {
+        message_id: "ab-cmd-sign-export-list-description",
+    };
+    registry.register(
+        CommandSpec::new(
+            SIGN_EXPORT,
+            label.message_id,
+            description.message_id,
+            |ctx: &mut Context<'_>, p: ExportSigns| {
+                let signs = signs(ctx.snapshot());
+                if signs.is_empty() {
+                    return Err(Error::new(codes::NO_LETTERS));
+                }
+                let text = table(&signs, crate::in_place::turkish(ctx));
+                crate::export_file::write(ctx, Path::new(&p.path), text.as_bytes())?;
+                Ok(SignList { signs })
+            },
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read, Permission::FileWrite]),
+    )
 }

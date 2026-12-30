@@ -464,8 +464,9 @@ fn on_walls(
             front: 0.4,
             side: 0.05,
         };
+        let number = usize::try_from(count).unwrap_or(1);
         // One more is asked for each radiator there is, for it may take its place.
-        let things = vec![thing; count as usize + placed.len()];
+        let things = vec![thing; number + placed.len()];
         let seats: Vec<Seat> = along_walls(snapshot, storey, entry, &things)
             .into_iter()
             .flatten()
@@ -474,9 +475,9 @@ fn on_walls(
                     (p[0] - at[0]).hypot(p[1] - at[1]) > (s[0] + width) / 2.0 + 0.3
                 })
             })
-            .take(count as usize)
+            .take(number)
             .collect();
-        if seats.len() == count as usize {
+        if seats.len() == number {
             return seats
                 .into_iter()
                 .map(|(at, inward)| (at, inward, [width, depth, height]))

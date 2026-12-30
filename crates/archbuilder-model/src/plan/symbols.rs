@@ -768,6 +768,8 @@ mod tests {
             ("panel_radiator", Some(Sign::Radiator)),
             ("supply_diffuser", Some(Sign::SupplyTerminal)),
             ("return_grille", Some(Sign::ExtractTerminal)),
+            ("supply_valve", Some(Sign::SupplyTerminal)),
+            ("extract_valve", Some(Sign::ExtractTerminal)),
             ("valve", Some(Sign::Valve)),
             ("pump", Some(Sign::Pump)),
             ("floor_drain", Some(Sign::Drain)),

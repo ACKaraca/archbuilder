@@ -19,6 +19,7 @@
 //! again.
 
 mod apply;
+pub mod choice;
 pub mod data;
 pub(crate) mod export;
 mod geom;
@@ -31,7 +32,7 @@ use std::io::Read as _;
 use std::path::Path;
 
 use arc_base::{Error, Result};
-use arc_command::{CommandSpec, Context, Permission, Registry};
+use arc_command::{CommandSpec, Context, Permission, Registry, UndoBehavior};
 use arc_io_common::loss::LossLog;
 use arc_io_ifc::TablesSource;
 use schemars::JsonSchema;
@@ -45,6 +46,8 @@ use crate::error::{codes, reasons};
 
 /// The identifier of the import command.
 pub const IMPORT_IFC: &str = "archbuilder.file.import_ifc";
+/// The identifier of the query of what an IFC file holds.
+pub const IFC_CONTENTS: &str = "archbuilder.file.ifc_contents";
 
 /// The largest original file kept in the document, in bytes.
 pub const MAX_KEPT_SOURCE: usize = 64 * 1024 * 1024;
@@ -70,6 +73,14 @@ pub struct ImportParams {
     /// Keep the original file in the document (on by default; files over 64 MiB are never kept).
     #[serde(default)]
     pub keep_source: Option<bool>,
+    /// The `GlobalId`s of the storeys to take; all when absent.
+    #[serde(default)]
+    #[schemars(length(max = 1000))]
+    pub storeys: Option<Vec<String>>,
+    /// What the products of a class become, where it is not the usual.
+    #[serde(default)]
+    #[schemars(length(max = 1000))]
+    pub rules: Vec<choice::Rule>,
 }
 
 /// The counts of one entity class.
@@ -87,6 +98,8 @@ pub struct ClassCount {
     pub lost: u64,
     /// Matched to objects the document already has by `GlobalId`.
     pub matched: u64,
+    /// Left out by a choice.
+    pub left_out: u64,
 }
 
 /// What `archbuilder.file.import_ifc` returns.
@@ -106,6 +119,8 @@ pub struct Imported {
     pub lost: u64,
     /// Products matched to objects the document already has.
     pub matched: u64,
+    /// Products left out by a choice.
+    pub left_out: u64,
     /// The buildings made.
     pub buildings: u64,
     /// The storeys made.
@@ -128,6 +143,7 @@ pub fn import_bytes(
     bytes: &[u8],
     file: &str,
     keep_source: bool,
+    choice: &choice::Choice,
 ) -> Result<Imported> {
     let limits = *ctx.limits();
     let cancel = arc_base::Cancel::new();
@@ -156,6 +172,7 @@ pub fn import_bytes(
             limits,
             cancel,
             known: &known,
+            choice,
         },
     )?;
     ctx.checkpoint()?;
@@ -167,7 +184,9 @@ pub fn import_bytes(
         let header = report.header.clone();
         read::merge(&mut report, log.finish(header));
     }
-    if let Some(made) = own::restore(ctx, bytes)? {
+    if choice.is_usual()
+        && let Some(made) = own::restore(ctx, bytes)?
+    {
         let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
         report
             .items
@@ -182,6 +201,7 @@ pub fn import_bytes(
             foreign: made.foreign,
             lost: 0,
             matched: made.reused,
+            left_out: 0,
             buildings: count(made.buildings),
             storeys: count(made.storeys),
             types: count(made.types),
@@ -215,6 +235,7 @@ pub fn import_bytes(
             foreign: t.foreign,
             lost: t.lost,
             matched: t.matched,
+            left_out: t.left_out,
         })
         .collect();
     classes.sort_by(|a, b| a.class.cmp(&b.class));
@@ -228,6 +249,7 @@ pub fn import_bytes(
         foreign: sum(|t| t.foreign),
         lost: sum(|t| t.lost),
         matched: sum(|t| t.matched),
+        left_out: sum(|t| t.left_out),
         buildings: count(applied.buildings),
         storeys: count(applied.storeys),
         types: count(applied.types),
@@ -236,9 +258,10 @@ pub fn import_bytes(
     })
 }
 
-fn import_command(ctx: &mut Context<'_>, p: ImportParams) -> Result<Imported> {
+/// The name and the bytes of a file to read.
+fn file_of(ctx: &mut Context<'_>, path: &str) -> Result<(String, Vec<u8>)> {
     ctx.checkpoint()?;
-    let path = Path::new(&p.path);
+    let path = Path::new(path);
     let file = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -254,11 +277,18 @@ fn import_command(ctx: &mut Context<'_>, p: ImportParams) -> Result<Imported> {
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
         return Err(Error::new(codes::IMPORT_UNREADABLE));
     }
-    import_bytes(ctx, &bytes, &file, p.keep_source.unwrap_or(true))
+    Ok((file, bytes))
+}
+
+fn import_command(ctx: &mut Context<'_>, p: ImportParams) -> Result<Imported> {
+    let (file, bytes) = file_of(ctx, &p.path)?;
+    let choice = choice::Choice::new(p.storeys, &p.rules);
+    import_bytes(ctx, &bytes, &file, p.keep_source.unwrap_or(true), &choice)
 }
 
 /// Registers `archbuilder.file.import_ifc` (permission classes `read`, `edit` and `file_read`;
-/// undoable: one undo step for the whole import) into `registry`.
+/// undoable: one undo step for the whole import) and the query of what a file holds into
+/// `registry`.
 ///
 /// # Errors
 /// `cmd.duplicate` when the identifier is already registered.
@@ -271,5 +301,21 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             import_command,
         )
         .with_permissions([Permission::Read, Permission::Edit, Permission::FileRead]),
+    )?;
+    let label = Message {
+        message_id: "ab-io-command-ifc-contents-label",
+    };
+    let description = Message {
+        message_id: "ab-io-command-ifc-contents-description",
+    };
+    registry.register(
+        CommandSpec::new(
+            IFC_CONTENTS,
+            label.message_id,
+            description.message_id,
+            choice::contents_command,
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read, Permission::FileRead]),
     )
 }

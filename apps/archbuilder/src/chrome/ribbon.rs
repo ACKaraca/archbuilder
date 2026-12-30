@@ -374,6 +374,28 @@ pub(super) fn interior_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-cabinets",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-cabinets-hint",
+                        }),
+                        "cabinets",
+                        "cabinets",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-arcade",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-arcade-hint",
+                        }),
+                        "arcade",
+                        "arcade",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-lettering",
                         },
                         Some(Message {
@@ -637,6 +659,17 @@ pub(super) fn calculations_tab() -> CommandTab {
                         }),
                         "radiators",
                         "radiator",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-ventilation",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-ventilation-hint",
+                        }),
+                        "ventilation",
+                        "ventilation",
                         ButtonSize::Large,
                     ),
                     icon_button(

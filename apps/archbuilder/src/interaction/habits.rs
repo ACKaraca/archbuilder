@@ -314,6 +314,13 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("lettering" | "tabela" | "harf", []) => Intent::new(ui::LETTERING),
         ("fireplace" | "somine" | "şömine" | "pool" | "havuz", []) => Intent::new(ui::HEARTH),
         ("radiators" | "radyator" | "radyatör" | "petek", []) => Intent::new(ui::RADIATORS),
+        ("ventilation" | "havalandirma" | "havalandırma", []) => Intent::new(ui::VENTILATION),
+        ("arcade" | "revak" | "kemer" | "surround" | "söve" | "sove", []) => {
+            Intent::new(ui::ARCADES)
+        }
+        ("cabinets" | "dolaplar" | "dolap", []) => Intent::new(ui::CABINETS),
+        ("ifcchoose" | "ifcsec" | "ifcseç", []) => Intent::new(ui::IFC_CHOICE),
+        ("switches" | "anahtarlar" | "vaviyen", []) => Intent::new(ui::SWITCHES),
         ("findtool" | "aracbul" | "araçbul", []) => Intent::new(ui::FIND_TOOL),
         ("escapelights" | "acilaydinlatma" | "acilaydınlatma", []) => {
             Intent::new(ui::ESCAPE_LIGHTING)
@@ -1728,6 +1735,26 @@ impl WallInteraction {
             }
             ui::RADIATORS => {
                 crate::radiator_window::toggle();
+                Ok(())
+            }
+            ui::VENTILATION => {
+                crate::ventilation_window::toggle();
+                Ok(())
+            }
+            ui::ARCADES => {
+                crate::arcade_window::toggle();
+                Ok(())
+            }
+            ui::CABINETS => {
+                crate::cabinet_window::toggle();
+                Ok(())
+            }
+            ui::IFC_CHOICE => {
+                crate::ifc_choice_window::toggle();
+                Ok(())
+            }
+            ui::SWITCHES => {
+                crate::switch_window::toggle();
                 Ok(())
             }
             ui::FIND_TOOL => {

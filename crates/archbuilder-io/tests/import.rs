@@ -1195,3 +1195,59 @@ fn the_coverings_of_painted_regions_come_back_as_regions_once_and_break_no_other
         2
     );
 }
+
+#[test]
+fn storeys_and_classes_are_chosen_from_what_the_file_holds() {
+    use archbuilder_model::types;
+    let dir = scratch("choice");
+    let path = dir.join("fixture.ifc");
+    std::fs::write(&path, fixture()).unwrap();
+    let path = path.to_str().unwrap();
+    let env = Env::new(&dir);
+    let held = env
+        .run("archbuilder.file.ifc_contents", json!({"path": path}))
+        .unwrap()
+        .value;
+    assert_eq!(held["storeys"].as_array().unwrap().len(), 1);
+    let classes = held["classes"].as_array().unwrap();
+    let wall = classes.iter().find(|c| c["class"] == "IfcWall").unwrap();
+    assert_eq!(
+        (&wall["count"], &wall["element"]),
+        (&json!(1), &json!(true))
+    );
+    let rules = json!([
+        {"class": "ifcspace", "becomes": "nothing"},
+        {"class": "IfcSlab", "becomes": "ceiling"},
+        {"class": "IfcWall", "becomes": "nothing"},
+        {"class": "IfcWall", "predefined_type": "STANDARD", "becomes": "wall"},
+    ]);
+    let out = env
+        .run(
+            "archbuilder.file.import_ifc",
+            json!({"path": path, "storeys": [held["storeys"][0]["id"]], "rules": rules}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(out["left_out"], 1, "{out}");
+    for (key, expected) in [
+        (types::STOREY, 1),
+        (types::WALL, 1),
+        (types::DOOR, 1),
+        (types::FLOOR, 0),
+        (types::CEILING, 1),
+        (types::ROOM, 0),
+    ] {
+        assert_eq!(count(&env.document, key), expected, "{key}");
+    }
+    // Without a storey nothing on it comes.
+    let env = Env::new(&dir);
+    let out = env
+        .run(
+            "archbuilder.file.import_ifc",
+            json!({"path": path, "storeys": []}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!((&out["native"], &out["foreign"]), (&json!(0), &json!(0)));
+    assert_eq!(count(&env.document, types::STOREY), 0);
+}

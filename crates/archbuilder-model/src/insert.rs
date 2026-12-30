@@ -27,6 +27,7 @@ use arc_geom::{
 use crate::error::codes;
 use crate::sash::{self, Sash, Sashes};
 use crate::spatial;
+use crate::surround::Surround;
 use crate::types::{self, DOOR, WALL, WALL_OPENING, WINDOW, insert};
 use crate::view::Detail;
 use crate::wall::Wall;
@@ -289,6 +290,8 @@ pub struct Insert {
     pub profile: Option<Profile>,
     /// The division into panes, which its type has; it goes before the operation.
     pub sashes: Option<Sashes>,
+    /// What stands out from the wall around it.
+    pub surround: Option<Surround>,
 }
 
 /// The profile stored at `at` in a wall opening's values; `None` when it is absent or has no
@@ -340,6 +343,7 @@ impl Insert {
                 rise: m(o::RISE).unwrap_or(0.0).clamp(0.0, m(o::HEIGHT)?),
                 profile: profile_of(values, o::PROFILE),
                 sashes: None,
+                surround: None,
             });
         }
         Some(Self {
@@ -356,6 +360,7 @@ impl Insert {
             rise: 0.0,
             profile: None,
             sashes: types::text(values, insert::SASHES).and_then(Sashes::parse),
+            surround: types::text(values, insert::SURROUND).and_then(Surround::parse),
         })
     }
 
@@ -988,6 +993,8 @@ pub enum Role {
     Glass,
     /// The handle of a door leaf.
     Handle,
+    /// A piece of the surround.
+    Surround,
 }
 
 /// The solids of an insert standing in `wall` on a level at `level`: the four bars of the frame,
@@ -1044,6 +1051,10 @@ pub fn pieces(wall: &Wall, level: f64, item: &Insert) -> Result<Vec<(Role, Polyh
         if fw > 0.0 {
             out.push((Role::Frame, boxed(x, depth, z)?));
         }
+    }
+    if let Some(surround) = &item.surround {
+        let made = surround.solids(&axes, item)?;
+        out.extend(made.into_iter().map(|solid| (Role::Surround, solid)));
     }
     let parts = sash::parts(item);
     if !parts.is_empty() {
@@ -1220,6 +1231,10 @@ pub fn symbol_at(
         at(x0, axes.high),
         at(x0, axes.low),
     ]];
+    if let Some(surround) = &item.surround {
+        let jambs = surround.plan(&axes, item).into_iter();
+        lines.extend(jambs.map(|jamb| jamb.map(|p| at(p[0], p[1])).to_vec()));
+    }
     let parts = sash::parts(item);
     if !parts.is_empty() {
         for (part, sash) in sash::cut(&parts, PLAN_CUT) {

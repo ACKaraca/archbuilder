@@ -97,6 +97,11 @@ fn windows(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::hearth_window::show(ui, cx);
     crate::escape_window::show(ui, cx);
     crate::radiator_window::show(ui, cx);
+    crate::ventilation_window::show(ui, cx);
+    crate::switch_window::show(ui, cx);
+    crate::ifc_choice_window::show(ui, cx);
+    crate::arcade_window::show(ui, cx);
+    crate::cabinet_window::show(ui, cx);
     crate::furnish_window::show(ui, cx);
     crate::bridges_window::show(ui, cx);
     crate::plant_room_window::show(ui, cx);

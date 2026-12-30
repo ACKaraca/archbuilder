@@ -1724,7 +1724,7 @@ thickness; a slab cut into several parts is a faceted B-rep. The slab takes its 
 the rule of `inspect`), all of the authored boundary, not of the cut body.
 
 Mesh export: `archbuilder.file.export_mesh` (Exchange tab, Mesh group, and File > Export) writes the
-elements as OBJ with an MTL library beside it, binary STL or glTF 2.0 (`.gltf` with the buffer
+elements as STEP (AP214, planar faces), OpenUSD text, OBJ with an MTL library beside it, binary STL or glTF 2.0 (`.gltf` with the buffer
 embedded, or `.glb`), through the writers of `arc-io-mesh`; `archbuilder-cli export-mesh <file.archb>
 <out> [--format F] [--unit m|cm|mm|ft|in] [--element ID]... [--merge] [--no-materials]` does the same
 headless and prints the loss report. The format is the `format` parameter or else the file

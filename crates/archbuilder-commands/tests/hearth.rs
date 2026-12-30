@@ -4,6 +4,7 @@
 
 mod common;
 
+use archbuilder_model::family::loaded::{Component, place};
 use archbuilder_model::{spatial, types};
 use common::Env;
 use serde_json::{Value, json};
@@ -87,7 +88,29 @@ fn a_pool_hangs_in_the_terrace_and_holds_its_water() {
     for refused in [
         json!({"points": [[0.0, 0.0], [0.5, 0.0], [0.5, 0.5]]}),
         json!({"points": outline, "depth": 0.0}),
+        // No room for seven treads across half a meter.
+        json!({"points": [[0.0, 0.0], [8.0, 0.0], [8.0, 0.5], [0.0, 0.5]], "steps": true}),
     ] {
         env.run("archbuilder.pool.create", refused).unwrap_err();
     }
+    // Eight risers of 20 cm at the middle of the first side, whichever way the outline runs.
+    let made = run(
+        "archbuilder.pool.create",
+        json!({"points": [[20.0, 0.0], [20.0, 5.0], [30.0, 5.0], [30.0, 0.0]], "depth": 1.6, "steps": true}),
+    );
+    let steps = made["elements"].as_array().unwrap().last().unwrap().clone();
+    let id = steps.as_str().unwrap().parse().unwrap();
+    let snapshot = env.snapshot();
+    let component = Component::of(&spatial::get(&snapshot, id).unwrap()).unwrap();
+    let solids = place(&snapshot, &component).unwrap().solids;
+    assert_eq!(solids.len(), 7);
+    let boxes = solids.iter().map(|s| s.solid.bounding_box());
+    let far = boxes.clone().map(|b| b.max()[0]).fold(f64::MIN, f64::max);
+    let top = boxes.clone().map(|b| b.max()[2]).fold(f64::MIN, f64::max);
+    let low = boxes.map(|b| b.min()[1]).fold(f64::MAX, f64::min);
+    assert!(
+        (far - 22.105).abs() < 1.0e-6 && (top + 0.2).abs() < 1.0e-6,
+        "{far} {top}"
+    );
+    assert!((low - 1.5).abs() < 1.0e-6, "{low}");
 }

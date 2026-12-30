@@ -122,3 +122,23 @@ fn rooms_get_signs_in_the_corridor() {
         assert!((f64::midpoint(low[2], high[2]) - 1.5).abs() < 1.0e-6);
     }
 }
+
+#[test]
+fn an_arrow_changes_and_the_signs_are_listed() {
+    let env = Env::new();
+    let run = |id: &str, p: Value| env.run(id, p).unwrap().value;
+    let put = |x: f64| {
+        let p = json!({"text": "WC; =1", "point": [x, 5.0], "height": 0.1, "arrow": "left"});
+        run("archbuilder.lettering.place", p)["placed"][0].clone()
+    };
+    let (first, _) = (put(1.0), put(3.0));
+    let list = || archbuilder_commands::lettering::signs(&env.snapshot());
+    assert_eq!((list().len(), list()[0].count), (1, 2));
+    run(
+        "archbuilder.lettering.change",
+        json!({"component": first, "arrow": "none"}),
+    );
+    let rows = list();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|r| r.arrow.is_none()) && rows.iter().any(|r| r.arrow.is_some()));
+}

@@ -119,11 +119,7 @@ impl RoomAir {
     /// The air that is still to be brought in and taken out.
     #[must_use]
     pub fn lacks(&self) -> [f64; 2] {
-        [
-            (self.supply, self.supplied),
-            (self.extract, self.extracted),
-        ]
-        .map(|(want, have)| {
+        [(self.supply, self.supplied), (self.extract, self.extracted)].map(|(want, have)| {
             // A twentieth less does.
             if want < LEAST || have >= want * 0.95 {
                 0.0
@@ -280,7 +276,8 @@ fn read(snapshot: &Snapshot) -> Vec<(RoomAir, Entry)> {
             let air = RoomAir {
                 room: entry.id,
                 storey: storey.id,
-                name: format!("{} {}", entry.room.number, entry.room.name)
+                name: [entry.room.number.as_deref().unwrap_or(""), &entry.room.name]
+                    .join(" ")
                     .trim()
                     .to_owned(),
                 part: Part::Passage,
@@ -310,6 +307,13 @@ fn read(snapshot: &Snapshot) -> Vec<(RoomAir, Entry)> {
 pub fn report(snapshot: &Snapshot, rates: &Rates) -> Vec<RoomAir> {
     let rooms = read(snapshot).into_iter().map(|(air, _)| air).collect();
     balanced(rooms, rates)
+}
+
+/// The terminals without a duct.
+#[must_use]
+pub fn loose(snapshot: &Snapshot) -> Vec<ObjectId> {
+    let all = terminals(snapshot).into_iter();
+    all.filter(|t| !t.joined).map(|t| t.id).collect()
 }
 
 /// A terminal to hang.
@@ -356,7 +360,7 @@ pub fn plan(snapshot: &Snapshot, rates: &Rates, only: &[ObjectId]) -> Vec<Placin
             let field = air.area / count;
             let mut points = fire_water::spread(&boundary, field.sqrt() * 4.0, field * 1.001);
             if points.is_empty() {
-                points.push(fire_water::middle(&boundary));
+                points.push(entry.room.point);
             }
             #[allow(clippy::cast_precision_loss, reason = "the terminals of a room")]
             let each = flow / points.len() as f64;

@@ -271,7 +271,10 @@ fn the_file_menu_has_export_ifc_after_save_as() {
     // Export mesh asks in a save dialog whose extension names the format.
     let dialog = product.path_dialog("archbuilder.file.export_mesh").unwrap();
     let extensions: Vec<_> = dialog.filters.iter().flat_map(|f| &f.extensions).collect();
-    assert_eq!(extensions, ["obj", "stl", "gltf", "glb"]);
+    assert_eq!(
+        extensions,
+        ["obj", "stl", "gltf", "glb", "step", "stp", "usda"]
+    );
     assert!(
         product
             .headless()

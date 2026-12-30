@@ -44,9 +44,11 @@ use archbuilder_model::types::{DOOR, FLOOR, LEVEL, ROOF, STAIR, WALL, WINDOW};
 mod acoustics_window;
 pub mod annotation_tool;
 pub mod annotation_view;
+mod arcade_window;
 pub mod assist;
 mod bilingual_window;
 mod bridges_window;
+mod cabinet_window;
 mod cable_window;
 pub mod ceiling_view;
 pub mod chrome;
@@ -105,6 +107,7 @@ mod graph_window;
 pub mod graphics_panel;
 mod hearth_window;
 mod heating_window;
+mod ifc_choice_window;
 mod ifc_data_window;
 pub mod insert_tool;
 pub mod interaction;
@@ -176,6 +179,7 @@ mod stair_window;
 mod style_menu;
 mod sun_path;
 mod survey_window;
+mod switch_window;
 mod targets_window;
 mod tiling_window;
 pub mod title_block_panel;
@@ -184,6 +188,7 @@ mod traffic_window;
 pub mod type_panel;
 mod typical_window;
 pub mod vehicle_window;
+mod ventilation_window;
 mod versions;
 pub mod view_tint;
 pub mod viewport_panel;
@@ -620,6 +625,14 @@ fn export_mesh_dialog() -> PathDialog {
                 message_id: "ab-export-mesh-filter-glb".into(),
                 extensions: vec!["glb".into()],
             },
+            PathFilter {
+                message_id: "ab-export-mesh-filter-step".into(),
+                extensions: vec!["step".into(), "stp".into()],
+            },
+            PathFilter {
+                message_id: "ab-export-mesh-filter-usd".into(),
+                extensions: vec!["usda".into()],
+            },
         ],
         default_name: Some("{document}.obj".into()),
     }
@@ -884,6 +897,38 @@ fn precast_dialog() -> PathDialog {
     }
 }
 
+fn cuts_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: Message {
+            message_id: "ab-cuts-file-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-cuts-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["csv".into()],
+        }],
+        default_name: Some("{document}-cuts.csv".into()),
+    }
+}
+
+fn signs_dialog() -> PathDialog {
+    PathDialog {
+        title: Message {
+            message_id: "ab-signs-file-title",
+        }
+        .message_id
+        .into(),
+        default_name: Some("{document}-signs.csv".into()),
+        ..cuts_dialog()
+    }
+}
+
 fn bvbs_dialog() -> PathDialog {
     PathDialog {
         mode: PathMode::Save,
@@ -995,6 +1040,7 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     // File > Export > IFC asks for the file in a save dialog that starts with the document's name.
     add(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
     add(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
+    add(archbuilder_io::import::IFC_CONTENTS, import_ifc_dialog());
     add(archbuilder_io::link::LINK_ADD, link_dialog());
     add(archbuilder_io::underlay::UNDERLAY_ADD, underlay_dialog());
     add(
@@ -1010,6 +1056,11 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     );
     add(archbuilder_io::labels::EXPORT_LABELS, labels_dialog());
     add(archbuilder_commands::bvbs::EXPORT_BVBS, bvbs_dialog());
+    add(
+        archbuilder_commands::casework::CABINET_EXPORT,
+        cuts_dialog(),
+    );
+    add(archbuilder_commands::lettering::SIGN_EXPORT, signs_dialog());
     add(
         archbuilder_io::material::MATERIAL_SET_PICTURE,
         picture_dialog(),

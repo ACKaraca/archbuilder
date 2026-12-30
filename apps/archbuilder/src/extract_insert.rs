@@ -21,6 +21,13 @@ const FRAME: Color = Color {
     b: 0.72,
     a: 1.0,
 };
+/// The color of a surround: light stone.
+const SURROUND: Color = Color {
+    r: 0.88,
+    g: 0.86,
+    b: 0.81,
+    a: 1.0,
+};
 /// The color of a door leaf.
 const PANEL: Color = Color {
     r: 0.45,
@@ -51,6 +58,7 @@ pub fn color(role: Role) -> Color {
         Role::Panel => PANEL,
         Role::Glass => GLASS,
         Role::Handle => HANDLE,
+        Role::Surround => SURROUND,
     }
 }
 

@@ -80,6 +80,12 @@ const PLACE_HINT: Message = Message {
 const PICTURE: Message = Message {
     message_id: "ab-seating-picture",
 };
+const GUARDS: Message = Message {
+    message_id: "ab-seating-guards",
+};
+const LEAVING: Message = Message {
+    message_id: "ab-seating-leaving",
+};
 const LIMITS: Message = Message {
     message_id: "ab-seating-limits",
 };
@@ -88,6 +94,7 @@ struct Window {
     open: bool,
     wanted: Wanted,
     open_below: bool,
+    guards: bool,
 }
 
 thread_local! {
@@ -96,6 +103,7 @@ thread_local! {
             open: false,
             wanted: Wanted::of(Kind::Hall),
             open_below: false,
+            guards: false,
         })
     };
 }
@@ -159,6 +167,7 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
             if ui.radio(of.kind == kind, say.text(name)).clicked() && of.kind != kind {
                 *of = Wanted::of(kind);
                 w.open_below = kind == Kind::Stand;
+                w.guards = kind == Kind::Stand;
             }
         }
     });
@@ -185,6 +194,7 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
     count(ui, &say.text(&BETWEEN), &mut of.between, (2, 60));
     ui.checkbox(&mut of.ends, say.text(&ENDS));
     ui.checkbox(&mut w.open_below, say.text(&OPEN_BELOW));
+    ui.checkbox(&mut w.guards, say.text(&GUARDS));
     ui.separator();
     let plan = seating::plan(of);
     section(ui, of, &plan, say);
@@ -203,6 +213,8 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
         ("passage", say.number(plan.passage * 100.0, 0)),
     ];
     ui.label(say.with(&FIGURES, &figures));
+    let leaving = [("minutes", say.number(plan.leaving, 1))];
+    ui.label(say.with(&LEAVING, &leaving));
     let error = arc_ui::theme::tokens(ui).colors.error;
     for finding in &plan.findings {
         let line = match finding {
@@ -224,6 +236,7 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
         Action::Start(
             Intent::new(SEATING_PLACE)
                 .with("open_below", w.open_below)
+                .with("guards", w.guards)
                 .with(
                     "seating",
                     json!({

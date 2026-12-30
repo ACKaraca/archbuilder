@@ -50,7 +50,7 @@ const IN_LINE: [(&str, Category, f64, &str, &str); 20] = {
 
 /// The devices that stand by themselves: key, category, width, depth, height, entity and type.
 type Device = (&'static str, Category, [f64; 3], &'static str, &'static str);
-const DEVICES: [Device; 36] = {
+const DEVICES: [Device; 38] = {
     use Category::{
         AirTerminal as Air, DataDevice as Data, ElectricalEquipment as Equipment,
         FireAlarmDevice as Fire, LightingFixture as Light, MechanicalEquipment as Mechanical,
@@ -303,6 +303,20 @@ const DEVICES: [Device; 36] = {
             "IfcUnitaryEquipment",
             "RADIATOR",
         ),
+        (
+            "supply_valve",
+            Air,
+            [0.16, 0.16, 0.06],
+            "IfcAirTerminal",
+            "DIFFUSER",
+        ),
+        (
+            "extract_valve",
+            Air,
+            [0.16, 0.16, 0.06],
+            "IfcAirTerminal",
+            "GRILLE",
+        ),
     ]
 };
 
@@ -420,7 +434,7 @@ fn pipe(key: &str) -> Vec<Part> {
         // The case hangs in front of the pipe.
         "gas_meter" => out.push(bx(
             about(w(0.5, 0.0), 0.1),
-            (d(0.0, -0.08), d(1.0, 0.08)),
+            (d(0.0, -0.075), d(1.0, 0.075)),
             (l(-0.26), l(-0.03)),
         )),
         "quake_valve" => out.push(stem(0.04, 0.0, 0.07)),
@@ -474,6 +488,7 @@ fn pull_box() -> Vec<Part> {
 }
 
 /// The devices: a box or a disc, with a detail where a plain box would not tell what it is.
+#[allow(clippy::too_many_lines, reason = "one step after the other")]
 fn device(key: &str) -> Vec<Part> {
     let disc_of = |r: f64, z: (C, C)| {
         disc(
@@ -520,6 +535,11 @@ fn device(key: &str) -> Vec<Part> {
             }
             out
         }
+        // A ring under the ceiling with a disk in it.
+        "supply_valve" | "extract_valve" => vec![
+            disc_of(0.5, (h(0.6, 0.0), h(1.0, 0.0))),
+            disc_of(0.3, (l(0.0), h(0.6, 0.0))),
+        ],
         // A plate in front and one at the back with the ribs between them.
         "panel_radiator" => vec![
             bx(FW, (l(0.0), l(0.012)), FH),
@@ -722,6 +742,8 @@ pub(super) fn joints(key: &str) -> Vec<Joint> {
         ]
         .map(|(flow, way, x, z, class)| ("pipe", flow, way, [x, my, h(z, 0.0)], 0.028, class))
         .to_vec(),
+        "supply_valve" => vec![("duct", "in", "z+", top, 0.125, "supply")],
+        "extract_valve" => vec![("duct", "out", "z+", top, 0.125, "return")],
         "panel_radiator" => vec![
             (
                 "pipe",
@@ -805,6 +827,7 @@ pub(super) fn ratings(key: &str) -> &'static [Rating] {
             "En büyük debi (m³/h)",
             6.0,
         )],
+        "supply_valve" | "extract_valve" => &[("flow", "Flow (l/s)", "Debi (l/s)", 12.0)],
         "panel_radiator" => &[("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 0.03)],
         "booster_set" => load!(1500.0, 400.0, 3.0),
         "ev_charger" => load!(7400.0, 230.0, 1.0),
