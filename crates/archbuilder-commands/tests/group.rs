@@ -225,17 +225,13 @@ fn an_unsupported_kind_is_refused_and_a_door_pulls_in_its_wall() {
     let env = Env::new();
     let ground = env.storeys()[0];
     room_on(&env, ground, [0.0, 0.0]);
-    let floor = env.ok(
-        "archbuilder.floor.create",
-        json!({"points": [[1.0, 1.0], [3.0, 1.0], [3.0, 2.0], [1.0, 2.0]]}),
-    );
-    let floor_id = parse(floor["floor"].as_str().unwrap());
+    let level = spatial::objects(&env.snapshot(), types::LEVEL)[0].id;
     let refused = env.run(
         "archbuilder.group.create",
-        json!({"ids": [floor_id.to_string()]}),
+        json!({"ids": [level.to_string()]}),
         &[],
     );
-    assert!(refused.is_err(), "a floor is not a group member");
+    assert!(refused.is_err(), "a level is not a group member");
     let door = spatial::objects(&env.snapshot(), types::DOOR)[0].id;
     let made = env.ok(
         "archbuilder.group.create",
@@ -718,4 +714,92 @@ fn deleting_a_parameter_reaches_the_members_and_is_no_direct_edit() {
         json!({"instance": a.to_string(), "element": group::member_id(a, member).to_string(),
             "kind": "name", "text": "Renamed"}),
     );
+}
+
+/// The middle of the first floor, the start of the first stair, and the counts of the unit's
+/// kinds on `storey`.
+fn unit_on(env: &Env, storey: ObjectId) -> ([f64; 2], [usize; 5]) {
+    let snap = env.snapshot();
+    let floor = spatial::objects(&snap, types::FLOOR)
+        .into_iter()
+        .rfind(|o| o.header.owner == Some(storey))
+        .and_then(|o| archbuilder_model::floor::Floor::from_values(&o.values))
+        .unwrap();
+    let n = floor.vertices.len() as f64;
+    let sum = floor
+        .vertices
+        .iter()
+        .fold([0.0, 0.0], |s, v| [s[0] + v.point[0], s[1] + v.point[1]]);
+    let counts = [
+        WALL,
+        types::FLOOR,
+        types::CEILING,
+        types::STAIR,
+        types::RAILING,
+    ]
+    .map(|k| env.count_on(storey, k));
+    ([sum[0] / n, sum[1] / n], counts)
+}
+
+#[test]
+fn a_unit_with_floor_ceiling_and_stair_moves_and_copies_as_one() {
+    let env = Env::new();
+    let storeys = env.storeys();
+    let ground = storeys[0];
+    let walls = room_on(&env, ground, [0.0, 0.0]);
+    let floor = env.ok("archbuilder.floor.create", json!({"walls": ids(&walls)}));
+    let ceiling = env.ok(
+        "archbuilder.ceiling.create",
+        json!({"points": [[1.0, 1.0], [3.0, 1.0], [3.0, 2.0], [1.0, 2.0]]}),
+    );
+    let stair = env.ok(
+        "archbuilder.stair.create",
+        json!({"start": [10.0, 0.0], "direction": 0.0}),
+    );
+    let stair = stair["stair"].as_str().unwrap().to_owned();
+    let mut all = ids(&walls);
+    all.push(floor["floor"].as_str().unwrap().to_owned());
+    all.push(ceiling["ceiling"].as_str().unwrap().to_owned());
+    all.push(stair);
+    let made = env.ok(
+        "archbuilder.group.create",
+        json!({"ids": all, "origin": [0.0, 0.0]}),
+    );
+    let def = parse(made["group"].as_str().unwrap());
+    let (from, counts) = unit_on(&env, ground);
+
+    let above = storeys[1];
+    let instance = place(&env, def, above, [20.0, 0.0]);
+    let (at, there) = unit_on(&env, above);
+    assert_eq!(there, counts);
+    assert!((at[0] - from[0] - 20.0).abs() < 1e-6, "{at:?} {from:?}");
+
+    // Every element of the instance is named: the instance goes, and stays an instance.
+    let before = env.snapshot();
+    let elements: Vec<ObjectId> = group::instances(&before)[0]
+        .checks
+        .keys()
+        .map(|m| group::member_id(instance, *m))
+        .collect();
+    env.ok(
+        "archbuilder.modify.move",
+        json!({"objects": ids(&elements), "displacement": [0.0, 5.0]}),
+    );
+    let (moved, _) = unit_on(&env, above);
+    assert!((moved[1] - at[1] - 5.0).abs() < 1e-6);
+    let now = group::instances(&env.snapshot());
+    assert!((now[0].origin[1] - 5.0).abs() < 1e-9);
+    env.undo();
+    assert!(arc_doc::undo::differences(&before, &env.snapshot()).is_empty());
+
+    // A mirrored copy is a second instance of the same group.
+    env.ok(
+        "archbuilder.modify.mirror",
+        json!({"objects": [instance.to_string()], "axis": [[20.0, 0.0], [20.0, 1.0]]}),
+    );
+    let two = group::instances(&env.snapshot());
+    assert_eq!(two.len(), 2);
+    assert!(two.iter().any(|i| i.mirror));
+    let (_, twice) = unit_on(&env, above);
+    assert_eq!(twice, counts.map(|n| n * 2));
 }

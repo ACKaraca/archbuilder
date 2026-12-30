@@ -197,3 +197,59 @@ fn drains_are_told_when_they_are_flat_small_or_without_a_vent() {
     assert!(of(&branch).diameter >= 0.07 && of(&stack).diameter >= 0.07);
     assert_eq!(of(&stack).findings, [Finding::NoVent]);
 }
+
+#[test]
+fn a_riser_diagram_shows_what_a_stack_serves_on_its_storey() {
+    let env = Env::new();
+    let run = |id: &str, p: Value| env.run(id, p).unwrap().value;
+    assert!(
+        env.run("archbuilder.run.draw_risers", json!({})).is_err(),
+        "nothing goes up"
+    );
+    let loaded = run("archbuilder.family.load_services", json!({}));
+    let family = loaded["families"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["key"] == "floor_drain")
+        .unwrap()["types"][0]["id"]
+        .clone();
+    run(
+        "archbuilder.component.place",
+        json!({"type": family, "point": [0.0, 0.0], "offset": 2.9}),
+    );
+    let at = Network::of(&env.snapshot())
+        .ports
+        .into_iter()
+        .find(|p| p.connector)
+        .unwrap()
+        .point;
+    let system = run("archbuilder.system.create", json!({"class": "soil"}))["system"].clone();
+    let z = at[2] - 0.3;
+    for points in [
+        json!([at, [at[0], at[1], z], [at[0] + 5.0, at[1], z]]),
+        json!([[at[0] + 5.0, at[1], z + 0.1], [at[0] + 5.0, at[1], 0.0]]),
+    ] {
+        run(
+            "archbuilder.pipe.create",
+            json!({"points": points, "diameter": 0.1, "system": system}),
+        );
+    }
+    let risers = archbuilder_model::riser::risers(&env.snapshot());
+    assert_eq!(risers.len(), 1);
+    let served: Vec<usize> = risers[0]
+        .serves
+        .values()
+        .flat_map(|kinds| kinds.values().copied())
+        .collect();
+    assert_eq!(served, [1]);
+    let drawn = run("archbuilder.run.draw_risers", json!({}));
+    let diagram = archbuilder_model::riser::diagram(&env.snapshot());
+    assert!(diagram.texts.iter().any(|(_, t)| t.starts_with("1 x ")));
+    assert!(diagram.texts.iter().any(|(_, t)| t == "Ø100"));
+    let sheet = drawn["sheet"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        archbuilder_model::sheet::items(&env.snapshot(), sheet).len(),
+        1
+    );
+}

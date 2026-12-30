@@ -43,7 +43,7 @@ pub const GROUPS: [&str; 10] = [
 ];
 
 /// The families: key, group, English name, Turkish name.
-pub const FAMILIES: [(&str, &str, &str, &str); 124] = [
+pub const FAMILIES: [(&str, &str, &str, &str); 139] = [
     ("tower_crane", "building_site", "Tower crane", "Kule vinç"),
     (
         "site_office",
@@ -70,6 +70,13 @@ pub const FAMILIES: [(&str, &str, &str, &str); 124] = [
     ("desk", "furniture", "Desk", "Çalışma masası"),
     ("office_chair", "furniture", "Office chair", "Ofis koltuğu"),
     ("chair", "furniture", "Chair", "Sandalye"),
+    (
+        "theater_seat",
+        "furniture",
+        "Auditorium seat",
+        "Salon koltuğu",
+    ),
+    ("stand_seat", "furniture", "Stand seat", "Tribün koltuğu"),
     ("dining_table", "furniture", "Dining table", "Yemek masası"),
     ("round_table", "furniture", "Round table", "Yuvarlak masa"),
     ("sofa_two", "furniture", "Two-seat sofa", "İkili kanepe"),
@@ -375,6 +382,44 @@ pub const FAMILIES: [(&str, &str, &str, &str); 124] = [
         "services",
         "Heating manifold",
         "Isıtma kolektörü",
+    ),
+    ("gas_meter", "services", "Gas meter", "Doğalgaz sayacı"),
+    (
+        "quake_valve",
+        "services",
+        "Earthquake valve",
+        "Deprem vanası",
+    ),
+    ("combi_boiler", "services", "Combi boiler", "Kombi"),
+    ("gas_water_heater", "services", "Gas water heater", "Şofben"),
+    ("gas_hob", "services", "Gas hob", "Gazlı ocak"),
+    (
+        "gas_detector",
+        "services",
+        "Gas detector",
+        "Gaz alarm cihazı",
+    ),
+    (
+        "co_detector",
+        "services",
+        "Carbon monoxide detector",
+        "Karbonmonoksit dedektörü",
+    ),
+    ("wall_flue", "services", "Flue terminal", "Atık gaz çıkışı"),
+    (
+        "vent_grille",
+        "services",
+        "Ventilation opening",
+        "Havalandırma menfezi",
+    ),
+    ("water_tank", "services", "Water tank", "Su deposu"),
+    ("booster_set", "services", "Booster set", "Hidrofor"),
+    ("hot_water_store", "services", "Hot water store", "Boyler"),
+    (
+        "expansion_vessel",
+        "services",
+        "Expansion vessel",
+        "Genleşme tankı",
     ),
     (solar::KEY, "services", "Solar panel", "Güneş paneli"),
     ("data_cabinet", "services", "Data cabinet", "Veri dolabı"),
@@ -1269,6 +1314,49 @@ fn of(key: &str) -> Option<Spec> {
             Furniture,
             both(s(0.45, 0.4, 0.55), s(0.5, 0.42, 0.6), s(0.9, 0.78, 1.1)),
             chair(0.43),
+        ),
+        "theater_seat" => spec(
+            Furniture,
+            both(s(0.55, 0.48, 0.7), s(0.7, 0.55, 0.9), s(1.0, 0.8, 1.2)),
+            vec![
+                bx(
+                    (l(0.0), l(0.06)),
+                    (l(0.12), d(1.0, -0.05)),
+                    (l(0.0), l(0.62)),
+                ),
+                bx(
+                    (w(1.0, -0.06), w(1.0, 0.0)),
+                    (l(0.12), d(1.0, -0.05)),
+                    (l(0.0), l(0.62)),
+                ),
+                bx(
+                    (l(0.06), w(1.0, -0.06)),
+                    (l(0.0), d(1.0, -0.1)),
+                    (l(0.32), l(0.45)),
+                ),
+                bx(
+                    (l(0.06), w(1.0, -0.06)),
+                    (d(1.0, -0.12), d(1.0, 0.0)),
+                    (l(0.38), FH.1),
+                ),
+            ],
+        ),
+        "stand_seat" => spec(
+            Furniture,
+            both(s(0.46, 0.42, 0.6), s(0.45, 0.35, 0.6), s(0.8, 0.42, 0.95)),
+            vec![
+                bx(
+                    (w(0.5, -0.05), w(0.5, 0.05)),
+                    (l(0.1), d(1.0, -0.08)),
+                    (l(0.0), l(0.38)),
+                ),
+                bx((l(0.01), w(1.0, -0.01)), FD, (l(0.38), l(0.42))),
+                bx(
+                    (l(0.01), w(1.0, -0.01)),
+                    (d(1.0, -0.05), d(1.0, 0.0)),
+                    (l(0.41), FH.1),
+                ),
+            ],
         ),
         "dining_table" => Spec {
             types: &[[2.0, 1.0, 0.75]],
@@ -2347,7 +2435,7 @@ pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
             key: PARAMS[at].0.to_owned(),
             name: length_name(at, turkish).to_owned(),
             data: DataType::Length,
-            scope: if devices::is_in_line(key) {
+            scope: if devices::is_sized_by_piece(key) {
                 Scope::Instance
             } else {
                 Scope::Type

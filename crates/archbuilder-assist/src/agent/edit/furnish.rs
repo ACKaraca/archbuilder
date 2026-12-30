@@ -847,6 +847,24 @@ impl Toolbox<'_> {
         None
     }
 
+    /// Furnishes a room as one of `use_`, or empties it with `None`. Gives the number of pieces
+    /// set out or taken away; `None` when its walls are not at right angles.
+    pub(in crate::agent) fn set_out(
+        &mut self,
+        (room, storey): (ObjectId, ObjectId),
+        use_: Option<Use>,
+    ) -> Result<Option<usize>, String> {
+        self.attempt(|t| {
+            let layout = t.layout(storey);
+            let before = t.contents(storey);
+            let at = layout.of_room(room)?;
+            match use_ {
+                Some(use_) => t.furnish(&layout, at, use_, &before),
+                None => t.empty(&layout.regions[at], &before).map(Some),
+            }
+        })
+    }
+
     /// Furnishes a room by `use_`, or by its name.
     pub(super) fn furnish_room(
         &mut self,

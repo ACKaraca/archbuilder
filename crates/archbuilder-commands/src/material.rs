@@ -411,7 +411,7 @@ pub fn find(snapshot: &Snapshot, text: &str) -> Result<ObjectId> {
         .ok_or_else(|| Error::new(codes::KIND_MISMATCH).with_arg("expected", MATERIAL))
 }
 
-fn add(ctx: &mut Context<'_>, material: &Material) -> Result<ObjectId> {
+pub(crate) fn add(ctx: &mut Context<'_>, material: &Material) -> Result<ObjectId> {
     let owner = crate::element_type::project(ctx.snapshot())?;
     let id = create(ctx, MATERIAL, Some(owner), material.values())?;
     if material.vapor_resistance > 0.0 {

@@ -7,7 +7,7 @@
 
 mod common;
 
-use arc_ui::egui;
+use arc_ui::{Intent, egui};
 use archbuilder::shortcuts::ui;
 use archbuilder_commands::elevator::ELEVATOR_CREATE;
 use archbuilder_commands::floor::FLOOR_CREATE;
@@ -16,8 +16,8 @@ use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
 use archbuilder_commands::roof_extrusion::ROOF_EXTRUSION_CREATE;
 use archbuilder_commands::selection::{SET_CREATE, SET_SELECT};
 use archbuilder_commands::stats::STATISTICS;
-use archbuilder_model::spatial;
 use archbuilder_model::types::{ELEVATOR, FLOOR, FLOOR_EDGE, ROOF_EXTRUSION, SELECTION_SET};
+use archbuilder_model::{spatial, types};
 use common::Ui;
 use serde_json::json;
 
@@ -636,4 +636,76 @@ fn the_detail_buttons_draw_through_points_in_the_plan() {
         .iter()
         .filter_map(|v| archbuilder_model::crop::of(&v.values));
     assert_eq!(cropped.map(|c| c.outline.len()).collect::<Vec<_>>(), [4]);
+}
+
+/// A window sends what was set in it; the view asks for the place, and the command then runs.
+#[test]
+fn what_a_window_starts_asks_for_its_place_and_keeps_what_was_set() {
+    let start = |ui: &mut Ui, intent: Intent| {
+        ui.frame(Vec::new(), vec![intent]);
+        ui.frame(Vec::new(), Vec::new());
+    };
+    let mut ui = Ui::new("window-places");
+    ui.draw_walls();
+    let before = ui.count(types::COMPONENT);
+    start(
+        &mut ui,
+        Intent::new(archbuilder_commands::lettering::LETTERING_PLACE).with("text", "Otel"),
+    );
+    ui.line("20,20");
+    assert_eq!(ui.count(types::COMPONENT), before + 1, "{}", ui.labels());
+    let corners = ["20,0", "28,0", "28,4", "20,4"];
+    let floors = ui.count(types::FLOOR);
+    start(
+        &mut ui,
+        Intent::new(archbuilder_commands::hearth::POOL_CREATE).with("depth", 1.2),
+    );
+    corners.iter().for_each(|p| ui.line(p));
+    ui.line("");
+    assert_eq!(ui.count(types::FLOOR), floors + 1, "{}", ui.labels());
+    let made = ui.count(types::COMPONENT) + ui.count(types::WALL) + ui.count(types::RAILING);
+    start(
+        &mut ui,
+        Intent::new(archbuilder_commands::landscape::ENCLOSE).with("kind", "site"),
+    );
+    ["40,0", "50,0"].iter().for_each(|p| ui.line(p));
+    ui.line("");
+    let after = ui.count(types::COMPONENT) + ui.count(types::WALL) + ui.count(types::RAILING);
+    assert!(after > made, "{}", ui.labels());
+}
+
+#[test]
+fn a_pipe_is_drawn_with_its_size_and_goes_on_in_the_system_it_starts_on() {
+    use archbuilder_model::run::{Derived, all};
+    let mut ui = Ui::new("pipe");
+    let system = Intent::new(archbuilder_commands::run::SYSTEM_CREATE)
+        .with("name", "Cold 1")
+        .with("class", "cold_water");
+    ui.frame(Vec::new(), vec![system]);
+    let draw = |ui: &mut Ui, lines: &[&str]| -> Option<Derived> {
+        let before: Vec<_> = all(&ui.snapshot()).iter().map(|r| r.id).collect();
+        let pipe = Intent::new(archbuilder_commands::run::PIPE_CREATE);
+        ui.frame(Vec::new(), vec![pipe]);
+        lines.iter().for_each(|l| ui.line(l));
+        let after = all(&ui.snapshot());
+        after.into_iter().find(|r| !before.contains(&r.id))
+    };
+    let first = draw(
+        &mut ui,
+        &[
+            "s", "0.05", "y", "Cold 1", "30,30", "36,30", "e", "1", "36,34", "",
+        ],
+    );
+    assert!(first.is_some(), "{}", ui.labels());
+    let Some(first) = first else { return };
+    // The selection is asked for and made in the frames after.
+    ui.selected();
+    assert_eq!(ui.selected(), 1);
+    assert!((first.run.diameter - 0.05).abs() < 1.0e-9);
+    assert!(
+        first.run.path.len() == 4 && first.run.system.is_some(),
+        "{first:?}"
+    );
+    let branch = draw(&mut ui, &["33,30", "33,34", ""]);
+    assert_eq!(branch.map(|b| b.run.system), Some(first.run.system));
 }

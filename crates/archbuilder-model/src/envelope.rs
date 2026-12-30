@@ -448,7 +448,7 @@ fn damp(
 
 /// The least share of the temperature the inner surface needs against mold in the worst month:
 /// where the air at it would be four fifths saturated.
-fn mold(rules: &Rules, settings: &Settings) -> f64 {
+pub(crate) fn mold(rules: &Rules, settings: &Settings) -> f64 {
     (0..12)
         .filter_map(|m| {
             let (outside, _, here) = month(settings, rules, m);

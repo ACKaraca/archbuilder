@@ -1817,6 +1817,60 @@ Open **Measured Room**, **Floor Heating**, **Elevator Traffic**, **Vehicles**, *
 4. On the top level without walls start **Roof** and click inside the building. **Expect:** a roof on the walls of the storey below.
 5. Press **+** beside Sheets. **Expect:** the new sheet opens. Drag two plans onto it.
 
+### 5.121 Groups with floors, ceilings and stairs
+
+Select the walls, floor, ceiling and stair of a flat and press **Group**. Place the group again beside it and on another storey.
+**Expect:** all of them come along. Change the floor in one of them. **Expect:** the others follow.
+
+### 5.122 Riser diagram
+
+In a project with pipes through several storeys press **Riser Diagram**. **Expect:** a sheet with a line for every storey and an upright for
+every riser with its sizes. Change the size of a riser and open the sheet again. **Expect:** the new size.
+
+### 5.123 Gas
+
+1. Place a boiler and a hob from the library, and a room around them. Open **Gas**. **Expect:** the appliances with their power and flow, and
+   what is missing: vent, detector, flue.
+2. Press the button that places what is missing. **Expect:** they stand in the plan and the list gets shorter. Draw gas pipes and press the
+   isometric button. **Expect:** a sheet with the isometric of the pipes and their sizes.
+
+### 5.124 Plant room
+
+Select a room in the basement and open **Plant Room**. **Expect:** the size of the tank, the pumps and the boilers with the figures they
+come from, and a small plan. Press the button that places them. **Expect:** the machines stand in the room, none in front of its door.
+
+### 5.125 Thermal bridges
+
+Open **Thermal Bridges** in a project with rooms and layered walls. **Expect:** the junctions with their length, loss and coldest surface, each
+with a picture of the temperatures; a balcony without a break is at the top. Press the button that takes them into the energy figures.
+
+### 5.126 Furnishing chosen rooms
+
+Select a living room and a bedroom, open **Furnish** and press the button. **Expect:** furniture that leaves the doors free. Press for another
+arrangement. **Expect:** the furniture stands in another way. Undo takes it back in one step.
+
+### 5.127 Auditorium and stand
+
+Open **Auditorium**, set 10 rows and look at the section. Move the point that is looked at down. **Expect:** the rows get steeper. Press **Draw
+the first row** and click its two ends. **Expect:** the rows rise on the left of the line, with seats and aisles.
+
+### 5.128 Letters and signs
+
+1. Open **Letters and signs**, type a name, press **Place** and click beside a wall. **Expect:** solid letters on that side of the wall. Select
+   them, type another text and press **Change the selected letters**. **Expect:** the text changes and its middle stays.
+2. Choose an arrow and a board and place a sign. Press **Sign all rooms**. **Expect:** a sign with number and name beside each door.
+
+### 5.129 Fireplace and pool
+
+1. Open **Fireplace and pool**, press **Place the fireplace** and click inside a room beside a wall. **Expect:** a fireplace; in 3D its chimney
+   goes through the floors and the roof and ends above the ridge.
+2. Press **Draw the pool**, click the corners and press Enter. **Expect:** a basin with water. On a terrace the floor is cut around it.
+
+### 5.130 Escape lighting
+
+In a storey with a corridor and rooms open **Escape lighting**. **Expect:** the exits, turns and stretches without light or sign. Press **Hang
+what is missing**. **Expect:** signs over the exits, lights along the corridor, and "Nothing is missing".
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
@@ -1993,8 +2047,8 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
   report counts them, `ab-io-loss-mesh-hosted-family`); their openings are cut in the walls and
   they are in IFC.
 - **Curved family forms** (blend, revolve, sweep) wait for `arc-brep`.
-- **Groups:** nested groups and group packages are not built; moving or copying an instance as a
-  unit is not built; floors, stairs, shafts and family inserts are refused as members.
+- **Groups:** nested groups and group packages are not built; roofs, shafts and family inserts are
+  refused as members; the floors of a group do not follow its walls.
 - **Hosts other than walls** for doors and windows are specifications only.
 - **Rafters** are not elements; only the rafter cut at the eave exists.
 - **IFC4 and IFC2X3 files are read through the IFC4X3 tables** in a build without their own

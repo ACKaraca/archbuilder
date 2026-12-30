@@ -245,6 +245,54 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-runs",
     };
+    /// No pipe or duct goes up and no panel has a circuit.
+    pub const NO_RISERS: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_risers",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-risers",
+    };
+    /// Nothing of the gas installation can be added.
+    pub const GAS_NOTHING: ErrorCode = ErrorCode {
+        code: "ab.cmd.gas_nothing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-gas-nothing",
+    };
+    /// There is no room for the machines of the plant.
+    pub const PLANT_NO_ROOM: ErrorCode = ErrorCode {
+        code: "ab.cmd.plant_no_room",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-plant-no-room",
+    };
+    /// The font has no such letter.
+    pub const LETTER_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.letter_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-letter-unknown",
+    };
+    /// There is no wall for the fireplace near the point.
+    pub const HEARTH_NO_WALL: ErrorCode = ErrorCode {
+        code: "ab.cmd.hearth_no_wall",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-hearth-no-wall",
+    };
+    /// The ways out have their lights and signs, or there are none.
+    pub const ESCAPE_LIGHTING_NOTHING: ErrorCode = ErrorCode {
+        code: "ab.cmd.escape_lighting_nothing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-escape-lighting-nothing",
+    };
+    /// No letters are selected.
+    pub const NO_LETTERS: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_letters",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-letters",
+    };
+    /// None of the machines of the plant fits its room.
+    pub const PLANT_NO_SPACE: ErrorCode = ErrorCode {
+        code: "ab.cmd.plant_no_space",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-plant-no-space",
+    };
     /// Fewer than two runs are selected for shared hangers.
     pub const TWO_RUNS: ErrorCode = ErrorCode {
         code: "ab.cmd.two_runs",

@@ -9,6 +9,7 @@ mod closing;
 pub mod codes;
 pub mod design;
 mod edit;
+pub mod furnishing;
 mod history;
 pub mod log;
 pub mod offline;

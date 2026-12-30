@@ -25,7 +25,7 @@ use super::def::{
 };
 use crate::error::codes;
 use crate::expr::{self, DataType, Evaluated, Node, Stored};
-use crate::floor::{Boundary, flatten_edge};
+use crate::floor::{Boundary, flatten_edge, loops_apart};
 
 /// The most formula bytes one evaluation may run.
 pub const BUDGET: usize = 1_000_000;
@@ -676,6 +676,8 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
         end: f64,
         bounds: arc_geom::Aabb3,
     }
+    // The outline of each plain prism: a void beside one, though within its box, does not cut it.
+    let mut outlines: BTreeMap<String, (Axis, Vec<[f64; 2]>)> = BTreeMap::new();
     let mut solids: Vec<(String, Polyhedron, bool, &super::def::FormDef)> = Vec::new();
     let mut voids: Vec<Void> = Vec::new();
     let mut host_cuts: Vec<HostCut> = Vec::new();
@@ -691,6 +693,10 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
             None => None,
         };
         let count = layout.as_ref().map_or(1, |l| l.count);
+        if f.path.is_none() && !f.turned && f.taper.is_none() && layout.is_none() {
+            let (points, _, axis) = run.flat(def, &f.profile, &planes, &f.key)?;
+            outlines.insert(f.key.clone(), (axis, points));
+        }
         ctx.placed += count;
         if ctx.placed > def_limits::PLACED_CHILDREN {
             return Err(Error::new(codes::FAMILY_LIMIT).with_arg("limit", "placed_children"));
@@ -750,7 +756,11 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
                 a.min()[i] < b.max()[i] - tolerance.linear
                     && b.min()[i] < a.max()[i] - tolerance.linear
             });
-            if !overlaps {
+            let beside = match (outlines.get(&key), outlines.get(&v.key)) {
+                (Some((a, p)), Some((b, q))) => a == b && loops_apart(p, q),
+                _ => false,
+            };
+            if !overlaps || beside {
                 continue;
             }
             let tool = PrismTool {

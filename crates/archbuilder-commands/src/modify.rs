@@ -234,6 +234,8 @@ pub(crate) struct Set {
     pub(crate) foreign: Vec<ObjectId>,
     /// The columns and beams (their plan points move).
     pub(crate) structural: Vec<ObjectId>,
+    /// The group instances, each moved as one thing.
+    pub(crate) groups: Vec<ObjectId>,
 }
 
 impl Set {
@@ -268,6 +270,7 @@ impl Set {
             + self.foreign.len()
             + self.structural.len()
             + self.runs.len()
+            + self.groups.len()
     }
 }
 
@@ -311,6 +314,7 @@ pub fn takes(kind: &str) -> bool {
             | types::FOREIGN_ELEMENT
             | types::WALL_OPENING
             | types::FAMILY_INSERT
+            | types::GROUP_INSTANCE
     ) || archbuilder_model::structural::KINDS.contains(&kind)
 }
 
@@ -381,6 +385,10 @@ fn raise(ctx: &mut Context<'_>, objects: Option<&[IdParam]>, up: f64) -> Result<
 }
 
 /// The objects a command works on: `given`, else the selection; each once, sorted into kinds.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one step per kind of element that goes along"
+)]
 pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<Set> {
     let explicit = given.is_some();
     let ids: Vec<ObjectId> = match given {
@@ -402,6 +410,14 @@ pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<S
     let mut skipped = false;
     let mut seen = BTreeSet::new();
     let mut inserts = Vec::new();
+    // An instance of a group of which every element is named is taken as one thing.
+    for (instance, elements) in
+        archbuilder_model::group::whole_instances(snapshot, &ids.iter().copied().collect())
+    {
+        seen.insert(instance);
+        seen.extend(elements);
+        set.groups.push(instance);
+    }
     for id in ids {
         if !seen.insert(id) {
             continue;
@@ -439,6 +455,7 @@ pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<S
             ) => {
                 set.site.push(id);
             }
+            Some(types::GROUP_INSTANCE) => set.groups.push(id),
             Some(types::ELEVATOR) => set.elevators.push(id),
             Some(types::RUN) => set.runs.push(id),
             Some(types::DORMER) => set.dormers.push(id),
@@ -846,7 +863,7 @@ pub(crate) fn transform_in_place(
         });
         dissociated += lost;
         let mut moved = object.values.clone();
-        crate::ceiling::moved_floor_slope(&mut moved, xf);
+        archbuilder_model::floor::moved_slope(&mut moved, xf);
         floor_changes.push((*id, vertices, moved, object.values.clone()));
     }
     let mut slides = Vec::new();
@@ -915,6 +932,7 @@ pub(crate) fn transform_in_place(
     )?;
     crate::datum::move_datums(ctx, &snapshot, &set.datums, xf)?;
     crate::roof_extrusion::move_roofs(ctx, &snapshot, &set.extruded, xf)?;
+    crate::group::move_instances(ctx, &set.groups, xf)?;
     let meets = ensure_valid_lenient(ctx)?;
     Ok(Modified {
         objects: count,
@@ -1066,7 +1084,7 @@ pub(crate) fn copy_set(
             None => return Err(Error::new(codes::KIND_MISMATCH)),
         };
         let mut values = object.values.clone();
-        crate::ceiling::moved_floor_slope(&mut values, xf);
+        archbuilder_model::floor::moved_slope(&mut values, xf);
         if let Some(slot) = values.get_mut(types::floor::NAME) {
             *slot = Some(Value::String(name));
         }
@@ -1228,6 +1246,7 @@ pub(crate) fn copy_set(
     created.extend(crate::roof_extrusion::copy_roofs(
         ctx, extruded, xf, target,
     )?);
+    created.extend(crate::group::copy_instances(ctx, &set.groups, xf, target)?);
     // A join or a cut whose two bodies were both copied is copied with them.
     let copy_of = |id: ObjectId| {
         map.get(&id)

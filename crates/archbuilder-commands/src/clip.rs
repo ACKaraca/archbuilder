@@ -680,9 +680,9 @@ pub(crate) fn paste_content(
             *slot = Floor::arc_values(&vertices);
         }
         if key == CEILING {
-            crate::ceiling::moved_values(&mut values, &xf);
+            archbuilder_model::ceiling::moved_values(&mut values, &xf);
         } else {
-            crate::ceiling::moved_floor_slope(&mut values, &xf);
+            archbuilder_model::floor::moved_slope(&mut values, &xf);
         }
         crate::element_type::rebind(ctx, &key, &mut values)?;
         let new = create(ctx, &key, Some(storey), values)?;

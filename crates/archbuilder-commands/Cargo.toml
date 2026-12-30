@@ -13,15 +13,16 @@ arc-base = { workspace = true }
 arc-command = { workspace = true, features = ["headless"] }
 arc-doc = { workspace = true }
 arc-geom.workspace = true
+arc-draft = { workspace = true }
 archbuilder-model = { path = "../archbuilder-model" }
 fluent-bundle = { workspace = true }
 unic-langid = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+skrifa = { workspace = true }
 
 [dev-dependencies]
-arc-draft = { workspace = true }
 arc-view = { workspace = true }
 
 [lints]

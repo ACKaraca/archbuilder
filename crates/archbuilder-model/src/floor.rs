@@ -712,6 +712,12 @@ pub(crate) fn inside(points: &[[f64; 2]], p: [f64; 2]) -> bool {
     result
 }
 
+/// Whether two loops have neither an edge nor a part of their inside in common.
+pub(crate) fn loops_apart(a: &[[f64; 2]], b: &[[f64; 2]]) -> bool {
+    let holds = |l: &[[f64; 2]], of: &[[f64; 2]]| of.first().is_some_and(|p| inside(l, *p));
+    !loops_touch(a, b) && !holds(a, b) && !holds(b, a)
+}
+
 /// Whether two loops cross or touch each other.
 fn loops_touch(a: &[[f64; 2]], b: &[[f64; 2]]) -> bool {
     (0..a.len()).any(|i| {
@@ -2519,6 +2525,34 @@ fn outlines_of(inner: &[usize], sides: &[Vec<usize>], pieces: &[Piece]) -> Vec<V
         out.push(walk);
     }
     out
+}
+
+/// The slope arrow of the floor values `values` under `xf`.
+pub fn moved_slope(values: &mut [Option<Value>], xf: &crate::transform::Xform) {
+    use types::floor as f;
+    let m = |values: &[Option<Value>], at| types::meters(values, at);
+    if let (Some(x), Some(y)) = (m(values, f::SLOPE_X), m(values, f::SLOPE_Y)) {
+        let theta = match values.get(f::SLOPE_DIRECTION) {
+            Some(Some(Value::Quantity(q))) => q.value(),
+            _ => 0.0,
+        };
+        let (a, b) = (
+            xf.point([x, y]),
+            xf.point([x + theta.cos(), y + theta.sin()]),
+        );
+        for (slot, value) in [
+            (f::SLOPE_X, types::length(a[0])),
+            (f::SLOPE_Y, types::length(a[1])),
+            (
+                f::SLOPE_DIRECTION,
+                types::angle((b[1] - a[1]).atan2(b[0] - a[0])),
+            ),
+        ] {
+            if let Some(v) = values.get_mut(slot) {
+                *v = Some(value);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

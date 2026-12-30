@@ -118,20 +118,20 @@ const fn family(kind: Kind) -> (&'static str, [f64; 3], f64) {
     }
 }
 
-/// How high above its level the underside over `seat` is: that of the ceiling, or a little under
+/// How high above the level of `storey` the underside over `at` is: that of the ceiling, or a little under
 /// the storey above.
-fn underside(snapshot: &Snapshot, seat: &Seat) -> f64 {
-    let level = spatial::get(snapshot, seat.storey)
-        .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
-    let over = ceiling::of_storey(snapshot, seat.storey);
+pub(crate) fn underside(snapshot: &Snapshot, storey: ObjectId, at: [f64; 2]) -> f64 {
+    let level =
+        spatial::get(snapshot, storey).map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
+    let over = ceiling::of_storey(snapshot, storey);
     let ceiling = over
         .iter()
-        .filter(|c| c.boundary.contains(seat.at))
-        .map(|c| c.underside_at(seat.at))
+        .filter(|c| c.boundary.contains(at))
+        .map(|c| c.underside_at(at))
         .reduce(f64::min);
     ceiling.map_or_else(
         || {
-            let rooms = fire_water::rooms(snapshot, seat.storey);
+            let rooms = fire_water::rooms(snapshot, storey);
             let top = rooms.iter().map(|r| r.top).reduce(f64::min);
             top.map_or(2.5, |t| t - level - UNDER_SLAB)
         },
@@ -182,7 +182,7 @@ fn lay_out(ctx: &mut Context<'_>, p: LayOut) -> Result<LaidOut> {
                 let (at, turn) = against(seat.at, inward, d);
                 (at, turn, middle - h / 2.0)
             }
-            None => (seat.at, 0.0, underside(&snapshot, seat) - h),
+            None => (seat.at, 0.0, underside(&snapshot, seat.storey, seat.at) - h),
         };
         let place_at = (at, turn, offset);
         let id = place(

@@ -54,6 +54,7 @@ third_party = [
   "serde",
   "serde_json",
   "sha2",
+  "skrifa",
   "toml",
   "unic-langid",
   "ureq",

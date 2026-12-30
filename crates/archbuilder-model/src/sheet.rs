@@ -334,6 +334,10 @@ pub enum ItemKind {
     ScaleBar,
     /// The single-line diagram of the panels and their circuits.
     SingleLine,
+    /// The riser diagram of the services ([`crate::riser`]).
+    Risers,
+    /// The isometric of a system ([`crate::isometric`]).
+    Isometric,
     /// The keynotes the views on the sheet show, with their texts.
     Keynotes,
     /// The symbols and systems of the service plans on the sheet.
@@ -357,6 +361,8 @@ impl ItemKind {
             Self::NorthArrow => "north_arrow",
             Self::ScaleBar => "scale_bar",
             Self::SingleLine => "single_line",
+            Self::Risers => "risers",
+            Self::Isometric => "isometric",
             Self::Keynotes => "keynotes",
             Self::Legend => "legend",
             Self::Figures => "figures",
@@ -374,6 +380,8 @@ impl ItemKind {
             Self::NorthArrow,
             Self::ScaleBar,
             Self::SingleLine,
+            Self::Risers,
+            Self::Isometric,
             Self::Keynotes,
             Self::Legend,
             Self::Figures,
@@ -397,7 +405,7 @@ pub struct Item {
     /// The y on the sheet, in millimeters: the top of a schedule, legend or list, else the center of
     /// the symbol.
     pub y: f64,
-    /// The schedule or the road shown.
+    /// The schedule, the road or the system shown.
     pub schedule: Option<ObjectId>,
     /// The viewport whose scale a scale bar measures; for a legend and for keynotes, any viewport of the sheet.
     pub viewport: Option<ObjectId>,
@@ -479,11 +487,11 @@ pub fn next_item_order(snapshot: &Snapshot, sheet: ObjectId) -> i64 {
 pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error> {
     let item = Item::from_values(&object.values)?;
     let ok = match item.kind {
-        ItemKind::Schedule | ItemKind::Road => {
-            let wanted = if item.kind == ItemKind::Road {
-                types::SITE_REGION
-            } else {
-                types::SCHEDULE
+        ItemKind::Schedule | ItemKind::Road | ItemKind::Isometric => {
+            let wanted = match item.kind {
+                ItemKind::Road => types::SITE_REGION,
+                ItemKind::Isometric => types::SYSTEM,
+                _ => types::SCHEDULE,
             };
             item.schedule
                 .and_then(|id| spatial::type_of(snapshot, id))
@@ -491,6 +499,7 @@ pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error
         }
         ItemKind::NorthArrow
         | ItemKind::SingleLine
+        | ItemKind::Risers
         | ItemKind::Figures
         | ItemKind::Payment
         | ItemKind::Columns => true,

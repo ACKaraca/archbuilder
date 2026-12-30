@@ -391,77 +391,6 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     ))
 }
 
-/// The slope arrow of the floor values `values` under `xf`.
-pub(crate) fn moved_floor_slope(values: &mut [Option<Value>], xf: &Xform) {
-    use types::floor as f;
-    let m = |values: &[Option<Value>], at| types::meters(values, at);
-    if let (Some(x), Some(y)) = (m(values, f::SLOPE_X), m(values, f::SLOPE_Y)) {
-        let theta = match values.get(f::SLOPE_DIRECTION) {
-            Some(Some(Value::Quantity(q))) => q.value(),
-            _ => 0.0,
-        };
-        let (a, b) = (
-            xf.point([x, y]),
-            xf.point([x + theta.cos(), y + theta.sin()]),
-        );
-        for (slot, value) in [
-            (f::SLOPE_X, types::length(a[0])),
-            (f::SLOPE_Y, types::length(a[1])),
-            (
-                f::SLOPE_DIRECTION,
-                types::angle((b[1] - a[1]).atan2(b[0] - a[0])),
-            ),
-        ] {
-            if let Some(v) = values.get_mut(slot) {
-                *v = Some(value);
-            }
-        }
-    }
-}
-
-/// The grid origin and rotation and the slope arrow of the ceiling values `values` under `xf`.
-pub(crate) fn moved_values(values: &mut [Option<Value>], xf: &Xform) {
-    use types::ceiling as c;
-    let m = |values: &[Option<Value>], at| types::meters(values, at);
-    let angle = |values: &[Option<Value>], at| match values.get(at) {
-        Some(Some(Value::Quantity(q))) => q.value(),
-        _ => 0.0,
-    };
-    let toward = |from: [f64; 2], theta: f64| {
-        let (a, b) = (
-            xf.point(from),
-            xf.point([from[0] + theta.cos(), from[1] + theta.sin()]),
-        );
-        (b[1] - a[1]).atan2(b[0] - a[0])
-    };
-    let origin = [
-        m(values, c::GRID_X).unwrap_or(0.0),
-        m(values, c::GRID_Y).unwrap_or(0.0),
-    ];
-    let rotation = toward(origin, angle(values, c::GRID_ROTATION));
-    let at = xf.point(origin);
-    let slope = match (m(values, c::SLOPE_X), m(values, c::SLOPE_Y)) {
-        (Some(x), Some(y)) => {
-            let direction = toward([x, y], angle(values, c::SLOPE_DIRECTION));
-            Some((xf.point([x, y]), direction))
-        }
-        _ => None,
-    };
-    let mut put = |slot: usize, value: Value| {
-        if let Some(v) = values.get_mut(slot) {
-            *v = Some(value);
-        }
-    };
-    put(c::GRID_X, types::length(at[0]));
-    put(c::GRID_Y, types::length(at[1]));
-    put(c::GRID_ROTATION, types::angle(rotation));
-    if let Some((p, direction)) = slope {
-        put(c::SLOPE_X, types::length(p[0]));
-        put(c::SLOPE_Y, types::length(p[1]));
-        put(c::SLOPE_DIRECTION, types::angle(direction));
-    }
-}
-
 /// Moves the ceilings `ids` in place by `xf`; an edge keeps its wall only when the wall is in
 /// `walls` (it moves too). Returns the number of edges that lost their wall.
 pub(crate) fn move_ceilings(
@@ -484,7 +413,7 @@ pub(crate) fn move_ceilings(
         lost += dropped;
         crate::floor::set_vertices(ctx, *id, &vertices)?;
         let mut values = object.values.clone();
-        moved_values(&mut values, xf);
+        archbuilder_model::ceiling::moved_values(&mut values, xf);
         let txn = ctx.txn()?;
         for (field, at) in [
             ("grid_x", types::ceiling::GRID_X),
@@ -532,7 +461,7 @@ pub(crate) fn copy_ceilings(
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         let seen = ctx.txn()?.snapshot().clone();
         let mut values = object.values.clone();
-        moved_values(&mut values, xf);
+        archbuilder_model::ceiling::moved_values(&mut values, xf);
         if let Some(slot) = values.get_mut(types::ceiling::NAME) {
             *slot = Some(Value::String(next_ceiling_name(&seen, storey, &tongue)));
         }

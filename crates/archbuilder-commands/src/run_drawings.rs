@@ -2,6 +2,9 @@
 //! the marks of their parts and the parts list; sheets with the flat patterns of the ducts; and one
 //! with the cut list of the pipes, trays and conduits. All of it is derived from the runs and
 //! follows them.
+//!
+//! `archbuilder.run.draw_risers`: a sheet with the riser diagram of the pipes, ducts and panels.
+//! `archbuilder.run.draw_isometric`: a sheet with the isometric of each system.
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
@@ -29,6 +32,15 @@ use crate::structure::{create, ensure_valid, expect, language};
 /// The identifier of the command that draws the parts of runs.
 pub const RUN_DRAW_PARTS: &str = "archbuilder.run.draw_parts";
 
+/// The identifier of the command that draws the riser diagram.
+pub const RUN_DRAW_RISERS: &str = "archbuilder.run.draw_risers";
+
+/// The identifier of the command that draws the isometrics of systems.
+pub const RUN_DRAW_ISOMETRIC: &str = "archbuilder.run.draw_isometric";
+
+/// The most isometrics made at once.
+const MOST_ISOMETRICS: usize = 50;
+
 /// The scales of the flat patterns, the largest that fits.
 const SCALES: [f64; 6] = [5.0, 10.0, 20.0, 25.0, 50.0, 100.0];
 /// The most sheets of flat patterns before a smaller scale is taken.
@@ -46,6 +58,35 @@ pub struct DrawParts {
     /// none is selected.
     #[serde(default)]
     pub set: Option<IdParam>,
+}
+
+/// Parameters of `archbuilder.run.draw_risers`: none.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawRisers {}
+
+/// What `archbuilder.run.draw_risers` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RisersDrawn {
+    /// The sheet.
+    pub sheet: IdParam,
+}
+
+/// Parameters of `archbuilder.run.draw_isometric`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawIsometric {
+    /// The systems; without them those of the selected runs, or every system with pipes when no
+    /// run is selected.
+    #[serde(default)]
+    pub systems: Option<Vec<IdParam>>,
+}
+
+/// What `archbuilder.run.draw_isometric` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct IsometricsDrawn {
+    /// The sheets, one for each system.
+    pub sheets: Vec<IdParam>,
 }
 
 /// What `archbuilder.run.draw_parts` returns.
@@ -237,7 +278,82 @@ fn patterns(
     Ok(sheets)
 }
 
-/// Registers the command of this module.
+/// A sheet, as large as it takes, with the riser diagram.
+fn draw_risers(ctx: &mut Context<'_>, _: DrawRisers) -> Result<RisersDrawn> {
+    let diagram = archbuilder_model::riser::diagram(ctx.snapshot());
+    if diagram.lines.is_empty() {
+        return Err(Error::new(codes::NO_RISERS));
+    }
+    let [largest, .., smallest, _] = sheet::PAPERS;
+    let edge = 2.0 * BORDER + 10.0;
+    let paper = sheet::PAPERS
+        .iter()
+        .rev()
+        .filter(|p| p.1 >= smallest.1)
+        .find(|p| diagram.width + edge <= p.1 && diagram.height + edge + BLOCK_HEIGHT <= p.2)
+        .unwrap_or(&largest);
+    let tongue = language(ctx);
+    let sheet = sheet_of(ctx, &tongue, defaults::risers(&tongue), paper.0)?;
+    place_diagram(ctx, sheet, "risers", None)?;
+    ensure_valid(ctx)?;
+    Ok(RisersDrawn {
+        sheet: IdParam(sheet),
+    })
+}
+
+/// Places a diagram at the top left of `sheet`.
+fn place_diagram(
+    ctx: &mut Context<'_>,
+    sheet: ObjectId,
+    kind: &str,
+    system: Option<ObjectId>,
+) -> Result<()> {
+    let item = crate::sheet::PlaceItem {
+        sheet: IdParam(sheet),
+        kind: kind.to_owned(),
+        schedule: None,
+        road: None,
+        system: system.map(IdParam),
+        viewport: None,
+        x: Some(BORDER + 5.0),
+        y: Some(f64::from(u16::MAX)),
+        size: None,
+    };
+    // What lies above the frame is moved down to its top edge.
+    crate::sheet::place_item(ctx, item).map(|_| ())
+}
+
+/// A sheet with the isometric of each system.
+fn draw_isometric(ctx: &mut Context<'_>, p: DrawIsometric) -> Result<IsometricsDrawn> {
+    let chosen: Vec<ObjectId> = ctx.selection().to_vec();
+    let all = archbuilder_model::run::all(ctx.snapshot());
+    let mut systems: Vec<(String, ObjectId)> = all
+        .iter()
+        .filter(|d| match &p.systems {
+            Some(list) => (d.system.as_ref()).is_some_and(|s| list.iter().any(|i| i.0 == s.id)),
+            None if chosen.is_empty() => d.run.domain == Domain::Pipe,
+            None => chosen.contains(&d.id),
+        })
+        .filter_map(|d| d.system.as_ref().map(|s| (s.name.clone(), s.id)))
+        .collect();
+    systems.sort();
+    systems.dedup();
+    if systems.is_empty() {
+        return Err(Error::new(codes::NO_RUNS));
+    }
+    let tongue = language(ctx);
+    let mut sheets = Vec::new();
+    for (name, system) in systems.into_iter().take(MOST_ISOMETRICS) {
+        ctx.checkpoint()?;
+        let sheet = sheet_of(ctx, &tongue, &defaults::isometric(&tongue, &name), PAPER)?;
+        place_diagram(ctx, sheet, "isometric", Some(system))?;
+        sheets.push(IdParam(sheet));
+    }
+    ensure_valid(ctx)?;
+    Ok(IsometricsDrawn { sheets })
+}
+
+/// Registers the commands of this module.
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
@@ -253,5 +369,29 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         }
         .message_id,
         draw,
+    ))?;
+    registry.register(CommandSpec::new(
+        RUN_DRAW_RISERS,
+        MessageId {
+            message_id: "ab-cmd-run-draw-risers-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-run-draw-risers-description",
+        }
+        .message_id,
+        draw_risers,
+    ))?;
+    registry.register(CommandSpec::new(
+        RUN_DRAW_ISOMETRIC,
+        MessageId {
+            message_id: "ab-cmd-run-draw-isometric-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-run-draw-isometric-description",
+        }
+        .message_id,
+        draw_isometric,
     ))
 }

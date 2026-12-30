@@ -168,14 +168,15 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
     if key == types::GROUP_INSTANCE {
         out.extend(crate::group::instance_problems(candidate, object));
     }
-    if key == STAIR {
-        out.extend(stair_problem(candidate, object));
-    }
-    if key == types::RAMP {
-        out.extend(ramp_problem(candidate, object));
-    }
-    if key == types::RAILING {
-        out.extend(railing_problem(candidate, object));
+    // What a stair, a ramp or a railing on one climbs comes from the storey, which a member of a
+    // group definition has none of; the elements an instance makes are checked.
+    if !in_definition {
+        out.extend(match key {
+            STAIR => stair_problem(candidate, object),
+            types::RAMP => ramp_problem(candidate, object),
+            types::RAILING => railing_problem(candidate, object),
+            _ => None,
+        });
     }
     if key == types::PLAN_VIEW {
         out.extend(crate::view::problem(object));

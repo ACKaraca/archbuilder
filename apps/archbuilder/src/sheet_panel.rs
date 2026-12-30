@@ -4,6 +4,8 @@
 //! draws it ([`archbuilder_io::publish::preview`]: lines, fills and text). A click on a viewport
 //! or a sheet item selects it, a drag moves it ([`crate::sheet_edit`]); every change is a command.
 
+use std::collections::BTreeSet;
+
 use arc_app::shell::{Action, PanelContext};
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
@@ -88,6 +90,12 @@ const SHEET_NORTH_ARROW: Message = Message {
 };
 const SHEET_SINGLE_LINE: Message = Message {
     message_id: "ab-sheet-add-single-line",
+};
+const SHEET_RISERS: Message = Message {
+    message_id: "ab-sheet-add-risers",
+};
+const ITEM_ISOMETRIC: Message = Message {
+    message_id: "ab-sheet-item-isometric",
 };
 const SHEET_KEYNOTES: Message = Message {
     message_id: "ab-sheet-add-keynotes",
@@ -239,8 +247,8 @@ pub struct SheetsBranch {
     drag: Option<Drag>,
     /// The window of the title block types, when it is open.
     blocks: Option<crate::title_block_panel::Editor>,
-    /// The number of a sheet just asked for: it opens once it is there.
-    awaited: Option<String>,
+    /// The project and its sheets when last drawn: one that joins them was just made, and opens.
+    known: Option<(ObjectId, BTreeSet<ObjectId>)>,
 }
 
 /// The numbers the next `count` new sheets take: `A-101`, `A-102`, those not in use.
@@ -576,6 +584,25 @@ fn logo_texture(ui: &Ui, pixels: &arc_base::bitmap::Bitmap) -> egui::TextureHand
 }
 
 impl SheetsBranch {
+    /// Opens a sheet that a command just made, when it made one alone: a new sheet, the sheet of a
+    /// room or a diagram.
+    fn open_the_new_one(&mut self, snapshot: &Snapshot) {
+        let Some(project) = archbuilder_model::spatial::project(snapshot) else {
+            return;
+        };
+        let now: BTreeSet<ObjectId> = sheet::sheets(snapshot).iter().map(|o| o.id).collect();
+        if let Some((of, before)) = &self.known
+            && *of == project.id
+            && *before != now
+        {
+            let mut new = now.difference(before);
+            if let (Some(made), None) = (new.next(), new.next()) {
+                self.shown = Some(Shown::new(*made));
+            }
+        }
+        self.known = Some((project.id, now));
+    }
+
     /// Draws the branch, narrowed to what matches `filter`, and, when a sheet is open, its window.
     #[allow(clippy::too_many_lines, reason = "one menu per kind of row")]
     pub fn show(
@@ -594,14 +621,7 @@ impl SheetsBranch {
             .into_iter()
             .filter(|name| arc_ui::matches_filter(name, filter, cx.language))
             .collect();
-        if let Some((made, _)) = self.awaited.as_deref().and_then(|number| {
-            sheets
-                .iter()
-                .find(|(o, _)| archbuilder_model::types::text(&o.values, 0) == Some(number))
-        }) {
-            self.shown = Some(Shown::new(made.id));
-            self.awaited = None;
-        }
+        self.open_the_new_one(snapshot);
         let forced = !filter.is_empty();
         if forced && sheets.is_empty() && sets.is_empty() {
             self.window(ui, snapshot, cx);
@@ -618,8 +638,7 @@ impl SheetsBranch {
         let (open, _) = kit::group(ui, "sheets", head, forced, |ui| {
             if kit::tool(ui, "plus", &say(cx.localize, &SHEET_NEW), true).clicked() {
                 let number = next_number(snapshot);
-                make = Some(Intent::new(commands::SHEET_CREATE).with("number", number.clone()));
-                self.awaited = Some(number);
+                make = Some(Intent::new(commands::SHEET_CREATE).with("number", number));
             }
             kit::menu(ui, "more", &say(cx.localize, &SHEET_NEW_MANY), |ui| {
                 kit::muted(ui, say(cx.localize, &SHEET_NEW_MANY));
@@ -744,6 +763,7 @@ impl SheetsBranch {
                     let first = placed_views.first().map(|p| p.object.id);
                     for (label, kind) in [
                         (&SHEET_SINGLE_LINE, ItemKind::SingleLine),
+                        (&SHEET_RISERS, ItemKind::Risers),
                         (&SHEET_LEGEND, ItemKind::Legend),
                         (&SHEET_KEYNOTES, ItemKind::Keynotes),
                         (&SHEET_FIGURES, ItemKind::Figures),
@@ -753,6 +773,7 @@ impl SheetsBranch {
                         let of_views = !matches!(
                             kind,
                             ItemKind::SingleLine
+                                | ItemKind::Risers
                                 | ItemKind::Figures
                                 | ItemKind::Columns
                                 | ItemKind::Payment
@@ -850,6 +871,8 @@ impl SheetsBranch {
                         ItemKind::NorthArrow => say(cx.localize, &ITEM_NORTH_ARROW),
                         ItemKind::ScaleBar => say(cx.localize, &ITEM_SCALE_BAR),
                         ItemKind::SingleLine => say(cx.localize, &ITEM_SINGLE_LINE),
+                        ItemKind::Risers => say(cx.localize, &SHEET_RISERS),
+                        ItemKind::Isometric => say(cx.localize, &ITEM_ISOMETRIC),
                         ItemKind::Keynotes => say(cx.localize, &SHEET_KEYNOTES),
                         ItemKind::Legend => say(cx.localize, &ITEM_LEGEND),
                         ItemKind::Figures => say(cx.localize, &SHEET_FIGURES),
@@ -861,7 +884,8 @@ impl SheetsBranch {
                         ItemKind::Schedule => "schedule",
                         ItemKind::NorthArrow => "recenter",
                         ItemKind::ScaleBar => "units",
-                        ItemKind::SingleLine => "circuit",
+                        ItemKind::SingleLine | ItemKind::Risers => "circuit",
+                        ItemKind::Isometric => "isometric",
                         ItemKind::Keynotes => "tag",
                         ItemKind::Legend => "legend",
                         ItemKind::Figures | ItemKind::Columns | ItemKind::Payment => "schedule",
@@ -1147,7 +1171,7 @@ impl SheetsBranch {
                 {
                     cx.actions.push(place_view(open_sheet.sheet, view.0, at));
                 }
-                if !data.handles.iter().any(|h| h.viewport) {
+                if data.handles.is_empty() {
                     painter.text(
                         sheet.center(),
                         egui::Align2::CENTER_CENTER,

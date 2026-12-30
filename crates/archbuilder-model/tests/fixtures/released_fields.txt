@@ -191,6 +191,7 @@ archbuilder.railing 4 phase_created
 archbuilder.railing 5 phase_demolished
 archbuilder.railing 6 option
 archbuilder.railing_type 0 name height rail_profile rail_width rail_depth handrail_height baluster_profile baluster_size baluster_spacing post_size corner fillet_radius
+archbuilder.railing_type 1 post_spacing
 archbuilder.ramp 0 name x y direction width length landing_start landing_end thickness form rise top_level ramp_type pinned
 archbuilder.ramp 1 slope runs boundary
 archbuilder.ramp 2 parameters
@@ -239,6 +240,7 @@ archbuilder.room 5 option
 archbuilder.room 6 label_x label_y
 archbuilder.room 7 fire_zone
 archbuilder.room 8 tiling
+archbuilder.room 9 heating
 archbuilder.run 0 name domain shape path width height diameter insulation lining system run_type hanger_spacing pinned
 archbuilder.run 1 parameters
 archbuilder.run 2 phase_created
@@ -273,6 +275,7 @@ archbuilder.site_region 3 phase_demolished
 archbuilder.site_region 4 option
 archbuilder.site_region 5 road_width walk_width road_radius road_grade batter cross_slope one_sided
 archbuilder.site_region 6 curve_radius road_heights
+archbuilder.site_region 7 works
 archbuilder.space 0 room zone people lighting equipment heating cooling air_changes
 archbuilder.stair 0 name shape turn x y direction width tread max_riser waist railing_left railing_right top_level
 archbuilder.stair 1 pinned

@@ -697,6 +697,8 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
                     i.kind,
                     ItemKind::Schedule
                         | ItemKind::SingleLine
+                        | ItemKind::Risers
+                        | ItemKind::Isometric
                         | ItemKind::Figures
                         | ItemKind::Payment
                         | ItemKind::Columns
@@ -795,8 +797,8 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             [item.x, item.y - TITLE - ROW * rows, item.x + w, item.y]
         }
         ItemKind::ScaleBar => point,
-        ItemKind::SingleLine => {
-            let d = crate::circuit::diagram(snapshot);
+        ItemKind::SingleLine | ItemKind::Risers | ItemKind::Isometric => {
+            let d = diagram(snapshot, item);
             [item.x, item.y - d.height, item.x + d.width, item.y]
         }
         ItemKind::Keynotes => {
@@ -835,6 +837,17 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
                 .map_or((0.0, 0.0), |v| legend_size(snapshot, v));
             [item.x, item.y - h, item.x + w, item.y]
         }
+    }
+}
+
+/// The diagram that `item` shows, from its top left corner; empty for an item of another kind.
+#[must_use]
+pub fn diagram(snapshot: &Snapshot, item: &Item) -> crate::circuit::Diagram {
+    match (item.kind, item.schedule) {
+        (ItemKind::SingleLine, _) => crate::circuit::diagram(snapshot),
+        (ItemKind::Risers, _) => crate::riser::diagram(snapshot),
+        (ItemKind::Isometric, Some(system)) => crate::isometric::diagram(snapshot, system),
+        _ => crate::circuit::Diagram::default(),
     }
 }
 

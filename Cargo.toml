@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.2.33"
+version = "0.2.34"
 edition = "2024"
 rust-version = "1.93"
 license = "Apache-2.0"
@@ -46,6 +46,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 sha2 = "0.10"
+skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 getrandom = "0.3"
 # Draws pages of PDF underlays (archbuilder-io only, behind `pdf_page`).
 hayro = "0.10.0"

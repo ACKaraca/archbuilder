@@ -186,7 +186,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
 }
 
 /// One row that selects the element `id` when it is clicked.
-fn element(
+pub(crate) fn element(
     ui: &mut Ui,
     (id, label, note): (ObjectId, &str, &str),
     icon: Option<&'static str>,

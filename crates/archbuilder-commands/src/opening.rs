@@ -261,7 +261,7 @@ fn create_shaft(ctx: &mut Context<'_>, p: CreateShaft) -> Result<OpeningCreated>
     })
 }
 
-fn create_cut(ctx: &mut Context<'_>, p: CreateCut) -> Result<OpeningCreated> {
+pub(crate) fn create_cut(ctx: &mut Context<'_>, p: CreateCut) -> Result<OpeningCreated> {
     let snapshot = ctx.snapshot();
     let is_host = |id: ObjectId| {
         spatial::type_of(snapshot, id).is_some_and(|k| VERTICAL_HOSTS.contains(&k.as_str()))

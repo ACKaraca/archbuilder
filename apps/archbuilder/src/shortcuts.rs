@@ -153,6 +153,22 @@ pub mod ui {
     pub const PRECAST: &str = "archbuilder.structure.precast_window";
     /// Opens or closes the window of the cables and trays.
     pub const CABLES: &str = "archbuilder.system.cable_window";
+    /// Opens or closes the window of the gas installation.
+    pub const GAS: &str = "archbuilder.system.gas_window";
+    /// Opens or closes the window of the plant room.
+    pub const PLANT_ROOM: &str = "archbuilder.system.plant_room_window";
+    /// Opens or closes the window that furnishes rooms.
+    pub const FURNISH: &str = "archbuilder.view.furnish_window";
+    /// Opens or closes the window of the auditorium and the stand.
+    pub const SEATING: &str = "archbuilder.view.seating_window";
+    /// Opens or closes the window of letters and signs.
+    pub const LETTERING: &str = "archbuilder.view.lettering_window";
+    /// Opens or closes the window of the fireplace and the pool.
+    pub const HEARTH: &str = "archbuilder.view.hearth_window";
+    /// Opens or closes the window of the escape lighting.
+    pub const ESCAPE_LIGHTING: &str = "archbuilder.view.escape_window";
+    /// Opens or closes the window of the thermal bridges.
+    pub const BRIDGES: &str = "archbuilder.view.bridges_window";
     /// Opens or closes the window of the low voltage.
     pub const LOW_VOLTAGE: &str = "archbuilder.system.low_voltage_window";
     /// Opens or closes the window of earthquake and wind.
