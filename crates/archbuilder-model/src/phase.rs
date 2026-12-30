@@ -474,6 +474,18 @@ pub fn seen_at(snapshot: &Snapshot, view: ObjectId) -> Option<Snapshot> {
     })
 }
 
+/// Which copy of [`seen_at`] `snapshot` is, other than 0; 0 for the model itself.
+pub(crate) fn copy_key(snapshot: &Snapshot) -> u64 {
+    let Ok(kept) = AT_PHASE.lock() else {
+        return 0;
+    };
+    kept.iter()
+        .find(|(_, _, copy)| copy.as_ref().is_some_and(|c| c.ptr_eq(snapshot)))
+        .map_or(0, |(_, (at, filter), _)| {
+            (*at as u64 + 1) * 16 + *filter as u64
+        })
+}
+
 /// The model without what is demolished, for quantities; `None` when nothing is.
 #[must_use]
 pub fn standing(snapshot: &Snapshot) -> Option<Snapshot> {

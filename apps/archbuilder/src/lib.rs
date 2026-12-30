@@ -1932,7 +1932,14 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     (false, true) => room_view::Marks::All,
                     (false, false) => room_view::Marks::Selected,
                 };
-                out.extend(room_view::shared().overlays_with(&snapshot, language, marks));
+                // The rooms as the open view sees the model: of its phase and its options.
+                let seen = plan_state::current_in(tab, &snapshot)
+                    .and_then(|v| archbuilder_model::design_option::seen_by(&snapshot, v));
+                out.extend(room_view::shared().overlays_with(
+                    seen.as_ref().unwrap_or(&snapshot),
+                    language,
+                    marks,
+                ));
                 out.extend(performance_window::overlays(
                     &snapshot,
                     room_view::shared().active(),

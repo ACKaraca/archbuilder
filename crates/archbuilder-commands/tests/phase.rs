@@ -299,6 +299,20 @@ fn each_plan_of_a_renovation_sees_the_walls_of_its_time() {
     // New: what came down is gone.
     assert!(drawn(2, old).is_empty() && drawn(2, gone).is_empty());
     assert!(!drawn(2, new).is_empty());
+    // Every plan keeps its rooms beside those of the others and of the model.
+    let s = env.snapshot();
+    let storey = spatial::get(&s, main).unwrap().header.owner.unwrap();
+    let copies: Vec<_> = views
+        .iter()
+        .filter_map(|v| archbuilder_model::design_option::seen_by(&s, *v))
+        .collect();
+    assert_eq!(copies.len(), 2);
+    for copy in copies.iter().chain([&s]) {
+        archbuilder_model::room::of_storey(copy, storey);
+    }
+    for copy in copies.iter().chain([&s]) {
+        assert!(archbuilder_model::room::of_storey_ready(copy, storey).is_some());
+    }
     // Asked again, the same plans are set up, not three more.
     let again = env.run("archbuilder.phase.plans", json!({})).unwrap();
     assert_eq!(again.value["views"], made.value["views"]);

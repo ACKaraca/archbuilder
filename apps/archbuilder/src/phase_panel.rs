@@ -501,7 +501,7 @@ impl Panel for PhasePanel {
                                 kit::note(ui, &say(localize, &VIEW_HINT));
                             }
                         });
-                        if kit::action(ui, "sheets", &say(localize, &PLANS), true).clicked() {
+                        if kit::action(ui, "plan-view", &say(localize, &PLANS), true).clicked() {
                             run.push(Intent::new(PHASE_PLANS));
                         }
                         kit::section(ui, "phases-selection", &say(localize, &SELECTION), |ui| {
