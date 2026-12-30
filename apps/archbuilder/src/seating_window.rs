@@ -96,6 +96,21 @@ const GUARDS: Message = Message {
 const LEAVING: Message = Message {
     message_id: "ab-seating-leaving",
 };
+const LEAVING_TUNNELS: Message = Message {
+    message_id: "ab-seating-leaving-tunnels",
+};
+const TUNNELS: Message = Message {
+    message_id: "ab-seating-tunnels",
+};
+const TUNNEL_WIDTH: Message = Message {
+    message_id: "ab-seating-tunnel-width",
+};
+const TUNNEL_ROW: Message = Message {
+    message_id: "ab-seating-tunnel-row",
+};
+const NO_TUNNEL: Message = Message {
+    message_id: "ab-seating-no-tunnel",
+};
 const LIMITS: Message = Message {
     message_id: "ab-seating-limits",
 };
@@ -217,6 +232,20 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
     number(ui, &say.text(&FIRST), &mut of.first, (0.0, 10.0), 0.05);
     number(ui, &say.text(&AISLE), &mut of.aisle, (0.6, 5.0), 0.05);
     count(ui, &say.text(&BETWEEN), &mut of.between, (2, 60));
+    count(ui, &say.text(&TUNNELS), &mut of.tunnels, (0, 20));
+    if of.tunnels > 0 {
+        number(
+            ui,
+            &say.text(&TUNNEL_WIDTH),
+            &mut of.tunnel,
+            (1.0, 6.0),
+            0.05,
+        );
+        // People count rows from 1.
+        let mut row = of.tunnel_row + 1;
+        count(ui, &say.text(&TUNNEL_ROW), &mut row, (2, of.rows.max(2)));
+        of.tunnel_row = row - 1;
+    }
     ui.checkbox(&mut of.ends, say.text(&ENDS));
     ui.checkbox(&mut w.open_below, say.text(&OPEN_BELOW));
     ui.checkbox(&mut w.guards, say.text(&GUARDS));
@@ -243,13 +272,19 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
     ];
     ui.label(say.with(&FIGURES, &figures));
     let leaving = [("minutes", say.number(plan.leaving, 1))];
-    ui.label(say.with(&LEAVING, &leaving));
+    let line = if plan.tunnels.is_empty() {
+        &LEAVING
+    } else {
+        &LEAVING_TUNNELS
+    };
+    ui.label(say.with(line, &leaving));
     let error = arc_ui::theme::tokens(ui).colors.error;
     for finding in &plan.findings {
         let line = match finding {
             Finding::Steep => &STEEP,
             Finding::Narrow => &NARROW,
             Finding::NoSeats => &NO_SEATS,
+            Finding::NoTunnel => &NO_TUNNEL,
         };
         ui.colored_label(error, say.text(line));
     }
@@ -280,6 +315,9 @@ fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
                         "between": of.between,
                         "end_aisles": of.ends,
                         "curve": of.curve,
+                        "tunnels": of.tunnels,
+                        "tunnel_width": of.tunnel,
+                        "tunnel_row": of.tunnel_row + 1,
                     }),
                 ),
         )

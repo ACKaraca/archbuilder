@@ -43,7 +43,7 @@ pub const GROUPS: [&str; 10] = [
 ];
 
 /// The families: key, group, English name, Turkish name.
-pub const FAMILIES: [(&str, &str, &str, &str); 146] = [
+pub const FAMILIES: [(&str, &str, &str, &str); 147] = [
     ("tower_crane", "building_site", "Tower crane", "Kule vinç"),
     (
         "site_office",
@@ -210,6 +210,7 @@ pub const FAMILIES: [(&str, &str, &str, &str); 146] = [
     ),
     ("bench", "parking", "Bench", "Bank"),
     ("bollard", "parking", "Bollard", "Sınır babası"),
+    ("gate_leaf", "parking", "Gate leaf", "Bahçe kapısı kanadı"),
     ("car", "vehicle", "Car", "Otomobil"),
     ("van", "vehicle", "Van", "Minibüs"),
     ("bicycle", "vehicle", "Bicycle", "Bisiklet"),
@@ -2146,6 +2147,37 @@ fn of(key: &str) -> Option<Spec> {
                 p,
             )
         }
+        // The post at its near end, and the leaf as a frame with bars beside it.
+        "gate_leaf" => {
+            let mut p = vec![
+                bx((l(0.0), l(0.1)), FD, FH),
+                bx(
+                    (l(0.12), w(1.0, 0.0)),
+                    (l(0.03), l(0.07)),
+                    (l(0.05), l(0.1)),
+                ),
+                bx(
+                    (l(0.12), w(1.0, 0.0)),
+                    (l(0.03), l(0.07)),
+                    (h(1.0, -0.1), h(1.0, -0.05)),
+                ),
+            ];
+            let upright = |x: (C, C)| bx(x, (l(0.03), l(0.07)), (l(0.1), h(1.0, -0.1)));
+            p.push(upright((l(0.12), l(0.17))));
+            p.push(upright((w(1.0, -0.05), w(1.0, 0.0))));
+            p.extend([0.22, 0.34, 0.46, 0.58, 0.7, 0.82].map(|k| {
+                bx(
+                    (w(k, 0.03), w(k, 0.05)),
+                    (l(0.04), l(0.06)),
+                    (l(0.1), h(1.0, -0.1)),
+                )
+            }));
+            spec(
+                SpecialtyEquipment,
+                both(s(1.0, 0.7, 12.0), s(0.1, 0.1, 0.1), s(1.5, 0.5, 4.0)),
+                p,
+            )
+        }
         "bollard" => spec(
             SpecialtyEquipment,
             both(s(0.15, 0.08, 0.4), None, s(0.9, 0.5, 1.2)),
@@ -2439,7 +2471,10 @@ pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
     };
     let hosted = matches!(group, "door" | "window");
     let proxy = matches!(group, "planting" | "vehicle" | "building_site")
-        || matches!(key, "parking_bay" | "parking_bay_accessible" | "bollard");
+        || matches!(
+            key,
+            "parking_bay" | "parking_bay_accessible" | "bollard" | "gate_leaf"
+        );
     let header = Header {
         id: family_id(key),
         version: VERSION,

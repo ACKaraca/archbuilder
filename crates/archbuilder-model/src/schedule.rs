@@ -704,7 +704,7 @@ const BUILDING_COLUMN: Column = col("building", Measure::Text, Edit::Read, false
     s.building()
 });
 
-const INSERT_COLUMNS: [Column; 11] = [
+const INSERT_COLUMNS: [Column; 12] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -734,6 +734,9 @@ const INSERT_COLUMNS: [Column; 11] = [
     col("operation", Measure::Text, Edit::Read, false, |s| {
         crate::insert::Insert::of(s.snapshot, s.object)
             .map_or(Cell::Empty, |i| Cell::Text(i.operation.name().to_owned()))
+    }),
+    col("hardware", Measure::Text, Edit::Read, false, |s| {
+        s.text(types::insert::HARDWARE)
     }),
 ];
 

@@ -351,6 +351,7 @@ pub(super) fn is_sized_by_piece(key: &str) -> bool {
             "wall_flue"
                 | "water_tank"
                 | "manhole"
+                | "gate_leaf"
                 | "booster_set"
                 | "hot_water_store"
                 | "expansion_vessel"

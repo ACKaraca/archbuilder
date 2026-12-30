@@ -15,12 +15,13 @@ use arc_io_common::xml::{Event, XmlReader};
 use arc_io_common::zip::{Method, ZipArchive, write_archive};
 use arc_io_ifc::write::global_id;
 use archbuilder_commands::export_file;
+use archbuilder_model::coordination::{self, Remark};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, ISSUE, issue as field};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::clash::{CheckParams, check};
+use crate::clash::{CheckParams, Checked, Sides, check};
 use crate::error::codes;
 
 /// Creates an issue.
@@ -95,6 +96,21 @@ pub struct SetIssue {
     /// `open`, `closed`, or `accepted` for one that stays as it is: a check does not open it again.
     #[serde(default)]
     pub status: Option<String>,
+    /// Who takes care of it; an empty text for nobody.
+    #[serde(default)]
+    pub assignee: Option<String>,
+    /// The day it is to be solved by, `2026-12-31`; an empty text for none.
+    #[serde(default)]
+    pub due: Option<String>,
+    /// A remark to add.
+    #[serde(default)]
+    pub remark: Option<String>,
+    /// Who writes the remark; the author of the project when absent.
+    #[serde(default)]
+    pub author: Option<String>,
+    /// The place of a remark to take away, from 0.
+    #[serde(default)]
+    pub drop_remark: Option<usize>,
 }
 
 /// Parameters naming one issue.
@@ -142,6 +158,9 @@ struct Record {
     guid: Option<String>,
     /// The check that found it and what it found.
     source: Option<String>,
+    assignee: Option<String>,
+    due: Option<String>,
+    remarks: Vec<Remark>,
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -158,7 +177,7 @@ fn create_record(ctx: &mut Context<'_>, r: &Record) -> Result<ObjectId> {
         .take(MAX_ELEMENTS)
         .map(ToString::to_string)
         .collect();
-    let mut values = vec![None; field::SOURCE + 1];
+    let mut values = vec![None; field::REMARKS + 1];
     values[field::NAME] = Some(Value::String(r.title.clone()));
     values[field::NOTE] = Some(Value::String(r.note.clone()));
     values[field::STATUS] = Some(Value::String(r.status.clone()));
@@ -171,10 +190,23 @@ fn create_record(ctx: &mut Context<'_>, r: &Record) -> Result<ObjectId> {
     values[field::Z] = z;
     values[field::GUID] = r.guid.clone().map(Value::String);
     values[field::SOURCE] = r.source.clone().map(Value::String);
+    values[field::ASSIGNEE] = r.assignee.clone().map(Value::String);
+    values[field::DUE] = r.due.clone().map(Value::String);
+    values[field::REMARKS] = remarks_value(&r.remarks)?;
     let project = spatial::project(ctx.snapshot())
         .ok_or_else(|| Error::new(codes::NO_STRUCTURE))?
         .id;
     archbuilder_commands::structure::create_record(ctx, ISSUE, project, values)
+}
+
+/// The value `remarks` are kept as; none without any.
+fn remarks_value(remarks: &[Remark]) -> Result<Option<Value>> {
+    if remarks.is_empty() {
+        return Ok(None);
+    }
+    coordination::remarks_text(remarks)
+        .map(|t| Some(Value::String(t)))
+        .ok_or_else(|| Error::new(codes::ISSUE_INVALID))
 }
 
 /// The elements an issue record names.
@@ -201,6 +233,9 @@ fn record_of(values: &[Option<Value>]) -> Record {
         },
         guid: types::text(values, field::GUID).map(str::to_owned),
         source: types::text(values, field::SOURCE).map(str::to_owned),
+        assignee: types::text(values, field::ASSIGNEE).map(str::to_owned),
+        due: types::text(values, field::DUE).map(str::to_owned),
+        remarks: coordination::remarks(types::text(values, field::REMARKS).unwrap_or_default()),
     }
 }
 
@@ -224,8 +259,7 @@ fn create(ctx: &mut Context<'_>, p: CreateIssue) -> Result<Issued> {
             status: "open".to_owned(),
             elements,
             point: p.point,
-            guid: None,
-            source: None,
+            ..Record::default()
         },
     )?;
     Ok(Issued {
@@ -254,6 +288,26 @@ fn set(ctx: &mut Context<'_>, p: SetIssue) -> Result<Issued> {
         return Err(Error::new(codes::ISSUE_INVALID));
     }
     let note = p.note.map(|n| clip(&n, MAX_NOTE));
+    let day = |d: &String| d.is_empty() || archbuilder_model::sun::parse_date(d).is_some();
+    if !p.due.as_ref().is_none_or(day) {
+        return Err(Error::new(codes::ISSUE_INVALID));
+    }
+    let person = |t: String| clip(&t, coordination::NAME);
+    let assignee = p.assignee.map(person);
+    let remark = match p.remark.map(|t| clip(&t, coordination::LONGEST)) {
+        Some(text) if text.is_empty() => return Err(Error::new(codes::ISSUE_INVALID)),
+        Some(text) => Some(Remark {
+            date: crate::time::iso8601(ctx.now_unix_millis()),
+            author: p
+                .author
+                .map(person)
+                .filter(|a| !a.is_empty())
+                .or_else(|| project_author(ctx.snapshot()))
+                .unwrap_or_else(|| "ArchBuilder".to_owned()),
+            text,
+        }),
+        None => None,
+    };
     for issue in &issues {
         let id = issue_id(ctx.snapshot(), issue.0)?;
         for (name, value) in [("name", &title), ("note", &note), ("status", &p.status)] {
@@ -261,8 +315,35 @@ fn set(ctx: &mut Context<'_>, p: SetIssue) -> Result<Issued> {
                 modify_text(ctx, id, name, value.clone())?;
             }
         }
+        for (name, value) in [("assignee", &assignee), ("due", &p.due)] {
+            if let Some(value) = value {
+                let value = (!value.is_empty()).then(|| Value::String(value.clone()));
+                ctx.txn()?.modify(id, FieldPath::new(name), value)?;
+            }
+        }
+        if remark.is_some() || p.drop_remark.is_some() {
+            let mut remarks = spatial::get(ctx.snapshot(), id)
+                .map(|o| record_of(&o.values).remarks)
+                .unwrap_or_default();
+            if let Some(at) = p.drop_remark {
+                if at >= remarks.len() {
+                    return Err(Error::new(codes::ISSUE_INVALID));
+                }
+                remarks.remove(at);
+            }
+            remarks.extend(remark.clone());
+            let value = remarks_value(&remarks)?;
+            ctx.txn()?.modify(id, FieldPath::new("remarks"), value)?;
+        }
     }
     Ok(Issued { issues })
+}
+
+/// The author of the project information.
+fn project_author(snapshot: &Snapshot) -> Option<String> {
+    let project = spatial::project(snapshot)?;
+    let author = types::text(&project.values, types::project::AUTHOR)?;
+    Some(clip(author, coordination::NAME)).filter(|a| !a.is_empty())
 }
 
 fn delete(ctx: &mut Context<'_>, p: IssueRef) -> Result<Issued> {
@@ -307,8 +388,8 @@ pub(crate) fn track(
                 status: "open".to_owned(),
                 elements: vec![element],
                 point: Some(point),
-                guid: None,
                 source: Some(mark),
+                ..Record::default()
             };
             out.issues.push(IdParam(create_record(ctx, &record)?));
             continue;
@@ -350,20 +431,52 @@ fn sees(now: (f64, f64), mark: &str) -> bool {
 
 fn from_clashes(ctx: &mut Context<'_>, p: CheckParams) -> Result<Tracked> {
     ctx.checkpoint()?;
-    let found = check(ctx, ctx.snapshot(), &p)?;
-    let now = (p.tolerance(), p.clearance());
-    let mut known: BTreeMap<Vec<ObjectId>, (ObjectId, Record)> =
-        spatial::objects(ctx.snapshot(), ISSUE)
-            .iter()
-            .map(|o| {
-                let record = record_of(&o.values);
-                let mut ids = record.elements.clone();
-                ids.sort_unstable();
-                (ids, (o.id, record))
-            })
-            .collect();
-    let by_check = |r: &Record| r.source.as_deref().is_some_and(|s| s.starts_with("clash "));
+    let checks = Sides::of(ctx.snapshot(), &p)?;
+    let found = check(ctx, ctx.snapshot(), &checks)?;
     let mut out = Tracked::default();
+    for (sides, found) in checks.iter().zip(&found) {
+        record_clashes(ctx, sides, found, &mut out)?;
+    }
+    // What one rule closed another may have opened again, and what one made another may close.
+    let ends = |ctx: &mut Context<'_>, id: ObjectId| -> Result<String> {
+        let snapshot = ctx.txn()?.snapshot();
+        Ok(spatial::get(snapshot, id)
+            .and_then(|o| types::text(&o.values, field::STATUS).map(str::to_owned))
+            .unwrap_or_default())
+    };
+    for (list, status) in [(&mut out.reopened, "open"), (&mut out.closed, "closed")] {
+        list.sort_unstable_by_key(|i| i.0);
+        list.dedup_by_key(|i| i.0);
+        let mut kept = Vec::new();
+        for id in list.drain(..) {
+            if ends(ctx, id.0)? == status {
+                kept.push(id);
+            }
+        }
+        *list = kept;
+    }
+    Ok(out)
+}
+
+/// Brings the issues up to what the check of `sides` found.
+fn record_clashes(
+    ctx: &mut Context<'_>,
+    sides: &Sides,
+    found: &Checked,
+    out: &mut Tracked,
+) -> Result<()> {
+    let now = (sides.tolerance, sides.clearance);
+    let snapshot = ctx.txn()?.snapshot().clone();
+    let mut known: BTreeMap<Vec<ObjectId>, (ObjectId, Record)> = spatial::objects(&snapshot, ISSUE)
+        .iter()
+        .map(|o| {
+            let record = record_of(&o.values);
+            let mut ids = record.elements.clone();
+            ids.sort_unstable();
+            (ids, (o.id, record))
+        })
+        .collect();
+    let by_check = |r: &Record| r.source.as_deref().is_some_and(|s| s.starts_with("clash "));
     for clash in &found.clashes {
         let mut ids = vec![clash.a.0, clash.b.0];
         ids.sort_unstable();
@@ -388,24 +501,24 @@ fn from_clashes(ctx: &mut Context<'_>, p: CheckParams) -> Result<Tracked> {
         };
         let record = Record {
             title: clip(&title, MAX_TITLE),
-            note: String::new(),
+            note: sides.rule.clone().unwrap_or_default(),
             status: "open".to_owned(),
             elements: ids,
             point: Some(clash.point),
-            guid: None,
             source: Some(clash_mark(now.0, reach)),
+            ..Record::default()
         };
         out.issues.push(IdParam(create_record(ctx, &record)?));
     }
     if found.truncated {
-        return Ok(out);
+        return Ok(());
     }
-    let kind = |id: &ObjectId| spatial::type_of(ctx.snapshot(), *id);
+    let kind = |id: &ObjectId| spatial::type_of(&snapshot, *id);
     let mut gone = Vec::new();
     for (ids, (id, old)) in &known {
         let seen = match ids.as_slice() {
             [a, b] => match (kind(a), kind(b)) {
-                (Some(a), Some(b)) => p.covers(&a, &b),
+                (Some(x), Some(y)) => sides.covers((&x, *a), (&y, *b)),
                 // One of the two is deleted.
                 _ => true,
             },
@@ -420,7 +533,7 @@ fn from_clashes(ctx: &mut Context<'_>, p: CheckParams) -> Result<Tracked> {
         modify_text(ctx, id, "status", "closed".to_owned())?;
         out.closed.push(IdParam(id));
     }
-    Ok(out)
+    Ok(())
 }
 
 /// The `issues` (each with its elements) that go together: those that name one element, the
@@ -522,8 +635,7 @@ fn from_access(ctx: &mut Context<'_>, p: AccessParams) -> Result<Issued> {
             status: "open".to_owned(),
             elements: vec![found.object],
             point: Some(found.at),
-            guid: None,
-            source: None,
+            ..Record::default()
         };
         made.push(IdParam(create_record(ctx, &record)?));
     }
@@ -612,8 +724,7 @@ fn from_code(ctx: &mut Context<'_>, p: CodeParams) -> Result<Issued> {
             status: "open".to_owned(),
             elements: vec![found.object],
             point: Some(found.at),
-            guid: None,
-            source: None,
+            ..Record::default()
         };
         made.push(IdParam(create_record(ctx, &record)?));
     }
@@ -652,8 +763,7 @@ fn record_failed(
             status: "open".to_owned(),
             elements,
             point: None,
-            guid: None,
-            source: None,
+            ..Record::default()
         };
         made.push(IdParam(create_record(ctx, &record)?));
     }
@@ -694,8 +804,7 @@ fn from_compare(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
             status: "open".to_owned(),
             elements,
             point: None,
-            guid: None,
-            source: None,
+            ..Record::default()
         };
         made.push(IdParam(create_record(ctx, &record)?));
     }
@@ -754,7 +863,18 @@ fn viewpoint(guid: &str, r: &Record) -> String {
     )
 }
 
-fn markup(guid: &str, r: &Record, date: &str) -> String {
+/// An identifier made of `text` (its 128 bit FNV-1a value).
+fn guid_of(text: &str) -> String {
+    let h = text
+        .bytes()
+        .fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128, |h, b| {
+            (h ^ u128::from(b)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b)
+        });
+    let h = format!("{h:032x}");
+    [&h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]].join("-")
+}
+
+fn markup(guid: &str, r: &Record, date: &str, picture: bool) -> String {
     let status = if r.status == "closed" {
         "Closed"
     } else {
@@ -765,11 +885,41 @@ fn markup(guid: &str, r: &Record, date: &str) -> String {
     } else {
         format!("<Description>{}</Description>", escape(&r.note))
     };
+    let due = r.due.as_ref().map_or_else(String::new, |d| {
+        format!("<DueDate>{}T00:00:00Z</DueDate>", escape(d))
+    });
+    let assignee = r.assignee.as_ref().map_or_else(String::new, |a| {
+        format!("<AssignedTo>{}</AssignedTo>", escape(a))
+    });
+    let remarks: String = r
+        .remarks
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            // The same remark has the same identifier in every file.
+            let of = format!("{guid} {i} {} {}", c.date, c.author);
+            format!(
+                "<Comment Guid=\"{}\"><Date>{}</Date><Author>{}</Author><Comment>{}</Comment></Comment>",
+                guid_of(&of),
+                escape(&c.date),
+                escape(&c.author),
+                escape(&c.text)
+            )
+        })
+        .collect();
+    let picture = if picture {
+        "<Snapshot>snapshot.png</Snapshot>"
+    } else {
+        ""
+    };
     format!(
-        "{HEAD}<Markup><Topic Guid=\"{guid}\" TopicStatus=\"{status}\"><Title>{}</Title><CreationDate>{date}</CreationDate><CreationAuthor>ArchBuilder</CreationAuthor>{note}</Topic><Viewpoints Guid=\"{guid}\"><Viewpoint>viewpoint.bcfv</Viewpoint></Viewpoints></Markup>\n",
+        "{HEAD}<Markup><Topic Guid=\"{guid}\" TopicStatus=\"{status}\"><Title>{}</Title><CreationDate>{date}</CreationDate><CreationAuthor>ArchBuilder</CreationAuthor>{due}{assignee}{note}</Topic>{remarks}<Viewpoints Guid=\"{guid}\"><Viewpoint>viewpoint.bcfv</Viewpoint>{picture}</Viewpoints></Markup>\n",
         escape(&r.title)
     )
 }
+
+/// The most issues that get a picture in a file.
+const MAX_PICTURES: usize = 200;
 
 fn export_bcf(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
     ctx.checkpoint()?;
@@ -779,8 +929,17 @@ fn export_bcf(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
         format!("{HEAD}<Version VersionId=\"2.1\"/>\n").into_bytes(),
     )];
     let mut issues = Vec::new();
+    let mut pictures = None;
     for object in spatial::objects(ctx.snapshot(), ISSUE) {
+        ctx.checkpoint()?;
         let r = record_of(&object.values);
+        let picture = if issues.len() < MAX_PICTURES {
+            pictures
+                .get_or_insert_with(|| crate::view_picture::Places::of(ctx.snapshot()))
+                .picture(&r.elements, r.point, EYE)
+        } else {
+            None
+        };
         // The guid names a folder of the archive, so only a plain one is kept.
         let guid = r
             .guid
@@ -789,8 +948,11 @@ fn export_bcf(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
             .unwrap_or_else(|| object.id.to_string());
         files.push((
             format!("{guid}/markup.bcf"),
-            markup(&guid, &r, &date).into_bytes(),
+            markup(&guid, &r, &date, picture.is_some()).into_bytes(),
         ));
+        if let Some(png) = picture {
+            files.push((format!("{guid}/snapshot.png"), png));
+        }
         files.push((
             format!("{guid}/viewpoint.bcfv"),
             viewpoint(&guid, &r).into_bytes(),
@@ -868,6 +1030,37 @@ pub(crate) fn attribute<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+/// Reads who takes care of a topic, until when, and what was written about it.
+fn read_talk(n: &Node, r: &mut Record) {
+    let text = n.text.trim();
+    if ends(n, &["Topic", "AssignedTo"]) {
+        r.assignee = Some(clip(text, coordination::NAME)).filter(|t| !t.is_empty());
+    } else if ends(n, &["Topic", "DueDate"]) {
+        r.due = text
+            .get(..10)
+            .filter(|d| archbuilder_model::sun::parse_date(d).is_some())
+            .map(str::to_owned);
+    } else if ends(n, &["Comment", "Comment"]) {
+        if let Some(remark) = r.remarks.last_mut() {
+            remark.text = clip(text, coordination::LONGEST);
+        }
+    } else if ends(n, &["Comment", "Date"]) {
+        if let Some(remark) = r.remarks.last_mut() {
+            remark.date = clip(text, 40);
+        }
+    } else if ends(n, &["Comment", "Author"]) {
+        if let Some(remark) = r.remarks.last_mut() {
+            remark.author = clip(text, coordination::NAME);
+        }
+    } else if ends(n, &["Comment"]) {
+        r.remarks.push(Remark {
+            date: String::new(),
+            author: String::new(),
+            text: String::new(),
+        });
+    }
+}
+
 /// The topics of a BCF archive.
 fn read_topics(
     bytes: &[u8],
@@ -886,6 +1079,7 @@ fn read_topics(
             ..Record::default()
         };
         for n in nodes(&archive.read_entry(i)?, options)? {
+            read_talk(&n, &mut r);
             if ends(&n, &["Markup", "Topic"]) {
                 r.guid = attribute(&n, "Guid")
                     .filter(|g| plain_guid(g))
@@ -931,6 +1125,13 @@ fn read_topics(
                 r.point = Some([0, 1, 2].map(|a| eye[a] + dir[a] * reach));
             }
         }
+        // A remark without a word (one that only names a viewpoint) or a writer says nothing.
+        r.remarks
+            .retain(|c| !(c.text.is_empty() || c.author.is_empty() || c.date.is_empty()));
+        r.remarks.truncate(coordination::MOST);
+        while !r.remarks.is_empty() && coordination::remarks_text(&r.remarks).is_none() {
+            r.remarks.remove(0);
+        }
         if !r.title.is_empty() {
             out.push(r);
         }
@@ -975,6 +1176,15 @@ fn import_bcf(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
                 modify_text(ctx, id, "name", r.title.clone())?;
                 modify_text(ctx, id, "note", r.note.clone())?;
                 modify_text(ctx, id, "status", r.status.clone())?;
+                let remarks = remarks_value(&r.remarks)?;
+                let text = |t: &Option<String>| t.clone().map(Value::String);
+                for (name, value) in [
+                    ("assignee", text(&r.assignee)),
+                    ("due", text(&r.due)),
+                    ("remarks", remarks),
+                ] {
+                    ctx.txn()?.modify(id, FieldPath::new(name), value)?;
+                }
                 id
             }
             None => create_record(ctx, &r)?,

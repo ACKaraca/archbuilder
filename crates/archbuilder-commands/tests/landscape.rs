@@ -20,6 +20,30 @@ fn a_fence_leaves_its_gates_open_and_goes_back_to_its_start() {
         "{made}"
     );
     assert_eq!(spatial::objects(&env.snapshot(), RAILING).len(), 2);
+    // Two leaves in the gate stand open inside, whichever way the line runs.
+    for ring in [
+        json!([[0, 40], [20, 40], [20, 50], [0, 50]]),
+        json!([[0, 40], [0, 50], [20, 50], [20, 40]]),
+    ] {
+        let made = run(
+            json!({"points": ring, "closed": true, "gates": [[4.0, 3.0]],
+            "leaves": "hinged_double"}),
+        );
+        let s = env.snapshot();
+        let leaves = made["leaves"].as_array().unwrap();
+        assert_eq!(leaves.len(), 2);
+        for leaf in leaves {
+            let o = spatial::get(&s, leaf.as_str().unwrap().parse().unwrap()).unwrap();
+            let c = archbuilder_model::family::loaded::Component::of(&o).unwrap();
+            let corners = archbuilder_model::family::loaded::outline(&s, &c);
+            let inside =
+                |p: &[f64; 2]| p[0] > -0.06 && p[0] < 20.06 && p[1] > 39.94 && p[1] < 50.06;
+            assert!(
+                corners.len() == 4 && corners.iter().all(inside),
+                "{corners:?}"
+            );
+        }
+    }
     let types = spatial::objects(&env.snapshot(), RAILING_TYPE).len();
     // A second fence of the same sizes has the same type.
     run(json!({"points": [[0, 20], [10, 20]]}));

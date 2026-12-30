@@ -94,6 +94,12 @@ const SHEET_SINGLE_LINE: Message = Message {
 const SHEET_PROGRAMME: Message = Message {
     message_id: "ab-sheet-programme",
 };
+const SHEET_HARDWARE: Message = Message {
+    message_id: "ab-sheet-hardware",
+};
+const SHEET_DRAINS: Message = Message {
+    message_id: "ab-sheet-drains",
+};
 const SHEET_RISERS: Message = Message {
     message_id: "ab-sheet-add-risers",
 };
@@ -771,6 +777,8 @@ impl SheetsBranch {
                         (&SHEET_KEYNOTES, ItemKind::Keynotes),
                         (&SHEET_FIGURES, ItemKind::Figures),
                         (&SHEET_COLUMNS, ItemKind::Columns),
+                        (&SHEET_DRAINS, ItemKind::Drains),
+                        (&SHEET_HARDWARE, ItemKind::Hardware),
                         (&SHEET_PAYMENT, ItemKind::Payment),
                         (&SHEET_PROGRAMME, ItemKind::Programme),
                     ] {
@@ -780,6 +788,8 @@ impl SheetsBranch {
                                 | ItemKind::Risers
                                 | ItemKind::Figures
                                 | ItemKind::Columns
+                                | ItemKind::Drains
+                                | ItemKind::Hardware
                                 | ItemKind::Payment
                                 | ItemKind::Programme
                         );
@@ -882,6 +892,8 @@ impl SheetsBranch {
                         ItemKind::Legend => say(cx.localize, &ITEM_LEGEND),
                         ItemKind::Figures => say(cx.localize, &SHEET_FIGURES),
                         ItemKind::Columns => say(cx.localize, &SHEET_COLUMNS),
+                        ItemKind::Hardware => say(cx.localize, &SHEET_HARDWARE),
+                        ItemKind::Drains => say(cx.localize, &SHEET_DRAINS),
                         ItemKind::Road => say(cx.localize, &SHEET_ROAD),
                         ItemKind::Payment => say(cx.localize, &SHEET_PAYMENT),
                         ItemKind::Programme => say(cx.localize, &SHEET_PROGRAMME),
@@ -898,6 +910,8 @@ impl SheetsBranch {
                         | ItemKind::Columns
                         | ItemKind::Payment
                         | ItemKind::Programme => "schedule",
+                        ItemKind::Hardware => "hardware",
+                        ItemKind::Drains => "circuit",
                         ItemKind::Road => "road",
                     };
                     let row = kit::row(ui, &part(&name, icon), |_| {});

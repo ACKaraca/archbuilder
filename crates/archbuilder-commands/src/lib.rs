@@ -86,6 +86,7 @@ pub mod gas;
 pub mod graph;
 pub mod graphics;
 pub mod group;
+pub mod hardware;
 pub mod hearth;
 pub mod height_file;
 pub mod hold;
@@ -335,6 +336,7 @@ pub fn registry() -> Result<Registry> {
     kitchen::register(&mut registry)?;
     targets::register(&mut registry)?;
     programme::register(&mut registry)?;
+    hardware::register(&mut registry)?;
     setout::register(&mut registry)?;
     drainage::register(&mut registry)?;
     fire_water::register(&mut registry)?;

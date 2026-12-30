@@ -177,3 +177,34 @@ fn curved_rows_stand_around_the_stage() {
     )
     .unwrap_err();
 }
+
+#[test]
+fn a_tunnel_leads_through_a_stand() {
+    let env = Env::new();
+    for (y, curve) in [(0.0, 0.0), (60.0, 30.0)] {
+        for open_below in [false, true] {
+            let y = if open_below { -y - 60.0 } else { y };
+            let make = |tunnels: usize| {
+                let made = env
+                    .run(
+                        "archbuilder.seating.place",
+                        json!({"start": [0.0, y], "end": [30.0, y], "open_below": open_below,
+                            "seating": {"kind": "stand", "rows": 18, "curve": curve,
+                                "tunnels": tunnels, "tunnel_row": 5}}),
+                    )
+                    .unwrap()
+                    .value;
+                assert_eq!(made["tunnels"], tunnels, "{made}");
+                (placed(&env, &made["placed"][0]), made)
+            };
+            let ((with, low, high), made) = make(1);
+            let ((without, ..), bare) = make(0);
+            assert!(made["seats"].as_u64() < bare["seats"].as_u64());
+            assert!(open_below || with < without - 20.0, "{with} {without}");
+            // The guard over the opening stays below that of the last row.
+            assert!(low[2].abs() < 1.0e-6 || open_below, "{low:?}");
+            let top = made["levels"][17].as_f64().unwrap();
+            assert!((high[2] - top).abs() < 1.0e-6, "{high:?} {top}");
+        }
+    }
+}

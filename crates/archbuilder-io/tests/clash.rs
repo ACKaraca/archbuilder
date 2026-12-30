@@ -427,3 +427,86 @@ fn a_dwelling_is_held_against_the_building_code_and_a_finding_is_recorded_once()
             .is_err()
     );
 }
+
+#[test]
+fn own_rules_take_filters_and_an_issue_keeps_its_remarks_in_a_file() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-own-rules-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = Env::new(&dir);
+    let named = |name: &str, y: f64| {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, y], "end": [6.0, y], "name": name}),
+        )
+        .unwrap();
+        env.run("archbuilder.column.create", json!({"at": [4.0, y]}))
+            .unwrap();
+    };
+    named("Outer", 0.0);
+    named("Inner", 3.0);
+    env.run(
+        "archbuilder.view_filter.create",
+        json!({"name": "Outer walls", "categories": ["wall"], "rule": "name == \"Outer\""}),
+    )
+    .unwrap();
+    let save = |params: Json| env.run("archbuilder.clash_rule.save", params);
+    save(
+        json!({"name": "Outer and columns", "first": ["wall"], "first_filter": "Outer walls",
+        "second": ["column"]}),
+    )
+    .unwrap();
+    save(json!({"name": "Far", "first": ["wall"], "second": ["wall"], "clearance": 4.0})).unwrap();
+    assert!(save(json!({"name": "Lost", "first_filter": "No such filter"})).is_err());
+    assert_eq!(env.count(json!({"rules": ["outer and columns"]})), 1);
+    assert_eq!(env.count(json!({"rules": ["Far"]})), 1);
+    assert_eq!(env.count(json!({"rules": ["Far", "Outer and columns"]})), 2);
+    let find = |params: Json| env.run("archbuilder.issue.from_clashes", params);
+    assert!(find(json!({"rules": ["Far"], "clearance": 1.0})).is_err());
+    let made = find(json!({"rules": ["Outer and columns", "Far"]})).unwrap();
+    assert_eq!(made["issues"].as_array().unwrap().len(), 2);
+    let issue = made["issues"][0].clone();
+    let set = |params: Json| env.run("archbuilder.issue.set", params);
+    set(
+        json!({"issue": issue, "assignee": "Site <1>", "due": "2027-02-01",
+        "remark": "Move it & check", "author": "A"}),
+    )
+    .unwrap();
+    set(json!({"issue": issue, "remark": "Moved", "author": "B"})).unwrap();
+    assert!(set(json!({"issue": issue, "due": "2027-02-30"})).is_err());
+    let read = || {
+        let s = env.document.snapshot();
+        let id = issue.as_str().unwrap().parse().unwrap();
+        let o = spatial::get(&s, id).unwrap();
+        let text = |at| types::text(&o.values, at).map(str::to_owned);
+        let remarks = archbuilder_model::coordination::remarks(
+            &text(types::issue::REMARKS).unwrap_or_default(),
+        );
+        let said: Vec<_> = remarks.into_iter().map(|r| (r.author, r.text)).collect();
+        (text(types::issue::ASSIGNEE), text(types::issue::DUE), said)
+    };
+    let before = read();
+    assert_eq!(before.2.len(), 2);
+    let file = dir.join("issues.bcf");
+    let path = json!({"path": file.to_str().unwrap()});
+    env.run("archbuilder.file.export_bcf", path.clone())
+        .unwrap();
+    set(json!({"issue": issue, "assignee": "", "due": "", "drop_remark": 0})).unwrap();
+    assert_eq!(
+        read(),
+        (None, None, vec![("B".to_owned(), "Moved".to_owned())])
+    );
+    env.run("archbuilder.file.import_bcf", path).unwrap();
+    assert_eq!(read(), before);
+    // Every issue has its picture in the file.
+    let bytes = std::fs::read(&file).unwrap();
+    let mut archive =
+        arc_io_common::zip::ZipArchive::open(&bytes, &arc_io_common::ReadOptions::default())
+            .unwrap();
+    let pictures: Vec<usize> = (0..archive.entries().len())
+        .filter(|i| archive.entries()[*i].name.ends_with("snapshot.png"))
+        .collect();
+    assert_eq!(pictures.len(), 2);
+    let png = archive.read_entry(pictures[0]).unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

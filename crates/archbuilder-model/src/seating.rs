@@ -14,6 +14,13 @@ const WHEELCHAIR: f64 = 0.9;
 const STEEP: f64 = 35.0;
 /// The people that pass a meter of a stepped way in a minute.
 const FLOW: f64 = 66.0;
+/// The people that pass a meter of a level way in a minute.
+const LEVEL_FLOW: f64 = 82.0;
+/// The free height of a tunnel.
+const HEADROOM: f64 = 2.2;
+/// The thickness of the walls of a tunnel, and the least of what lies over it.
+const WALL: f64 = 0.1;
+const OVER: f64 = 0.15;
 /// The height of a guard at the sides and the back, and in front of the first row, where people
 /// look over it.
 const GUARD: f64 = 1.1;
@@ -97,6 +104,12 @@ pub struct Wanted {
     pub ends: bool,
     /// The radius of the front row around the stage; 0 for straight rows.
     pub curve: f64,
+    /// The exit tunnels through the rows, each at an aisle.
+    pub tunnels: usize,
+    /// The free width of a tunnel.
+    pub tunnel: f64,
+    /// The row a tunnel comes out at, counted from the front, which is 0; from 1 on.
+    pub tunnel_row: usize,
 }
 
 impl Wanted {
@@ -117,6 +130,9 @@ impl Wanted {
             between: if hall { 14 } else { 20 },
             ends: hall,
             curve: 0.0,
+            tunnels: 0,
+            tunnel: 1.8,
+            tunnel_row: 3,
         }
     }
 
@@ -133,6 +149,9 @@ impl Wanted {
             && within(self.first, 0.0, 10.0)
             && within(self.aisle, 0.6, 5.0)
             && (2..=60).contains(&self.between)
+            && self.tunnels <= 20
+            && within(self.tunnel, 1.0, 6.0)
+            && (self.tunnels == 0 || (1..self.rows).contains(&self.tunnel_row))
             && (self.curve == 0.0
                 || within(
                     self.curve,
@@ -160,6 +179,8 @@ pub enum Finding {
     Narrow,
     /// The front row is too short for an aisle and seats.
     NoSeats,
+    /// Not every tunnel asked for has room at an aisle and enough rows over it.
+    NoTunnel,
 }
 
 impl Finding {
@@ -170,8 +191,23 @@ impl Finding {
             Self::Steep => "too_steep",
             Self::Narrow => "passage_narrow",
             Self::NoSeats => "no_seats",
+            Self::NoTunnel => "no_tunnel",
         }
     }
+}
+
+/// An exit tunnel: a level way from an aisle through the rows to behind the last one, with stairs
+/// at both sides of its opening for the people above.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tunnel {
+    /// Its middle in `u`, that of an aisle.
+    pub middle: f64,
+    /// Half its width with the walls, in the measure of the front row.
+    pub half: f64,
+    /// The row its floor is level with.
+    pub row: usize,
+    /// The first row that passes over it.
+    pub over: usize,
 }
 
 /// The rows worked out.
@@ -189,11 +225,14 @@ pub struct Plan {
     pub seats: Vec<(usize, f64)>,
     /// The middle in `u` of each place for a wheelchair, in the first row.
     pub wheelchairs: Vec<f64>,
+    /// The exit tunnels.
+    pub tunnels: Vec<Tunnel>,
     /// The steepest rake between two rows, in degrees.
     pub rake: f64,
     /// The free depth to pass a row.
     pub passage: f64,
-    /// How long everyone takes to leave along the aisles toward one end, in minutes.
+    /// How long everyone takes to leave, in minutes: through the tunnels, or without any along the
+    /// aisles toward one end.
     pub leaving: f64,
     /// What a reader should know.
     pub findings: Vec<Finding>,
@@ -259,6 +298,45 @@ fn blocks(w: &Wanted) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
     (Vec::new(), Vec::new())
 }
 
+/// The tunnels, spread over the aisles that have room for one.
+fn tunnels(w: &Wanted, levels: &[f64], aisles: &[[f64; 2]]) -> Vec<Tunnel> {
+    let row = w.tunnel_row;
+    let Some(floor) = levels.get(row).filter(|_| w.tunnels > 0) else {
+        return Vec::new();
+    };
+    let base = floor + HEADROOM;
+    let Some(over) = levels.iter().position(|l| *l >= base + OVER - HAIR) else {
+        return Vec::new();
+    };
+    let long = w.longer(row);
+    let half = (w.tunnel / 2.0 + WALL) / long;
+    let reach = half + w.aisle / long;
+    let fits: Vec<f64> = aisles
+        .iter()
+        .map(|[a, b]| f64::midpoint(*a, *b))
+        .filter(|m| m - reach >= -HAIR && m + reach <= w.width + HAIR)
+        .collect();
+    let count = w.tunnels.min(fits.len());
+    let mut out: Vec<Tunnel> = Vec::new();
+    for n in 0..count {
+        let Some(middle) = fits.get((2 * n + 1) * fits.len() / (2 * count)).copied() else {
+            continue;
+        };
+        if out
+            .last()
+            .is_none_or(|t| middle - t.middle >= 2.0 * reach - HAIR)
+        {
+            out.push(Tunnel {
+                middle,
+                half,
+                row,
+                over,
+            });
+        }
+    }
+    out
+}
+
 /// Works the rows out.
 #[must_use]
 pub fn plan(w: &Wanted) -> Plan {
@@ -310,10 +388,22 @@ pub fn plan(w: &Wanted) -> Plan {
         wheelchairs.iter().all(|c| (c - u).abs() >= reach)
     };
     seats.retain(|(k, u)| *k > 0 || free(*u));
+    // Beside an opening are the stairs of the people above, who cross behind it.
+    let tunnels = tunnels(w, &levels, &aisles);
+    seats.retain(|(k, u)| {
+        tunnels.iter().all(|t| {
+            !(t.row..=t.over).contains(k)
+                || (u - t.middle).abs() >= t.half + (w.aisle + seat / 2.0) / w.longer(*k) - HAIR
+        })
+    });
     let passage = w.depth - w.kind.folded();
     let wide: f64 = aisles.iter().map(|[a, b]| b - a).sum();
     let people = count_f64(seats.len() + wheelchairs.len());
-    let leaving = if wide > 0.0 {
+    let leaving = if !tunnels.is_empty() {
+        // Into a tunnel come the aisle from below and the stairs from above.
+        let each = (w.tunnel * LEVEL_FLOW).min(3.0 * w.aisle * FLOW);
+        people / each / count_f64(tunnels.len())
+    } else if wide > 0.0 {
         people / wide / FLOW
     } else {
         0.0
@@ -328,6 +418,9 @@ pub fn plan(w: &Wanted) -> Plan {
     if seats.is_empty() {
         findings.push(Finding::NoSeats);
     }
+    if tunnels.len() < w.tunnels {
+        findings.push(Finding::NoTunnel);
+    }
     Plan {
         levels,
         clearances,
@@ -335,6 +428,7 @@ pub fn plan(w: &Wanted) -> Plan {
         blocks,
         seats,
         wheelchairs,
+        tunnels,
         rake,
         passage,
         leaving,
@@ -394,9 +488,143 @@ pub fn outline(levels: &[f64], depth: f64, slab: Option<f64>, aisle: bool) -> Ve
     out
 }
 
-/// The steps the aisles have on the treads of the rows, each `[v, v]` and `[z, z]`.
+/// The bodies of the rows, each an outline `[v, z]` from `u` to `u`: with the steps of the aisles
+/// when `stepped`, and with the openings, the walls and the roofs of the tunnels.
 #[must_use]
-pub fn steps(levels: &[f64], depth: f64) -> Vec<([f64; 2], [f64; 2])> {
+pub fn bodies(
+    w: &Wanted,
+    plan: &Plan,
+    slab: Option<f64>,
+    stepped: bool,
+) -> Vec<([f64; 2], Vec<[f64; 2]>)> {
+    let spans: Vec<([f64; 2], bool)> = if stepped {
+        let sit = plan.blocks.iter().map(|s| (*s, false));
+        sit.chain(plan.aisles.iter().map(|s| (*s, true))).collect()
+    } else {
+        vec![([0.0, w.width], false)]
+    };
+    let mut out = Vec::new();
+    for (span, aisle) in spans {
+        let whole = outline(&plan.levels, w.depth, slab, aisle);
+        let mut at = span[0];
+        for t in &plan.tunnels {
+            let a = (t.middle - t.half).max(at);
+            let b = (t.middle + t.half).min(span[1]);
+            if b - a <= HAIR {
+                continue;
+            }
+            if a - at > HAIR {
+                out.push(([at, a], whole.clone()));
+            }
+            for part in through(w, &plan.levels, t, slab, aisle) {
+                out.push(([a, b], part));
+            }
+            at = b;
+        }
+        if span[1] - at > HAIR {
+            out.push(([at, span[1]], whole));
+        }
+    }
+    for t in &plan.tunnels {
+        out.extend(tunnel_walls(w, &plan.levels, t));
+    }
+    out.retain(|b| !b.1.is_empty());
+    out
+}
+
+/// What is left of the rows where a tunnel is: up to its floor, and over its headroom.
+fn through(
+    w: &Wanted,
+    levels: &[f64],
+    t: &Tunnel,
+    slab: Option<f64>,
+    aisle: bool,
+) -> [Vec<[f64; 2]>; 2] {
+    let floor = levels.get(t.row).copied().unwrap_or(0.0);
+    let base = floor + HEADROOM;
+    let flat: Vec<f64> = levels.iter().map(|l| l.min(floor)).collect();
+    let above: Vec<f64> = levels.iter().skip(t.over).map(|l| l - base).collect();
+    let mut roof = outline(&above, w.depth, slab, aisle);
+    for p in &mut roof {
+        *p = [p[0] + w.depth * count_f64(t.over), p[1] + base];
+    }
+    [outline(&flat, w.depth, slab, aisle), roof]
+}
+
+/// The walls at both sides of a tunnel, which are guards beside its opening, and the guard of the
+/// row over it.
+fn tunnel_walls(w: &Wanted, levels: &[f64], t: &Tunnel) -> [([f64; 2], Vec<[f64; 2]>); 3] {
+    let floor = levels.get(t.row).copied().unwrap_or(0.0);
+    let base = floor + HEADROOM;
+    let at = |k: usize| w.depth * count_f64(k);
+    let mut side = vec![[at(t.row + 1), floor]];
+    for k in t.row + 1..t.over {
+        let z = levels.get(k).copied().unwrap_or(0.0) + GUARD;
+        side.extend([[at(k), z], [at(k + 1), z]]);
+    }
+    let back = at(levels.len());
+    side.extend([[at(t.over), base], [back, base], [back, floor]]);
+    let thick = WALL / w.longer(t.row);
+    let (a, b) = (t.middle - t.half, t.middle + t.half);
+    let (v, top) = (
+        at(t.over),
+        levels.get(t.over).copied().unwrap_or(0.0) + GUARD,
+    );
+    let front = vec![[v - WALL, base], [v, base], [v, top], [v - WALL, top]];
+    [
+        ([a, a + thick], side.clone()),
+        ([b - thick, b], side),
+        ([a + thick, b - thick], front),
+    ]
+}
+
+/// A step that lies on the tread of a row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tread {
+    /// Its middle in `u`; it is as wide as an aisle.
+    pub middle: f64,
+    /// From `v` to `v`.
+    pub v: [f64; 2],
+    /// From `z` to `z`.
+    pub z: [f64; 2],
+}
+
+/// The steps that lie on the rows: those beside the tunnels, and with `aisles` those of the aisles.
+#[must_use]
+pub fn treads(w: &Wanted, plan: &Plan, aisles: bool) -> Vec<Tread> {
+    let steps = steps(&plan.levels, w.depth);
+    let mut out = Vec::new();
+    let opens = |t: &Tunnel, k: usize| (t.row..t.over).contains(&k);
+    for [a, b] in plan.aisles.iter().filter(|_| aisles) {
+        let middle = f64::midpoint(*a, *b);
+        let here = |t: &&Tunnel| (t.middle - middle).abs() < HAIR;
+        let tunnel = plan.tunnels.iter().find(here);
+        for (k, v, z) in &steps {
+            if !tunnel.is_some_and(|t| opens(t, *k)) {
+                out.push(Tread {
+                    middle,
+                    v: *v,
+                    z: *z,
+                });
+            }
+        }
+    }
+    for t in &plan.tunnels {
+        for side in [-1.0, 1.0] {
+            for (k, v, z) in steps.iter().filter(|s| opens(t, s.0)) {
+                out.push(Tread {
+                    middle: t.middle + side * (t.half + w.aisle / 2.0 / w.longer(*k)),
+                    v: *v,
+                    z: *z,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The steps an aisle has on the treads of the rows, each its row, `[v, v]` and `[z, z]`.
+fn steps(levels: &[f64], depth: f64) -> Vec<(usize, [f64; 2], [f64; 2])> {
     let mut out = Vec::new();
     for (k, pair) in levels.windows(2).enumerate() {
         let rise = pair[1] - pair[0];
@@ -410,6 +638,7 @@ pub fn steps(levels: &[f64], depth: f64) -> Vec<([f64; 2], [f64; 2])> {
         for s in 1..parts {
             let part = f64::from(s) / f64::from(parts);
             out.push((
+                k,
                 [from + depth * part, from + depth],
                 // Each lies on the one before.
                 [
@@ -563,8 +792,69 @@ mod tests {
             }));
         }
         let steps = steps(&p.levels, w.depth);
-        assert!(steps.iter().all(|(_, z)| z[1] - z[0] <= STEP + HAIR));
+        assert!(steps.iter().all(|(_, _, z)| z[1] - z[0] <= STEP + HAIR));
         assert!(!Wanted { curve: 7.0, ..w }.valid());
+    }
+
+    #[test]
+    fn tunnels_open_at_aisles_and_seats_keep_clear() {
+        for curve in [0.0, 40.0] {
+            let w = Wanted {
+                rows: 20,
+                width: 60.0,
+                tunnels: 2,
+                tunnel_row: 5,
+                curve,
+                ..Wanted::of(Kind::Stand)
+            };
+            let p = plan(&w);
+            assert!(p.findings.is_empty(), "{:?}", p.findings);
+            assert_eq!(p.tunnels.len(), 2);
+            let t = p.tunnels[0];
+            assert!(p.levels[t.over] - p.levels[t.row] >= HEADROOM + OVER - HAIR);
+            assert!(
+                p.aisles
+                    .iter()
+                    .any(|a| (f64::midpoint(a[0], a[1]) - t.middle).abs() < HAIR)
+            );
+            // People walk beside the opening and behind it, and sit there in the other rows.
+            let near = |k: usize| {
+                let of = p.seats.iter().filter(|s| s.0 == k);
+                of.map(|s| (s.1 - t.middle).abs() * w.longer(k))
+                    .fold(f64::MAX, f64::min)
+            };
+            let half = w.kind.seat()[0] / 2.0;
+            assert!(
+                near(t.row) >= 1.0 + w.aisle + half - 1.0e-6,
+                "{}",
+                near(t.row)
+            );
+            assert!(near(t.over) >= 1.0 + w.aisle + half - 1.0e-6);
+            assert!(near(t.over + 1) < 1.5 && near(t.row - 1) < 1.5);
+            // Fewer seats than without, and the exits take 2 x 1.8 m x 82 people a minute.
+            let bare = plan(&Wanted { tunnels: 0, ..w });
+            assert!(p.seats.len() < bare.seats.len());
+            let people = count_f64(p.seats.len() + p.wheelchairs.len());
+            assert!((p.leaving - people / (2.0 * 1.8 * 82.0)).abs() < 1.0e-9);
+            // The bodies are the whole stand but for what the tunnels take.
+            let volume = |of: &Wanted, p: &Plan| -> f64 {
+                let all = bodies(of, p, None, true);
+                all.iter().map(|(s, o)| (s[1] - s[0]) * area(o)).sum()
+            };
+            let less = volume(&Wanted { tunnels: 0, ..w }, &bare) - volume(&w, &p);
+            let covered = w.depth * count_f64(w.rows - t.over) * HEADROOM * 2.0 * t.half * 2.0;
+            assert!(
+                less > covered * 0.8 && less < covered * 1.6,
+                "{less} {covered}"
+            );
+            assert!(!treads(&w, &p, false).is_empty());
+        }
+        let few = Wanted {
+            tunnels: 1,
+            ..Wanted::of(Kind::Hall)
+        };
+        assert!(plan(&few).findings.contains(&Finding::NoTunnel));
+        assert!(!Wanted { rows: 3, ..few }.valid());
     }
 
     #[test]

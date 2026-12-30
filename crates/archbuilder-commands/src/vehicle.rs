@@ -10,7 +10,7 @@ use archbuilder_model::annotation::{
 };
 use archbuilder_model::ramp::{Placed, Run};
 use archbuilder_model::types::{ANNOTATION, RAMP, RAMP_TYPE};
-use archbuilder_model::vehicle::{self, Kind};
+use archbuilder_model::vehicle::{self, Gear, Kind};
 use archbuilder_model::{annotation, defaults, spatial, view};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,19 @@ impl VehicleParam {
     }
 }
 
+/// How the vehicle goes along the line.
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GearParam {
+    /// Forward.
+    #[default]
+    Forward,
+    /// In reverse.
+    Reverse,
+    /// Forward past a parking bay and in reverse into it.
+    BackIn,
+}
+
 /// Parameters of `archbuilder.vehicle.sweep`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -77,6 +90,9 @@ pub struct Sweep {
     /// `car` (default), `van`, `truck` or `fire_engine`.
     #[serde(default)]
     pub vehicle: VehicleParam,
+    /// `forward` (default), `reverse`, or `back_in`: past a parking bay and in reverse into it.
+    #[serde(default)]
+    pub gear: GearParam,
     /// What stays free beside the vehicle, in meters (0 to 2); 0.3 when absent.
     #[serde(default)]
     pub margin: Option<f64>,
@@ -130,8 +146,13 @@ fn sweep(ctx: &mut Context<'_>, p: Sweep) -> Result<SweepMade> {
         .map(|(storey, ..)| storey)
         .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
     let body = p.vehicle.kind().vehicle();
-    let swept =
-        vehicle::on_storey(ctx.snapshot(), storey, &points, &body, margin).ok_or_else(invalid)?;
+    let gear = match p.gear {
+        GearParam::Forward => Gear::Forward,
+        GearParam::Reverse => Gear::Reverse,
+        GearParam::BackIn => Gear::BackIn,
+    };
+    let swept = vehicle::on_storey(ctx.snapshot(), storey, &points, (&body, gear), margin)
+        .ok_or_else(invalid)?;
     let mut annotations = Vec::new();
     if !p.check {
         let mut lines = swept.traces.clone();

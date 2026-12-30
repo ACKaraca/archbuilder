@@ -6,7 +6,7 @@
 //! category override, the object style of the category. A view with a template takes from the
 //! template what the template sets, instead of its own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use arc_base::id::Identifier as _;
@@ -627,6 +627,27 @@ fn rules(snapshot: &Snapshot, graphics: &Graphics) -> Vec<(Vec<Category>, Rule, 
             Some((categories, Rule::of(&filter.values)?, o.clone()))
         })
         .collect()
+}
+
+/// The elements the view filter `filter` takes; `None` when it is no filter or its rule cannot be
+/// read.
+#[must_use]
+pub fn taken(snapshot: &Snapshot, filter: &Object) -> Option<BTreeSet<ObjectId>> {
+    let named = types::text(&filter.values, filter_field::CATEGORIES)?;
+    let categories = categories_of(named);
+    let rule = Rule::of(&filter.values)?;
+    let elements = Elements::new(snapshot);
+    let mut out = BTreeSet::new();
+    for key in types::ELEMENTS {
+        for object in spatial::objects(snapshot, key) {
+            if Category::of_element(key, &object.values).is_some_and(|c| categories.contains(&c))
+                && rule.takes(&elements.of(&object))
+            {
+                out.insert(object.id);
+            }
+        }
+    }
+    Some(out)
 }
 
 /// The rule of the records of this module: a filter has a category and a rule that parses, an

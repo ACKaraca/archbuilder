@@ -80,6 +80,7 @@ pub mod connect;
 pub mod connection;
 pub mod contact;
 pub mod coordinates;
+pub mod coordination;
 pub mod corner;
 pub mod crop;
 pub mod curtain;
@@ -90,6 +91,7 @@ pub mod detail_part;
 pub mod detail_set;
 pub mod detail_shape;
 pub mod dormer;
+pub mod drain_section;
 pub mod drainage;
 pub mod drawing;
 pub mod egress;
@@ -129,6 +131,7 @@ pub mod ground_map;
 pub mod group;
 pub mod hand;
 pub mod hanger;
+pub mod hardware;
 pub mod headroom;
 pub mod health;
 pub mod hold;
@@ -514,6 +517,16 @@ pub mod defaults {
             "İş Programı"
         } else {
             "Construction Programme"
+        }
+    }
+
+    /// The name of the sheet of the door hardware.
+    #[must_use]
+    pub fn hardware(language: &str) -> &'static str {
+        if turkish(language) {
+            "Kapı Donanımı"
+        } else {
+            "Door Hardware"
         }
     }
 

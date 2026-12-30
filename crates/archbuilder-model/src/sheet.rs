@@ -348,6 +348,10 @@ pub enum ItemKind {
     Columns,
     /// The long section and the cross sections of a road.
     Road,
+    /// The long sections of the drains in the ground ([`crate::drain_section`]).
+    Drains,
+    /// The sets of door hardware with their totals ([`crate::hardware`]).
+    Hardware,
     /// The bar chart of the construction programme ([`crate::programme`]).
     Programme,
     /// The certificate of the last interim payment ([`crate::payment`]).
@@ -370,6 +374,8 @@ impl ItemKind {
             Self::Figures => "figures",
             Self::Columns => "columns",
             Self::Road => "road",
+            Self::Drains => "drains",
+            Self::Hardware => "hardware",
             Self::Payment => "payment",
             Self::Programme => "programme",
         }
@@ -390,6 +396,8 @@ impl ItemKind {
             Self::Figures,
             Self::Columns,
             Self::Road,
+            Self::Drains,
+            Self::Hardware,
             Self::Payment,
             Self::Programme,
         ]
@@ -507,6 +515,8 @@ pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error
         | ItemKind::Figures
         | ItemKind::Payment
         | ItemKind::Programme
+        | ItemKind::Drains
+        | ItemKind::Hardware
         | ItemKind::Columns => true,
         ItemKind::ScaleBar | ItemKind::Legend | ItemKind::Keynotes => item
             .viewport

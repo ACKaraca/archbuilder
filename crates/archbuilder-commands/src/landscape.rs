@@ -10,6 +10,7 @@ use arc_command::error::codes::PARAMS_INVALID;
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Value};
 use archbuilder_model::element_type::{self as et, Function, Layers, TypeKind};
+use archbuilder_model::expr::{Evaluated, Stored};
 use archbuilder_model::landscape::{Watering, Way, Works};
 use archbuilder_model::site_region::{self, height};
 use archbuilder_model::tiling::Tiling;
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::circulation::{CreateRailing, DefineRailingType, create_railing, define_railing_type};
 use crate::element_type::{DuplicateType, FunctionParam, LayerParam, SetType};
+use crate::family_project::{LoadLibrary, load_library};
 use crate::points::PointsPrompts;
 use crate::site::{checked_corners, in_range};
 use crate::structure::ensure_valid;
@@ -207,6 +209,21 @@ pub enum EnclosureParam {
     Site,
 }
 
+/// What closes a gate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GateParam {
+    /// Nothing: a gap.
+    #[default]
+    Gap,
+    /// One leaf on hinges.
+    Hinged,
+    /// Two leaves on hinges.
+    HingedDouble,
+    /// One leaf that slides beside the fence.
+    Sliding,
+}
+
 /// Parameters of `archbuilder.site.enclose`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -240,6 +257,14 @@ pub struct Enclose {
     #[serde(default)]
     #[schemars(length(max = 50))]
     pub gates: Vec<[f64; 2]>,
+    /// `gap` (default), `hinged`, `hinged_double` or `sliding`: the leaves of the gates, which
+    /// stand open.
+    #[serde(default)]
+    pub leaves: GateParam,
+    /// Whether the leaves are on the other side: they are inside a closed line, or on the left
+    /// of an open one.
+    #[serde(default)]
+    pub outward: bool,
     /// The storey; else that of the selection, else the lowest.
     #[serde(default)]
     pub storey: Option<IdParam>,
@@ -252,6 +277,8 @@ pub struct Enclosed {
     pub elements: Vec<IdParam>,
     /// Their length together, in meters.
     pub length: f64,
+    /// The leaves of the gates.
+    pub leaves: Vec<IdParam>,
 }
 
 /// The parts of `line` between the gates and outside `roads`, each with points at most `step`
@@ -423,6 +450,7 @@ fn enclose(ctx: &mut Context<'_>, p: Enclose) -> Result<Enclosed> {
     let mut out = Enclosed {
         elements: Vec::new(),
         length: 0.0,
+        leaves: Vec::new(),
     };
     let kind = if fence {
         Some(fence_type(ctx, high, spacing, site)?.to_string())
@@ -463,7 +491,95 @@ fn enclose(ctx: &mut Context<'_>, p: Enclose) -> Result<Enclosed> {
     if out.elements.is_empty() {
         return Err(invalid());
     }
+    if p.leaves != GateParam::Gap {
+        out.leaves = leaves(ctx, &line, &p, (storey.id, high), &z)?;
+        ensure_valid(ctx)?;
+    }
     ctx.set_selection_after(out.elements.iter().map(|IdParam(id)| *id).collect());
+    Ok(out)
+}
+
+/// The point `way` meters along `line`; its end beyond it.
+fn point_at(line: &[P], way: f64) -> Option<P> {
+    let mut left = way;
+    for w in line.windows(2) {
+        let long = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        if left <= long && long > 0.0 {
+            return Some([0, 1].map(|k| w[0][k] + (w[1][k] - w[0][k]) * left / long));
+        }
+        left -= long;
+    }
+    line.last().copied()
+}
+
+/// The open leaves of the gates along `line`: hinged ones stand across it, a sliding one beside
+/// what it slides along.
+fn leaves(
+    ctx: &mut Context<'_>,
+    line: &[P],
+    p: &Enclose,
+    (storey, high): (ObjectId, f64),
+    z: &impl Fn(P) -> f64,
+) -> Result<Vec<IdParam>> {
+    /// The depth of the post of a leaf, and how far a sliding leaf stands from the fence.
+    const POST: f64 = 0.1;
+    const BESIDE: f64 = 0.12;
+    let library = load_library(
+        ctx,
+        LoadLibrary {
+            category: None,
+            families: vec!["gate_leaf".to_owned()],
+        },
+    )?;
+    let kind = library.families.first().and_then(|f| f.types.first());
+    let kind = kind.map(|t| t.id.0).ok_or_else(invalid)?;
+    let closed = line.len() > 3 && line.first() == line.last();
+    // A closed line that runs clockwise has its inside on the right.
+    let left = (!closed || topo::area(line) > 0.0) != p.outward;
+    let side = if left { 1.0 } else { -1.0 };
+    let mut out = Vec::new();
+    for [from, wide] in &p.gates {
+        let (Some(a), Some(b)) = (point_at(line, *from), point_at(line, from + wide)) else {
+            continue;
+        };
+        let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if long < 0.7 {
+            return Err(invalid());
+        }
+        let u = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
+        let n = [-u[1] * side, u[0] * side];
+        // Where each leaf begins, where it points and how long it is.
+        let made: Vec<(P, P, f64)> = match p.leaves {
+            GateParam::Gap => Vec::new(),
+            GateParam::Hinged => vec![(a, n, long)],
+            GateParam::HingedDouble => vec![(a, n, long / 2.0), (b, n, long / 2.0)],
+            GateParam::Sliding => {
+                let start = [0, 1].map(|k| b[k] + n[k] * BESIDE);
+                vec![(start, u, long)]
+            }
+        };
+        for (at, along, length) in made {
+            // The post of the hinges stands in the gap, not in the fence.
+            let into = match p.leaves {
+                GateParam::Sliding => 0.0,
+                _ if at == a => POST / 2.0,
+                _ => -POST / 2.0,
+            };
+            let middle = [0, 1].map(|k| at[k] + u[k] * into + along[k] * length / 2.0);
+            let sizes = [("Width", length), ("Height", high)];
+            let id = crate::fire_water::place(
+                ctx,
+                storey,
+                kind,
+                (middle, along[1].atan2(along[0]), z(at)),
+                [length, POST],
+                sizes
+                    .map(|(k, v)| (k.to_owned(), Stored::Literal(Evaluated::Number(v))))
+                    .into(),
+            )?;
+            out.push(IdParam(id));
+        }
+    }
     Ok(out)
 }
 

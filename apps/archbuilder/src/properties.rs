@@ -1725,6 +1725,12 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "hardware",
+        Message {
+            message_id: "ab-schedule-col-hardware",
+        },
+    ),
+    (
         "fire_rating",
         Message {
             message_id: "ab-prop-fire-rating",
@@ -4406,6 +4412,8 @@ const KEPT: &[(&str, &str)] = &[
     (types::PROJECT, "air"),
     (types::SITE_REGION, "works"),
     (types::PROJECT, "second_language"),
+    (types::PROJECT, "clash_rules"),
+    (types::PROJECT, "hardware"),
     (types::COMPONENT, "upkeep"),
     (types::DOOR, "sashes"),
     (types::WINDOW, "sashes"),

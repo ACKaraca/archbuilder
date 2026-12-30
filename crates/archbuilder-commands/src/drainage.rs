@@ -14,7 +14,7 @@ use archbuilder_model::expr::{Evaluated, Stored};
 use archbuilder_model::run::{Class, Domain, Run, Shape, System};
 use archbuilder_model::site_drain::{self, Wanted};
 use archbuilder_model::types::{RUN, SYSTEM};
-use archbuilder_model::{defaults, spatial};
+use archbuilder_model::{defaults, drain_section, spatial};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -391,6 +391,9 @@ fn site(ctx: &mut Context<'_>, p: SiteDrain) -> Result<SiteDrainResult> {
         soil_level: None,
         rain_level: None,
     };
+    let turkish = tongue.starts_with("tr");
+    // The numbers go on where those of the drains already there end.
+    let mut marks = drain_section::manholes(ctx.snapshot()).len();
     for plan in plans {
         ctx.checkpoint()?;
         done.outlets += plan.outlets;
@@ -424,6 +427,10 @@ fn site(ctx: &mut Context<'_>, p: SiteDrain) -> Result<SiteDrainResult> {
                 [wide, wide],
                 sizes.map(|(k, v)| (k.to_owned(), number(v))).into(),
             )?;
+            marks += 1;
+            let mark = format!("{} {marks}", if turkish { "Rögar" } else { "Manhole" });
+            ctx.txn()?
+                .modify(id, FieldPath::new("name"), Some(Value::String(mark)))?;
             done.manholes.push(IdParam(id));
         }
     }

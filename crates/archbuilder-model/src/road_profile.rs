@@ -132,7 +132,7 @@ impl<'a> Finder<'a> {
 
 /// The distance of the stations of a drawing whose stretch for them is `wide` millimeters, and its
 /// scale.
-fn stations(length: f64, wide: f64) -> (f64, f64) {
+pub(crate) fn stations(length: f64, wide: f64) -> (f64, f64) {
     /// The room of the numbers of a station, in millimeters.
     const ROOM: f64 = 12.0;
     let scale = [
@@ -297,25 +297,25 @@ pub fn profile(snapshot: &Snapshot, id: ObjectId, wide: f64) -> Option<Profile> 
 
 /// The room of the names of the rows, the height of a row, of a text and of the title, in
 /// millimeters.
-const FIRST: f64 = 34.0;
-const ROW: f64 = 5.0;
-const TEXT: f64 = 2.2;
-const TITLE: f64 = 3.5;
+pub(crate) const FIRST: f64 = 34.0;
+pub(crate) const ROW: f64 = 5.0;
+pub(crate) const TEXT: f64 = 2.2;
+pub(crate) const TITLE: f64 = 3.5;
 /// The tallest long section, in millimeters.
-const TALL: f64 = 80.0;
+pub(crate) const TALL: f64 = 80.0;
 
 /// Texts of a drawing in one of the two languages.
 #[derive(Clone, Copy)]
-struct Words {
-    turkish: bool,
+pub(crate) struct Words {
+    pub(crate) turkish: bool,
 }
 
 impl Words {
-    fn t(self, en: &'static str, tr: &'static str) -> &'static str {
+    pub(crate) fn t(self, en: &'static str, tr: &'static str) -> &'static str {
         if self.turkish { tr } else { en }
     }
 
-    fn number(self, v: f64, digits: usize) -> String {
+    pub(crate) fn number(self, v: f64, digits: usize) -> String {
         let text = format!("{v:.digits$}");
         // No minus before a zero.
         let zero = text

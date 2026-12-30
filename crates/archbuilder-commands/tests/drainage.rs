@@ -4,8 +4,10 @@
 
 mod common;
 
+use archbuilder_model::drain_section::{Node, Section};
 use archbuilder_model::drainage::{self, Catchment, Finding};
 use archbuilder_model::network::Network;
+use archbuilder_model::run::Class;
 use archbuilder_model::spatial;
 use common::Env;
 use serde_json::{Value, json};
@@ -299,6 +301,19 @@ fn stacks_and_downpipes_are_led_around_the_building_to_the_sewer() {
         let id = id.as_str().unwrap().parse().unwrap();
         assert!(spatial::get(&s, id).is_some());
     }
+    // Each kind of water has its long section from the first manhole to the sewer, falling.
+    let found = archbuilder_model::drain_section::sections(&s);
+    let of = |class| found.iter().filter(|f| f.class == class).count();
+    assert!(of(Class::Soil) >= 1 && of(Class::Rain) >= 1, "{found:?}");
+    for f in &found {
+        assert!(f.stretches.iter().all(|p| p.fall() > 0.005), "{f:?}");
+        let whole = |n: &Node| n.top > n.bottom && !n.name.is_empty();
+        assert!(f.nodes.iter().all(whole), "{f:?}");
+    }
+    let laid: f64 = found.iter().map(Section::length).sum();
+    assert!(laid > 40.0, "{laid}");
+    let drawn = archbuilder_model::drain_section::drawing(&s, 0.0, "tr");
+    assert!(drawn.texts.iter().any(|t| t.2 == "Akar kotu"));
     // They are led away now: nothing is left to do.
     assert!(
         env.run("archbuilder.drainage.site", json!({"to": [5.0, -20.0]}))

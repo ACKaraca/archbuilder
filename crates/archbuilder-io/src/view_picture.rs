@@ -270,3 +270,148 @@ fn draw(
     };
     Bitmap::new(size.0, size.1, shaded(&scene, shading, size, ray))
 }
+
+/// The size of the picture of a place, in pixels.
+const PLACE: (u32, u32) = (960, 720);
+/// How far around a place its picture reaches, in meters.
+const PLACE_REACH: f64 = 4.0;
+/// How opaque what stands around the elements in question is.
+const PLACE_CLEAR: f64 = 0.3;
+/// The colors of the elements in question: the first and the others.
+const PLACE_COLORS: [[f64; 3]; 2] = [[0.8, 0.05, 0.05], [0.95, 0.45, 0.0]];
+
+/// Pictures of places in the model, in which some elements stand out: the whole model, read once.
+pub(crate) struct Places {
+    scene: Option<Scene>,
+    /// The element of each skin of the scene.
+    of: Vec<ObjectId>,
+}
+
+impl Places {
+    /// The model of `snapshot`.
+    pub(crate) fn of(snapshot: &Snapshot) -> Self {
+        let library = Library::of(snapshot);
+        let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+        let (mut skins, mut skin_of, mut of) = (Vec::new(), Vec::new(), Vec::new());
+        for id in types::ELEMENTS
+            .iter()
+            .filter(|k| **k != types::TERRAIN)
+            .flat_map(|k| archbuilder_model::spatial::objects(snapshot, k))
+            .map(|o| o.id)
+        {
+            for (mesh, look) in crate::mesh::colored(snapshot, &library, id).unwrap_or_default() {
+                let (Ok(first), Ok(skin)) =
+                    (u32::try_from(positions.len()), u32::try_from(skins.len()))
+                else {
+                    break;
+                };
+                positions.extend_from_slice(mesh.positions());
+                for t in mesh.triangles() {
+                    triangles.push(t.map(|i| first.saturating_add(i)));
+                    skin_of.push(skin);
+                }
+                skins.push(Skin {
+                    color: look.color.map(f64::from),
+                    opacity: f64::from(look.opacity) * PLACE_CLEAR,
+                    cover: None,
+                    lamp: false,
+                });
+                of.push(id);
+            }
+        }
+        let scene = TriMesh::new(positions, triangles, &Limits::DEFAULT)
+            .ok()
+            .map(|mesh| Scene {
+                mesh,
+                skins,
+                skin_of,
+                lamps: Vec::new(),
+                sun: [0.3, -0.5, 0.8],
+                section: None,
+                sky: false,
+                air: crate::photo::Air::default(),
+            });
+        Self { scene, of }
+    }
+
+    /// A picture (PNG) of `elements` at `point`, or in their middle, seen from `eye` beside it.
+    /// `None` when none of them has a body.
+    pub(crate) fn picture(
+        &mut self,
+        elements: &[ObjectId],
+        point: Option<[f64; 3]>,
+        eye: [f64; 3],
+    ) -> Option<Vec<u8>> {
+        let scene = self.scene.as_mut()?;
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for (t, skin) in scene.mesh.triangles().iter().zip(&scene.skin_of) {
+            if !self
+                .of
+                .get(*skin as usize)
+                .is_some_and(|id| elements.contains(id))
+            {
+                continue;
+            }
+            for p in t
+                .iter()
+                .filter_map(|i| scene.mesh.positions().get(*i as usize))
+            {
+                for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+                    lo[k] = lo[k].min(v);
+                    hi[k] = hi[k].max(v);
+                }
+            }
+        }
+        if lo[0] > hi[0] {
+            return None;
+        }
+        let at = point.unwrap_or_else(|| [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0));
+        let before: Vec<([f64; 3], f64)> =
+            scene.skins.iter().map(|s| (s.color, s.opacity)).collect();
+        for (skin, id) in scene.skins.iter_mut().zip(&self.of) {
+            if let Some(place) = elements.iter().position(|e| e == id) {
+                skin.color = PLACE_COLORS[place.min(1)];
+                // Two bodies in one another are both seen.
+                skin.opacity = if place == 0 { 0.6 } else { 0.85 };
+            }
+        }
+        scene.section = Some([at.map(|v| v - PLACE_REACH), at.map(|v| v + PLACE_REACH)]);
+        let far = eye.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let back = eye.map(|v| v / far);
+        let level = back[0].hypot(back[1]).max(1.0e-9);
+        let right = [-back[1] / level, back[0] / level, 0.0];
+        let up = [
+            back[1] * right[2] - back[2] * right[1],
+            back[2] * right[0] - back[0] * right[2],
+            back[0] * right[1] - back[1] * right[0],
+        ];
+        let from = [0, 1, 2].map(|k| at[k] + eye[k]);
+        // Sixty degrees from the top to the bottom, as the camera beside the picture says.
+        let half = (std::f64::consts::PI / 6.0).tan();
+        let (width, height) = (f64::from(PLACE.0), f64::from(PLACE.1));
+        let ray = |column: u32, row: u32| {
+            let x = ((f64::from(column) + 0.5) / width * 2.0 - 1.0) * half * width / height;
+            let y = (1.0 - (f64::from(row) + 0.5) / height * 2.0) * half;
+            let way = [0, 1, 2].map(|k: usize| right[k] * x + up[k] * y - back[k]);
+            let long = way.iter().map(|v| v * v).sum::<f64>().sqrt();
+            (from, way.map(|v| v / long))
+        };
+        let shading = Shading {
+            sky: None,
+            shadow: 0.0,
+        };
+        let mut rgba = shaded(scene, shading, PLACE, ray);
+        for (skin, (color, opacity)) in scene.skins.iter_mut().zip(before) {
+            (skin.color, skin.opacity) = (color, opacity);
+        }
+        // What is empty is white paper.
+        for pixel in rgba.chunks_exact_mut(4) {
+            let part = u32::from(pixel[3]);
+            for c in &mut pixel[..3] {
+                *c = u8::try_from((u32::from(*c) * part + 255 * (255 - part)) / 255).unwrap_or(255);
+            }
+            pixel[3] = 255;
+        }
+        crate::picture::png(&rgba, PLACE.0, PLACE.1).ok()
+    }
+}

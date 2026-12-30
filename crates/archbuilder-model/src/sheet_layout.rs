@@ -703,6 +703,8 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
                         | ItemKind::Payment
                         | ItemKind::Programme
                         | ItemKind::Columns
+                        | ItemKind::Drains
+                        | ItemKind::Hardware
                         | ItemKind::Road
                 )
             })
@@ -823,6 +825,14 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
         }
         ItemKind::Columns => {
             let d = crate::column_details::table(snapshot, item.size, "en");
+            [item.x, item.y - d.height, item.x + d.width, item.y]
+        }
+        ItemKind::Drains => {
+            let d = crate::drain_section::drawing(snapshot, item.size, "en");
+            [item.x, item.y - d.height, item.x + d.width, item.y]
+        }
+        ItemKind::Hardware => {
+            let d = crate::hardware::table(snapshot, item.size, "en");
             [item.x, item.y - d.height, item.x + d.width, item.y]
         }
         ItemKind::Road => {
