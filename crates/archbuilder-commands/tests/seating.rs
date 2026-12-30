@@ -5,8 +5,10 @@
 mod common;
 
 use arc_base::ObjectId;
+use arc_draft::display::Shape;
 use archbuilder_model::family::loaded::{Component, place};
-use archbuilder_model::{spatial, types};
+use archbuilder_model::floor::signed_area;
+use archbuilder_model::{plan, spatial, types};
 use common::Env;
 use serde_json::{Value, json};
 
@@ -118,6 +120,27 @@ fn curved_rows_stand_around_the_stage() {
     let all = made["placed"].as_array().unwrap();
     let seats = usize::try_from(made["seats"].as_u64().unwrap()).unwrap();
     assert!(all.len() > seats + 2, "the steps of the aisles are missing");
+    // The plan has the outline of the rows, a piece of a ring, and that of a turned seat.
+    let outline = |id: &Value| {
+        let id: ObjectId = id.as_str().unwrap().parse().unwrap();
+        let view = spatial::objects(&snapshot, types::PLAN_VIEW).remove(0);
+        let (filter, cancel) = (plan::Filter::default(), arc_base::Cancel::new());
+        let built = plan::build(&snapshot, &view, &filter, &cancel).unwrap();
+        let drawn = &built.geometry;
+        let mut own = drawn.primitives_of(id).into_iter();
+        let k = own
+            .find(|k| drawn.links[*k].sub_key == plan::AREA_KEY)
+            .unwrap();
+        match &drawn.list.primitives[k].shape {
+            Shape::Stroke { curve, .. } => signed_area(&plan::flatten(curve)),
+            _ => 0.0,
+        }
+    };
+    let (rows, seat) = (outline(&all[0]), outline(&all[all.len() - 1]));
+    let ring = (10.0_f64 / 12.0).asin() * (18.4 * 18.4 - 144.0);
+    assert!((rows - ring).abs() < ring * 0.03, "{rows} {ring}");
+    let [w, d] = archbuilder_model::seating::Kind::Stand.seat();
+    assert!(seat > w * d * 0.8 && seat < w * d * 1.001, "{seat} {w} {d}");
     for id in all.iter().rev().take(seats) {
         let id: ObjectId = id.as_str().unwrap().parse().unwrap();
         let c = Component::of(&spatial::get(&snapshot, id).unwrap()).unwrap();
