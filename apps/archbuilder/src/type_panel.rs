@@ -1162,7 +1162,8 @@ impl TypePanel {
             if let Ok(shown) = draft.layers(localize) {
                 let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                 let standing = kind == TypeKind::Wall;
-                picture::layered(ui, rect, &shown, standing, &tokens(ui));
+                let materials = archbuilder_model::material::Library::of(snapshot);
+                picture::layered(ui, rect, &shown, standing, &tokens(ui), &materials);
             }
         } else if let Some(mut insert) =
             spatial::get(snapshot, draft.id).and_then(|o| InsertType::from_values(&o.values))
@@ -1635,7 +1636,15 @@ impl TypePanel {
                                 let size = Vec2::new(220.0, 260.0);
                                 let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                                 let standing = kind == TypeKind::Wall;
-                                picture::layered(ui, rect, &shown, standing, &tokens(ui));
+                                let materials = archbuilder_model::material::Library::of(&snapshot);
+                                picture::layered(
+                                    ui,
+                                    rect,
+                                    &shown,
+                                    standing,
+                                    &tokens(ui),
+                                    &materials,
+                                );
                             }
                             thermal(ui, &snapshot, localize, draft, kind);
                             if kind == TypeKind::Wall {

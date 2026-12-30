@@ -7267,7 +7267,7 @@ impl Panel for PropertiesPanel {
                 ui.horizontal(|ui| {
                     let row = arc_ui::theme::tokens(ui).metrics.row_height;
                     let size = arc_ui::egui::Vec2::new(row * 2.0, row * 1.5);
-                    picture::picture(ui, size, kind, &object);
+                    picture::picture(ui, size, kind, &object, &snapshot);
                     if ui.button(edit).clicked() {
                         self.window = Some(crate::type_panel::TypeWindow::new(kind, id));
                     }
