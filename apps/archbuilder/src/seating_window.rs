@@ -176,6 +176,7 @@ fn count(ui: &mut Ui, title: &str, value: &mut usize, range: (usize, usize)) {
     });
 }
 
+#[allow(clippy::too_many_lines, reason = "one line for each field")]
 fn body(ui: &mut Ui, w: &mut Window, say: &Say<'_>) -> Option<Action> {
     let of = &mut w.wanted;
     ui.horizontal(|ui| {

@@ -630,15 +630,33 @@ fn move_edge(ctx: &mut Context<'_>, p: MoveEdge) -> Result<()> {
     if !p.to.is_finite() || moved.width <= 0.0 || moved.height <= 0.0 {
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
     }
+    let key = spatial::type_of(ctx.snapshot(), id).ok_or(Error::new(codes::KIND_MISMATCH))?;
+    let fields: Vec<String> = ctx
+        .snapshot()
+        .registry()
+        .get(&key)
+        .map(|d| d.schema.fields.iter().map(|f| f.name.to_string()).collect())
+        .unwrap_or_default();
+    let mut values: Vec<_> = object.values.to_vec();
+    values.resize(fields.len().max(values.len()), None);
     for (field, before, after) in [
         ("distance", item.distance, moved.distance),
         ("width", item.width, moved.width),
         ("height", item.height, moved.height),
         ("sill", item.sill, moved.sill),
     ] {
-        if (before - after).abs() > 1.0e-9 {
-            let value = Some(types::length(after));
-            ctx.txn()?.modify(id, FieldPath::new(field), value)?;
+        if (before - after).abs() > 1.0e-9
+            && let Some(at) = fields.iter().position(|f| f == field)
+        {
+            values[at] = Some(types::length(after));
+        }
+    }
+    // A door or window of another size is of another type.
+    crate::element_type::rebind(ctx, &key, &mut values)?;
+    for (at, field) in fields.iter().enumerate() {
+        if values[at].as_ref() != object.values.get(at).and_then(Option::as_ref) {
+            let path = FieldPath::new(field.as_str());
+            ctx.txn()?.modify(id, path, values[at].clone())?;
         }
     }
     ensure_valid(ctx)

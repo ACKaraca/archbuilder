@@ -1334,7 +1334,7 @@ fn drag_edge(i: &Input<'_>, at: V2, id: ObjectId, edge: Edge) -> Option<Out> {
     let moved = item.with_edge(edge, put);
     let changed = |a: f64, b: f64| (a - b).abs() > 1.0e-9;
     let ghost = Slide {
-        item: moved.clone(),
+        item: moved,
         ..slide.clone()
     };
     let mut label = handle.at;
