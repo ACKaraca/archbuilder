@@ -274,10 +274,11 @@ impl Router {
                     .any(|w| near([w[0], w[1]], half + m.half + 0.005))
             })
             .count();
-        // The connectors beside this one need a little room for their own pipes.
+        // The other free connectors need a little room for their own pipes.
         let beside = others
             .iter()
-            .filter(|o| o.device == lead.device && o.index != lead.index)
+            .filter(|o| (o.device, o.index) != (lead.device, lead.index))
+            .filter(|o| goal != Goal::Device(o.device, o.index))
             .filter(|o| near([o.point, out_of(o, step(o))], half + o.size / 2.0 + 0.005))
             .count();
         (columns, runs + beside)
@@ -339,7 +340,9 @@ impl Router {
         let (low, high) = (a[2].min(b[2]), a[2].max(b[2]));
         for n in 1..=3 {
             let q = out_of(lead, f64::from(n) * step(lead));
-            for z in self.heights(lead, level) {
+            // As high as it goes up by itself, under the ceiling, needs no further bend.
+            let own = Some(q[2]).filter(|z| *z <= level + lead.domain.default_z() + 0.2);
+            for z in self.heights(lead, level).into_iter().chain(own) {
                 if z < low + 0.02 || z > high - 0.02 {
                     continue;
                 }

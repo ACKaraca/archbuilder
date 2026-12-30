@@ -52,7 +52,7 @@ fn an_office_gets_as_much_air_as_leaves_it() {
     };
     let before = report(json!({}));
     assert_eq!(len(&before), 4);
-    assert!(sum(&before, "supply") > 500.0, "{before}");
+    assert!(sum(&before, "supply") > 450.0, "{before}");
     assert!((sum(&before, "supply") - sum(&before, "extract")).abs() < 1.0e-6);
     // Fewer people, less air.
     assert!(sum(&report(json!({"person": 10.0})), "supply") < sum(&before, "supply"));

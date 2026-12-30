@@ -340,7 +340,8 @@ fn risers(
         for points in [
             vec![
                 vec![px, py, low - RISER_ENDS],
-                vec![px, py, high + RISER_ENDS],
+                // Two ducts cross at different heights.
+                vec![px, py, high + 2.0 * RISER_ENDS],
             ],
             vec![vec![x, y, z], vec![px, py, z]],
         ] {
