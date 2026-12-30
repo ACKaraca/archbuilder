@@ -135,6 +135,8 @@ pub const TYPED_WORDS: &[&str] = &[
     "bridges",
     "solar",
     "freeform",
+    "inplace",
+    "editinplace",
     "lateral",
     "keys",
     "details",
@@ -3816,6 +3818,8 @@ fn built_tabs() -> Vec<CommandTab> {
         },
     ];
     tabs.extend(selection_tabs(selection_tab()).map(|(_, tab)| tab));
+    // The last contextual tab comes to the front: a session goes before a selection.
+    tabs.push(ribbon::in_place_tab());
     tabs
 }
 
@@ -4366,6 +4370,10 @@ pub fn icons() -> Vec<(String, String)> {
         "mass-build",
         "mass-push",
         "mass-free",
+        "in-place",
+        "form-blend",
+        "form-sweep-blend",
+        "form-plane",
         "mass-wall",
         "mass-curtain",
         "body-draw",

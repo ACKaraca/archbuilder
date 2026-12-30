@@ -431,7 +431,7 @@ fn tops(snapshot: &arc_doc::Snapshot, objects: &[&arc_doc::Object]) -> Vec<f64> 
         .iter()
         .filter_map(|o| {
             let m = Mass::from_values(&o.values)?;
-            Some(mass::base(snapshot, o, &m) + m.height)
+            Some(mass::base(snapshot, o, &m) + m.extent().1)
         })
         .collect();
     tops.sort_by(f64::total_cmp);
@@ -657,6 +657,10 @@ fn push_side(ctx: &mut Context<'_>, p: PushSide) -> Result<SidePushed> {
         return Err(Error::new(codes::VALUE_INVALID));
     }
     let (object, mut mass, side) = side_at(ctx, p.at, p.mass, p.storey)?;
+    // A body modeled in place has no sides that go up from its outline.
+    if mass.body.is_some() {
+        return Err(Error::new(codes::MASS_NO_SIDE));
+    }
     let (a, b) = (
         mass.points[side],
         mass.points[(side + 1) % mass.points.len()],

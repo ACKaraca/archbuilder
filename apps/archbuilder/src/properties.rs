@@ -4451,6 +4451,7 @@ const KEPT: &[(&str, &str)] = &[
     (types::BEAM_SYSTEM, "frame"),
     (types::MASS, "pulls"),
     (types::MASS, "panels"),
+    (types::MASS, "body"),
     (types::WORK_ITEM, "analysis"),
     (types::PROJECT, "performance"),
     (types::PROJECT, "publishing"),
@@ -5530,6 +5531,11 @@ fn shown(
         }
         // A mass shows the floors inside its height and their area.
         types::MASS => {
+            // A body modeled in place is changed in its session; its height only says how high it is.
+            if types::text(&object.values, types::mass::BODY).is_some() {
+                let shape = ["height", "top_size", "top_turn", "top_x", "top_y", "belly"];
+                read_only.extend(shape.map(str::to_owned));
+            }
             let floors = archbuilder_model::mass::floors(snapshot, object).len();
             let gross = archbuilder_model::mass::gross_area(snapshot, object);
             let volume = archbuilder_model::mass::volume(snapshot, object).unwrap_or(0.0);

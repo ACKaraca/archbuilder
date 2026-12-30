@@ -113,6 +113,8 @@ mod hearth_window;
 mod heating_window;
 mod ifc_choice_window;
 mod ifc_data_window;
+pub mod in_place;
+mod in_place_window;
 pub mod insert_tool;
 pub mod interaction;
 pub mod issue_panel;

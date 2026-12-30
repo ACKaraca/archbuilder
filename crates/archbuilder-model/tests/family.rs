@@ -181,17 +181,15 @@ fn failures_name_the_form_and_edge_cases_are_refused() {
     named(&table(), "1400x800", "Width", 0.0, "top");
     named(&door(), "0900x2100", "FrameWidth", 0.5, "frame");
     named(&cabinet(), "600", "Width", 0.0, "carcass");
-    // A void that does not pass through the body is named too.
+    // A void that ends inside of the body is a niche: 48 x 30 x 10 cm of a 60 x 60 x 90 body.
     let mut c = cabinet();
     c.planes
         .iter_mut()
         .find(|p| p.key == "through_back")
         .unwrap()
         .offset = fm("Depth / 2");
-    let e = c.evaluate(Some("600"), &BTreeMap::new()).unwrap_err();
-    assert!(
-        matches!(e.arguments().get("form"), Some(arc_base::error::Value::Text(f)) if f == "notch")
-    );
+    let niche = c.evaluate(Some("600"), &BTreeMap::new()).unwrap();
+    assert!((niche.volume - (0.324 - 0.0144)).abs() < 1e-9);
     // An unknown type.
     assert_eq!(
         code(table().evaluate(Some("none"), &BTreeMap::new())),

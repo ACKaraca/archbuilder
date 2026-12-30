@@ -778,6 +778,14 @@ fn rooms_deps(snapshot: &Snapshot, storey: ObjectId) -> crate::cleanup::Deps {
     let mut deps = crate::cleanup::storey_deps(snapshot, storey, false);
     deps.extend(spatial::children(snapshot, ROOM, storey));
     deps.extend(spatial::children(snapshot, types::SEPARATION, storey));
+    // Walls modeled in place bound rooms too, with what their bodies are read from.
+    let free = crate::in_place::free_walls(snapshot, storey);
+    if !free.is_empty() {
+        deps.extend(free);
+        deps.extend(spatial::objects(snapshot, types::FAMILY));
+        deps.extend(spatial::objects(snapshot, types::FAMILY_TYPE));
+        deps.extend(spatial::objects(snapshot, types::VARIABLE));
+    }
     deps.extend(spatial::objects(snapshot, types::STOREY));
     deps.extend(spatial::objects(snapshot, types::LEVEL));
     deps

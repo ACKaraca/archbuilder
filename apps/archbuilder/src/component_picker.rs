@@ -194,7 +194,9 @@ pub fn entries(snapshot: &Snapshot, turkish: bool, query: &str, kind: Kind) -> V
         .filter_map(|t| {
             let f = families.iter().find(|f| f.record == t.family)?;
             let hidden = f.definition().is_ok_and(|d| {
+                // One element's own family is not placed again.
                 d.header.category == Category::Profile
+                    || archbuilder_model::in_place::is_own(&d)
                     || !of_kind(f.family, !d.connectors.is_empty())
             });
             (!hidden).then(|| Entry {

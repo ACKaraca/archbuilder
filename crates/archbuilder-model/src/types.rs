@@ -2439,6 +2439,8 @@ pub mod mass {
     pub const PANELS: usize = PINNED + 9;
     /// The design option it belongs to.
     pub const OPTION: usize = PINNED + 10;
+    /// The forms of a body made in place, as text ([`crate::mass::Mass::body`]).
+    pub const BODY: usize = PINNED + 11;
 }
 
 /// Field positions of `archbuilder.body_join`.
@@ -5480,6 +5482,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             crate::mass::late_fields(),
             crate::mass::free_fields(),
             vec![option_ref(crate::design_option::FIELD, OPTION)],
+            crate::mass::body_field(),
         ],
         CIRCUIT => vec![vec![
             text_field("curve", 1),
@@ -6164,6 +6167,7 @@ mod tests {
                     ("pulls", mass::PULLS),
                     ("panels", mass::PANELS),
                     ("option", mass::OPTION),
+                    ("body", mass::BODY),
                 ],
             ),
             (

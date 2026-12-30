@@ -378,6 +378,10 @@ pub fn outside_discipline(snapshot: &Snapshot, discipline: &str) -> BTreeSet<Obj
                     | Family::LightingDevice
                     | Family::DataDevice
                     | Family::FireAlarmDevice
+                    | Family::CableFitting
+                    | Family::CommunicationDevice
+                    | Family::SecurityDevice
+                    | Family::AudioVisualDevice
             );
             let mechanical = matches!(
                 category,
@@ -386,6 +390,10 @@ pub fn outside_discipline(snapshot: &Snapshot, discipline: &str) -> BTreeSet<Obj
                     | Family::DuctAccessory
                     | Family::PipeAccessory
                     | Family::Sprinkler
+                    | Family::DuctFitting
+                    | Family::PipeFitting
+                    | Family::PlumbingEquipment
+                    | Family::ControlDevice
             );
             match discipline {
                 "site" => !crate::family::library::is_outdoor(family),

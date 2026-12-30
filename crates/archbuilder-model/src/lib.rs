@@ -137,6 +137,7 @@ pub mod headroom;
 pub mod health;
 pub mod hold;
 pub mod hourly;
+pub mod in_place;
 pub mod insert;
 pub mod insulation;
 pub mod isometric;

@@ -233,7 +233,7 @@ impl Frame {
     }
 
     /// The screen offset in pixels (x right, y down) from `p` to where `ray` passes it.
-    fn offset(&self, ray: &Ray, p: V3) -> V2 {
+    pub(crate) fn offset(&self, ray: &Ray, p: V3) -> V2 {
         let (o, d) = *ray;
         let along = dot3(d, self.forward);
         if along.abs() < 1.0e-12 {

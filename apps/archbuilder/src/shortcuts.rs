@@ -195,6 +195,14 @@ pub mod ui {
     pub const LATERAL: &str = "archbuilder.structure.lateral_window";
     /// Opens or closes the window of free forms.
     pub const FREE: &str = "archbuilder.view.free_window";
+    /// Opens or closes the dialog that starts an element modeled in place.
+    pub const IN_PLACE: &str = "archbuilder.view.in_place";
+    /// Starts a session for a new element: its `name` and `category`.
+    pub const IN_PLACE_START: &str = "archbuilder.view.in_place_start";
+    /// Opens a session on an element modeled in place: the `element`, else the selected one.
+    pub const IN_PLACE_EDIT: &str = "archbuilder.view.in_place_edit";
+    /// Does a word of the open session: `do`.
+    pub const IN_PLACE_DO: &str = "archbuilder.view.in_place_do";
     /// Opens or closes the window of the solar panels.
     pub const SOLAR: &str = "archbuilder.view.solar_window";
     /// Opens or closes the window of cold, damp and noise.

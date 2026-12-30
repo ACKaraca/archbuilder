@@ -86,6 +86,7 @@ fn windows(ui: &Ui, cx: &mut PanelContext<'_>) {
     crate::envelope_window::show(ui, cx);
     crate::solar_window::show(ui, cx);
     crate::free_window::show(ui, cx);
+    crate::in_place_window::show(ui, cx);
     crate::lateral_window::show(ui, cx);
     crate::drainage_window::show(ui, cx);
     crate::fire_water_window::show(ui, cx);

@@ -1,6 +1,6 @@
 //! The family evaluator (ADR 0009, section 3): a definition, a type and instance values become
-//! parameter values, reference plane positions, closed solids (extrusions with prism voids
-//! subtracted), symbolic geometry and reporting values, all in the family's own frame and
+//! parameter values, reference plane positions, closed solids (joined where they belong together,
+//! voids subtracted), symbolic geometry and reporting values, all in the family's own frame and
 //! derived: nothing here is stored.
 //!
 //! Evaluation order: type-scope parameters, then instance-scope parameters, reference planes,
@@ -17,8 +17,10 @@ use std::sync::Arc;
 use arc_base::math::{Matrix4, Point3, Transform3, Vector3};
 use arc_base::{Error, Limits, ObjectId, Result, Tolerance};
 use arc_geom::{FaceTag, PlaneFrame, Polyhedron, PrismTool, extrude};
+use arc_mesh::boolean::BooleanOp;
 use arc_solve::{Functions, Value as SolveValue};
 
+use super::combine::combined;
 use super::def::{
     ArrayDef, ArrayKind, Axis, Definition, Detail, FormKind, NestedUse, Role, Scope, SymbolKind,
     Version, Vertex, ViewKind, Visibility, limits as def_limits, origin_key,
@@ -295,6 +297,53 @@ impl Run<'_> {
         Ok((flattened(&points, &bulges, p.open), p.open, p.axis))
     }
 
+    /// The number `s` of a form, 0 without one.
+    fn of_form(&mut self, s: Option<&Stored>, data: DataType, form: &str) -> Result<Option<f64>> {
+        s.map(|s| self.length_of(Some(s), data, form)).transpose()
+    }
+
+    /// The closed outlines `keys` of the form `owner`, arcs in straight pieces.
+    fn outlines(
+        &mut self,
+        def: &Definition,
+        keys: &[String],
+        planes: &BTreeMap<String, f64>,
+        owner: &str,
+    ) -> Result<Vec<Vec<[f64; 2]>>> {
+        keys.iter()
+            .map(|k| {
+                self.flat(def, k, planes, owner)
+                    .map(|(points, _, _)| points)
+            })
+            .collect()
+    }
+
+    /// The body of the form `f` where it lies in the family, how far it goes along its axis and
+    /// what a void of it cuts with.
+    #[allow(clippy::type_complexity, reason = "its callers take it apart")]
+    fn body(
+        &mut self,
+        def: &Definition,
+        f: &super::def::FormDef,
+        planes: &BTreeMap<String, f64>,
+    ) -> Result<(Polyhedron, f64, Option<(arc_geom::Region, PlaneFrame)>)> {
+        let (solid, height, prism) = match &f.path {
+            Some(path) => (self.swept(def, f, path, planes)?, 1.0, None),
+            None => self.extruded(def, f, planes)?,
+        };
+        let solid = match &f.frame {
+            Some(m) => solid
+                .transformed(
+                    &to_transform(&matrix_of(m)),
+                    &Tolerance::DEFAULT,
+                    &Limits::DEFAULT,
+                )
+                .map_err(|e| failed_in(&f.key, &e))?,
+            None => solid,
+        };
+        Ok((solid, height, prism))
+    }
+
     /// The body of a form that extrudes or turns its profile, how far it goes and what a void of
     /// it cuts with.
     #[allow(clippy::type_complexity, reason = "one caller takes it apart")]
@@ -309,13 +358,22 @@ impl Run<'_> {
             return Err(form_failed(&f.key, "profile"));
         };
         let (points, bulges) = self.loop_of(&profile.vertices, planes, &f.key, false)?;
+        let (mut loops, mut arcs) = (vec![points], vec![bulges]);
+        for key in &f.holes {
+            let hole = def.profiles.iter().find(|p| p.key == *key);
+            let hole = hole.ok_or_else(|| form_failed(&f.key, "profile"))?;
+            let (points, bulges) = self.loop_of(&hole.vertices, planes, &f.key, false)?;
+            loops.push(points);
+            arcs.push(bulges);
+        }
         let region = Boundary {
-            loops: vec![points],
-            bulges: vec![bulges],
+            loops,
+            bulges: arcs,
         }
         .region()
         .map_err(|e| failed_in(&f.key, &e))?;
-        let from = self.plane(&f.from, planes);
+        let begin = self.of_form(f.start.as_ref(), DataType::Length, &f.key)?;
+        let from = self.plane(&f.from, planes) + begin.unwrap_or(0.0);
         let height = match (&f.to, &f.depth) {
             // Only the outline is read from it.
             (None, None) if f.turned => 1.0,
@@ -326,25 +384,53 @@ impl Run<'_> {
         let origin = Point3::origin() + axis_vector(profile.axis) * from;
         let frame = PlaneFrame::new(origin, axis_vector(u), axis_vector(v), &tolerance)
             .map_err(|e| failed_in(&f.key, &e))?;
+        // A twisted form and one with two ends still check their outline here.
         let solid = extrude(&region, &frame, height, CHORD, &tolerance, &limits)
             .map_err(|e| failed_in(&f.key, &e))?;
-        let solid = if f.turned {
-            super::shape::turned(&solid, profile.axis)
-                .ok_or_else(|| form_failed(&f.key, "axis"))?
-                .map_err(|e| failed_in(&f.key, &e))?
-        } else if let Some(taper) = &f.taper {
-            let size = match self.eval(taper, DataType::Number) {
-                Ok(Evaluated::Number(n)) => n,
+        let taper = match &f.taper {
+            None => None,
+            Some(taper) => match self.eval(taper, DataType::Number) {
+                Ok(Evaluated::Number(n)) => Some(n),
                 Ok(_) => return Err(form_failed(&f.key, "taper")),
                 Err(e) => return Err(e.with_arg("form", f.key.as_str())),
+            },
+        };
+        let solid = if f.turned {
+            let start = self.of_form(f.angle_from.as_ref(), DataType::Angle, &f.key)?;
+            let angle = self.of_form(f.angle.as_ref(), DataType::Angle, &f.key)?;
+            super::shape::turned(&solid, profile.axis, start.unwrap_or(0.0), angle)
+                .ok_or_else(|| form_failed(&f.key, "axis"))?
+                .map_err(|e| failed_in(&f.key, &e))?
+        } else if f.twist.is_some() || f.end_profile.is_some() {
+            let twist = self.of_form(f.twist.as_ref(), DataType::Angle, &f.key)?;
+            let keys = [std::slice::from_ref(&f.profile), &f.holes].concat();
+            let loops = self.outlines(def, &keys, planes, &f.key)?;
+            let end = match &f.end_profile {
+                Some(key) => {
+                    let end = self.flat(def, key, planes, &f.key)?.0;
+                    Boundary::polygons(vec![end.clone()])
+                        .region()
+                        .map_err(|e| failed_in(&f.key, &e))?;
+                    Some(end)
+                }
+                None => None,
             };
+            let change = super::shape::Change {
+                taper,
+                twist: twist.unwrap_or(0.0),
+                end,
+            };
+            super::shape::drawn_out(loops, profile.axis, (from, from + height), &change)
+                .map_err(|reason| form_failed(&f.key, reason))?
+                .map_err(|e| failed_in(&f.key, &e))?
+        } else if let Some(size) = taper {
             super::shape::tapered(&solid, profile.axis, from + height, size)
                 .ok_or_else(|| form_failed(&f.key, "taper"))?
                 .map_err(|e| failed_in(&f.key, &e))?
         } else {
             solid
         };
-        Ok((solid, height, Some((region, frame))))
+        Ok((solid, height, f.is_plain().then_some((region, frame))))
     }
 
     /// The body of a form that carries its profile along the path `path`.
@@ -355,17 +441,48 @@ impl Run<'_> {
         path: &str,
         planes: &BTreeMap<String, f64>,
     ) -> Result<Polyhedron> {
-        let (mut section, _, axis) = self.flat(def, &f.profile, planes, &f.key)?;
+        let (section, _, across) = self.flat(def, &f.profile, planes, &f.key)?;
         // The first coordinate of a plane across the y axis goes up.
-        if axis == Axis::Y {
-            for p in &mut section {
-                p.swap(0, 1);
+        let upright = |mut points: Vec<[f64; 2]>| {
+            if across == Axis::Y {
+                for p in &mut points {
+                    p.swap(0, 1);
+                }
             }
-        }
+            points
+        };
+        let section = upright(section);
         let (points, open, axis) = self.flat(def, path, planes, &f.key)?;
         let level = self.plane(&f.from, planes);
-        super::shape::swept(&section, (&points, open), axis, level)
-            .ok_or_else(|| form_failed(&f.key, "path"))?
+        if f.frame.is_none() && f.holes.is_empty() && f.end_profile.is_none() && f.rise.is_none() {
+            return super::shape::swept(&section, (&points, open), axis, level)
+                .ok_or_else(|| form_failed(&f.key, "path"))?
+                .map_err(|e| failed_in(&f.key, &e));
+        }
+        let holes = self.outlines(def, &f.holes, planes, &f.key)?;
+        let holes: Vec<_> = holes.into_iter().map(&upright).collect();
+        // The section and its holes together say whether they cross.
+        Boundary::polygons([std::slice::from_ref(&section), &holes].concat())
+            .region()
+            .map_err(|e| failed_in(&f.key, &e))?;
+        let end = match &f.end_profile {
+            Some(key) => {
+                let end = upright(self.flat(def, key, planes, &f.key)?.0);
+                Boundary::polygons(vec![end.clone()])
+                    .region()
+                    .map_err(|e| failed_in(&f.key, &e))?;
+                Some(end)
+            }
+            None => None,
+        };
+        let rise = self.of_form(f.rise.as_ref(), DataType::Length, &f.key)?;
+        let carry = super::shape::Carry {
+            holes,
+            end,
+            rise: rise.unwrap_or(0.0),
+        };
+        super::shape::carried(&section, (&points, open), axis, level, &carry)
+            .map_err(|reason| form_failed(&f.key, reason))?
             .map_err(|e| failed_in(&f.key, &e))
     }
 
@@ -390,6 +507,70 @@ impl Run<'_> {
 }
 
 type Matrix = [[f64; 4]; 4];
+
+/// The rows of the matrix that takes a form to its place in the family.
+fn matrix_of(m: &super::def::FormFrame) -> Matrix {
+    let row = |k: usize| [m.x[k], m.y[k], m.z[k], m.at[k]];
+    [row(0), row(1), row(2), [0.0, 0.0, 0.0, 1.0]]
+}
+
+/// Whether the boxes of two solids overlap by more than `small`.
+fn overlap(a: &Polyhedron, b: &Polyhedron, small: f64) -> bool {
+    let (a, b) = (a.bounding_box(), b.bounding_box());
+    (0..3).all(|i| a.min()[i] < b.max()[i] - small && b.min()[i] < a.max()[i] - small)
+}
+
+/// The body of the void `n` with the faces it leaves in what it cuts named after it.
+fn as_opening(body: &Polyhedron, n: usize) -> Result<Polyhedron> {
+    let opening = u32::try_from(n).unwrap_or(u32::MAX);
+    let faces = body
+        .faces()
+        .iter()
+        .map(|f| {
+            let (curve, facet) = match f.tag {
+                FaceTag::Side { curve, facet, .. } => (curve, facet),
+                FaceTag::Top => (u32::MAX, 1),
+                _ => (u32::MAX, 0),
+            };
+            f.clone().with_tag(FaceTag::OpeningWall {
+                opening,
+                curve,
+                facet,
+            })
+        })
+        .collect();
+    Polyhedron::new(
+        body.vertices().to_vec(),
+        faces,
+        &Tolerance::DEFAULT,
+        &Limits::DEFAULT,
+    )
+}
+
+/// An evaluated solid: its key, its body, whether it goes along its axis, and its form.
+type SolidOf<'a> = (String, Polyhedron, bool, &'a super::def::FormDef);
+
+/// `solids` with those of one word joined into the first of them.
+fn joined(solids: Vec<SolidOf<'_>>) -> Result<Vec<SolidOf<'_>>> {
+    let mut out: Vec<SolidOf<'_>> = Vec::with_capacity(solids.len());
+    for one in solids {
+        let first = one
+            .3
+            .joined
+            .as_ref()
+            .and_then(|word| out.iter_mut().find(|o| o.3.joined.as_ref() == Some(word)));
+        match first {
+            Some(o) => {
+                // Bodies that only lie apart stay two shells of one solid.
+                o.1 = combined(&o.1, &one.1, BooleanOp::Union)
+                    .map_err(|e| form_failed(&one.0, e.code()))?
+                    .ok_or_else(|| form_failed(&one.0, "no_material"))?;
+            }
+            None => out.push(one),
+        }
+    }
+    Ok(out)
+}
 
 /// The corners of a loop, its arcs in straight pieces; an open one ends at its last point.
 fn flattened(points: &[[f64; 2]], bulges: &[f64], open: bool) -> Vec<[f64; 2]> {
@@ -578,14 +759,14 @@ pub fn evaluate(def: &Definition, inputs: &Inputs<'_>) -> Result<Evaluation> {
     evaluate_in(def, inputs, &mut shared)
 }
 
-#[allow(
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    reason = "one pass over the parts of a definition, in order"
-)]
-fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Result<Evaluation> {
-    let tolerance = Tolerance::DEFAULT;
-    let limits = Limits::DEFAULT;
+/// The values of the parameters and the positions of the reference planes, and the run that goes on
+/// from them.
+#[allow(clippy::type_complexity, reason = "its callers take it apart")]
+fn begin<'a>(
+    def: &Definition,
+    inputs: &Inputs<'a>,
+    spent: usize,
+) -> Result<(Run<'a>, BTreeMap<String, Evaluated>, BTreeMap<String, f64>)> {
     let ty = match inputs.type_name {
         None => None,
         Some(n) => Some(
@@ -598,7 +779,7 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
         names: BTreeMap::new(),
         variables: inputs.variables,
         functions: super::table::functions(&def.tables)?,
-        spent: ctx.spent,
+        spent,
     };
     let mut values: BTreeMap<String, Evaluated> = BTreeMap::new();
     // Parameters: type scope reads variables only; instance scope also reads the type's.
@@ -667,33 +848,171 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
         };
         planes.insert(p.key.clone(), v);
     }
+    Ok((run, values, planes))
+}
+
+/// The outline of a profile with its arcs, as the values of the parameters give it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Outline {
+    /// The corners.
+    pub points: Vec<[f64; 2]>,
+    /// The bulge of the edge that starts at each.
+    pub bulges: Vec<f64>,
+    /// Whether the last corner does not go on to the first.
+    pub open: bool,
+}
+
+impl Outline {
+    /// The corners with the arcs in straight pieces.
+    #[must_use]
+    pub fn flat(&self) -> Vec<[f64; 2]> {
+        flattened(&self.points, &self.bulges, self.open)
+    }
+}
+
+/// The body of one form by itself: nothing is cut from it and it is joined to nothing.
+#[derive(Debug, Clone)]
+pub struct Body {
+    /// The form's key.
+    pub form: String,
+    /// Solid or void.
+    pub kind: FormKind,
+    /// The body, in the family's frame.
+    pub solid: Polyhedron,
+}
+
+/// The bodies of the forms of `def`, each by itself and without the copies of arrays, as its first
+/// type gives them.
+///
+/// # Errors
+/// As [`evaluate`], for the parameters, planes and forms.
+pub fn bodies(def: &Definition) -> Result<Vec<Body>> {
+    let mut read = Reading::of(def)?;
+    def.forms
+        .iter()
+        .map(|f| {
+            let (solid, ..) = read.run.body(def, f, &read.planes)?;
+            Ok(Body {
+                form: f.key.clone(),
+                kind: f.kind,
+                solid,
+            })
+        })
+        .collect()
+}
+
+/// The solids of `def`, joined and cut, as its first type gives them.
+///
+/// # Errors
+/// As [`evaluate`].
+pub fn solids(def: &Definition) -> Result<Vec<FormSolid>> {
+    let inputs = Inputs {
+        type_name: def.types.first().map(|t| t.name.as_str()),
+        instance: &BTreeMap::new(),
+        variables: &|_| None,
+        children: &|_, _| None,
+    };
+    evaluate(def, &inputs).map(|e| e.solids)
+}
+
+/// The numbers behind the formulas of a definition, for whoever edits its forms by hand: those of
+/// its first type.
+pub struct Reading<'a> {
+    def: &'a Definition,
+    run: Run<'a>,
+    planes: BTreeMap<String, f64>,
+}
+
+impl<'a> Reading<'a> {
+    /// Reads `def`.
+    ///
+    /// # Errors
+    /// The errors of the parameters and planes, as [`evaluate`].
+    pub fn of(def: &'a Definition) -> Result<Self> {
+        let none = BTreeMap::new();
+        let inputs = Inputs {
+            type_name: def.types.first().map(|t| t.name.as_str()),
+            instance: &none,
+            variables: &|_| None,
+            children: &|_, _| None,
+        };
+        let (run, _, planes) = begin(def, &inputs, 0)?;
+        Ok(Self {
+            def,
+            run: Run {
+                names: run.names,
+                variables: &|_| None,
+                functions: run.functions,
+                spent: run.spent,
+            },
+            planes,
+        })
+    }
+
+    /// The outline of the profile `key`.
+    ///
+    /// # Errors
+    /// `ab.family.form_failed` for a profile that is not there or does not evaluate.
+    pub fn outline(&mut self, key: &str) -> Result<Outline> {
+        let profile = self.def.profiles.iter().find(|p| p.key == key);
+        let profile = profile.ok_or_else(|| form_failed(key, "profile"))?;
+        let (points, bulges) =
+            self.run
+                .loop_of(&profile.vertices, &self.planes, key, profile.open)?;
+        Ok(Outline {
+            points,
+            bulges,
+            open: profile.open,
+        })
+    }
+
+    /// The number `value`, `or` without one.
+    ///
+    /// # Errors
+    /// The errors of the formula.
+    pub fn number(&mut self, value: Option<&Stored>, data: DataType, or: f64) -> Result<f64> {
+        value.map_or(Ok(or), |v| self.run.length_of(Some(v), data, ""))
+    }
+
+    /// Where the reference plane `key` lies along its axis.
+    #[must_use]
+    pub fn plane(&self, key: &str) -> f64 {
+        self.run.plane(key, &self.planes)
+    }
+}
+
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "one pass over the parts of a definition, in order"
+)]
+fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Result<Evaluation> {
+    let tolerance = Tolerance::DEFAULT;
+    let limits = Limits::DEFAULT;
+    let (mut run, mut values, planes) = begin(def, inputs, ctx.spent)?;
     // Forms.
-    struct Void {
+    struct Void<'a> {
         key: String,
-        region: arc_geom::Region,
-        frame: PlaneFrame,
-        start: f64,
-        end: f64,
-        bounds: arc_geom::Aabb3,
+        /// What a prism between two planes cuts with: its region, its frame, its start and end.
+        prism: Option<(arc_geom::Region, PlaneFrame, f64, f64)>,
+        body: Polyhedron,
+        form: &'a super::def::FormDef,
     }
     // The outline of each plain prism: a void beside one, though within its box, does not cut it.
     let mut outlines: BTreeMap<String, (Axis, Vec<[f64; 2]>)> = BTreeMap::new();
     let mut solids: Vec<(String, Polyhedron, bool, &super::def::FormDef)> = Vec::new();
-    let mut voids: Vec<Void> = Vec::new();
+    let mut voids: Vec<Void<'_>> = Vec::new();
     let mut host_cuts: Vec<HostCut> = Vec::new();
     let mut ordered: Vec<&super::def::FormDef> = def.forms.iter().collect();
     ordered.sort_by(|a, b| a.key.cmp(&b.key));
     for f in ordered {
-        let (solid, height, prism) = match &f.path {
-            Some(path) => (run.swept(def, f, path, &planes)?, 1.0, None),
-            None => run.extruded(def, f, &planes)?,
-        };
+        let (solid, height, prism) = run.body(def, f, &planes)?;
         let layout = match def.arrays.iter().find(|a| a.target == f.key) {
             Some(a) => Some(run.layout(a, &f.key)?),
             None => None,
         };
         let count = layout.as_ref().map_or(1, |l| l.count);
-        if f.path.is_none() && !f.turned && f.taper.is_none() && layout.is_none() {
+        if f.is_plain() && layout.is_none() {
             let (points, _, axis) = run.flat(def, &f.profile, &planes, &f.key)?;
             outlines.insert(f.key.clone(), (axis, points));
         }
@@ -724,57 +1043,67 @@ fn evaluate_in(def: &Definition, inputs: &Inputs<'_>, ctx: &mut Shared) -> Resul
                     });
                 }
                 FormKind::Void => {
-                    let Some((region, frame)) = &prism else {
-                        return Err(form_failed(&f.key, "path"));
+                    // An array turns no prism, so a moved one keeps the directions of its frame.
+                    let prism = match &prism {
+                        Some((region, frame)) => {
+                            let at = frame.origin();
+                            let moved = PlaneFrame::new(
+                                Point3::new(at.x + m[0][3], at.y + m[1][3], at.z + m[2][3]),
+                                frame.u(),
+                                frame.v(),
+                                &tolerance,
+                            )
+                            .map_err(|e| failed_in(&f.key, &e))?;
+                            Some((region.clone(), moved, height.min(0.0), height.max(0.0)))
+                        }
+                        None => None,
                     };
-                    let at = frame.origin();
-                    let moved = PlaneFrame::new(
-                        Point3::new(at.x + m[0][3], at.y + m[1][3], at.z + m[2][3]),
-                        frame.u(),
-                        frame.v(),
-                        &tolerance,
-                    )
-                    .map_err(|e| failed_in(&f.key, &e))?;
                     voids.push(Void {
                         key,
-                        region: region.clone(),
-                        frame: moved,
-                        start: height.min(0.0),
-                        end: height.max(0.0),
-                        bounds: copy.bounding_box(),
+                        prism,
+                        body: copy,
+                        form: f,
                     });
                 }
             }
         }
     }
+    let solids = joined(solids)?;
     let void_keys: Vec<String> = voids.iter().map(|v| v.key.clone()).collect();
     let mut out_solids = Vec::new();
     for (key, mut solid, forward, form) in solids {
         for (n, v) in voids.iter().enumerate() {
-            let (a, b) = (solid.bounding_box(), v.bounds);
-            let overlaps = (0..3).all(|i| {
-                a.min()[i] < b.max()[i] - tolerance.linear
-                    && b.min()[i] < a.max()[i] - tolerance.linear
-            });
             let beside = match (outlines.get(&key), outlines.get(&v.key)) {
                 (Some((a, p)), Some((b, q))) => a == b && loops_apart(p, q),
                 _ => false,
             };
-            if !overlaps || beside {
+            if beside
+                || v.form.spares.contains(&form.key)
+                || !overlap(&solid, &v.body, tolerance.linear)
+            {
                 continue;
             }
-            let tool = PrismTool {
-                profile: &v.region,
-                frame: v.frame,
-                start: v.start,
-                end: v.end,
-                chord: CHORD,
-                opening: u32::try_from(n).unwrap_or(u32::MAX),
-                allow_split: true,
+            let through = v.prism.as_ref().map(|(region, frame, start, end)| {
+                let tool = PrismTool {
+                    profile: region,
+                    frame: *frame,
+                    start: *start,
+                    end: *end,
+                    chord: CHORD,
+                    opening: u32::try_from(n).unwrap_or(u32::MAX),
+                    allow_split: true,
+                };
+                solid.subtract_prism(&tool, &tolerance, &limits)
+            });
+            solid = if let Some(Ok(cut)) = through {
+                cut
+            } else {
+                // What does not go through from face to face: a niche, a slanted or a round one.
+                let tool = as_opening(&v.body, n).map_err(|e| form_failed(&v.key, e.code()))?;
+                combined(&solid, &tool, BooleanOp::Difference)
+                    .map_err(|e| form_failed(&v.key, e.code()))?
+                    .ok_or_else(|| form_failed(&key, "no_material"))?
             };
-            solid = solid
-                .subtract_prism(&tool, &tolerance, &limits)
-                .map_err(|e| form_failed(&v.key, e.code()))?;
         }
         if solid.volume() <= tolerance.linear.powi(3) {
             return Err(form_failed(&key, "no_material"));

@@ -112,9 +112,7 @@ fn form(key: &str, kind: FormKind, profile: &str, from: &str, to: &str) -> FormD
         subcategory: String::new(),
         visibility: Visibility::default(),
         cut_host: false,
-        taper: None,
-        turned: false,
-        path: None,
+        ..FormDef::default()
     }
 }
 

@@ -19,6 +19,7 @@ mod corners;
 mod film;
 mod geometry;
 mod habits;
+mod in_place;
 pub(crate) use habits::select_intent;
 mod outcome;
 mod sketch;
@@ -1135,6 +1136,8 @@ pub struct WallInteraction {
     outline_box: OutlineBox,
     /// The boundary sketch of a floor while it is open.
     sketching: Option<crate::floor_sketch::FloorSketch>,
+    /// What is shown of the session of an element modeled in place.
+    in_place: in_place::InPlace,
     /// Whether the sketch passes the checks of a floor, for its color.
     sketch_valid: bool,
     /// The modify tool: move, copy, rotate and mirror.
@@ -1305,6 +1308,7 @@ impl WallInteraction {
             floors: FloorTool::new(),
             outline_box: OutlineBox::default(),
             sketching: None,
+            in_place: in_place::InPlace::default(),
             sketch_valid: true,
             modify: ModifyTool::new(),
             rooms: RoomTool::new(),
@@ -2511,7 +2515,7 @@ impl Interaction for WallInteraction {
         if event.kind != PointerKind::Move {
             self.habits.swallow_enter = None;
         }
-        if event.kind == PointerKind::DoubleClick {
+        if event.kind == PointerKind::DoubleClick && !self.in_place.open {
             self.double_click(cx, event);
             return false;
         }
@@ -2542,6 +2546,12 @@ impl Interaction for WallInteraction {
         // Undo steps back inside a running command and cancels it at its first prompt.
         command == arc_app::commands::EDIT_UNDO
             || command == crate::shortcuts::ui::NUDGE
+            || self.in_place.open
+                && [
+                    arc_app::commands::EDIT_REDO,
+                    arc_app::commands::SELECT_CLEAR,
+                ]
+                .contains(&command)
             || command == crate::shortcuts::ui::NEXT_SNAP
             // Escape during a drag or a box ends it, and closes the offer, keeping the selection.
             || command == arc_app::commands::SELECT_CLEAR
@@ -2559,6 +2569,11 @@ impl Interaction for WallInteraction {
             return KeyReply::Consumed;
         }
         self.habit_key(cx, input)
+    }
+
+    fn closing(&mut self, cx: &InteractionContext<'_>) {
+        // What was not finished goes with its tab.
+        crate::in_place::close(cx.tab());
     }
 
     fn context_menu(&self, cx: &InteractionContext<'_>) -> Vec<ContextEntry> {
@@ -2605,6 +2620,7 @@ impl Interaction for WallInteraction {
             cx.ask_panel(crate::COMMAND_LINE);
         }
         self.habit_frame(cx);
+        self.in_place_frame(cx);
         self.film_frame(cx);
         SHOWN_3D.set(self.habits.shown_3d);
         TEMPORARY.set((self.habits.vis.active(), self.habits.reveal));
@@ -2694,6 +2710,9 @@ impl Interaction for WallInteraction {
             }
             cx.ask(intent);
             return Ok(());
+        }
+        if let Some(result) = self.in_place_line(cx, &action) {
+            return result;
         }
         // Escape ends a walk that plays or a video that is being saved before anything else.
         let escape = match &action {
@@ -3170,6 +3189,7 @@ impl Interaction for WallInteraction {
                 .chain(self.insert_overlays())
                 .chain(self.floor_overlays())
                 .chain(self.sketch_overlays())
+                .chain(self.in_place_overlays())
                 .chain(self.room_hover.iter().cloned())
                 .chain(self.plane_overlays.iter().cloned())
                 .chain(crate::face_tool::overlays())
@@ -3208,6 +3228,7 @@ impl Interaction for WallInteraction {
             .or_else(|| self.attach_prompt())
             .or_else(|| self.geometry_prompt())
             .or_else(|| self.sketch_prompt())
+            .or_else(|| self.in_place_prompt())
             .map(|p| self.with_point_format(p));
         let mut options = keyword_controls(prompt.as_ref());
         let display = self
@@ -3317,7 +3338,8 @@ impl Interaction for WallInteraction {
                 && !self.datums.running()
                 && self.annotate.mode().is_none()
                 && !self.modify.running()
-                && self.sketching.is_none(),
+                && self.sketching.is_none()
+                && !self.in_place.open,
             // A chain of walls or of copies says once when it ends, not after each wall or copy.
             reports_results: self.just_reported
                 || self.tool.chain().is_some_and(|c| c.walls > 0)
@@ -3452,7 +3474,9 @@ impl WallInteraction {
         self.side_point = event
             .model
             .filter(|m| side.is_some_and(|p| (m - p.origin).dot(&p.normal).abs() < 1.0e-6));
-        if let Some(taken) = self.side_annotate(cx, event) {
+        if !self.in_place.open
+            && let Some(taken) = self.side_annotate(cx, event)
+        {
             return taken;
         }
         if self.ask_for_plane(cx, event) {
@@ -3474,6 +3498,11 @@ impl WallInteraction {
         });
         self.refresh_highlight(cx);
         self.update_view(cx, Some(event));
+        if self.in_place.open {
+            // A point on the plane of a section or elevation is as good for a ray.
+            let model = event.model.or(self.side_point);
+            return self.in_place_pointer(cx, &PointerEvent { model, ..*event });
+        }
         if self.sketching.is_some() {
             return self.sketch_pointer(cx, event);
         }
@@ -3931,6 +3960,7 @@ impl WallInteraction {
             || self.annotate.mode().is_some()
             || self.modify.running()
             || self.sketching.is_some()
+            || self.in_place.open
     }
 
     /// The camera as direct manipulation reads it.
@@ -5723,6 +5753,7 @@ impl WallInteraction {
             || self.matching.is_some()
             || self.attaching.is_some()
             || self.sketching.is_some()
+            || self.in_place.open
             || self.geometry.running()
     }
 
