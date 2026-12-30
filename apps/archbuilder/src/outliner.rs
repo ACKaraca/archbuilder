@@ -237,7 +237,8 @@ enum Grouping {
     /// The new group of a view.
     New(ObjectId, String),
     /// The new name of a group.
-    Rename(String, String),
+    /// The branch it was asked in (a group may stand in several), the group and the text.
+    Rename(&'static str, String, String),
 }
 
 fn say(localize: &dyn Localize, message: &Message) -> String {
@@ -699,12 +700,17 @@ impl OutlinerPanel {
                 if !BROWSER_GROUPS.contains(&group.as_str()) {
                     r.context_menu(|ui| {
                         if ui.button(say(cx.localize, &RENAME_GROUP)).clicked() {
-                            self.grouping = Some(Grouping::Rename(group.clone(), group.clone()));
+                            self.grouping = Some(Grouping::Rename(
+                                message.message_id,
+                                group.clone(),
+                                group.clone(),
+                            ));
                             ui.close();
                         }
                     });
                 }
-                if let Some(Grouping::Rename(from, text)) = self.grouping.as_mut()
+                if let Some(Grouping::Rename(branch, from, text)) = self.grouping.as_mut()
+                    && *branch == message.message_id
                     && *from == group
                     && rename_field(ui, 2, text)
                 {

@@ -7228,7 +7228,9 @@ impl Panel for PropertiesPanel {
                 });
             });
         });
-        if let Some(run) = running.filter(|_| !self.switched.1) {
+        // The switch holds only while there is a view to switch to.
+        let view_shown = self.switched.1 && second.is_some();
+        if let Some(run) = running.filter(|_| !view_shown) {
             if let Some((kind, id)) = running_view::show(ui, cx, &mut self.grid, &snapshot, &run)
                 && let Some(tab) = cx.tab
             {
@@ -7236,11 +7238,11 @@ impl Panel for PropertiesPanel {
             }
             return;
         }
-        if let Some((_, tool)) = one.filter(|_| !self.switched.1) {
+        if let Some((_, tool)) = one.filter(|_| !view_shown) {
             running_view::show_tool(ui, cx, &mut self.grid, &snapshot, &tool);
             return;
         }
-        if self.switched.1 {
+        if view_shown {
             selected.clear();
         }
         let open_view = if selected.is_empty() {

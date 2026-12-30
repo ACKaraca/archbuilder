@@ -300,7 +300,7 @@ pub(crate) fn show(
         picked
     });
     if let Some(t) = picked.and_then(|id| spatial::get(snapshot, id)) {
-        cx.actions.push(Action::Intent(
+        cx.actions.push(Action::Start(
             Intent::new(ui_commands::TYPE_PICK)
                 .with("name", archbuilder_model::element_type::name(&t)),
         ));
@@ -586,9 +586,18 @@ pub(crate) fn show_tool(
                 ),
             ),
             Param::RailingType => {
-                let at = chosen
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|c| railings.iter().position(|n| n == c));
+                // Create similar gives the type by its identifier, a choice by its name; without
+                // either the command takes the default by name.
+                let given = chosen.and_then(serde_json::Value::as_str);
+                let similar = given
+                    .and_then(|c| c.parse().ok())
+                    .and_then(|id| spatial::get(snapshot, id))
+                    .and_then(|t| types::text(&t.values, 0).map(str::to_owned));
+                let wanted = similar
+                    .as_deref()
+                    .or(given)
+                    .unwrap_or_else(|| archbuilder_model::defaults::railing_type(cx.language));
+                let at = railings.iter().position(|n| n == wanted);
                 let c = choice(name, railings.clone(), at.unwrap_or(0), Vec::new());
                 (c.field, c.value)
             }

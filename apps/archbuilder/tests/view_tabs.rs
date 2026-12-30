@@ -91,6 +91,11 @@ fn the_bar_switches_what_the_open_view_shows() {
         .unwrap()
         .underlay
     };
+    // As the plan range window leaves it: a stored base level, which wins over the flag.
+    ui.invoke(
+        "archbuilder.view.set_setting",
+        json!({"view": plan.to_string(), "key": "underlay.base", "value": "none"}),
+    );
     let before = underlay(&ui);
     click(&mut ui, "Show the storey below");
     assert_eq!(underlay(&ui), !before);

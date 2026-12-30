@@ -76,6 +76,7 @@ pub(crate) fn running_prompt() -> &'static str {
 /// The words of the command line that the buttons of the application start besides registered
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
+    "materialbrowser",
     "pickface",
     "pickelement",
     "showplane",
@@ -3149,7 +3150,7 @@ fn built_tabs() -> Vec<CommandTab> {
                             Some(Message {
                                 message_id: "ab-materials-browser-hint",
                             }),
-                            crate::shortcuts::ui::MATERIAL_BROWSER,
+                            "materialbrowser",
                             "materials",
                             ButtonSize::Small,
                         ),
