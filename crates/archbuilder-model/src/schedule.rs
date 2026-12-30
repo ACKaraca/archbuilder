@@ -2556,6 +2556,7 @@ pub struct Table {
 /// The rows of `category` before a schedule filters them: the identifier of each, its cells by
 /// key and the elements it stands for. The rows that gather elements have stand-in identifiers.
 /// Demolished elements are left out unless `demolished`.
+#[allow(clippy::too_many_lines, reason = "one arm per category that gathers")]
 pub(crate) fn source_rows(
     snapshot: &Snapshot,
     category: Category,
@@ -2563,14 +2564,12 @@ pub(crate) fn source_rows(
     demolished: bool,
 ) -> Vec<(ObjectId, BTreeMap<&'static str, Cell>, Vec<ObjectId>)> {
     // The bill and what is made of it choose for every work item themselves.
-    let bill = matches!(
-        category,
-        Category::Bill | Category::PriceAnalysis | Category::Resources | Category::Payments
-    );
-    let standing = (!demolished && !bill)
-        .then(|| crate::phase::standing(snapshot))
-        .flatten();
-    let snapshot = standing.as_ref().unwrap_or(snapshot);
+    if !demolished
+        && category.element_key() != types::WORK_ITEM
+        && let Some(standing) = crate::phase::standing(snapshot)
+    {
+        return source_rows(&standing, category, set, true);
+    }
     let language = spatial::language(snapshot).unwrap_or("en");
     if category == Category::Bill {
         return crate::work_item::lines(snapshot)
