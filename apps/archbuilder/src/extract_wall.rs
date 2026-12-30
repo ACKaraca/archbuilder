@@ -26,7 +26,9 @@ use archbuilder_model::types::{
 };
 use archbuilder_model::wall::Wall;
 
+use crate::finish::instance;
 use crate::material_panel::cover;
+use archbuilder_model::material::Class as Material;
 
 /// The color of a wall (linear RGB).
 pub const COLOR: Color = Color {
@@ -52,11 +54,30 @@ pub const OTHER_COLOR: Color = Color {
     a: 1.0,
 };
 
+/// The color of a curtain panel of glass (linear RGB).
+pub(crate) const GLAZING: Color = Color {
+    r: 0.45,
+    g: 0.68,
+    b: 0.80,
+    a: 1.0,
+};
+
+/// The kind of material a solid of a curtain wall looks like.
+const fn curtain_finish(class: archbuilder_model::curtain::Class) -> Material {
+    use archbuilder_model::curtain::Class;
+    match class {
+        Class::Glass => Material::Glass,
+        Class::Solid => Material::Finish,
+        Class::Mullion | Class::Frame | Class::Handle => Material::Metal,
+        Class::Leaf => Material::Wood,
+    }
+}
+
 /// The color of a solid of a curtain wall (linear RGB).
 fn curtain_color(class: archbuilder_model::curtain::Class) -> Color {
     use archbuilder_model::curtain::Class;
     let (r, g, b) = match class {
-        Class::Glass => (0.45, 0.68, 0.80),
+        Class::Glass => return GLAZING,
         Class::Solid => (0.70, 0.70, 0.68),
         Class::Mullion | Class::Frame => (0.28, 0.30, 0.33),
         Class::Leaf => (0.60, 0.50, 0.38),
@@ -106,7 +127,7 @@ pub(crate) fn skin(
         extraction.items.push(RenderItem::Mesh(MeshItem {
             geometry,
             origin,
-            instances: vec![MeshInstance::new(curtain_color(class))],
+            instances: vec![instance(curtain_color(class), curtain_finish(class))],
         }));
     }
     Ok(true)
@@ -181,7 +202,10 @@ pub fn extract_wall(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
             extraction.items.push(RenderItem::Mesh(MeshItem {
                 geometry,
                 origin,
-                instances: vec![MeshInstance::new(curtain_color(piece.class))],
+                instances: vec![instance(
+                    curtain_color(piece.class),
+                    curtain_finish(piece.class),
+                )],
             }));
         }
         return Ok(extraction);

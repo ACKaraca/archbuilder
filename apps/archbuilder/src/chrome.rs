@@ -2503,6 +2503,15 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "style-consistent",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-style-realistic",
+                            },
+                            None,
+                            "style realistic",
+                            "style-realistic",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -4374,6 +4383,7 @@ pub fn icons() -> Vec<(String, String)> {
         "style-shaded",
         "style-shaded-edges",
         "style-consistent",
+        "style-realistic",
         "hide",
         "isolate",
         "reveal",

@@ -74,6 +74,8 @@ coded! {
         ShadedEdges = 3, "shaded_with_edges";
         /// Unlit faces in their own colors.
         ConsistentColors = 4, "consistent_colors";
+        /// Faces in the light of sun and sky as their materials take it.
+        Realistic = 5, "realistic";
     }
 }
 

@@ -504,3 +504,28 @@ fn a_line_picked_in_the_plan_is_hidden_in_that_view_only_and_comes_back() {
     .unwrap();
     assert!(!env.red(view, first));
 }
+
+#[test]
+fn the_realistic_style_starts_with_shadows_and_corners_and_takes_an_exposure() {
+    use archbuilder_model::model_view::VisualStyle;
+    use archbuilder_model::view_look;
+    let env = Env(common::Env::new());
+    env.run("archbuilder.view.create_3d", json!({"name": "A"}))
+        .unwrap();
+    let view = spatial::objects(&env.0.snapshot(), types::MODEL_VIEW)[0].id;
+    let set = |mut params: serde_json::Value| {
+        params["view"] = json!(view.to_string());
+        env.run("archbuilder.view.set_display", params)
+    };
+    let shown = || view_look::of(&env.0.snapshot(), view).unwrap();
+    set(json!({"style": "realistic"})).unwrap();
+    let (style, look) = shown();
+    assert_eq!(style, VisualStyle::Realistic);
+    assert!(look.shadows && look.corners && look.exposure.is_none());
+    set(json!({"shadows": false, "exposure": 150})).unwrap();
+    let look = shown().1;
+    assert!(!look.shadows && look.corners && look.exposure == Some(150));
+    assert!(set(json!({"exposure": 5})).is_err());
+    set(json!({"exposure": 0})).unwrap();
+    assert_eq!(shown().1.exposure, None);
+}

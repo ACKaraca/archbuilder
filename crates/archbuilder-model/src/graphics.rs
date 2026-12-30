@@ -345,7 +345,7 @@ impl Template {
         let get = |key: &str| view_settings::get(&values, 0, key);
         let style = get(view_look::STYLE)?;
         let style = VisualStyle::ALL.into_iter().find(|s| s.name() == style)?;
-        Some((style, Look::read(get)))
+        Some((style, Look::read_as(style, get)))
     }
 
     /// Makes the template set the style and the look of 3D views, or stop setting them.

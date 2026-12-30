@@ -52,6 +52,12 @@ pub(crate) fn face(style: VisualStyle) -> (&'static str, &'static str) {
             },
             "style-consistent",
         ),
+        VisualStyle::Realistic => (
+            Message {
+                message_id: "ab-tool-style-realistic",
+            },
+            "style-realistic",
+        ),
     };
     (name.message_id, icon)
 }

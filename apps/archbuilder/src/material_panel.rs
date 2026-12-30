@@ -445,10 +445,15 @@ pub fn cover(
         mesh
     };
     let geometry = extraction.add_geometry(mesh, origin);
+    let color = shade(library, name, fallback);
+    let mut instance = MeshInstance::new(color);
+    instance.finish = library
+        .get(name)
+        .map_or_else(|| crate::finish::of_color(color), crate::finish::of);
     let mesh = MeshItem {
         geometry,
         origin,
-        instances: vec![MeshInstance::new(shade(library, name, fallback))],
+        instances: vec![instance],
     };
     extraction.items.push(match covering {
         Some(c) => RenderItem::Surface(ImageItem {

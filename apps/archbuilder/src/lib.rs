@@ -96,6 +96,7 @@ pub mod family_editor;
 mod film_window;
 mod filter_editor;
 pub mod find_window;
+mod finish;
 pub mod fire_water_window;
 pub mod floor_sketch;
 pub mod floor_tool;

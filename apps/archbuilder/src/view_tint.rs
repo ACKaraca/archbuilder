@@ -19,6 +19,9 @@ use archbuilder_model::ground_map::{self, GroundMap};
 use archbuilder_model::model_view::VisualStyle;
 use archbuilder_model::view::Category;
 use archbuilder_model::view_look::Look;
+
+use crate::extract_insert::GLASS;
+use crate::extract_wall::GLAZING;
 use archbuilder_model::{explode, graphics, hand, spatial, types};
 
 // shortcut: one tint table for the whole application, so two tabs with different 3D views share
@@ -29,7 +32,11 @@ static TINTS: Mutex<Tints> = Mutex::new(Tints {
     clear: BTreeMap::new(),
     hidden: BTreeSet::new(),
     offsets: BTreeMap::new(),
-    paint: Paint { all: None, hand: 0 },
+    paint: Paint {
+        all: None,
+        hand: 0,
+        glazing: false,
+    },
     ground: None,
     versions: 0,
 });
@@ -51,6 +58,8 @@ struct Paint {
     all: Option<Color>,
     /// How loose their edges are drawn by hand, in percent; 0 leaves them to the renderer.
     hand: u8,
+    /// Whether the panes of windows, doors and curtain walls are seen through.
+    glazing: bool,
 }
 
 impl Paint {
@@ -63,6 +72,7 @@ impl Paint {
                 look.white.then_some(CARDBOARD)
             },
             hand,
+            glazing: style == VisualStyle::Realistic,
         }
     }
 }
@@ -265,6 +275,14 @@ fn dress(id: ObjectId, key: &str, mut extraction: Extraction) -> Extraction {
                     Some(c) => Color::new(c.r, c.g, c.b, instance.color.a),
                     None => color.unwrap_or(instance.color),
                 };
+                // A pane without a material of its own is clear glass in the realistic style.
+                if paint.glazing && (instance.color == GLASS || instance.color == GLAZING) {
+                    instance.color.a = 0.35;
+                }
+                // What a tint or cardboard covers takes light like plaster.
+                if all.is_some() || color.is_some() {
+                    instance.finish = arc_gpu::Finish::DEFAULT;
+                }
                 if let Some(percent) = clear {
                     instance.color.a *= 1.0 - f32::from(percent) / 100.0;
                 }

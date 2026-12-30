@@ -46,6 +46,7 @@ pub(super) fn shading(style: VisualStyle, look: &Look) -> ShadingMode {
     if crate::view_tint::by_hand(style, look) > 0 {
         return match style {
             VisualStyle::Shaded | VisualStyle::ShadedEdges => ShadingMode::Shaded,
+            VisualStyle::Realistic => ShadingMode::Realistic,
             _ => ShadingMode::ConsistentColors,
         };
     }
@@ -55,6 +56,7 @@ pub(super) fn shading(style: VisualStyle, look: &Look) -> ShadingMode {
         VisualStyle::Shaded => ShadingMode::Shaded,
         VisualStyle::ShadedEdges => ShadingMode::ShadedWithEdges,
         VisualStyle::ConsistentColors => ShadingMode::ConsistentColors,
+        VisualStyle::Realistic => ShadingMode::Realistic,
     }
 }
 
@@ -72,7 +74,8 @@ pub(super) fn look(style: VisualStyle, look: &Look, true_north: f64, scale: f32)
         smooth: look.smooth,
         face_opacity: 1.0 - f32::from(look.transparency.min(100)) / 100.0,
         contour_px: look.silhouettes.map_or(0.0, contour),
-        light: light(look, true_north),
+        light: light(style, look, true_north),
+        exposure: look.exposure.map(|e| f32::from(e) / 100.0),
         ..arc_gpu::Look::DEFAULT
     }
 }
@@ -82,7 +85,7 @@ const CORNER_REACH: f32 = 0.6;
 
 /// The light of a view as the viewport takes it. While the sun is down there is only the sky, and
 /// nothing casts a shadow.
-fn light(look: &Look, true_north: f64) -> arc_gpu::Light {
+fn light(style: VisualStyle, look: &Look, true_north: f64) -> arc_gpu::Light {
     let part = |percent: u8| f32::from(percent) / 100.0;
     let toward = archbuilder_model::sun::toward(true_north, &look.sun);
     let up = toward[2] > 0.0;
@@ -91,7 +94,7 @@ fn light(look: &Look, true_north: f64) -> arc_gpu::Light {
     let toward = toward.map(|v| v as f32);
     arc_gpu::Light {
         toward,
-        sunlight: look.sunlight.then(|| arc_gpu::SunLight {
+        sunlight: (look.sunlight || style == VisualStyle::Realistic).then(|| arc_gpu::SunLight {
             sun: if up { part(strengths.sun) } else { 0.0 },
             sky: part(strengths.sky),
         }),
@@ -425,6 +428,10 @@ impl WallInteraction {
                 )
                 .map(drop),
             None => {
+                if style == VisualStyle::Realistic && self.habits.style_3d != style {
+                    self.habits.look_3d.shadows = true;
+                    self.habits.look_3d.corners = true;
+                }
                 self.habits.style_3d = style;
                 Ok(())
             }

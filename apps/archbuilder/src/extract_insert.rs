@@ -8,9 +8,10 @@
 use arc_base::math::Point3;
 use arc_base::{Cancel, Color, Limits, Result, Tolerance};
 use arc_doc::{Object, Snapshot};
-use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
+use arc_gpu::{Extraction, MeshItem, RenderItem};
 use arc_mesh::TriMesh;
 use archbuilder_model::insert::{Insert, Role, pieces};
+use archbuilder_model::material::Class;
 use archbuilder_model::spatial;
 use archbuilder_model::wall::Wall;
 
@@ -49,6 +50,16 @@ const HANDLE: Color = Color {
     b: 0.20,
     a: 1.0,
 };
+
+/// The kind of material a part of a role looks like.
+const fn class(role: Role) -> Class {
+    match role {
+        Role::Frame | Role::Surround => Class::Finish,
+        Role::Panel => Class::Wood,
+        Role::Glass => Class::Glass,
+        Role::Handle => Class::Metal,
+    }
+}
 
 /// The color of a part by its role.
 #[must_use]
@@ -96,7 +107,7 @@ pub fn extract_insert(
         extraction.items.push(RenderItem::Mesh(MeshItem {
             geometry,
             origin,
-            instances: vec![MeshInstance::new(color(role))],
+            instances: vec![crate::finish::instance(color(role), class(role))],
         }));
     }
     Ok(extraction)

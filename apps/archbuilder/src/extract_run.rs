@@ -7,7 +7,7 @@ use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
 use arc_geom::Polyhedron;
-use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
+use arc_gpu::{Extraction, MeshItem, RenderItem};
 use arc_mesh::TriMesh;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{FLOOR, LEVEL, RUN, STOREY, SYSTEM};
@@ -24,7 +24,10 @@ pub fn add(extraction: &mut Extraction, solid: &Polyhedron, color: Color) -> Res
     extraction.items.push(RenderItem::Mesh(MeshItem {
         geometry,
         origin,
-        instances: vec![MeshInstance::new(color)],
+        instances: vec![crate::finish::instance(
+            color,
+            archbuilder_model::material::Class::Metal,
+        )],
     }));
     Ok(())
 }

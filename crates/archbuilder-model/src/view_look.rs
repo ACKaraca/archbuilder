@@ -33,6 +33,10 @@ pub const CORNERS: &str = "display.corners";
 pub const FADE: &str = "display.fade";
 /// The key of the light of sun and sky.
 pub const SUNLIGHT: &str = "display.sunlight";
+/// The key of the exposure of the realistic style.
+pub const EXPOSURE: &str = "display.exposure";
+/// The smallest and the largest exposure, in percent.
+pub const EXPOSURE_RANGE: (u16, u16) = (10, 400);
 /// The key of the strengths of the light.
 pub const STRENGTHS: &str = "display.strengths";
 /// The key of the place, date and time of the sun.
@@ -46,7 +50,7 @@ pub const EXPLODE: &str = "display.explode";
 /// The key of the people and trees.
 pub const ENTOURAGE: &str = "display.entourage";
 /// Every key.
-pub const KEYS: [&str; 15] = [
+pub const KEYS: [&str; 16] = [
     STYLE,
     EDGES,
     SMOOTH,
@@ -62,6 +66,7 @@ pub const KEYS: [&str; 15] = [
     HAND,
     EXPLODE,
     ENTOURAGE,
+    EXPOSURE,
 ];
 
 /// The range of the line weight of silhouettes, in millimeters.
@@ -167,6 +172,8 @@ pub struct Look {
     pub explode: Explode,
     /// Whether people and trees stand in its pictures and on sheets.
     pub entourage: bool,
+    /// The exposure of the realistic style in percent; `None` is automatic.
+    pub exposure: Option<u16>,
 }
 
 impl Default for Look {
@@ -190,6 +197,7 @@ impl Default for Look {
             hand: 0,
             explode: Explode::default(),
             entourage: false,
+            exposure: None,
         }
     }
 }
@@ -199,11 +207,29 @@ const fn on(value: bool) -> &'static str {
 }
 
 impl Look {
+    /// The look of a view of `style` that stores no choice of its own: the realistic style has
+    /// the shadows of the sun and darker corners.
+    #[must_use]
+    pub fn usual(style: VisualStyle) -> Self {
+        let lit = style == VisualStyle::Realistic;
+        Self {
+            shadows: lit,
+            corners: lit,
+            ..Self::default()
+        }
+    }
+
     /// The look with the settings that `setting` finds by key; what is missing or not readable
     /// takes its default.
     #[must_use]
     pub fn read<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> Self {
-        let default = Self::default();
+        Self::read_as(VisualStyle::default(), setting)
+    }
+
+    /// [`Self::read`] of a view of `style`.
+    #[must_use]
+    pub fn read_as<'a>(style: VisualStyle, setting: impl Fn(&str) -> Option<&'a str>) -> Self {
+        let default = Self::usual(style);
         let flag = |key, default| match setting(key) {
             Some("on") => true,
             Some("off") => false,
@@ -246,12 +272,15 @@ impl Look {
                 .and_then(explode::parse)
                 .unwrap_or(default.explode),
             entourage: flag(ENTOURAGE, default.entourage),
+            exposure: setting(EXPOSURE)
+                .and_then(|v| v.parse().ok())
+                .filter(|v| (EXPOSURE_RANGE.0..=EXPOSURE_RANGE.1).contains(v)),
         }
     }
 
     /// Every choice with its key, as text.
     #[must_use]
-    pub fn settings(&self) -> [(&'static str, String); 14] {
+    pub fn settings(&self) -> [(&'static str, String); 15] {
         [
             (EDGES, on(self.edges).to_owned()),
             (SMOOTH, on(self.smooth).to_owned()),
@@ -286,13 +315,24 @@ impl Look {
                 format!("{},{}", self.explode.storeys, self.explode.tops),
             ),
             (ENTOURAGE, on(self.entourage).to_owned()),
+            (
+                EXPOSURE,
+                self.exposure
+                    .map_or_else(|| on(false).to_owned(), |e| e.to_string()),
+            ),
         ]
     }
 
     /// Every key with the value a view stores: none for a default.
     #[must_use]
-    pub fn changes(&self) -> [(&'static str, Option<String>); 14] {
-        let default = Self::default().settings();
+    pub fn changes(&self) -> [(&'static str, Option<String>); 15] {
+        self.changes_as(VisualStyle::default())
+    }
+
+    /// [`Self::changes`] of a view of `style`.
+    #[must_use]
+    pub fn changes_as(&self, style: VisualStyle) -> [(&'static str, Option<String>); 15] {
+        let default = Self::usual(style).settings();
         let mut at = default.into_iter();
         self.settings().map(|(key, value)| {
             let plain = at.next().is_some_and(|(_, d)| d == value);
@@ -303,9 +343,9 @@ impl Look {
 
 /// The look a view record with `values` stores itself.
 #[must_use]
-pub fn stored(values: &[Option<Value>]) -> Look {
+pub fn stored(style: VisualStyle, values: &[Option<Value>]) -> Look {
     let at = crate::types::model_view::SETTINGS;
-    Look::read(|key| view_settings::get(values, at, key))
+    Look::read_as(style, |key| view_settings::get(values, at, key))
 }
 
 /// The style and the look the 3D view `view` is displayed with: its template's when the template
@@ -319,7 +359,7 @@ pub fn of_view(snapshot: &Snapshot, view: &Object) -> Option<(VisualStyle, Look)
     Some(
         graphics::template_of(snapshot, MODEL_VIEW, &view.values)
             .and_then(|t| t.display())
-            .unwrap_or_else(|| (own.style, stored(&view.values))),
+            .unwrap_or_else(|| (own.style, stored(own.style, &view.values))),
     )
 }
 
@@ -416,7 +456,7 @@ pub fn drawn(snapshot: &Snapshot, view: &Object) -> Option<Drawn> {
         let sun = view_settings::get(&view.values, at, SUN).and_then(Setting::parse);
         Drawn {
             sun,
-            ..Drawn::of(&stored(&view.values))
+            ..Drawn::of(&stored(VisualStyle::default(), &view.values))
         }
     }))
 }
@@ -453,6 +493,7 @@ mod tests {
             },
             white: true,
             entourage: true,
+            exposure: Some(120),
             hand: 50,
             explode: Explode {
                 storeys: 3.0,
@@ -471,7 +512,7 @@ mod tests {
         assert_eq!(read(&look), look);
         assert_eq!(
             look.changes().iter().filter(|(_, v)| v.is_some()).count(),
-            14
+            15
         );
         assert!(Look::default().changes().iter().all(|(_, v)| v.is_none()));
     }
