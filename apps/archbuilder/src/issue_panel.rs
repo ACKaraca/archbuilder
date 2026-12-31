@@ -629,7 +629,8 @@ impl Panel for IssuePanel {
                 }
             });
         self.author = Some(author);
-        cx.actions.extend(run.into_iter().map(Action::Intent));
+        cx.actions
+            .extend(run.into_iter().map(crate::shortcuts::action));
         if let Some(objects) = zoom.filter(|o| !o.is_empty()) {
             // Handed to the controller as a toolbar button does it, which the history leaves out.
             cx.actions.push(Action::Line(arc_ui::LineAction::Invoke(

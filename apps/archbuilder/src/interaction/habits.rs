@@ -289,6 +289,11 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("tiling" | "karolaj", []) => Intent::new(ui::TILING),
         ("frame" | "karkas", []) => Intent::new(ui::FRAME),
         ("lateral" | "deprem" | "yatayyuk" | "yatayyük", []) => Intent::new(ui::LATERAL),
+        ("inplace" | "yerindemodelle", []) => Intent::new(ui::IN_PLACE),
+        ("inplace", [word]) => Intent::new(ui::IN_PLACE_DO).with("do", word.clone()),
+        ("editinplace" | "yerindeduzenle" | "yerindedüzenle", []) => {
+            Intent::new(ui::IN_PLACE_EDIT)
+        }
         ("freeform" | "serbestbicim" | "serbestbiçim", []) => Intent::new(ui::FREE),
         ("solar" | "gunespaneli" | "güneşpaneli", []) => Intent::new(ui::SOLAR),
         (
@@ -337,11 +342,20 @@ fn view_word(first: &str, rest: &[String]) -> Option<Intent> {
         ("bridges" | "isikoprusu" | "ısıköprüsü", []) => Intent::new(ui::BRIDGES),
         ("lowvoltage" | "zayifakim" | "zayıfakım", []) => Intent::new(ui::LOW_VOLTAGE),
         ("typical" | "tipikkat", []) => Intent::new(ui::TYPICAL),
+        ("workplane" | "calismaduzlemi" | "çalışmadüzlemi", []) => {
+            Intent::new(ui::WORK_PLANE_WINDOW)
+        }
+        ("pickface" | "yuzsec" | "yüzseç", []) => Intent::new(ui::PICK_FACE),
+        ("pickelement" | "ogesec" | "öğeseç", []) => Intent::new(ui::PICK_ELEMENT),
+        ("showplane" | "duzlemgoster" | "düzlemgöster", []) => Intent::new(ui::SHOW_PLANE),
         ("clashrules" | "çakışmakuralları" | "cakismakurallari", []) => {
             Intent::new(ui::CLASH_RULES)
         }
         ("macros" | "makrolar", []) => Intent::new(ui::MACROS),
         ("library" | "kitaplik", []) => Intent::new(ui::LIBRARY),
+        ("materialbrowser" | "malzemetarayici" | "malzemetarayıcı", []) => {
+            Intent::new(ui::MATERIAL_BROWSER)
+        }
         ("graphs" | "grafikler", []) => Intent::new(ui::GRAPHS),
         ("graph" | "grafik", name) if !name.is_empty() => {
             Intent::new(ui::GRAPH_RUN).with("name", name.join(" "))
@@ -563,7 +577,7 @@ impl WallInteraction {
         }
     }
 
-    fn note_result(&mut self, cx: &InteractionContext<'_>, result: Result<()>) {
+    pub(super) fn note_result(&mut self, cx: &InteractionContext<'_>, result: Result<()>) {
         if let Err(error) = result {
             self.notice_error(cx, &error);
         }
@@ -780,6 +794,7 @@ impl WallInteraction {
         input.object_snaps = self.habits.snap_on && !event.modifiers.alt;
         self.snap_session().apply(&mut input);
         input.tracked = tracked;
+        input.crossing = self.crossing;
         input.keep = self.last_point.filter(|_| event.modifiers.shift);
         input
     }
@@ -1083,6 +1098,13 @@ impl WallInteraction {
                         .all(|id| archbuilder_model::bodies::is_body(s, *id))
                 }),
             kinds,
+            in_place: match (snapshot.as_ref(), cx.selection()) {
+                (Some(s), [id]) => crate::in_place::editable(s, *id).map(|own| {
+                    own && spatial::type_of(s, *id).as_deref()
+                        == Some(archbuilder_model::types::COMPONENT)
+                }),
+                _ => None,
+            },
             clipboard: crate::clipboard::get().is_some(),
             has_last: self.habits.last.is_some(),
             temporary: self.habits.vis.active(),
@@ -1106,7 +1128,19 @@ impl WallInteraction {
     /// A double click: on a wall, the walls joined to it; on a floor, its hole flow; on a room, an
     /// inline rename.
     pub(super) fn double_click(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) {
-        if self.busy() || cx.camera().forward().z >= -0.98 {
+        if self.busy() {
+            return;
+        }
+        // The first click has selected the element, in every view.
+        if let ([id], Ok(document)) = (cx.selection(), cx.document())
+            && crate::in_place::editable(&document.snapshot(), *id) == Some(true)
+        {
+            let edit = Intent::new(ui::IN_PLACE_EDIT).with("element", id.to_string());
+            let r = self.in_place_open(cx, &edit, true);
+            self.note_result(cx, r);
+            return;
+        }
+        if cx.camera().forward().z >= -0.98 {
             return;
         }
         let (Some(id), Ok(document)) = (self.picker.last_picked(event.pixel), cx.document()) else {
@@ -1277,7 +1311,10 @@ impl WallInteraction {
             .current_line()
             .active()
             .map_or(0, |s| s.answers().len());
-        answers.saturating_sub(replayed) + made + self.tool.chain().map_or(0, |c| c.walls)
+        answers.saturating_sub(replayed)
+            + made
+            + self.tool.chain().map_or(0, |c| c.walls)
+            + self.in_place.steps
     }
 
     /// Undo while a command runs steps back inside it, and cancels it at its first prompt; the
@@ -1377,6 +1414,7 @@ impl WallInteraction {
             self.habits.cameras.insert(left, *cx.camera());
         }
         crate::plan_state::set(cx.tab(), view);
+        crate::view_tabs::opened(cx.tab(), crate::view_tabs::Item::View(view));
         self.habits.plan = view;
         self.habits.shown_plan = view;
         self.habits.vis.reset();
@@ -1560,6 +1598,8 @@ impl WallInteraction {
             ui::VIEW_STYLE => self.set_style(cx, intent),
             ui::VIEW_DISPLAY => self.set_display(cx, intent),
             ui::NEW_VIEW_3D => self.new_view_3d(cx),
+            ui::DUPLICATE_DEFAULT_3D => self.duplicate_default_3d(cx, intent),
+            ui::PLACE_DEFAULT_3D => self.place_default_3d(cx, intent),
             ui::SAVE_CAMERA => self.save_camera(cx),
             ui::ADD_CAMERA => self.add_camera(cx),
             ui::PLAY => self.play(cx),
@@ -1796,6 +1836,14 @@ impl WallInteraction {
                 crate::free_window::toggle();
                 Ok(())
             }
+            ui::IN_PLACE => {
+                crate::in_place_window::toggle();
+                Ok(())
+            }
+            ui::IN_PLACE_START => self.in_place_open(cx, intent, false),
+            ui::IN_PLACE_EDIT => self.in_place_open(cx, intent, true),
+            // Without a session its words do nothing.
+            ui::IN_PLACE_DO => Ok(()),
             ui::SOLAR => {
                 crate::solar_window::toggle();
                 Ok(())
@@ -1812,12 +1860,54 @@ impl WallInteraction {
                 crate::clash_window::toggle();
                 Ok(())
             }
+            ui::PLAN_RANGE => {
+                crate::range_window::open(
+                    intent
+                        .params
+                        .get("view")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|v| v.parse().ok()),
+                );
+                Ok(())
+            }
+            ui::PICK_FACE | ui::PICK_ELEMENT => {
+                self.stop_all();
+                crate::face_tool::start(if intent.command == ui::PICK_FACE {
+                    crate::face_tool::Take::Face
+                } else {
+                    crate::face_tool::Take::Element
+                });
+                Ok(())
+            }
+            ui::SHOW_PLANE => {
+                let shown = cx.document().ok().and_then(|d| {
+                    let snapshot = d.snapshot();
+                    crate::plan_state::current_in(cx.tab(), &snapshot)
+                        .or_else(|| crate::plan_state::model_in(cx.tab(), &snapshot))
+                });
+                let made = Intent::new(archbuilder_commands::datum::WORK_PLANE_SHOW);
+                self.intent(
+                    cx,
+                    &match shown {
+                        Some(view) => made.with("view", view.to_string()),
+                        None => made,
+                    },
+                )
+            }
+            ui::WORK_PLANE_WINDOW => {
+                crate::plane_window::toggle();
+                Ok(())
+            }
             ui::TYPICAL => {
                 crate::typical_window::toggle();
                 Ok(())
             }
             ui::MACROS => {
                 crate::macro_window::toggle();
+                Ok(())
+            }
+            ui::MATERIAL_BROWSER => {
+                crate::material_browser::toggle();
                 Ok(())
             }
             ui::LIBRARY => {

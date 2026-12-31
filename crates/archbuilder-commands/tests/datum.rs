@@ -1048,3 +1048,22 @@ fn a_wall_thinner_than_a_centimeter_is_refused_with_the_allowed_range() {
     assert_eq!(refused.code(), "ab.model.type_total");
     wall(0.01).unwrap();
 }
+
+#[test]
+fn a_plane_set_for_one_view_leaves_the_others() {
+    let env = Env::new();
+    env.run("archbuilder.work_plane.set", json!({"target": "Floor 1"}))
+        .unwrap();
+    let building = spatial::buildings(&env.snapshot())[0].id;
+    let before = datum::active(&env.snapshot(), building).unwrap().0.id;
+    let storey = env.storeys()[1];
+    env.run(
+        "archbuilder.work_plane.set",
+        json!({"target": "Floor 2", "view": storey.to_string()}),
+    )
+    .unwrap();
+    assert_eq!(
+        datum::active(&env.snapshot(), building).unwrap().0.id,
+        before
+    );
+}

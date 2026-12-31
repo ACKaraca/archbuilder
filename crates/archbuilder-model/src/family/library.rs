@@ -2429,9 +2429,7 @@ fn shapes(parts: &[Part], turkish: bool) -> Result<(Vec<PlaneDef>, Vec<ProfileDe
             subcategory: String::new(),
             visibility: Visibility::default(),
             cut_host: part.cut,
-            taper: None,
-            turned: false,
-            path: None,
+            ..FormDef::default()
         });
     }
     Ok((planes.list, profiles, forms))

@@ -271,6 +271,7 @@ fn patterns(
             x: Some(paper_width / 2.0),
             y: Some(f64::midpoint(BORDER + BLOCK_HEIGHT, paper_height - BORDER) + TITLE / 4.0),
             title: None,
+            duplicate: false,
         };
         place_view(ctx, at)?;
         sheets.push(sheet);

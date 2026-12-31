@@ -82,7 +82,8 @@ impl Separation {
     }
 }
 
-/// What bounds the rooms and areas of `storey`: its room-bounding walls and its separation lines.
+/// What bounds the rooms and areas of `storey`: its room-bounding walls, its separation lines and the
+/// sides of its walls modeled in place.
 #[must_use]
 pub fn room_bounds(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall)> {
     let mut out = floor::room_walls(snapshot, storey);
@@ -92,5 +93,6 @@ pub fn room_bounds(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall
             .filter_map(|o| Separation::from_values(&o.values).map(|s| (o.id, s.as_wall())))
             .filter(|(_, w)| w.length() >= MIN_LENGTH),
     );
+    out.extend(crate::in_place::room_bounds(snapshot, storey));
     out
 }

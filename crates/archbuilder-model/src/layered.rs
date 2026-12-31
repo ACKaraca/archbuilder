@@ -135,8 +135,9 @@ impl Spec {
     }
 }
 
-/// The priority of a function: lower is higher.
-pub(crate) const fn rank(function: Function) -> u8 {
+/// The priority of a function at wall joins: lower is higher.
+#[must_use]
+pub const fn rank(function: Function) -> u8 {
     match function {
         Function::Structure => 0,
         Function::Substrate => 1,

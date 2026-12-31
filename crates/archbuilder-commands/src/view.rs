@@ -16,8 +16,11 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Value};
 use archbuilder_model::model_view::ModelView;
+use archbuilder_model::plan_range::{self, Anchor, Bound, Range};
 use archbuilder_model::spatial;
-use archbuilder_model::types::{MODEL_VIEW, PLAN_VIEW, STOREY};
+use archbuilder_model::types::{
+    self, LEVEL, MODEL_VIEW, PLAN_VIEW, STOREY, VIEW_DEPTH_RANGE, VIEW_HEIGHT_RANGE, plan_view,
+};
 use archbuilder_model::view::{self, PlanView};
 use archbuilder_model::view_settings;
 use schemars::JsonSchema;
@@ -40,6 +43,11 @@ pub const VIEW_SHOW: &str = "archbuilder.view.show_elements";
 pub const VIEW_ENSURE_DEFAULTS: &str = "archbuilder.view.ensure_defaults";
 /// The identifier of the command that sets one setting of a view.
 pub const VIEW_SET: &str = "archbuilder.view.set";
+
+/// The identifier of the command that sets the range and the underlay of a plan view.
+pub const VIEW_SET_RANGE: &str = "archbuilder.view.set_range";
+/// The identifier of the command that moves views to a group of the project browser.
+pub const VIEW_SET_GROUP: &str = "archbuilder.view.set_group";
 
 /// The identifier of the set-named-setting command.
 pub const VIEW_SET_SETTING: &str = "archbuilder.view.set_setting";
@@ -352,6 +360,32 @@ fn set_view_setting(ctx: &mut Context<'_>, p: SetViewSetting) -> Result<ViewMade
     Ok(ViewMade { view: IdParam(id) })
 }
 
+/// Parameters of `archbuilder.view.set_group`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetViewGroup {
+    /// The views (or storeys for their default views).
+    #[schemars(length(min = 1, max = 10000))]
+    pub views: Vec<IdParam>,
+    /// The group of the project browser: one of `architecture`, `structure`, `mechanical`,
+    /// `electrical`, `plumbing`, `coordination` or a name; absent goes back to the group the view
+    /// has by itself.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 64))]
+    pub group: Option<String>,
+}
+
+fn set_group(ctx: &mut Context<'_>, p: SetViewGroup) -> Result<()> {
+    let group = p.group.as_deref().map(str::trim);
+    if group.is_some_and(str::is_empty) {
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
+    for IdParam(view) in p.views {
+        set_setting(ctx, view, archbuilder_model::plan::GROUP_SETTING, group)?;
+    }
+    Ok(())
+}
+
 /// Parameters of `archbuilder.view.ensure_defaults`: none.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -377,6 +411,100 @@ fn ensure_defaults(ctx: &mut Context<'_>, _: NoParams) -> Result<DefaultsMade> {
     })
 }
 
+/// Parameters of `archbuilder.view.set_range`. A plane is `<anchor>|<offset>`, the anchor being
+/// `associated`, `above`, `below`, `unlimited` or a level's identifier.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetViewRange {
+    /// The plan view, or a storey for its default view.
+    pub view: IdParam,
+    /// The cut plane above the associated level, in meters.
+    pub cut: f64,
+    /// The top plane.
+    #[schemars(length(max = 80))]
+    pub top: String,
+    /// The bottom plane.
+    #[schemars(length(max = 80))]
+    pub bottom: String,
+    /// The view depth.
+    #[schemars(length(max = 80))]
+    pub depth: String,
+    /// The underlay's base: `none` or a level's identifier; absent leaves it.
+    #[serde(default)]
+    #[schemars(length(max = 40))]
+    pub underlay_base: Option<String>,
+    /// `next` or `unlimited`; absent leaves it.
+    #[serde(default)]
+    #[schemars(length(max = 16))]
+    pub underlay_top: Option<String>,
+    /// `down` or `up`; absent leaves it.
+    #[serde(default)]
+    #[schemars(length(max = 16))]
+    pub underlay_look: Option<String>,
+}
+
+fn set_range(ctx: &mut Context<'_>, p: SetViewRange) -> Result<ViewMade> {
+    let id = real_view(ctx, p.view.0)?;
+    let snapshot = ctx.txn()?.snapshot().clone();
+    let object = expect(&snapshot, id, PLAN_VIEW)?;
+    let invalid = || Error::new(codes::VALUE_INVALID);
+    let plane = |text: &str| Bound::parse(text).ok_or_else(invalid);
+    let planes = [plane(&p.top)?, plane(&p.bottom)?, plane(&p.depth)?];
+    if planes
+        .iter()
+        .any(|b| matches!(b.anchor, Anchor::Level(l) if spatial::type_of(&snapshot, l).as_deref() != Some(LEVEL)))
+        || !p.cut.is_finite()
+        || p.cut.abs() > VIEW_HEIGHT_RANGE.1
+    {
+        return Err(invalid());
+    }
+    let (storey, level, _) = view::levels_of(&snapshot, &object).ok_or_else(invalid)?;
+    let range = Range::of(&snapshot, storey, p.cut, planes);
+    if let Some(wrong) = range.wrong() {
+        return Err(Error::new(codes::RANGE_ORDER).with_arg("plane", wrong.to_owned()));
+    }
+    let underlay = [
+        (plan_range::UNDERLAY_BASE, p.underlay_base),
+        (plan_range::UNDERLAY_TOP, p.underlay_top),
+        (plan_range::UNDERLAY_LOOK, p.underlay_look),
+    ];
+    let settings = [
+        (plan_range::TOP, Some(planes[0].text())),
+        (plan_range::BOTTOM, Some(planes[1].text())),
+        (plan_range::DEPTH, Some(planes[2].text())),
+    ];
+    let mut values = object.values.clone();
+    let at = plan_view::SETTINGS;
+    values.resize(values.len().max(at + 1), None);
+    for (key, value) in settings.into_iter().chain(underlay) {
+        if let Some(value) = value {
+            let new = view_settings::with(&values, at, key, Some(&value));
+            if let Some(slot) = values.get_mut(at) {
+                *slot = new;
+            }
+        }
+    }
+    let new = values.get(at).cloned().flatten();
+    if view_settings::all(&values, at).count() > view_settings::MAX_SETTINGS {
+        return Err(Error::new(codes::VIEW_SETTING).with_arg("name", plan_range::TOP));
+    }
+    // The record's own numbers follow, for readers that know no settings.
+    let near = |z: f64| (z - level).clamp(VIEW_DEPTH_RANGE.0, VIEW_DEPTH_RANGE.1);
+    let top = (planes[0].anchor != Anchor::Unlimited)
+        .then(|| (range.top - level).clamp(VIEW_HEIGHT_RANGE.0, VIEW_HEIGHT_RANGE.1));
+    for (field, value) in [
+        ("cut", Some(types::length(p.cut))),
+        ("top", top.map(types::length)),
+        ("bottom", Some(types::length(near(range.bottom)))),
+        ("depth", Some(types::length(near(range.depth)))),
+        (view_settings::FIELD, new),
+    ] {
+        ctx.txn()?.modify(id, FieldPath::new(field), value)?;
+    }
+    ensure_valid(ctx)?;
+    Ok(ViewMade { view: IdParam(id) })
+}
+
 /// A message of the catalog, named by identifier.
 struct Message {
     message_id: &'static str,
@@ -395,6 +523,7 @@ where
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one entry per command")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     for s in [
         spec(
@@ -466,6 +595,26 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                 message_id: "ab-cmd-view-set-setting-description",
             },
             set_view_setting,
+        ),
+        spec(
+            VIEW_SET_RANGE,
+            Message {
+                message_id: "ab-cmd-view-set-range-label",
+            },
+            Message {
+                message_id: "ab-cmd-view-set-range-description",
+            },
+            set_range,
+        ),
+        spec(
+            VIEW_SET_GROUP,
+            Message {
+                message_id: "ab-cmd-view-set-group-label",
+            },
+            Message {
+                message_id: "ab-cmd-view-set-group-description",
+            },
+            set_group,
         ),
         spec(
             VIEW_ENSURE_DEFAULTS,

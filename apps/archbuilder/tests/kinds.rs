@@ -402,6 +402,7 @@ impl Rig {
         let storey = self.first(STOREY);
         let ty = self.load_family(&table(), 0xB0);
         let comp = Component {
+            work_plane: None,
             id: ObjectId::from_u128(0xB3),
             storey: Some(storey),
             name: String::new(),

@@ -1,5 +1,9 @@
 //! The tabs of the command panel beside the first ones: site and mass, interior, calculations.
 
+use std::sync::Arc;
+
+use arc_app::shell::{ContextProbe, ToolItem};
+
 use super::{ButtonSize, CommandTab, Message, group, icon_button};
 
 /// The Site and Mass tab: the ground, what is measured on it, and the first volumes of a design.
@@ -447,6 +451,17 @@ pub(super) fn interior_tab() -> CommandTab {
                 vec![
                     icon_button(
                         Message {
+                            message_id: "ab-tool-in-place",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-in-place-hint",
+                        }),
+                        "inplace",
+                        "in-place",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-body-draw",
                         },
                         Some(Message {
@@ -515,6 +530,96 @@ pub(super) fn interior_tab() -> CommandTab {
             ),
         ],
         context: None,
+    }
+}
+
+/// The tab of an open session of an element modeled in place: every button sends a word of the
+/// session.
+pub(super) fn in_place_tab() -> CommandTab {
+    let button = |word: &str, icon: &str, size: ButtonSize| {
+        crate::in_place_window::WORDS
+            .iter()
+            .find(|(id, ..)| *id == word)
+            .map(|(_, label, hint)| ToolItem::IconButton {
+                label: label.message_id.to_owned(),
+                hint: Some(hint.message_id.to_owned()),
+                line: format!("inplace {word}"),
+                icon: icon.to_owned(),
+                size,
+            })
+    };
+    let of = |label: Message, items: &[(&str, &str)], size: ButtonSize| {
+        let items = items.iter().filter_map(|(w, i)| button(w, i, size));
+        group(label, items.collect())
+    };
+    CommandTab {
+        label: Message {
+            message_id: "ab-tab-in-place",
+        }
+        .message_id
+        .to_owned(),
+        groups: vec![
+            of(
+                Message {
+                    message_id: "ab-group-in-place-end",
+                },
+                &[("finish", "session-finish"), ("cancel", "session-cancel")],
+                ButtonSize::Large,
+            ),
+            of(
+                Message {
+                    message_id: "ab-group-in-place-forms",
+                },
+                &[
+                    ("extrude", "body-draw"),
+                    ("blend", "form-blend"),
+                    ("revolve", "body-turn"),
+                    ("sweep", "body-sweep"),
+                    ("sweepblend", "form-sweep-blend"),
+                ],
+                ButtonSize::Large,
+            ),
+            of(
+                Message {
+                    message_id: "ab-group-in-place-plane",
+                },
+                &[
+                    ("plane", "form-plane"),
+                    ("workplane", "work-plane"),
+                    ("level", "plan-view"),
+                ],
+                ButtonSize::Small,
+            ),
+            of(
+                Message {
+                    message_id: "ab-group-in-place-together",
+                },
+                &[
+                    ("void", "body-cut"),
+                    ("solid", "body-add"),
+                    ("cut", "opening-vertical"),
+                    ("join", "link"),
+                    ("separate", "group-separate"),
+                ],
+                ButtonSize::Small,
+            ),
+            of(
+                Message {
+                    message_id: "ab-group-in-place-edit",
+                },
+                &[
+                    ("outline", "edit"),
+                    ("move", "move"),
+                    ("rotate", "rotate"),
+                    ("mirror", "mirror"),
+                    ("delete", "delete"),
+                ],
+                ButtonSize::Small,
+            ),
+        ],
+        context: Some(ContextProbe(Arc::new(|_, tab| {
+            crate::in_place::active(tab)
+        }))),
     }
 }
 

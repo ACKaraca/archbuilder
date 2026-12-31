@@ -1772,6 +1772,11 @@ fn element_types(snapshot: &Snapshot) -> Vec<ElementType> {
             {
                 t.predefined_type = Some("PARTITIONING".to_owned());
             }
+            t.property_sets = type_data_sets(snapshot, &object, ifc_kind);
+            let predefined = et::data(snapshot, &object, "ifc_predefined_type");
+            if !predefined.is_empty() {
+                t.predefined_type = Some(predefined);
+            }
             if curtain {
                 // Its panels and mullions are typed by their own types.
             } else if kind.layered() {
@@ -1811,6 +1816,48 @@ fn element_types(snapshot: &Snapshot) -> Vec<ElementType> {
         }
     }
     out
+}
+
+/// The identity data of an element type that a standard property set has a property for.
+fn type_data_sets(snapshot: &Snapshot, object: &Object, kind: ElementKind) -> Vec<PropertySet> {
+    let data = |name| et::data(snapshot, object, name);
+    let common = match kind {
+        ElementKind::Wall => "Pset_WallCommon",
+        ElementKind::CurtainWall => "Pset_CurtainWallCommon",
+        ElementKind::Slab => "Pset_SlabCommon",
+        ElementKind::Door => "Pset_DoorCommon",
+        ElementKind::Window => "Pset_WindowCommon",
+        ElementKind::Roof => "Pset_RoofCommon",
+        _ => "Pset_CoveringCommon",
+    };
+    let label = |name: &str, text: String| {
+        (!text.is_empty())
+            .then(|| PropertyValue::label(&text).ok())
+            .flatten()
+            .map(|v| Property::new(name, v))
+    };
+    [
+        (
+            common,
+            vec![
+                psets::identifier("Reference", &data("type_mark")),
+                label("FireRating", data(et::FIRE_RATING_FIELD)),
+            ],
+        ),
+        (
+            "Pset_ManufacturerTypeInformation",
+            vec![
+                label("Manufacturer", data("manufacturer")),
+                label("ModelLabel", data("product_model")),
+            ],
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(name, properties)| {
+        let properties: Vec<Property> = properties.into_iter().flatten().collect();
+        (!properties.is_empty()).then(|| PropertySet::new(name, properties))
+    })
+    .collect()
 }
 
 /// A closed mesh as a faceted B-rep over the height `z0`.

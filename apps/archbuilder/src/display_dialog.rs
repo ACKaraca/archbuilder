@@ -142,6 +142,18 @@ const NIGHT: Message = Message {
 const PRESET: Message = Message {
     message_id: "ab-display-preset",
 };
+const NO_EDGES: Message = Message {
+    message_id: "ab-display-no-edges",
+};
+const ALWAYS_SUNLIT: Message = Message {
+    message_id: "ab-display-always-sunlit",
+};
+const AUTO_EXPOSURE: Message = Message {
+    message_id: "ab-display-exposure-auto",
+};
+const EXPOSURE: Message = Message {
+    message_id: "ab-display-exposure",
+};
 const PRESET_CHOOSE: Message = Message {
     message_id: "ab-display-preset-choose",
 };
@@ -346,6 +358,7 @@ fn intent(style: VisualStyle, look: &Look) -> Intent {
         .with("date", format!("{year:04}-{month:02}-{day:02}"))
         .with("time", format!("{hour:02}:{minute:02}"))
         .with("utc_offset", look.sun.utc_offset)
+        .with("exposure", look.exposure.unwrap_or(0))
         .with("white", look.white)
         .with("hand", look.hand)
         .with("explode_storeys", look.explode.storeys)
@@ -528,9 +541,14 @@ fn light_options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) 
         _ => faces,
     };
     kit::fold(ui, "display-light", &say(&LIGHT_GROUP), false, |ui| {
-        check(ui, say, &mut look.sunlight, &SUNLIGHT, lit);
+        let realistic = draft.style == VisualStyle::Realistic;
+        let mut sunlit = look.sunlight || realistic;
+        let choice = if realistic { Err(&ALWAYS_SUNLIT) } else { lit };
+        if check(ui, say, &mut sunlit, &SUNLIGHT, choice) {
+            look.sunlight = sunlit;
+        }
         let strengths = &mut look.strengths;
-        ui.add_enabled_ui(look.sunlight, |ui| {
+        ui.add_enabled_ui(sunlit, |ui| {
             percent(
                 ui,
                 say,
@@ -548,6 +566,9 @@ fn light_options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) 
                 lit,
             );
         });
+        if realistic {
+            exposure(ui, say, &mut look.exposure);
+        }
         let mut path = crate::sun_path::on();
         if check(ui, say, &mut path, &SUN_PATH, Ok(())) {
             crate::sun_path::set(path);
@@ -564,6 +585,21 @@ fn light_options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) 
             kit::note(ui, &say(&NIGHT));
         }
     });
+}
+
+/// Automatic exposure, or one by hand.
+fn exposure(ui: &mut Ui, say: Say<'_>, value: &mut Option<u16>) {
+    let mut automatic = value.is_none();
+    if check(ui, say, &mut automatic, &AUTO_EXPOSURE, Ok(())) {
+        *value = (!automatic).then_some(100);
+    }
+    if let Some(percent) = value {
+        kit::field(ui, &say(&EXPOSURE), |ui, label| {
+            let (min, max) = archbuilder_model::view_look::EXPOSURE_RANGE;
+            ui.add(egui::Slider::new(percent, min..=max))
+                .labelled_by(label);
+        });
+    }
 }
 
 /// The button that runs the sun through its day, and the step of this frame.
@@ -782,7 +818,12 @@ fn options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) {
             .selected_text(name(draft.style))
             .show_ui(ui, |ui| {
                 for style in VisualStyle::ALL {
-                    ui.selectable_value(&mut draft.style, style, name(style));
+                    let chosen = ui.selectable_value(&mut draft.style, style, name(style));
+                    if chosen.changed() && style == VisualStyle::Realistic {
+                        draft.look.shadows = true;
+                        draft.look.corners = true;
+                        draft.look.sunlight = true;
+                    }
                 }
             })
             .response
@@ -796,10 +837,11 @@ fn options(ui: &mut Ui, draft: &mut Draft, say: Say<'_>, separator: char) {
     // Lit faces with and without edges are two styles; the other styles with edges always draw them.
     let edges = match draft.style {
         VisualStyle::Wireframe | VisualStyle::HiddenLine => Err(&EDGES_ALWAYS),
+        VisualStyle::Realistic => Err(&NO_EDGES),
         _ => Ok(()),
     };
     let mut on = match draft.style {
-        VisualStyle::Shaded => false,
+        VisualStyle::Shaded | VisualStyle::Realistic => false,
         VisualStyle::ConsistentColors => draft.look.edges,
         _ => true,
     };

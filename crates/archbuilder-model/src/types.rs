@@ -675,6 +675,8 @@ pub mod component {
     pub const PART_MATERIALS: usize = 13;
     /// Its upkeep as a text ([`crate::maintenance::Upkeep`]); a late field.
     pub const UPKEEP: usize = 14;
+    /// The work plane it stands on; a late field.
+    pub const WORK_PLANE: usize = 15;
 }
 
 /// Field positions of `archbuilder.family_insert`; the host is the header owner.
@@ -832,6 +834,8 @@ pub mod project {
     pub const CLASH_RULES: usize = 64;
     /// The sets of door hardware ([`crate::hardware`]), as JSON.
     pub const HARDWARE: usize = 65;
+    /// The scales of its own the project keeps, `30;150` ([`crate::view::custom_scales`]).
+    pub const VIEW_SCALES: usize = 66;
 }
 
 /// The longest project information text, in bytes.
@@ -955,6 +959,8 @@ pub mod wall {
     pub const FIRE_RATING: usize = 31;
     /// How the wall is divided into precast panels ([`crate::precast`]), as JSON.
     pub const PRECAST: usize = 32;
+    /// Whether the wall bounds rooms, where it differs from its type.
+    pub const ROOM_BOUNDING: usize = 33;
 }
 
 /// Field positions of `archbuilder.door` and `archbuilder.window`, which share one layout.
@@ -1789,6 +1795,16 @@ pub mod sheet_item {
     pub const SIZE: usize = 5;
     /// The order of placing on the sheet.
     pub const ORDER: usize = 6;
+    /// The file an imported picture, PDF page or CAD drawing was read from.
+    pub const PATH: usize = 7;
+    /// The page of an imported PDF file.
+    pub const PAGE: usize = 8;
+    /// What was read from the file (see [`crate::underlay::Drawing`]).
+    pub const DRAWING: usize = 9;
+    /// How far an imported file is turned, counterclockwise.
+    pub const ROTATION: usize = 10;
+    /// The part cut off at the left, as a share of the width; then bottom, right and top.
+    pub const CROP: usize = 11;
 }
 
 /// Field positions of `archbuilder.publication`.
@@ -2423,6 +2439,8 @@ pub mod mass {
     pub const PANELS: usize = PINNED + 9;
     /// The design option it belongs to.
     pub const OPTION: usize = PINNED + 10;
+    /// The forms of a body made in place, as text ([`crate::mass::Mass::body`]).
+    pub const BODY: usize = PINNED + 11;
 }
 
 /// Field positions of `archbuilder.body_join`.
@@ -3510,6 +3528,13 @@ fn sheet_item_fields() -> Vec<FieldDecl> {
     let mut viewport = reference_to(SHEET_VIEWPORT);
     viewport.rule.on_delete = OnDelete::Cascade;
     viewport.rule.cardinality = Cardinality::Optional;
+    let crop = |name: &str| {
+        FieldDecl::new(name, ValueType::F64)
+            .optional()
+            .with_bound(real((0.0, 1.0)))
+            .in_aspect("geometry")
+            .since_minor(1)
+    };
     vec![
         text_field("kind", 16),
         position("x"),
@@ -3527,6 +3552,25 @@ fn sheet_item_fields() -> Vec<FieldDecl> {
         FieldDecl::new("order", ValueType::I64)
             .with_default(Value::I64(0))
             .in_aspect("data"),
+        text_field("path", 4096).since_minor(1),
+        FieldDecl::new("page", ValueType::I64)
+            .optional()
+            .since_minor(1),
+        FieldDecl::new(
+            "drawing",
+            ValueType::Geometry(arc_doc::GeometryEncoding {
+                name: crate::underlay::ENCODING.0.to_owned(),
+                version: crate::underlay::ENCODING.1,
+            }),
+        )
+        .optional()
+        .in_aspect("geometry")
+        .since_minor(1),
+        angle_field("rotation").optional().since_minor(1),
+        crop("crop_left"),
+        crop("crop_bottom"),
+        crop("crop_right"),
+        crop("crop_top"),
     ]
 }
 
@@ -4043,7 +4087,7 @@ fn sashes_field() -> FieldDecl {
     text_field("sashes", crate::sash::MAX_BYTES).in_aspect("geometry")
 }
 
-fn fire_rating_field() -> FieldDecl {
+pub(crate) fn fire_rating_field() -> FieldDecl {
     let (min, max) = crate::egress::RATING_RANGE;
     FieldDecl::new("fire_rating", ValueType::I64)
         .optional()
@@ -4693,6 +4737,16 @@ fn work_plane_ref(fields: &[FieldDecl]) -> FieldDecl {
         .since_minor(minor)
 }
 
+/// The work plane a component stands on; its offset is then measured from the plane.
+fn component_plane_field() -> FieldDecl {
+    let mut target = reference_to(WORK_PLANE);
+    target.rule.on_delete = OnDelete::Clear;
+    target.rule.cardinality = Cardinality::Optional;
+    FieldDecl::new("work_plane", ValueType::Reference(target))
+        .optional()
+        .in_aspect("geometry")
+}
+
 /// A reference of a physical element to a phase, appended after the latest field of `fields`;
 /// optional, so older files load unchanged. Deleting the phase clears it.
 fn phase_ref(name: &str, fields: &[FieldDecl]) -> FieldDecl {
@@ -5261,7 +5315,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             "conditions",
             crate::filter_rule::MAX_BYTES,
         )]],
-        DOOR_TYPE | WINDOW_TYPE => vec![vec![sashes_field()]],
+        DOOR_TYPE | WINDOW_TYPE => vec![vec![sashes_field()], crate::element_type::data_fields()],
         FAMILY_TYPE => vec![vec![text_field("photometry", crate::photometry::MAX_BYTES)]],
         PROJECT => vec![
             vec![text_field("performance", 1024)],
@@ -5293,6 +5347,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
                 text_field("clash_rules", crate::coordination::RULE_BYTES),
                 text_field("hardware", crate::hardware::MAX_BYTES),
             ],
+            vec![text_field("view_scales", crate::view::CUSTOM_SCALES_BYTES)],
         ],
         PAD => {
             use crate::grading::{BATTER_RANGE, SPACE_RANGE};
@@ -5350,6 +5405,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
         MATERIAL => vec![
             crate::material::texture_fields(),
             vec![crate::material::vapor_field()],
+            crate::material::library_fields(),
         ],
         SCHEDULE => vec![
             crate::schedule::rule_fields(),
@@ -5405,6 +5461,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             material_field(),
             vec![text_field("part_materials", crate::material::PARTS_BYTES)],
             vec![text_field("upkeep", crate::maintenance::MAX_BYTES)],
+            vec![component_plane_field()],
         ],
         COLUMN => vec![
             vec![
@@ -5425,6 +5482,7 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             crate::mass::late_fields(),
             crate::mass::free_fields(),
             vec![option_ref(crate::design_option::FIELD, OPTION)],
+            crate::mass::body_field(),
         ],
         CIRCUIT => vec![vec![
             text_field("curve", 1),
@@ -5461,8 +5519,17 @@ fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
             ],
             vec![fire_rating_field()],
             vec![precast_field()],
+            // Absent, the wall bounds rooms as its type says.
+            vec![
+                FieldDecl::new("room_bounding", ValueType::Bool)
+                    .optional()
+                    .in_aspect("data"),
+            ],
         ],
         FLOOR => vec![vec![precast_field()]],
+        WALL_TYPE | FLOOR_TYPE | ROOF_TYPE | CEILING_TYPE => {
+            vec![crate::element_type::data_fields()]
+        }
         DOOR | WINDOW => vec![
             vec![fire_rating_field()],
             vec![sashes_field()],
@@ -6100,6 +6167,7 @@ mod tests {
                     ("pulls", mass::PULLS),
                     ("panels", mass::PANELS),
                     ("option", mass::OPTION),
+                    ("body", mass::BODY),
                 ],
             ),
             (
@@ -6448,6 +6516,7 @@ mod tests {
                     ("second_language", project::SECOND_LANGUAGE),
                     ("clash_rules", project::CLASH_RULES),
                     ("hardware", project::HARDWARE),
+                    ("view_scales", project::VIEW_SCALES),
                 ],
             ),
             (SITE, &[("name", site::NAME)]),
@@ -6508,6 +6577,7 @@ mod tests {
                     ("skin_gap", wall::SKIN_GAP),
                     ("fire_rating", wall::FIRE_RATING),
                     ("precast", wall::PRECAST),
+                    ("room_bounding", wall::ROOM_BOUNDING),
                 ],
             ),
             (
@@ -6574,14 +6644,20 @@ mod tests {
             let values = usize::from(PARAMETER_HOSTS.contains(&key) || TYPE_KEYS.contains(&key));
             // A physical element then names its two phases and its design option.
             let phases = 3 * usize::from(PARAMETER_HOSTS.contains(&key));
+            // The identity data of an element type is not listed with each type.
+            let data = if key == WALL_TYPE || key == DOOR_TYPE {
+                crate::element_type::data_fields().len()
+            } else {
+                0
+            };
             // The fields a type got later stand behind those and are listed with its own.
             let late: usize = late_fields(key).iter().map(Vec::len).sum();
             assert_eq!(
                 decl.schema.fields.len(),
-                fields.len() + stored + values + phases,
+                fields.len() + stored + values + phases + data,
                 "{key}"
             );
-            let fields = &fields[..fields.len() - late];
+            let fields = &fields[..fields.len() - (late - data)];
             if stored == 1 {
                 assert_eq!(decl.schema.fields[fields.len()].name, "work_plane", "{key}");
             }

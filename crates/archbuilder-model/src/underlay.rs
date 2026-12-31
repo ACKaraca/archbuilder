@@ -610,6 +610,26 @@ fn ink(picture: Bitmap) -> Bitmap {
     Bitmap::new(width, height, rgba).unwrap_or(picture)
 }
 
+/// The pixels of the picture of an imported file on a sheet, `None` for a CAD drawing.
+#[must_use]
+pub fn item_pixels(object: &Arc<Object>) -> Option<Arc<Bitmap>> {
+    let deps = vec![Arc::clone(object)];
+    let kept = cached(&PIXELS, object.id, 2, deps, || {
+        let picture = item_drawing(&object.values)?.picture?;
+        pixels(&picture.file).map(Arc::new)
+    });
+    kept.as_ref().clone()
+}
+
+/// The drawing of the sheet item record `values`.
+#[must_use]
+pub fn item_drawing(values: &[Option<Value>]) -> Option<Drawing> {
+    match values.get(types::sheet_item::DRAWING) {
+        Some(Some(Value::Geometry(bytes))) => Drawing::decode(&bytes.0),
+        _ => None,
+    }
+}
+
 /// The pictures of the underlays of a snapshot, by the identifiers of their records.
 #[derive(Debug)]
 pub struct Pictures {

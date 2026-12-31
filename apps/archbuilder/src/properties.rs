@@ -4,11 +4,11 @@
 //! values its type decides read-only. An edit becomes an
 //! intent for `archbuilder.property.set`.
 
-use arc_app::shell::{Action, Panel, PanelContext};
+use arc_app::shell::{Action, Panel, PanelContext, ShellAction};
 use arc_base::Dimension;
 use arc_doc::schema::FieldDecl;
 use arc_doc::{Bound, Object, Snapshot, Value, ValueType};
-use arc_ui::egui::{ScrollArea, Ui};
+use arc_ui::egui::{Align, Layout, ScrollArea, Ui};
 use arc_ui::{
     GridContext, Intent, Localize, PropertyGrid, PropertyModel, PropertyObject, PropertyRow,
     Shown as Mixture,
@@ -27,6 +27,8 @@ use archbuilder_model::units::UnitKind;
 use archbuilder_model::view::PlanView;
 
 pub mod kit;
+pub(crate) mod picture;
+mod running_view;
 
 /// A message of the application.
 struct Message {
@@ -456,6 +458,12 @@ const LABELS: &[(&str, Message)] = &[
         "foreign_extent",
         Message {
             message_id: "ab-prop-foreign-extent",
+        },
+    ),
+    (
+        "work_plane",
+        Message {
+            message_id: "ab-prop-work-plane",
         },
     ),
     (
@@ -1596,6 +1604,12 @@ const LABELS: &[(&str, Message)] = &[
         "top_offset",
         Message {
             message_id: "ab-prop-top-offset",
+        },
+    ),
+    (
+        "room_bounding",
+        Message {
+            message_id: "ab-prop-room-bounding",
         },
     ),
     (
@@ -4437,11 +4451,13 @@ const KEPT: &[(&str, &str)] = &[
     (types::BEAM_SYSTEM, "frame"),
     (types::MASS, "pulls"),
     (types::MASS, "panels"),
+    (types::MASS, "body"),
     (types::WORK_ITEM, "analysis"),
     (types::PROJECT, "performance"),
     (types::PROJECT, "publishing"),
     (types::PROJECT, "targets"),
     (types::PROJECT, "template_source"),
+    (types::PROJECT, "view_scales"),
 ];
 
 /// The rows of the object `id` that would show the name of a field instead of a label.
@@ -5511,6 +5527,11 @@ fn shown(
         }
         // A mass shows the floors inside its height and their area.
         types::MASS => {
+            // A body modeled in place is changed in its session; its height only says how high it is.
+            if types::text(&object.values, types::mass::BODY).is_some() {
+                let shape = ["height", "top_size", "top_turn", "top_x", "top_y", "belly"];
+                read_only.extend(shape.map(str::to_owned));
+            }
             let floors = archbuilder_model::mass::floors(snapshot, object).len();
             let gross = archbuilder_model::mass::gross_area(snapshot, object);
             let volume = archbuilder_model::mass::volume(snapshot, object).unwrap_or(0.0);
@@ -5774,6 +5795,8 @@ fn shown(
         }
         // A placed component or hosted instance: the family's parameters, one row each.
         archbuilder_model::types::COMPONENT | archbuilder_model::types::FAMILY_INSERT => {
+            // The plane a component was placed on is not picked here.
+            read_only.push("work_plane".to_owned());
             family_value_rows(snapshot, object, &mut fields, &mut values, &mut read_only)
         }
         // The slope unit of a file from before it is degrees, shown as such.
@@ -6918,12 +6941,98 @@ impl Heading<'_> {
     }
 }
 
+/// What the selection is called in the choice at the top of the palette.
+fn selection_name(
+    snapshot: &Snapshot,
+    localize: &dyn Localize,
+    ids: &[arc_base::ObjectId],
+) -> String {
+    let kind = ids
+        .first()
+        .and_then(|id| spatial::type_of(snapshot, *id))
+        .and_then(|key| kind_message(&key))
+        .and_then(|id| localize.message(id, &[]))
+        .unwrap_or_default();
+    format!("{kind} ({})", ids.len())
+}
+
+/// The open view's name in the choice at the top of the palette.
+fn view_name(snapshot: &Snapshot, localize: &dyn Localize, id: arc_base::ObjectId) -> String {
+    let key = spatial::type_of(snapshot, id).unwrap_or_default();
+    let shown = if key == STOREY {
+        types::PLAN_VIEW
+    } else {
+        &key
+    };
+    let kind = kind_message(shown)
+        .and_then(|m| localize.message(m, &[]))
+        .unwrap_or_default();
+    let name = spatial::get(snapshot, id)
+        .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+        .unwrap_or_default();
+    format!("{kind}: {name}")
+}
+
+/// The choice between what the palette follows and the open view.
+fn view_switch(ui: &mut Ui, first: &str, second: &str, view: &mut bool) {
+    kit::combo("archbuilder-properties-shows")
+        .width(ui.available_width())
+        .selected_text(if *view { second } else { first })
+        .show_ui(ui, |ui| {
+            ui.selectable_value(view, false, first);
+            ui.selectable_value(view, true, second);
+        });
+}
+
+const OWN_WINDOW: Message = Message {
+    message_id: "ab-prop-own-window",
+};
+/// Where the palette opens in a window of its own: larger than its place beside the drawing.
+const OWN_WINDOW_RECT: [f32; 4] = [120.0, 60.0, 640.0, 760.0];
+const EDIT_TYPE: Message = Message {
+    message_id: "ab-types-edit",
+};
+
+/// The scale of the one view shown (or of a storey's default view).
+fn view_scale_row(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    snapshot: &Snapshot,
+    id: arc_base::ObjectId,
+) {
+    let Some(object) = spatial::get(snapshot, id) else {
+        return;
+    };
+    let scale = archbuilder_model::view::settings_of(snapshot, &object)
+        .map(|v| v.scale)
+        .or_else(|| archbuilder_model::model_view::effective(snapshot, &object).map(|v| v.scale));
+    let Some(scale) = scale else {
+        return;
+    };
+    let free = !archbuilder_model::graphics::controls(snapshot, &object, "scale");
+    let localize = cx.localize;
+    let chosen = kit::field(ui, &label_text(localize, "scale"), |ui, _| {
+        // The view bar has the same choice for the same view.
+        ui.push_id("ab-prop-scale", |ui| {
+            crate::view_bar::scale_choice(ui, localize, snapshot, id, scale, free)
+        })
+        .inner
+    });
+    cx.actions.extend(chosen.into_iter().map(Action::Intent));
+}
+
 /// The property grid panel.
 #[derive(Default)]
 pub struct PropertiesPanel {
     grid: PropertyGrid,
     held: Option<Held>,
+    /// The running tool and the selection the choice at the top belongs to, and whether it asks
+    /// for the open view instead.
+    switched: (Switch, bool),
 }
+
+/// What the choice at the top of the palette stands for.
+type Switch = (Option<TypeKind>, Vec<arc_base::ObjectId>);
 
 /// What the grid shows of a selection. Making it reads every object and derives its quantities, so
 /// it is kept until the document, the selection or the language changes.
@@ -6979,7 +7088,7 @@ fn gather(
         .filter_map(|storey| spatial::level_of(snapshot, &storey))
         .map(|level| level.id)
         .collect();
-    let items: Vec<(Shown, &arc_base::ObjectId)> = ids
+    let mut items: Vec<(Shown, &arc_base::ObjectId)> = ids
         .iter()
         .filter(|id| !covered.contains(id))
         .filter_map(|id| {
@@ -7005,6 +7114,16 @@ fn gather(
     let Some(first_key) = items.first().map(|(s, _)| s.key.clone()) else {
         return Ok(None);
     };
+    // One view's scale is a drop-down above the grid ([`view_scale_row`]).
+    if let [(only, _)] = items.as_mut_slice()
+        && matches!(only.key.as_str(), types::PLAN_VIEW | types::MODEL_VIEW)
+        && let Some(at) = only.fields.iter().position(|f| f.name == "scale")
+    {
+        only.fields.remove(at);
+        if at < only.values.len() {
+            only.values.remove(at);
+        }
+    }
     let pending = items.iter().find(|(s, _)| waits(s)).map(|(_, id)| **id);
     let objects: Vec<PropertyObject<'_>> = items
         .iter()
@@ -7055,16 +7174,84 @@ impl Panel for PropertiesPanel {
                 .unwrap_or_else(|| label_text(localize, name))
         };
         let snapshot = tab.document().snapshot();
-        // With nothing selected, the grid shows the settings of the open plan view.
-        let open_view: Vec<arc_base::ObjectId> = cx
+        let mut selected = view.selection().to_vec();
+        let running = cx.tab.and_then(crate::running::read);
+        // A tool of one command, unless an element tool runs.
+        let one = cx
             .tab
-            .filter(|_| view.selection().is_empty())
+            .filter(|_| running.is_none())
+            .and_then(crate::running::tool)
+            .and_then(|t| Some((running_view::tool_heading(cx.localize, t.command)?, t)));
+        let switch = (running.as_ref().map(|r| r.kind), selected.clone());
+        if self.switched.0 != switch {
+            self.switched = (switch, false);
+        }
+        // With nothing selected, or when asked for, the grid shows the open view.
+        let storey_view: Vec<arc_base::ObjectId> = cx
+            .tab
             .and_then(|t| {
                 crate::plan_state::current_in(t, &snapshot)
                     .or_else(|| crate::plan_state::model_in(t, &snapshot))
             })
             .into_iter()
             .collect();
+        // What is shown, and the button that gives the palette a larger window of its own.
+        let first = match (&running, &one) {
+            (Some(run), _) => Some(running_view::heading(cx.localize, run.kind)),
+            (None, Some((heading, _))) => Some(heading.clone()),
+            (None, None) if !selected.is_empty() => {
+                Some(selection_name(&snapshot, cx.localize, &selected))
+            }
+            (None, None) => None,
+        };
+        let second = storey_view
+            .first()
+            .map(|id| view_name(&snapshot, cx.localize, *id));
+        let own_window = say(cx.localize, &OWN_WINDOW);
+        let tooled = running.is_some() || one.is_some();
+        kit::padded(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if kit::tool(ui, "external-link", &own_window, true).clicked() {
+                        cx.actions.push(Action::Shell(ShellAction::FloatPanel(
+                            crate::PROPERTIES.to_owned(),
+                            OWN_WINDOW_RECT,
+                        )));
+                    }
+                    match (&first, &second) {
+                        (Some(first), Some(second)) => {
+                            view_switch(ui, first, second, &mut self.switched.1);
+                        }
+                        (Some(first), None) if tooled => {
+                            ui.label(arc_ui::fonts::title(first.clone()));
+                        }
+                        _ => {}
+                    }
+                });
+            });
+        });
+        // The switch holds only while there is a view to switch to.
+        let view_shown = self.switched.1 && second.is_some();
+        if let Some(run) = running.filter(|_| !view_shown) {
+            if let Some((kind, id)) = running_view::show(ui, cx, &mut self.grid, &snapshot, &run)
+                && let Some(tab) = cx.tab
+            {
+                crate::type_panel::open_window(tab, kind, id);
+            }
+            return;
+        }
+        if let Some((_, tool)) = one.filter(|_| !view_shown) {
+            running_view::show_tool(ui, cx, &mut self.grid, &snapshot, &tool);
+            return;
+        }
+        if view_shown {
+            selected.clear();
+        }
+        let open_view = if selected.is_empty() {
+            storey_view
+        } else {
+            Vec::new()
+        };
         // A storey shown as its default view: its settings are those of a new view, and the first
         // edit makes the view (`archbuilder.view.set`).
         let default_view = open_view
@@ -7072,7 +7259,7 @@ impl Panel for PropertiesPanel {
             .copied()
             .filter(|id| spatial::type_of(&snapshot, *id).as_deref() == Some(STOREY));
         let shown_ids = if open_view.is_empty() {
-            view.selection()
+            selected.as_slice()
         } else {
             open_view.as_slice()
         };
@@ -7139,6 +7326,26 @@ impl Panel for PropertiesPanel {
             count: if mixed { 1 } else { count },
         };
         let chosen = head.show(ui, type_row.as_ref(), cx.localize);
+        // The one type of the selection: its picture, and the window that edits it.
+        if !mixed
+            && let Some((kind, Some(id))) = crate::tool_type::shown(&snapshot, shown_ids)
+            && let Some(object) = spatial::get(&snapshot, id)
+            && kind != TypeKind::Family
+        {
+            let edit = say(cx.localize, &EDIT_TYPE);
+            kit::padded(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let row = arc_ui::theme::tokens(ui).metrics.row_height;
+                    let size = arc_ui::egui::Vec2::new(row * 2.0, row * 1.5);
+                    picture::picture(ui, size, kind, &object, &snapshot);
+                    if ui.button(edit).clicked()
+                        && let Some(tab) = cx.tab
+                    {
+                        crate::type_panel::open_window(tab, kind, id);
+                    }
+                });
+            });
+        }
         let retyped = type_row
             .as_ref()
             .zip(chosen)
@@ -7172,11 +7379,23 @@ impl Panel for PropertiesPanel {
                     .is_some_and(|a| archbuilder_model::hold::is_broken(&snapshot, &a))
             });
         let mut restore = None;
+        let mut row = None;
+        if count == 1
+            && !mixed
+            && matches!(first_key.as_str(), types::PLAN_VIEW | types::MODEL_VIEW)
+            && let Some(id) = shown_ids.first()
+        {
+            view_scale_row(ui, cx, &snapshot, *id);
+        }
         let intent = ScrollArea::vertical()
             .id_salt("archbuilder-properties")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let intent = grid.show(ui, model, &context);
+                let shown = default_view.or_else(|| shown_ids.first().copied());
+                if let Some(id) = shown.filter(|_| count == 1) {
+                    row = crate::view_rows::show(ui, &snapshot, id, localize);
+                }
                 // Why some fields cannot be edited, under the grid and inside its scroll area.
                 if let Some(note) = note {
                     kit::padded(ui, |ui| kit::muted(ui, note));
@@ -7195,7 +7414,8 @@ impl Panel for PropertiesPanel {
                 intent
             })
             .inner;
-        cx.actions.extend(restore.map(Action::Intent));
+        cx.actions
+            .extend(restore.into_iter().chain(row).map(crate::shortcuts::action));
         if let Some(intent) = retyped.or(intent) {
             // An edit of a storey's default view sets the view, made by the same step.
             let intent = match default_view {

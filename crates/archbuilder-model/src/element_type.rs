@@ -24,6 +24,7 @@ use arc_doc::{
 use crate::error::codes;
 use crate::insert::{Kind, Operation};
 use crate::roof::RafterCut;
+use crate::spatial;
 use crate::types::{
     self, CEILING, CEILING_TYPE, DOOR, DOOR_TYPE, FLOOR, FLOOR_TYPE, FRAME_DEPTH_RANGE,
     FRAME_WIDTH_RANGE, INSERT_HEIGHT_RANGE, INSERT_WIDTH_RANGE, NAME_BYTES, ROOF, ROOF_TYPE,
@@ -833,6 +834,56 @@ fn layered_fields() -> Vec<FieldDecl> {
             .with_bound(Bound::Int { min: 0, max })
             .in_aspect("geometry"),
     ]
+}
+
+/// The identity data of an element type, all optional: each text by the name of its field and
+/// its longest value in bytes. The fire rating (in minutes) and the cost are numbers beside them.
+/// The assembly code is not among them: it is the classification code of the type.
+pub const DATA_TEXTS: [(&str, u64); 8] = [
+    ("keynote", 64),
+    ("manufacturer", 256),
+    ("product_model", 256),
+    ("type_mark", 64),
+    ("description", 2048),
+    ("comments", 2048),
+    ("url", 2048),
+    ("ifc_predefined_type", 64),
+];
+/// The field of the fire rating of a type.
+pub const FIRE_RATING_FIELD: &str = "fire_rating";
+/// The field of the cost of a type.
+pub const COST_FIELD: &str = "cost";
+/// The largest cost a type keeps.
+pub const MAX_COST: f64 = 1.0e12;
+
+pub(crate) fn data_fields() -> Vec<FieldDecl> {
+    let mut fields: Vec<FieldDecl> = DATA_TEXTS
+        .into_iter()
+        .map(|(name, max)| types::text_field(name, max).in_aspect("data"))
+        .collect();
+    fields.push(types::fire_rating_field());
+    fields.push(
+        FieldDecl::new(COST_FIELD, ValueType::F64)
+            .optional()
+            .with_bound(types::real((0.0, MAX_COST)))
+            .in_aspect("data"),
+    );
+    fields
+}
+
+/// The data field `name` of the type `object` as text; empty when it has none.
+#[must_use]
+pub fn data(snapshot: &Snapshot, object: &Object, name: &str) -> String {
+    let value = spatial::type_of(snapshot, object.id)
+        .and_then(|key| crate::phase::field_at(snapshot, &key, name))
+        .and_then(|at| object.values.get(at))
+        .and_then(Option::as_ref);
+    match value {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::I64(number)) => number.to_string(),
+        Some(Value::F64(number)) => number.to_string(),
+        _ => String::new(),
+    }
 }
 
 /// The fields of `archbuilder.wall_type`.

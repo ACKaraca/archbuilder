@@ -16,8 +16,9 @@ use arc_base::{ObjectId, Result, Unit};
 
 use super::def::{
     Anchor, ArrayDef, ArrayKind, Axis, Category, ConnectorDef, Definition, Detail, FormDef,
-    FormKind, Header, Hosting, NestedUse, ParamDef, PlaneDef, PlaneRole, ProfileDef, Role, Scope,
-    SymbolDef, SymbolKind, TestCase, TypeDef, Version, Vertex, ViewKind, Visibility, limits,
+    FormFrame, FormKind, Header, Hosting, NestedUse, ParamDef, PlaneDef, PlaneRole, ProfileDef,
+    Role, Scope, SymbolDef, SymbolKind, TestCase, TypeDef, Version, Vertex, ViewKind, Visibility,
+    limits,
 };
 use super::table::{ColumnDef, TableDef};
 use crate::error::codes;
@@ -247,6 +248,28 @@ impl Definition {
             }
             if let Some(p) = &f.path {
                 o.word("path", p);
+            }
+            if !f.holes.is_empty() {
+                o.string("holes", &f.holes.join(","));
+            }
+            if let Some(p) = &f.end_profile {
+                o.word("end_profile", p);
+            }
+            o.stored("start", f.start.as_ref());
+            o.stored("twist", f.twist.as_ref());
+            o.stored("angle_from", f.angle_from.as_ref());
+            o.stored("angle", f.angle.as_ref());
+            o.stored("rise", f.rise.as_ref());
+            if let Some(m) = &f.frame {
+                let all = [m.at, m.x, m.y, m.z].concat();
+                let all: Vec<String> = all.into_iter().map(number).collect();
+                o.string("frame", &all.join(" "));
+            }
+            if let Some(w) = &f.joined {
+                o.word("joined", w);
+            }
+            if !f.spares.is_empty() {
+                o.string("spares", &f.spares.join(","));
             }
         }
         let mut symbols: Vec<&SymbolDef> = self.symbols.iter().collect();
@@ -615,6 +638,25 @@ impl Fields {
     }
 }
 
+/// The keys of a list separated by commas.
+fn listed(text: Option<String>) -> Vec<String> {
+    text.map(|t| t.split(',').map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// The origin and the three axes of a frame, twelve numbers.
+fn frame_parse(text: &str) -> Option<FormFrame> {
+    let mut numbers = text.split(' ').map(|v| v.parse::<f64>().ok());
+    let mut three = || Some([numbers.next()??, numbers.next()??, numbers.next()??]);
+    let frame = FormFrame {
+        at: three()?,
+        x: three()?,
+        y: three()?,
+        z: three()?,
+    };
+    numbers.next().is_none().then_some(frame)
+}
+
 struct Reader {
     lines: VecDeque<Fields>,
 }
@@ -793,6 +835,19 @@ impl Reader {
                 taper: l.stored("taper")?,
                 turned: l.opt_string("turned")?.is_some_and(|v| v == "true"),
                 path: l.opt_string("path")?,
+                holes: listed(l.opt_string("holes")?),
+                end_profile: l.opt_string("end_profile")?,
+                start: l.stored("start")?,
+                twist: l.stored("twist")?,
+                angle_from: l.stored("angle_from")?,
+                angle: l.stored("angle")?,
+                rise: l.stored("rise")?,
+                frame: match l.opt_string("frame")? {
+                    Some(t) => Some(frame_parse(&t).ok_or_else(|| bad(l.line, "frame"))?),
+                    None => None,
+                },
+                joined: l.opt_string("joined")?,
+                spares: listed(l.opt_string("spares")?),
             };
             l.finish()?;
             def.forms.push(form);

@@ -276,7 +276,8 @@ fn align_fixtures(ctx: &mut Context<'_>, p: OnCeilings) -> Result<OnCeilingsResu
                     Category::LightingFixture | Category::AirTerminal | Category::Sprinkler
                 )
             });
-            let below = derived.ceiling.height() - component.offset;
+            let height = loaded::height_above_storey(ctx.snapshot(), &component);
+            let below = derived.ceiling.height() - height;
             if !hangs || below.abs() > REACH || !derived.boundary.contains(component.origin) {
                 continue;
             }

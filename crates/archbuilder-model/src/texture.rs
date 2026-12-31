@@ -124,6 +124,16 @@ pub fn covering(snapshot: &Snapshot, id: ObjectId) -> Option<Covering> {
     })
 }
 
+/// One repeat of the texture of `material`, for a picture of it outside any face; `None` for the
+/// plain color and for a picture of the user.
+#[must_use]
+pub fn repeat(material: &Material) -> Option<Bitmap> {
+    let plain = matches!(material.texture, Texture::None | Texture::Picture);
+    (!plain)
+        .then(|| made(material.texture, material.color))
+        .flatten()
+}
+
 /// The map to an image of `size` meters that is turned by `angle` counterclockwise.
 #[expect(
     clippy::cast_possible_truncation,

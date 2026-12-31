@@ -331,9 +331,7 @@ pub(crate) fn form(key: String, profile: String, from: &str) -> FormDef {
         subcategory: String::new(),
         visibility: Visibility::default(),
         cut_host: false,
-        taper: None,
-        turned: false,
-        path: None,
+        ..FormDef::default()
     }
 }
 
@@ -516,6 +514,7 @@ pub(crate) fn load(ctx: &mut Context<'_>, def: &Definition) -> Result<(ObjectId,
 
 fn component(storey: ObjectId, family_type: ObjectId, origin: P, offset: f64) -> Component {
     Component {
+        work_plane: None,
         id: storey,
         storey: Some(storey),
         name: String::new(),
@@ -529,7 +528,7 @@ fn component(storey: ObjectId, family_type: ObjectId, origin: P, offset: f64) ->
 }
 
 /// Loads `def` and places it at `origin`.
-fn put(
+pub(crate) fn put(
     ctx: &mut Context<'_>,
     def: &Definition,
     storey: ObjectId,

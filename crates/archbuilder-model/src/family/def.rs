@@ -2,8 +2,9 @@
 //! validation and limits. Only authored data is here: the parsed trees, the evaluated planes,
 //! solids and symbols are derived by [`super::eval`] and never stored.
 //!
-//! Forms are extrusions (straight or tapered), bodies turned about the vertical axis, and prism
-//! voids, between reference planes or by a depth; profiles are
+//! Forms are extrusions (straight, tapered, twisted or going over into a second profile), bodies
+//! turned about the vertical axis and profiles carried along a path, each solid or void, between
+//! reference planes or by a depth, in the frame of the family or in one of their own; profiles are
 //! closed loops whose vertices are anchored to reference planes.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,6 +29,8 @@ pub mod limits {
     pub const VERTICES: usize = 512;
     /// Forms.
     pub const FORMS: usize = 512;
+    /// Holes of one form.
+    pub const HOLES: usize = 64;
     /// Symbolic elements.
     pub const SYMBOLS: usize = 512;
     /// Test cases.
@@ -99,6 +102,64 @@ coded! {
         DataDevice = 18, "data_device";
         /// Fire alarm detectors and sounders.
         FireAlarmDevice = 19, "fire_alarm_device";
+        /// Walls of a free shape.
+        Wall = 20, "wall";
+        /// Floors of a free shape.
+        Floor = 21, "floor";
+        /// Roofs, shells and canopies.
+        Roof = 22, "roof";
+        /// Ceilings.
+        Ceiling = 23, "ceiling";
+        /// Stairs.
+        Stair = 24, "stair";
+        /// Ramps.
+        Ramp = 25, "ramp";
+        /// Railings and parapets.
+        Railing = 26, "railing";
+        /// Study volumes.
+        Mass = 27, "mass";
+        /// Plants.
+        Planting = 28, "planting";
+        /// Things of the site.
+        Site = 29, "site";
+        /// Paving, curbs and garden walls.
+        Paving = 30, "paving";
+        /// Things of a parking area.
+        Parking = 31, "parking";
+        /// Signs and lettering.
+        Signage = 32, "signage";
+        /// Load-bearing columns.
+        StructuralColumn = 33, "structural_column";
+        /// Beams, girders and braces.
+        Beam = 34, "beam";
+        /// Foundations.
+        Foundation = 35, "foundation";
+        /// Joints of steel, timber and precast members.
+        StructuralConnection = 36, "structural_connection";
+        /// Scaffolds, props and other temporary works.
+        TemporaryWork = 37, "temporary_work";
+        /// Machines of professional kitchens.
+        KitchenEquipment = 38, "kitchen_equipment";
+        /// Medical equipment.
+        MedicalEquipment = 39, "medical_equipment";
+        /// Fire extinguishers, hydrants and hose cabinets.
+        FireEquipment = 40, "fire_equipment";
+        /// Tanks, pumps and heaters of the water supply.
+        PlumbingEquipment = 41, "plumbing_equipment";
+        /// Bends, branches and transitions of ducts.
+        DuctFitting = 42, "duct_fitting";
+        /// Bends and branches of pipes.
+        PipeFitting = 43, "pipe_fitting";
+        /// Bends and branches of cable trays and conduits.
+        CableFitting = 44, "cable_fitting";
+        /// Thermostats, sensors and controllers.
+        ControlDevice = 45, "control_device";
+        /// Intercoms, telephones and call points.
+        CommunicationDevice = 46, "communication_device";
+        /// Cameras, readers and intrusion detectors.
+        SecurityDevice = 47, "security_device";
+        /// Screens, projectors and loudspeakers.
+        AudioVisualDevice = 48, "audio_visual_device";
     }
 }
 
@@ -259,9 +320,69 @@ macro_rules! parse_name {
     })* };
 }
 parse_name!(
-    Category, Hosting, Scope, Role, Axis, PlaneRole, FormKind, ViewKind, Detail, SymbolKind,
-    ArrayKind
+    Category, Discipline, Hosting, Scope, Role, Axis, PlaneRole, FormKind, ViewKind, Detail,
+    SymbolKind, ArrayKind
 );
+
+coded! {
+    /// The field of work a category belongs to.
+    Discipline {
+        /// Architecture.
+        #[default]
+        Architecture = 0, "architecture";
+        /// Structure.
+        Structure = 1, "structure";
+        /// Heating, cooling and ventilation.
+        Mechanical = 2, "mechanical";
+        /// Electricity, light and data.
+        Electrical = 3, "electrical";
+        /// Water, waste water, gas and sprinklers.
+        Piping = 4, "piping";
+    }
+}
+
+impl Category {
+    /// The field of work the category is found under.
+    #[must_use]
+    pub const fn discipline(self) -> Discipline {
+        match self {
+            Self::StructuralColumn
+            | Self::Beam
+            | Self::Foundation
+            | Self::StructuralConnection
+            | Self::TemporaryWork => Discipline::Structure,
+            Self::MechanicalEquipment
+            | Self::AirTerminal
+            | Self::DuctAccessory
+            | Self::DuctFitting
+            | Self::ControlDevice => Discipline::Mechanical,
+            Self::LightingFixture
+            | Self::ElectricalEquipment
+            | Self::ElectricalFixture
+            | Self::LightingDevice
+            | Self::DataDevice
+            | Self::FireAlarmDevice
+            | Self::CableFitting
+            | Self::CommunicationDevice
+            | Self::SecurityDevice
+            | Self::AudioVisualDevice => Discipline::Electrical,
+            Self::PlumbingFixture
+            | Self::PlumbingEquipment
+            | Self::PipeAccessory
+            | Self::PipeFitting
+            | Self::FireEquipment
+            | Self::Sprinkler => Discipline::Piping,
+            _ => Discipline::Architecture,
+        }
+    }
+
+    /// Whether an element can be modeled in place with it: a profile has no body, and a door or a
+    /// window stands in a wall.
+    #[must_use]
+    pub const fn in_place(self) -> bool {
+        !matches!(self, Self::Profile | Self::Door | Self::Window)
+    }
+}
 
 impl Axis {
     /// The in-plane axes of a plane perpendicular to this one: the profile frame `(u, v)` with
@@ -289,9 +410,13 @@ impl ViewKind {
     }
 }
 
+/// The flag of a family that belongs to one element modeled in place (AB-FAM-003).
+pub const IN_PLACE: &str = "in_place";
+
 /// The behavior flags a header may carry (AB-FAM-021).
-pub const FLAGS: [&str; 4] = [
+pub const FLAGS: [&str; 5] = [
     "always_vertical",
+    IN_PLACE,
     "room_calculation_point",
     "shared",
     "work_plane_based",
@@ -482,8 +607,94 @@ pub struct Visibility {
     pub when: Option<Formula>,
 }
 
-/// A form: an extrusion of a profile, or a profile turned about the vertical axis.
-#[derive(Debug, Clone, PartialEq)]
+/// Where a form lies in the family: the directions of its own x, y and z axis, each of length one
+/// and square to the others (z the other way round for a mirrored form), and its origin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FormFrame {
+    /// The origin.
+    pub at: [f64; 3],
+    /// The x axis.
+    pub x: [f64; 3],
+    /// The y axis.
+    pub y: [f64; 3],
+    /// The z axis.
+    pub z: [f64; 3],
+}
+
+impl Default for FormFrame {
+    fn default() -> Self {
+        Self {
+            at: [0.0; 3],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 1.0, 0.0],
+            z: [0.0, 0.0, 1.0],
+        }
+    }
+}
+
+impl FormFrame {
+    /// Whether the axes are square to each other and of length one, and every number is finite.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        const OFF: f64 = 1.0e-6;
+        let dot = |a: [f64; 3], b: [f64; 3]| -> f64 { (0..3).map(|k| a[k] * b[k]).sum() };
+        let axes = [self.x, self.y, self.z];
+        let range = crate::types::COORDINATE_RANGE.1;
+        self.at.iter().all(|v| v.is_finite() && v.abs() <= range)
+            && (0..3).all(|i| {
+                (0..3).all(|j| {
+                    let want = if i == j { 1.0 } else { 0.0 };
+                    (dot(axes[i], axes[j]) - want).abs() <= OFF
+                })
+            })
+    }
+
+    /// The point `p` of the form in the family.
+    #[must_use]
+    pub fn point(&self, p: [f64; 3]) -> [f64; 3] {
+        [0, 1, 2].map(|k| self.at[k] + self.x[k] * p[0] + self.y[k] * p[1] + self.z[k] * p[2])
+    }
+
+    /// The point `p` of the family in the form.
+    #[must_use]
+    pub fn inverse(&self, p: [f64; 3]) -> [f64; 3] {
+        let d = [0, 1, 2].map(|k| p[k] - self.at[k]);
+        [self.x, self.y, self.z].map(|a| (0..3).map(|k| a[k] * d[k]).sum())
+    }
+
+    /// The motion that takes this frame back to where it came from.
+    #[must_use]
+    pub fn undone(&self) -> Self {
+        let axis = |k: usize| [self.x[k], self.y[k], self.z[k]];
+        Self {
+            at: self.inverse([0.0; 3]),
+            x: axis(0),
+            y: axis(1),
+            z: axis(2),
+        }
+    }
+
+    /// The way `v` of the form in the family.
+    #[must_use]
+    pub fn way(&self, v: [f64; 3]) -> [f64; 3] {
+        [0, 1, 2].map(|k| self.x[k] * v[0] + self.y[k] * v[1] + self.z[k] * v[2])
+    }
+
+    /// This frame seen from outside `outer`, in which it lies.
+    #[must_use]
+    pub fn within(&self, outer: &Self) -> Self {
+        Self {
+            at: outer.point(self.at),
+            x: outer.way(self.x),
+            y: outer.way(self.y),
+            z: outer.way(self.z),
+        }
+    }
+}
+
+/// A form: an extrusion of a profile, straight, tapered, twisted or going over into another
+/// profile, a profile turned about the vertical axis, or one carried along a path.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct FormDef {
     /// The key.
     pub key: String,
@@ -515,6 +726,43 @@ pub struct FormDef {
     /// a closed one a ring. `from` is then the plane the path lies on, and the form has no extent
     /// of its own.
     pub path: Option<String>,
+    /// Closed profiles inside the form's own that stay open all along the form.
+    pub holes: Vec<String>,
+    /// The profile at the far end of an extrusion, or at the end of an open path, into which the
+    /// form's own goes over.
+    pub end_profile: Option<String>,
+    /// How far an extrusion begins from the plane `from`, a length.
+    pub start: Option<Stored>,
+    /// The angle the far end of an extrusion is turned by against its profile, about the middle of
+    /// the profile.
+    pub twist: Option<Stored>,
+    /// The angle a turned form begins at.
+    pub angle_from: Option<Stored>,
+    /// The angle a turned form goes over; once around when absent.
+    pub angle: Option<Stored>,
+    /// How far the path climbs from its start to its end, a length.
+    pub rise: Option<Stored>,
+    /// Where the form lies in the family; in the family's own frame when absent.
+    pub frame: Option<FormFrame>,
+    /// The solids with the same word here become one body.
+    pub joined: Option<String>,
+    /// The solids a void leaves whole.
+    pub spares: Vec<String>,
+}
+
+impl FormDef {
+    /// Whether the form is a prism between two planes of the family and nothing else.
+    #[must_use]
+    pub fn is_plain(&self) -> bool {
+        !self.turned
+            && self.path.is_none()
+            && self.taper.is_none()
+            && self.twist.is_none()
+            && self.end_profile.is_none()
+            && self.holes.is_empty()
+            && self.start.is_none()
+            && self.frame.is_none()
+    }
 }
 
 /// A position along one axis: a reference plane (the origin without one) plus an offset.
@@ -909,15 +1157,13 @@ impl Definition {
                     .find(|p| p.key == *path && p.key != f.profile)
                     .ok_or_else(|| invalid("form", "path"))?;
                 self.plane_ok("form", Some(&f.from), path.axis)?;
-                if f.kind == FormKind::Void || f.turned || f.taper.is_some() {
+                if f.turned || f.taper.is_some() || (f.end_profile.is_some() && !path.open) {
                     return Err(invalid("form", "path"));
                 }
             } else {
                 self.plane_ok("form", Some(&f.from), profile.axis)?;
             }
-            if f.kind == FormKind::Void && (f.turned || f.taper.is_some()) {
-                return Err(invalid("form", "void_shape"));
-            }
+            self.check_shape(f, profile.axis)?;
             if let Some(t) = &f.taper {
                 self.check_stored("form", t, DataType::Number)?;
             }
@@ -956,6 +1202,73 @@ impl Definition {
             self.check_visibility("symbol", &s.visibility)?;
         }
         Ok(())
+    }
+
+    /// The parts of a form beyond its profile and extent.
+    fn check_shape(&self, f: &FormDef, axis: Axis) -> Result<()> {
+        let closed = |key: &String, across: Axis| {
+            self.profiles
+                .iter()
+                .any(|p| p.key == *key && !p.open && p.axis == across)
+        };
+        if f.holes.len() > limits::HOLES
+            || f.holes.iter().any(|k| *k == f.profile || !closed(k, axis))
+            || (!f.holes.is_empty() && f.end_profile.is_some())
+        {
+            return Err(invalid("form", "holes"));
+        }
+        if let Some(end) = &f.end_profile
+            && (!closed(end, axis) || f.turned || f.taper.is_some())
+        {
+            return Err(invalid("form", "end_profile"));
+        }
+        let extruded = !f.turned && f.path.is_none();
+        let only = |there: bool, for_it: bool, reason: &str| {
+            if there && !for_it {
+                Err(invalid("form", reason))
+            } else {
+                Ok(())
+            }
+        };
+        only(f.start.is_some(), extruded && f.to.is_none(), "extent")?;
+        only(f.twist.is_some(), extruded, "twist")?;
+        only(
+            f.angle.is_some() || f.angle_from.is_some(),
+            f.turned,
+            "turned",
+        )?;
+        only(f.rise.is_some(), f.path.is_some(), "path")?;
+        for (value, data) in [
+            (&f.start, DataType::Length),
+            (&f.rise, DataType::Length),
+            (&f.twist, DataType::Angle),
+            (&f.angle_from, DataType::Angle),
+            (&f.angle, DataType::Angle),
+        ] {
+            if let Some(v) = value {
+                self.check_stored("form", v, data)?;
+            }
+        }
+        if f.frame.is_some_and(|m| !m.valid()) {
+            return Err(invalid("form", "frame"));
+        }
+        if let Some(word) = &f.joined {
+            expr::check_identifier(word).map_err(|_| invalid("form", "joined"))?;
+            if f.kind == FormKind::Void {
+                return Err(invalid("form", "joined"));
+            }
+        }
+        if !f.spares.is_empty()
+            && (f.kind != FormKind::Void
+                || f.spares.len() > limits::FORMS
+                || f.spares
+                    .iter()
+                    .any(|k| !self.forms.iter().any(|g| g.key == *k)))
+        {
+            return Err(invalid("form", "spares"));
+        }
+        // The box of a host-cutting void is read along the axes of the family.
+        only(f.cut_host, f.is_plain(), "cut_host")
     }
 
     fn check_tables(&self) -> Result<()> {
@@ -1109,7 +1422,19 @@ impl Definition {
         out.extend(
             self.forms
                 .iter()
-                .flat_map(|f| [&f.depth, &f.taper].into_iter().flatten())
+                .flat_map(|f| {
+                    [
+                        &f.depth,
+                        &f.taper,
+                        &f.start,
+                        &f.twist,
+                        &f.angle_from,
+                        &f.angle,
+                        &f.rise,
+                    ]
+                    .into_iter()
+                    .flatten()
+                })
                 .map(|d| ("form", d)),
         );
         out.extend(
@@ -1135,6 +1460,33 @@ impl Definition {
                     .map(|s| ("nested", s)),
             );
         }
+        out
+    }
+
+    /// The names the formulas of the definition read.
+    #[must_use]
+    pub fn names_read(&self) -> BTreeSet<String> {
+        let stored = self.driving_formulas();
+        let mut out: BTreeSet<String> = stored.iter().flat_map(|(_, s)| s.names()).collect();
+        let radii = self.profiles.iter().flat_map(|p| &p.vertices);
+        out.extend(
+            radii
+                .filter_map(|v| v.radius.as_ref())
+                .flat_map(Stored::names),
+        );
+        let forms = self.forms.iter().map(|f| &f.visibility);
+        let shown = forms.chain(self.symbols.iter().map(|s| &s.visibility));
+        out.extend(
+            shown
+                .filter_map(|v| v.when.as_ref())
+                .flat_map(Formula::names),
+        );
+        // A material slot may name a parameter.
+        out.extend(self.forms.iter().map(|f| f.material.clone()));
+        for c in &self.connectors {
+            out.extend(c.at.iter().chain([&c.size]).flat_map(Stored::names));
+        }
+        out.extend(self.nested.iter().filter_map(|n| n.type_param.clone()));
         out
     }
 

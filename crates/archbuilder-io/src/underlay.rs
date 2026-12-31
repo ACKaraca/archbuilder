@@ -30,8 +30,9 @@ use arc_geom::{Curve2, CurveFlatten};
 use arc_io_dxf::model::{EntityKind, Hatch, HatchBoundary, HatchLoop, HatchVertex};
 use arc_io_dxf::{Entity, ReadOptions};
 use archbuilder_model::link::angle;
+use archbuilder_model::sheet::{Item, ItemKind, Sheet};
 use archbuilder_model::spatial;
-use archbuilder_model::types::{self, STOREY, UNDERLAY, underlay as field};
+use archbuilder_model::types::{self, STOREY, UNDERLAY, sheet_item, underlay as field};
 use archbuilder_model::underlay::{
     self, Block, Drawing, MAX_HIDDEN, MAX_LAYERS, MAX_PATHS, MAX_POINTS, Path as Line, Picture,
     Place, SCALE_RANGE, Text,
@@ -823,6 +824,139 @@ fn add(ctx: &mut Context<'_>, p: AddUnderlay) -> Result<Laid> {
     Ok(laid(id, file, true))
 }
 
+/// The identifier of the command that puts a file on a sheet.
+pub const SHEET_IMPORT: &str = "archbuilder.sheet.import";
+/// The identifier of the command that reads the file of an imported item again.
+pub const SHEET_RELOAD_ITEM: &str = "archbuilder.sheet.reload_item";
+
+/// Parameters of `archbuilder.sheet.import`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportOnSheet {
+    /// The sheet.
+    pub sheet: IdParam,
+    /// A PNG or JPEG picture, a PDF file, or a DXF or DWG drawing.
+    #[schemars(length(min = 1, max = 4095))]
+    pub path: String,
+    /// The page of a PDF file, from 1.
+    #[serde(default)]
+    pub page: Option<u32>,
+    /// The x of the middle, in millimeters; the middle of the sheet by default.
+    #[serde(default)]
+    pub x: Option<f64>,
+    /// The y of the middle, in millimeters.
+    #[serde(default)]
+    pub y: Option<f64>,
+    /// The width on the sheet, in millimeters; by default the file fills half the sheet.
+    #[serde(default)]
+    pub width: Option<f64>,
+}
+
+/// Parameters of `archbuilder.sheet.reload_item`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReloadItem {
+    /// The imported item.
+    pub item: IdParam,
+    /// Another file; the one it was read from by default.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 4095))]
+    pub path: Option<String>,
+    /// Another page of a PDF file.
+    #[serde(default)]
+    pub page: Option<u32>,
+}
+
+/// What `archbuilder.sheet.import` and `reload_item` return.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SheetImported {
+    /// The item.
+    pub item: IdParam,
+    /// The pages of a PDF file.
+    pub pages: usize,
+}
+
+fn import_on_sheet(ctx: &mut Context<'_>, p: ImportOnSheet) -> Result<SheetImported> {
+    ctx.checkpoint()?;
+    let invalid = || Error::new(codes::UNDERLAY_INVALID);
+    let paper = spatial::get(ctx.snapshot(), p.sheet.0)
+        .filter(|o| spatial::type_of(ctx.snapshot(), o.id).as_deref() == Some(types::SHEET))
+        .and_then(|o| Sheet::from_values(&o.values))
+        .ok_or_else(invalid)?;
+    let fits = |v: f64| v.is_finite() && v.abs() <= 100_000.0;
+    let (x, y) = (
+        p.x.unwrap_or(paper.width / 2.0),
+        p.y.unwrap_or(paper.height / 2.0),
+    );
+    if !(fits(x) && fits(y) && p.width.is_none_or(|w| fits(w) && w >= 1.0)) {
+        return Err(invalid());
+    }
+    let page = p.page.unwrap_or(1);
+    let file = read(ctx, &p.path, None, None, (None, page))?;
+    let (lo, hi) = file.drawing.bounds().ok_or_else(invalid)?;
+    let (wide, high) = ((hi[0] - lo[0]).max(1.0e-9), (hi[1] - lo[1]).max(1.0e-9));
+    // Half of the frame, whichever side is the tighter.
+    let width = p.width.unwrap_or_else(|| {
+        (paper.width / 2.0)
+            .min(paper.height / 2.0 * wide / high)
+            .max(1.0)
+    });
+    let item = Item {
+        kind: ItemKind::File,
+        x,
+        y,
+        schedule: None,
+        viewport: None,
+        size: width,
+        order: archbuilder_model::sheet::next_item_order(ctx.snapshot(), p.sheet.0),
+        file: None,
+    };
+    let mut values = item.values();
+    values.resize(sheet_item::CROP + 4, None);
+    values[sheet_item::PATH] = Some(Value::String(p.path));
+    values[sheet_item::PAGE] = (file.kind == "pdf").then(|| Value::I64(page.into()));
+    values[sheet_item::DRAWING] = Some(underlay::drawing_value(&file.drawing));
+    let id =
+        archbuilder_commands::structure::create_record(ctx, types::SHEET_ITEM, p.sheet.0, values)?;
+    ctx.set_selection_after(vec![id]);
+    Ok(SheetImported {
+        item: IdParam(id),
+        pages: file.pages,
+    })
+}
+
+fn reload_item(ctx: &mut Context<'_>, p: ReloadItem) -> Result<SheetImported> {
+    ctx.checkpoint()?;
+    let invalid = || Error::new(codes::UNDERLAY_INVALID);
+    let object = spatial::get(ctx.snapshot(), p.item.0).ok_or_else(invalid)?;
+    let values = &object.values;
+    if spatial::type_of(ctx.snapshot(), object.id).as_deref() != Some(types::SHEET_ITEM)
+        || values.get(sheet_item::DRAWING).is_none_or(Option::is_none)
+    {
+        return Err(invalid());
+    }
+    let recorded = types::text(values, sheet_item::PATH).unwrap_or_default();
+    let path = p.path.unwrap_or_else(|| recorded.to_owned());
+    let page = p.page.unwrap_or(match values.get(sheet_item::PAGE) {
+        Some(Some(Value::I64(n))) => u32::try_from(*n).unwrap_or(1),
+        _ => 1,
+    });
+    let file = read(ctx, &path, None, None, (None, page))?;
+    let stored = underlay::drawing_value(&file.drawing);
+    let txn = ctx.txn()?;
+    txn.modify(p.item.0, FieldPath::new("path"), Some(Value::String(path)))?;
+    txn.modify(
+        p.item.0,
+        FieldPath::new("page"),
+        (file.kind == "pdf").then(|| Value::I64(page.into())),
+    )?;
+    txn.modify(p.item.0, FieldPath::new("drawing"), Some(stored))?;
+    Ok(SheetImported {
+        item: p.item,
+        pages: file.pages,
+    })
+}
+
 /// The fewest lines of a page that are a plan and not a frame around a scanned one.
 const PAGE_LINES: usize = 8;
 
@@ -1190,6 +1324,7 @@ struct Msg {
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one registration per command")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     let edit = [Permission::Read, Permission::Edit];
     let file = [Permission::Read, Permission::Edit, Permission::FileRead];
@@ -1205,6 +1340,36 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             }
             .message_id,
             add,
+        )
+        .with_permissions(file),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            SHEET_IMPORT,
+            Msg {
+                message_id: "ab-cmd-sheet-import-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-sheet-import-description",
+            }
+            .message_id,
+            import_on_sheet,
+        )
+        .with_permissions(file),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            SHEET_RELOAD_ITEM,
+            Msg {
+                message_id: "ab-cmd-sheet-reload-item-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-sheet-reload-item-description",
+            }
+            .message_id,
+            reload_item,
         )
         .with_permissions(file),
     )?;

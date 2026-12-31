@@ -13,7 +13,7 @@ use arc_geom::view::{Projection, ViewFrame};
 use arc_gpu::extract::{Extraction, Extractor};
 use arc_gpu::{MeshItem, RenderItem};
 use arc_mesh::TriMesh;
-use archbuilder_io::photo::{Air, Cover, Lamp, Scene, Skin, View};
+use archbuilder_io::photo::{Air, Cover, Lamp, Scene, Skin, Surface, View};
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{COMPONENT, ROOM, is_element};
@@ -107,6 +107,11 @@ impl Faces {
                 opacity: if pane { 0.2 } else { f64::from(c.a) },
                 cover: cover.cloned(),
                 lamp,
+                surface: Some(Surface {
+                    roughness: f64::from(instance.finish.roughness),
+                    metallic: f64::from(instance.finish.metallic),
+                    emission: f64::from(instance.finish.emission),
+                }),
             });
             let rows = instance.transform.map(|r| r.map(f64::from));
             self.positions.extend(mesh.positions().iter().map(|p| {
@@ -209,6 +214,51 @@ pub fn scene(snapshot: &Snapshot, shown: &Shown, stop: &AtomicBool) -> Result<Sc
         sky: shown.sky,
         air: shown.air.clone(),
     })
+}
+
+/// What is drawn of each element whose box the ray (a point and a direction) meets, as one mesh in
+/// the project; none of those that `hidden` names.
+pub fn meshes_on(
+    snapshot: &Snapshot,
+    hidden: &[ObjectId],
+    (o, d): ([f64; 3], [f64; 3]),
+) -> Vec<TriMesh> {
+    let extractors = EXTRACTORS.get();
+    let mut out = Vec::new();
+    for (_, object) in snapshot.iter() {
+        let Some(key) = spatial::type_of(snapshot, object.id) else {
+            continue;
+        };
+        let key = key.as_ref();
+        if !is_element(key) || key == ROOM || hidden.contains(&object.id) {
+            continue;
+        }
+        let Some(extraction) = extractors
+            .and_then(|e| e.get(key))
+            .and_then(|extract| extract(snapshot, object, &Cancel::new()).ok())
+        else {
+            continue;
+        };
+        let mut faces = Faces::default();
+        gather(&mut faces, extraction, false);
+        let met = faces.around(0).is_some_and(|[lo, hi]| {
+            let (mut near, mut far) = (f64::NEG_INFINITY, f64::INFINITY);
+            for k in 0..3 {
+                let (a, b) = ((lo[k] - o[k]) / d[k], (hi[k] - o[k]) / d[k]);
+                if d[k].abs() > 1.0e-12 {
+                    near = near.max(a.min(b));
+                    far = far.min(a.max(b));
+                } else if o[k] < lo[k] || o[k] > hi[k] {
+                    return false;
+                }
+            }
+            near <= far + 1.0e-9
+        });
+        if met && let Ok(mesh) = TriMesh::new(faces.positions, faces.triangles, &Limits::DEFAULT) {
+            out.push(mesh);
+        }
+    }
+    out
 }
 
 /// Adds the faces of `extraction`.

@@ -3,11 +3,13 @@
 //! (a source, then targets clicked one after another) and edit type.
 
 use arc_app::shell::InteractionContext;
+use std::collections::BTreeMap;
+
 use arc_base::{Error, ObjectId, Result};
 use arc_command::Invocation;
 use arc_doc::Snapshot;
 use arc_ui::egui::PointerButton;
-use arc_ui::{Intent, PointerEvent, PointerKind};
+use arc_ui::{Intent, OptionControl, PointerEvent, PointerKind};
 use archbuilder_commands::circulation::{RAILING_CREATE, RAMP_CREATE};
 use archbuilder_commands::element_type::{TYPE_ASSIGN, TYPE_MATCH, TYPE_UPGRADE, needs_upgrade};
 use archbuilder_commands::error::codes;
@@ -17,8 +19,9 @@ use archbuilder_commands::wall::WALL_CREATE;
 use archbuilder_model::element_type::{self as et, TypeKind};
 use archbuilder_model::spatial;
 
-use super::{PICK_PIXELS, WallInteraction, view_ray};
+use super::{PICK_PIXELS, WallInteraction, keyword_controls, view_ray};
 use crate::circ_types::CircKind;
+use crate::running::{self, Change, Drawing, Strip};
 use crate::shortcuts::ui;
 use crate::tool_type;
 
@@ -106,6 +109,7 @@ impl WallInteraction {
             })
         };
         tool_type::set_active(active);
+        self.running_frame(cx);
         let Ok(document) = cx.document() else {
             return;
         };
@@ -165,6 +169,174 @@ impl WallInteraction {
             }
             _ => return None,
         })
+    }
+
+    /// Applies what the palette and the ribbon asked of the running tool, then says what it
+    /// will make now.
+    fn running_frame(&mut self, cx: &InteractionContext<'_>) {
+        let mut changes = running::take(cx.tab());
+        if changes.contains(&Change::Stop) {
+            self.stop_all();
+            changes.clear();
+        }
+        // A wall takes a typed value, the location line and the join as the words the command
+        // line takes: the points clicked and the value being typed stay.
+        if self.tool.active() {
+            changes.retain(|change| {
+                let (word, value) = match change {
+                    Change::Typed(entry, text) => (entry.word(), Some(text.as_str())),
+                    Change::Location(line) => ("location", Some(*line)),
+                    Change::Join(_) => ("join", None),
+                    _ => return true,
+                };
+                let result = self.with_tool(cx, |tool, env, run| {
+                    tool.text(env, &mut *run, word)?;
+                    value.map_or(Ok(()), |value| tool.text(env, run, value))
+                });
+                if let Err(error) = result {
+                    self.notice_error(cx, &error);
+                }
+                false
+            });
+        }
+        if !changes.is_empty() {
+            let result = if self.rooms.running() {
+                self.with_rooms(cx, |tool, env, run| tool.adjust(env, run, &changes))
+            } else if self.stairs.running() {
+                self.with_stairs(cx, |tool, env, run| tool.adjust(env, run, &changes))
+            } else if self.tool.active() {
+                self.with_tool(cx, |tool, env, run| tool.adjust(env, run, &changes))
+            } else if self.floors.running() {
+                self.with_floors(cx, |tool, env, run| tool.adjust(env, run, &changes))
+            } else {
+                self.with_inserts(cx, |tool, env, run| tool.adjust(env, run, &changes))
+            };
+            if let Err(error) = result {
+                self.notice_error(cx, &error);
+            }
+        }
+        let shown = if self.tool.active() {
+            self.tool.running()
+        } else if self.floors.running() {
+            self.floors.values()
+        } else if self.inserts.running() {
+            self.inserts.values()
+        } else {
+            None
+        };
+        running::publish(cx.tab(), shown);
+        let one = if self.rooms.running() {
+            self.rooms.values()
+        } else {
+            self.stairs
+                .running()
+                .then(|| self.stairs.values())
+                .flatten()
+        };
+        running::publish_tool(cx.tab(), one);
+        let strip = self.strip(cx);
+        running::publish_strip(cx.tab(), strip);
+    }
+
+    /// What the ribbon tab of the running drawing tool shows.
+    fn strip(&mut self, cx: &InteractionContext<'_>) -> Option<Strip> {
+        let tool = if self.tool.active() {
+            Drawing::Wall
+        } else if self.floors.running() {
+            match self.floors.state() {
+                Some(s) if s.roof => Drawing::Roof,
+                Some(s) if s.command == archbuilder_commands::ceiling::CEILING_CREATE => {
+                    Drawing::Ceiling
+                }
+                _ => Drawing::Floor,
+            }
+        } else if self.stairs.running() {
+            match self.stairs.command() {
+                archbuilder_commands::spaces::SEPARATION_CREATE => Drawing::Separation,
+                RAILING_CREATE => Drawing::Railing,
+                archbuilder_commands::structural::BEAM_CREATE => Drawing::Beam,
+                _ => return None,
+            }
+        } else {
+            return None;
+        };
+        let snapshot = cx.document().ok()?.snapshot();
+        let units = spatial::unit_settings(&snapshot);
+        let text = |v: f64| units.length_text(v, cx.decimal_separator());
+        let prompt = self.current_line().active().and_then(|s| s.prompt());
+        let mut options = keyword_controls(prompt);
+        self.add_shapes(&mut options);
+        // The strip offers one button for each family of wall shapes; the tab offers every one.
+        if tool == Drawing::Wall {
+            let used = options.parameters.first().map(|p| p.name.clone());
+            let ids: Vec<&str> = crate::wall_tool::shapes().map(|(word, ..)| word).collect();
+            options.options.retain(|o| !ids.contains(&o.id.as_str()));
+            options
+                .options
+                .extend(
+                    crate::wall_tool::shapes().map(|(word, now, tip)| OptionControl {
+                        id: word.to_owned(),
+                        label: now.to_owned(),
+                        shortcut: None,
+                        tooltip: Some(tip.to_owned()),
+                        selected: used.as_deref() == Some(word),
+                    }),
+                );
+        }
+        let mut strip = Strip {
+            tool,
+            options,
+            words: BTreeMap::new(),
+            lengths: None,
+            rounds: false,
+            join: None,
+            location: None,
+            tops: Vec::new(),
+            top: None,
+            height: None,
+        };
+        if let (Some(chain), Some(run)) = (self.tool.chain(), self.tool.running()) {
+            strip.lengths = Some([text(chain.shape.offset), text(chain.shape.radius)]);
+            strip.rounds = chain.shape.drawn.is_some();
+            strip.join = Some(chain.shape.join);
+            strip.location = run.location;
+            strip.top = run.top_level.flatten();
+            if let Some(storey) = spatial::get(&snapshot, run.storey) {
+                strip.tops = std::iter::once((None, String::new()))
+                    .chain(
+                        archbuilder_model::room::levels_above(&snapshot, &storey)
+                            .iter()
+                            .take(500)
+                            .map(|l| {
+                                let name = archbuilder_model::types::text(
+                                    &l.values,
+                                    archbuilder_model::types::level::NAME,
+                                );
+                                (Some(l.id), name.unwrap_or_default().to_owned())
+                            }),
+                    )
+                    .collect();
+            }
+            // Typing a height takes the walls off their top level, so the field is always there.
+            strip.height = Some(
+                run.height
+                    .filter(|_| strip.top.is_none())
+                    .map(text)
+                    .unwrap_or_default(),
+            );
+        }
+        if let Some(localizer) = self.localizer(cx.language()) {
+            let prompted = strip
+                .options
+                .options
+                .iter()
+                .flat_map(|o| std::iter::once(o.label.as_str()).chain(o.tooltip.as_deref()));
+            strip.words = prompted
+                .chain(crate::chrome::DRAW_WORDS.iter().map(|m| m.message_id))
+                .map(|id| (id.to_owned(), localizer.format(id, &[]).text))
+                .collect();
+        }
+        Some(strip)
     }
 
     /// A type picked in the selector: the running tool's next type, else the type of the

@@ -119,6 +119,7 @@ fn in_3d_a_selected_ceiling_drags_although_a_wall_lies_behind_it_on_the_view_ray
 #[test]
 fn in_3d_a_selected_floor_drags_behind_an_unselected_wall_only_where_it_is_seen() {
     let mut ui = Ui::new("floor3d");
+    ui.height = 852.0;
     room(&mut ui);
     ui.run("archbuilder.floor.create", json!({"picks": [[3.0, 2.0]]}));
     look(&mut ui, [3.0, -6.0, 9.0], [3.0, 2.0, 0.0]);
@@ -1648,6 +1649,7 @@ fn a11_a_door_on_a_curved_wall_reads_and_moves_along_the_wall() {
 #[test]
 fn a11_a_kept_distance_stands_where_it_was_and_follows_its_column() {
     let mut ui = Ui::new("dim-keep");
+    ui.height = 852.0;
     let walls = room(&mut ui);
     plan(&mut ui);
     ui.select(&walls[0..1]);

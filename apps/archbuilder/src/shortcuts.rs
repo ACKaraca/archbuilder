@@ -59,6 +59,10 @@ pub mod ui {
     /// Ends the temporary hide and isolation.
     pub const RESET_VISIBILITY: &str = "archbuilder.view.reset";
     /// Makes a plan view (the `view` parameter), the plan view of the active storey (`plan`) or the
+    /// Saves a copy of the default 3D view, with its camera when `shown` says it is open.
+    pub const DUPLICATE_DEFAULT_3D: &str = "archbuilder.view.duplicate_default_3d";
+    /// Saves a copy of the default 3D view and places it on a sheet (`sheet`, `x`, `y`).
+    pub const PLACE_DEFAULT_3D: &str = "archbuilder.sheet.place_default_3d";
     /// 3D view (`3d`) the view of the viewport.
     pub const OPEN_VIEW: &str = "archbuilder.view.open";
     /// Sets the visual style (the `style` parameter: `wireframe`, `hidden_line`, `shaded`,
@@ -191,6 +195,14 @@ pub mod ui {
     pub const LATERAL: &str = "archbuilder.structure.lateral_window";
     /// Opens or closes the window of free forms.
     pub const FREE: &str = "archbuilder.view.free_window";
+    /// Opens or closes the dialog that starts an element modeled in place.
+    pub const IN_PLACE: &str = "archbuilder.view.in_place";
+    /// Starts a session for a new element: its `name` and `category`.
+    pub const IN_PLACE_START: &str = "archbuilder.view.in_place_start";
+    /// Opens a session on an element modeled in place: the `element`, else the selected one.
+    pub const IN_PLACE_EDIT: &str = "archbuilder.view.in_place_edit";
+    /// Does a word of the open session: `do`.
+    pub const IN_PLACE_DO: &str = "archbuilder.view.in_place_do";
     /// Opens or closes the window of the solar panels.
     pub const SOLAR: &str = "archbuilder.view.solar_window";
     /// Opens or closes the window of cold, damp and noise.
@@ -201,12 +213,24 @@ pub mod ui {
     pub const CLASH_RULES: &str = "archbuilder.view.clash_rules_window";
     /// Opens or closes the window of the typical storeys.
     pub const TYPICAL: &str = "archbuilder.storey.typical_window";
+    /// Opens the window of a plan view's range and underlay (`view`, else the open plan).
+    pub const PLAN_RANGE: &str = "archbuilder.view.range_window";
+    /// Opens or closes the window of the work plane.
+    pub const WORK_PLANE_WINDOW: &str = "archbuilder.work_plane.window";
+    /// Waits for a click on a face to set the work plane.
+    pub const PICK_FACE: &str = "archbuilder.work_plane.pick_face";
+    /// Waits for a click on an element to take the work plane it keeps.
+    pub const PICK_ELEMENT: &str = "archbuilder.work_plane.pick_element";
+    /// Shows or hides the work plane in the open view.
+    pub const SHOW_PLANE: &str = "archbuilder.work_plane.show_here";
     /// Steps through the maps of the ground of the open view.
     pub const GROUND_MAP: &str = "archbuilder.view.ground_map_next";
     /// Opens or closes the window of the colours of the rooms of a plan.
     pub const COLOR_ROOMS: &str = "archbuilder.view.color_rooms_window";
     /// Opens or closes the window of the macros.
     pub const MACROS: &str = "archbuilder.macro.window";
+    /// Opens or closes the window of the material browser.
+    pub const MATERIAL_BROWSER: &str = "archbuilder.materials.browser";
     /// Opens or closes the window of the shared library.
     pub const LIBRARY: &str = "archbuilder.view.library_window";
     /// Runs a macro: its `text` or its `name`.
@@ -311,6 +335,7 @@ pub fn defaults() -> Vec<(&'static str, &'static str)> {
         ("RR", ui::REPEAT),
         ("SA", ui::SELECT_ALL),
         ("SK", ui::SELECT_KIND),
+        ("WP", ui::PICK_FACE),
         ("SP", ui::SELECT_PREVIOUS),
         ("HD", ui::HIDE),
         ("IS", ui::ISOLATE),
@@ -323,6 +348,23 @@ pub fn defaults() -> Vec<(&'static str, &'static str)> {
         ("MT", ui::MATCH_TYPE),
         ("UD", arc_app::commands::EDIT_UNDO),
     ]
+}
+
+/// The action that carries `intent` out. A command of the window alone is not registered: only a
+/// start reaches the controller, an intent ends on the command line as unknown.
+pub(crate) fn action(intent: arc_ui::Intent) -> arc_app::shell::Action {
+    let window = [
+        ui::PLAN_RANGE,
+        ui::PICK_FACE,
+        ui::PICK_ELEMENT,
+        ui::OPEN_VIEW,
+        ui::CLASH_RULES,
+    ];
+    if window.contains(&intent.command.as_str()) {
+        arc_app::shell::Action::Start(intent)
+    } else {
+        arc_app::shell::Action::Intent(intent)
+    }
 }
 
 /// A table of bindings, by upper-case letter pair.

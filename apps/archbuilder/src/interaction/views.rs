@@ -17,6 +17,7 @@ use archbuilder_commands::graphics::SET_DISPLAY;
 use archbuilder_commands::model_view::{
     VIEW_CREATE_3D, VIEW_PRESENT, VIEW_SET_CAMERA, VIEW_SET_SECTION_BOX,
 };
+use archbuilder_commands::sheet::SHEET_PLACE_3D_VIEW;
 use archbuilder_model::model_view::{self as mv, ModelView, VisualStyle};
 use archbuilder_model::phase::{Display, PhaseFilter, Phasing};
 use archbuilder_model::spatial;
@@ -46,6 +47,7 @@ pub(super) fn shading(style: VisualStyle, look: &Look) -> ShadingMode {
     if crate::view_tint::by_hand(style, look) > 0 {
         return match style {
             VisualStyle::Shaded | VisualStyle::ShadedEdges => ShadingMode::Shaded,
+            VisualStyle::Realistic => ShadingMode::Realistic,
             _ => ShadingMode::ConsistentColors,
         };
     }
@@ -55,6 +57,7 @@ pub(super) fn shading(style: VisualStyle, look: &Look) -> ShadingMode {
         VisualStyle::Shaded => ShadingMode::Shaded,
         VisualStyle::ShadedEdges => ShadingMode::ShadedWithEdges,
         VisualStyle::ConsistentColors => ShadingMode::ConsistentColors,
+        VisualStyle::Realistic => ShadingMode::Realistic,
     }
 }
 
@@ -72,7 +75,8 @@ pub(super) fn look(style: VisualStyle, look: &Look, true_north: f64, scale: f32)
         smooth: look.smooth,
         face_opacity: 1.0 - f32::from(look.transparency.min(100)) / 100.0,
         contour_px: look.silhouettes.map_or(0.0, contour),
-        light: light(look, true_north),
+        light: light(style, look, true_north),
+        exposure: look.exposure.map(|e| f32::from(e) / 100.0),
         ..arc_gpu::Look::DEFAULT
     }
 }
@@ -82,7 +86,7 @@ const CORNER_REACH: f32 = 0.6;
 
 /// The light of a view as the viewport takes it. While the sun is down there is only the sky, and
 /// nothing casts a shadow.
-fn light(look: &Look, true_north: f64) -> arc_gpu::Light {
+fn light(style: VisualStyle, look: &Look, true_north: f64) -> arc_gpu::Light {
     let part = |percent: u8| f32::from(percent) / 100.0;
     let toward = archbuilder_model::sun::toward(true_north, &look.sun);
     let up = toward[2] > 0.0;
@@ -91,7 +95,7 @@ fn light(look: &Look, true_north: f64) -> arc_gpu::Light {
     let toward = toward.map(|v| v as f32);
     arc_gpu::Light {
         toward,
-        sunlight: look.sunlight.then(|| arc_gpu::SunLight {
+        sunlight: (look.sunlight || style == VisualStyle::Realistic).then(|| arc_gpu::SunLight {
             sun: if up { part(strengths.sun) } else { 0.0 },
             sky: part(strengths.sky),
         }),
@@ -425,6 +429,10 @@ impl WallInteraction {
                 )
                 .map(drop),
             None => {
+                if style == VisualStyle::Realistic && self.habits.style_3d != style {
+                    self.habits.look_3d.shadows = true;
+                    self.habits.look_3d.corners = true;
+                }
                 self.habits.style_3d = style;
                 Ok(())
             }
@@ -478,6 +486,52 @@ impl WallInteraction {
             }),
         )?;
         self.open_made(cx, &made)
+    }
+
+    /// The default 3D view as `archbuilder.view.create_3d` takes it: its style and display
+    /// settings, and the camera while it is the view shown.
+    fn default_3d(&self, cx: &InteractionContext<'_>, shown: bool) -> serde_json::Value {
+        let look: std::collections::BTreeMap<_, _> = self
+            .habits
+            .look_3d
+            .changes_as(self.habits.style_3d)
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|v| (key.to_string(), v)))
+            .collect();
+        let mut out = serde_json::json!({"style": self.habits.style_3d.name(), "look": look});
+        if shown {
+            let camera = camera_of(cx.camera());
+            out["eye"] = serde_json::json!(camera.eye);
+            out["target"] = serde_json::json!(camera.target);
+            out["perspective"] = serde_json::json!(camera.perspective);
+            out["fov"] = serde_json::json!(camera.fov);
+        }
+        out
+    }
+
+    /// Saves a copy of the default 3D view and opens it.
+    pub(super) fn duplicate_default_3d(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        intent: &Intent,
+    ) -> Result<()> {
+        let shown = intent.params.get("shown") == Some(&true.into());
+        let params = self.default_3d(cx, shown);
+        let made = self.run(cx, VIEW_CREATE_3D, params)?;
+        self.open_made(cx, &made)
+    }
+
+    /// Saves a copy of the default 3D view and places it on a sheet, in one step. The camera is
+    /// taken while that view is the one shown; else the copy frames the whole model.
+    pub(super) fn place_default_3d(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        intent: &Intent,
+    ) -> Result<()> {
+        let shown = self.habits.model.is_none() && self.habits.shown_plan.is_none();
+        let mut params = intent.params.clone();
+        params.insert("view".to_owned(), self.default_3d(cx, shown));
+        self.run(cx, SHEET_PLACE_3D_VIEW, params.into()).map(drop)
     }
 
     /// Makes the presentation view `intent` asks for and opens it.

@@ -293,6 +293,7 @@ impl Toolbox<'_> {
             .and_then(|id| id.parse().ok())
             .ok_or("the type is not in the library")?;
         Ok(Component {
+            work_plane: None,
             id: family_type,
             storey: Some(storey),
             name: String::new(),

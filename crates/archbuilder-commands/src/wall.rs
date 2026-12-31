@@ -167,6 +167,12 @@ pub struct CreateWall {
     /// Whether the wall joins its neighbors at its ends; true when absent.
     #[serde(default)]
     pub join: Option<bool>,
+    /// How far the top stands above (or below) the level that holds it.
+    #[serde(default)]
+    pub top_offset: Option<QuantityParam>,
+    /// Whether the wall bounds rooms, where it differs from its type.
+    #[serde(default)]
+    pub room_bounding: Option<bool>,
 }
 
 /// What `archbuilder.wall.create` returns: the wall and the values it was made with, which a
@@ -937,6 +943,21 @@ pub(crate) fn create_wall(ctx: &mut Context<'_>, p: CreateWall) -> Result<WallCr
             id,
             arc_doc::FieldPath::new("bulge"),
             Some(Value::F64(bulge)),
+        )?;
+    }
+    if let Some(offset) = &p.top_offset {
+        let offset = crate::length(ctx, offset)?;
+        ctx.txn()?.modify(
+            id,
+            arc_doc::FieldPath::new("top_offset"),
+            Some(Value::Quantity(offset)),
+        )?;
+    }
+    if let Some(bounds) = p.room_bounding {
+        ctx.txn()?.modify(
+            id,
+            arc_doc::FieldPath::new("room_bounding"),
+            Some(Value::Bool(bounds)),
         )?;
     }
     crate::element_type::assign(ctx, id, TypeKind::Wall, wall_type)?;

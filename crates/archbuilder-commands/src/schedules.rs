@@ -374,6 +374,7 @@ fn measure(snapshot: &Snapshot, lists: &[ObjectId], paper: &str) -> Result<Measu
     ];
     let lists = lists.iter().map(|id| {
         let item = Item {
+            file: None,
             kind: ItemKind::Schedule,
             x: layout::BORDER + AROUND,
             y: height - layout::BORDER - AROUND,

@@ -4,7 +4,7 @@
 //! draws it ([`archbuilder_io::publish::preview`]: lines, fills and text). A click on a viewport
 //! or a sheet item selects it, a drag moves it ([`crate::sheet_edit`]); every change is a command.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_app::shell::{Action, PanelContext};
 use arc_base::ObjectId;
@@ -18,7 +18,7 @@ use archbuilder_io::sheet_items::default_position;
 use archbuilder_model::sheet::{self, ItemKind};
 
 use crate::properties::kit::{self, Row};
-use crate::sheet_edit::{Drag, hit};
+use crate::sheet_edit::{Drag, Grip, dragged_file, file_intent, grips, hit};
 
 /// A message of the application.
 struct Message {
@@ -30,6 +30,12 @@ const SHEETS: Message = Message {
 };
 const SHEET_NEW: Message = Message {
     message_id: "ab-sheet-new",
+};
+const SHEET_IN_AREA: Message = Message {
+    message_id: "ab-sheet-open-in-area",
+};
+const SHEET_IN_WINDOW: Message = Message {
+    message_id: "ab-sheet-open-in-window",
 };
 const SHEET_SHOW: Message = Message {
     message_id: "ab-sheet-show",
@@ -179,16 +185,68 @@ const SHEET_ALIGN_NONE: Message = Message {
     message_id: "ab-sheet-align-none",
 };
 
+const COPY_QUESTION: Message = Message {
+    message_id: "ab-sheet-copy-question",
+};
+const COPY_YES: Message = Message {
+    message_id: "ab-sheet-copy-yes",
+};
+const COPY_NO: Message = Message {
+    message_id: "ab-sheet-copy-no",
+};
+const ON_SHEET: Message = Message {
+    message_id: "ab-sheet-view-on",
+};
+const DEFAULT_3D: Message = Message {
+    message_id: "ab-outliner-view-3d",
+};
+const SHEET_INSERT: Message = Message {
+    message_id: "ab-sheet-insert-file",
+};
+const ITEM_FILE: Message = Message {
+    message_id: "ab-sheet-item-file",
+};
+const ITEM_CUT: Message = Message {
+    message_id: "ab-sheet-item-cut",
+};
+const CUT_SIDES: [Message; 4] = [
+    Message {
+        message_id: "ab-sheet-cut-left",
+    },
+    Message {
+        message_id: "ab-sheet-cut-bottom",
+    },
+    Message {
+        message_id: "ab-sheet-cut-right",
+    },
+    Message {
+        message_id: "ab-sheet-cut-top",
+    },
+];
+const ITEM_PAGE: Message = Message {
+    message_id: "ab-sheet-item-page",
+};
+const ITEM_FRONT: Message = Message {
+    message_id: "ab-sheet-item-front",
+};
+const ITEM_BACK: Message = Message {
+    message_id: "ab-sheet-item-back",
+};
+const ITEM_RELOAD: Message = Message {
+    message_id: "ab-sheet-item-reload",
+};
+
 fn say(localize: &dyn Localize, message: &Message) -> String {
     localize
         .message(message.message_id, &[])
         .unwrap_or_else(|| message.message_id.to_owned())
 }
 
-/// The preview of a sheet, kept for the revision it was drawn from.
-struct Shown {
+/// A sheet shown in some part of the window, kept for the revision it was drawn from.
+pub(crate) struct SheetPage {
     sheet: ObjectId,
-    revision: u64,
+    /// The snapshot drawn from; two open copies of one file may share a revision.
+    drawn: Option<Snapshot>,
     data: Option<archbuilder_io::publish::Preview>,
     /// The logo of the title block on the graphics card.
     logo: Option<egui::TextureHandle>,
@@ -199,20 +257,52 @@ struct Shown {
     /// Where the menu of the free paper was opened, in millimeters.
     paper: Option<[f64; 2]>,
     zoom: Zoom,
+    /// What is being dragged on the page.
+    drag: Option<Dragging>,
 }
 
-impl Shown {
-    fn new(sheet: ObjectId) -> Self {
+/// What a drag on the page moves.
+enum Dragging {
+    /// A viewport or an item.
+    Move(Drag),
+    /// A corner or an edge of an imported file.
+    Grip(ObjectId, sheet::Item, Grip),
+}
+
+impl SheetPage {
+    pub(crate) fn new(sheet: ObjectId) -> Self {
         Self {
             sheet,
-            revision: 0,
+            drawn: None,
             data: None,
             logo: None,
             pictures: Vec::new(),
             menu: None,
             paper: None,
             zoom: Zoom::default(),
+            drag: None,
         }
+    }
+
+    /// Draws the sheet again when the document changed; `false` when it cannot be shown.
+    fn refresh(&mut self, ui: &Ui, snapshot: &Snapshot, language: &str) -> bool {
+        if self.data.is_none() || !self.drawn.as_ref().is_some_and(|d| d.ptr_eq(snapshot)) {
+            self.drawn = Some(snapshot.clone());
+            let language = archbuilder_model::spatial::language(snapshot).unwrap_or(language);
+            self.data = archbuilder_io::publish::preview(snapshot, self.sheet, language).ok();
+            self.logo = self
+                .data
+                .as_ref()
+                .and_then(|d| d.logo.as_ref())
+                .map(|(_, pixels)| logo_texture(ui, pixels));
+            self.pictures = self
+                .data
+                .iter()
+                .flat_map(|d| &d.pictures)
+                .map(|p| logo_texture(ui, &p.pixels))
+                .collect();
+        }
+        self.data.is_some()
     }
 }
 
@@ -251,13 +341,13 @@ impl Zoom {
 /// The state of the branch: the sheet whose window is open.
 #[derive(Default)]
 pub struct SheetsBranch {
-    shown: Option<Shown>,
-    /// The viewport or item being dragged in the window.
-    drag: Option<Drag>,
+    shown: Option<SheetPage>,
     /// The window of the title block types, when it is open.
     blocks: Option<crate::title_block_panel::Editor>,
     /// The project and its sheets when last drawn: one that joins them was just made, and opens.
     known: Option<(ObjectId, BTreeSet<ObjectId>)>,
+    /// Where the sheet fills the drawing area instead of standing in a window.
+    area: Option<egui::Rect>,
 }
 
 /// The numbers the next `count` new sheets take: `A-101`, `A-102`, those not in use.
@@ -381,28 +471,166 @@ fn viewport_title(snapshot: &Snapshot, placed: &sheet::Placed) -> String {
     }
 }
 
-/// A view of the project browser on its way to the sheet window.
-pub struct DraggedView(pub ObjectId);
+/// What the project browser drags onto a sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dragged {
+    /// A view, or a storey for its default plan view.
+    View(ObjectId),
+    /// The default 3D view, which the document does not hold.
+    Default3d,
+    /// A schedule.
+    Schedule(ObjectId),
+}
 
-/// Whether the view `id` can go onto a sheet: a drawing that is on none yet.
+/// The sheet numbers each view is on, and each schedule.
 #[must_use]
-pub fn fits_sheet(snapshot: &Snapshot, id: ObjectId) -> bool {
-    archbuilder_model::drawing::is_placeable(snapshot, id)
-        && sheet::viewport_of_view(snapshot, id).is_none()
+pub(crate) fn placed_on(snapshot: &Snapshot) -> BTreeMap<ObjectId, Vec<String>> {
+    let mut out: BTreeMap<ObjectId, Vec<String>> = BTreeMap::new();
+    for object in sheet::sheets(snapshot) {
+        let number = archbuilder_model::types::text(&object.values, 0).unwrap_or_default();
+        let views = sheet::viewports(snapshot, object.id);
+        let views = views.iter().map(|p| p.viewport.view);
+        let items = sheet::items(snapshot, object.id);
+        let schedules = items
+            .iter()
+            .filter(|(_, i)| i.kind == ItemKind::Schedule)
+            .filter_map(|(_, i)| i.schedule);
+        for of in views.chain(schedules) {
+            let numbers = out.entry(of).or_default();
+            if numbers.last().map(String::as_str) != Some(number) {
+                numbers.push(number.to_owned());
+            }
+        }
+    }
+    out
 }
 
-/// The command that places `view` on `sheet` with its middle at `at`, in millimeters.
-fn place_view(sheet: ObjectId, view: ObjectId, at: [f64; 2]) -> Action {
-    Action::Intent(
-        Intent::new(commands::SHEET_PLACE_VIEW)
-            .with("sheet", sheet.to_string())
-            .with("view", view.to_string())
-            .with("x", at[0])
-            .with("y", at[1]),
-    )
+/// The command that places `view` on `sheet`, with its middle at `at` in millimeters when given.
+fn place_view(sheet: ObjectId, view: ObjectId, at: Option<[f64; 2]>, duplicate: bool) -> Action {
+    let mut intent = Intent::new(commands::SHEET_PLACE_VIEW)
+        .with("sheet", sheet.to_string())
+        .with("view", view.to_string());
+    if let Some([x, y]) = at {
+        intent = intent.with("x", x).with("y", y);
+    }
+    if duplicate {
+        intent = intent.with("duplicate", true);
+    }
+    Action::Intent(intent)
 }
 
-/// The views that can go onto a sheet, as a menu of the empty paper at `at`.
+/// A view that is on a sheet already and was asked onto one.
+#[derive(Debug, Clone, Copy)]
+struct Ask {
+    sheet: ObjectId,
+    view: ObjectId,
+    at: Option<[f64; 2]>,
+}
+
+fn ask_key() -> egui::Id {
+    egui::Id::unique("ab-sheet-copy")
+}
+
+/// Places `dragged` on `sheet`, at `at` millimeters when given; a view that is on a sheet already
+/// asks first whether to place a copy.
+pub(crate) fn drop_on_sheet(
+    ctx: &egui::Context,
+    cx: &mut PanelContext<'_>,
+    snapshot: &Snapshot,
+    sheet: ObjectId,
+    dragged: Dragged,
+    at: Option<[f64; 2]>,
+) {
+    match dragged {
+        Dragged::View(view) if sheet::viewport_of_view(snapshot, view).is_some() => {
+            ctx.data_mut(|d| d.insert_temp(ask_key(), Ask { sheet, view, at }));
+            ctx.request_repaint();
+        }
+        Dragged::View(view) => cx.actions.push(place_view(sheet, view, at, false)),
+        Dragged::Default3d => {
+            let mut intent = Intent::new(crate::shortcuts::ui::PLACE_DEFAULT_3D)
+                .with("sheet", sheet.to_string());
+            if let Some([x, y]) = at {
+                intent = intent.with("x", x).with("y", y);
+            }
+            cx.actions
+                .push(Action::Line(arc_ui::LineAction::Invoke(intent)));
+        }
+        Dragged::Schedule(schedule) => {
+            let mut intent =
+                place_intent(snapshot, sheet, ItemKind::Schedule, Some(schedule), None);
+            if let Some([x, y]) = at {
+                intent = intent.with("x", x).with("y", y);
+            }
+            cx.actions.push(Action::Intent(intent));
+        }
+    }
+}
+
+/// The dialog of [`drop_on_sheet`] while a view waits for an answer. It is drawn once in a frame,
+/// by whoever asks first.
+pub(crate) fn copy_question(ui: &Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot) {
+    let ctx = ui.ctx();
+    let Some(ask) = ctx.data(|d| d.get_temp::<Ask>(ask_key())) else {
+        return;
+    };
+    let frame = ctx.cumulative_frame_nr();
+    let drawn = egui::Id::unique("ab-sheet-copy-frame");
+    if ctx.data_mut(|d| d.get_temp::<u64>(drawn)) == Some(frame) {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(drawn, frame));
+    let close = || ctx.data_mut(|d| d.remove::<Ask>(ask_key()));
+    let name = |id| {
+        archbuilder_model::spatial::get(snapshot, id)
+            .and_then(|o| archbuilder_model::types::text(&o.values, 0).map(str::to_owned))
+    };
+    let on = sheet::viewport_of_view(snapshot, ask.view).and_then(|v| v.header.owner);
+    // Gone while it was asked: another document, or an undo.
+    let Some((view, on)) = name(ask.view).zip(on.and_then(name)) else {
+        close();
+        return;
+    };
+    let text = |s: String| arc_base::error::Value::Text(s);
+    let question = cx
+        .localize
+        .message(
+            COPY_QUESTION.message_id,
+            &[("view", text(view)), ("sheet", text(on))],
+        )
+        .unwrap_or_else(|| COPY_QUESTION.message_id.to_owned());
+    let modal = egui::Modal::new(egui::Id::unique("ab-sheet-copy-modal")).show(ctx, |ui| {
+        ui.set_max_width(360.0);
+        ui.label(question);
+        ui.horizontal(|ui| {
+            if ui.button(say(cx.localize, &COPY_YES)).clicked() {
+                cx.actions
+                    .push(place_view(ask.sheet, ask.view, ask.at, true));
+                close();
+            }
+            if ui.button(say(cx.localize, &COPY_NO)).clicked() {
+                close();
+            }
+        });
+    });
+    if modal.should_close() {
+        close();
+    }
+}
+
+/// The name of a view in a "place" menu, with the sheet it is on.
+pub(crate) fn marked(localize: &dyn Localize, name: &str, on: Option<&Vec<String>>) -> String {
+    let Some(on) = on else {
+        return name.to_owned();
+    };
+    let text = [("sheet", arc_base::error::Value::Text(on.join(", ")))];
+    let mark = localize
+        .message(ON_SHEET.message_id, &text)
+        .unwrap_or_default();
+    format!("{name}  ({mark})")
+}
+
+/// What can be put on the empty paper at `at`: a file, and the views.
 fn free_paper_menu(
     ui: &mut Ui,
     cx: &mut PanelContext<'_>,
@@ -411,11 +639,17 @@ fn free_paper_menu(
     at: [f64; 2],
 ) {
     use archbuilder_model::types::{MODEL_VIEW, PLAN_VIEW};
+    if ui.button(say(cx.localize, &SHEET_INSERT)).clicked() {
+        cx.actions
+            .push(Action::Intent(import_intent(sheet, Some(at))));
+        ui.close();
+    }
+    ui.separator();
     ui.label(say(cx.localize, &SHEET_PLACE_HERE));
+    let placed = placed_on(snapshot);
     let views: Vec<_> = [PLAN_VIEW, MODEL_VIEW]
         .into_iter()
         .flat_map(|key| archbuilder_model::spatial::objects(snapshot, key))
-        .filter(|v| fits_sheet(snapshot, v.id))
         .collect();
     if views.is_empty() {
         ui.weak(say(cx.localize, &SHEET_NO_VIEWS));
@@ -423,14 +657,145 @@ fn free_paper_menu(
     egui::ScrollArea::vertical()
         .max_height(400.0)
         .show(ui, |ui| {
+            if ui.button(say(cx.localize, &DEFAULT_3D)).clicked() {
+                drop_on_sheet(ui.ctx(), cx, snapshot, sheet, Dragged::Default3d, Some(at));
+                ui.close();
+            }
             for v in views {
                 let name = archbuilder_model::types::text(&v.values, 0).unwrap_or_default();
-                if ui.button(name).clicked() {
-                    cx.actions.push(place_view(sheet, v.id, at));
+                if ui
+                    .button(marked(cx.localize, name, placed.get(&v.id)))
+                    .clicked()
+                {
+                    let view = Dragged::View(v.id);
+                    drop_on_sheet(ui.ctx(), cx, snapshot, sheet, view, Some(at));
                     ui.close();
                 }
             }
         });
+}
+
+/// The command that asks for a file and puts it on `sheet`.
+fn import_intent(sheet: ObjectId, at: Option<[f64; 2]>) -> Intent {
+    let intent =
+        Intent::new(archbuilder_io::underlay::SHEET_IMPORT).with("sheet", sheet.to_string());
+    match at {
+        Some([x, y]) => intent.with("x", x).with("y", y),
+        None => intent,
+    }
+}
+
+/// A number that is kept while it is dragged or typed, so one change is one step to undo; the new
+/// value when it is let go.
+fn kept_number(
+    ui: &mut Ui,
+    salt: impl egui::AsIdSalt,
+    value: f64,
+    field: impl FnOnce(egui::DragValue<'_>) -> egui::DragValue<'_>,
+) -> Option<f64> {
+    let kept = ui.scope_id().with(salt);
+    let mut now = ui.data(|d| d.get_temp::<f64>(kept)).unwrap_or(value);
+    let response = ui.add(field(kit::number(&mut now)));
+    if response.drag_stopped() || response.lost_focus() {
+        ui.data_mut(|d| d.remove::<f64>(kept));
+        return ((now - value).abs() > 1.0e-6).then_some(now);
+    }
+    if response.changed() {
+        ui.data_mut(|d| d.insert_temp(kept, now));
+    }
+    None
+}
+
+/// The menu of a sheet item, in the list and on the page.
+fn item_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, record: &arc_doc::Object, item: &sheet::Item) {
+    let id = record.id;
+    let set = || Intent::new(commands::SHEET_SET_ITEM).with("item", id.to_string());
+    if let Some(shape) = item.file {
+        let quarter = std::f64::consts::FRAC_PI_2;
+        for (label, by) in [(&SHEET_TURN_LEFT, quarter), (&SHEET_TURN_RIGHT, -quarter)] {
+            if ui.button(say(cx.localize, label)).clicked() {
+                cx.actions
+                    .push(Action::Intent(set().with("rotation", shape.rotation + by)));
+                ui.close();
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.label(say(cx.localize, &SHEET_ROTATION));
+            let degrees = shape.rotation.to_degrees();
+            if let Some(to) = kept_number(ui, ("ab-item-rotation", id), degrees, |f| {
+                f.range(-360.0..=360.0).max_decimals(2).suffix("°")
+            }) {
+                cx.actions
+                    .push(Action::Intent(set().with("rotation", to.to_radians())));
+            }
+        });
+        ui.label(say(cx.localize, &ITEM_CUT));
+        for (side, message) in CUT_SIDES.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(say(cx.localize, message));
+                let most = (1.0 - sheet::LEAST_SHOWN - shape.crop[(side + 2) % 4]) * 100.0;
+                let percent = shape.crop[side] * 100.0;
+                if let Some(to) = kept_number(ui, ("ab-item-cut", id, side), percent, |f| {
+                    f.range(0.0..=most.max(0.0)).max_decimals(1).suffix("%")
+                }) {
+                    let mut crop = shape.crop;
+                    crop[side] = to / 100.0;
+                    cx.actions
+                        .push(Action::Intent(set().with("crop", crop.to_vec())));
+                }
+            });
+        }
+        // The controller reads the file in its folder; the shell's session may read none.
+        let reload = || {
+            let intent = Intent::new(archbuilder_io::underlay::SHEET_RELOAD_ITEM)
+                .with("item", id.to_string());
+            match archbuilder_model::types::text(
+                &record.values,
+                archbuilder_model::types::sheet_item::PATH,
+            ) {
+                Some(path) => intent.with("path", path),
+                None => intent,
+            }
+        };
+        if let Some(Some(arc_doc::Value::I64(page))) = record
+            .values
+            .get(archbuilder_model::types::sheet_item::PAGE)
+        {
+            ui.horizontal(|ui| {
+                ui.label(say(cx.localize, &ITEM_PAGE));
+                #[expect(clippy::cast_precision_loss, reason = "a page number")]
+                let now = *page as f64;
+                if let Some(to) = kept_number(ui, ("ab-item-page", id), now, |f| {
+                    f.range(1.0..=10_000.0).max_decimals(0)
+                }) {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "from 1 to 10000"
+                    )]
+                    let to = to as u32;
+                    cx.actions.push(Action::Start(reload().with("page", to)));
+                }
+            });
+        }
+        for (label, front) in [(&ITEM_FRONT, true), (&ITEM_BACK, false)] {
+            if ui.button(say(cx.localize, label)).clicked() {
+                cx.actions.push(Action::Intent(set().with("front", front)));
+                ui.close();
+            }
+        }
+        if ui.button(say(cx.localize, &ITEM_RELOAD)).clicked() {
+            cx.actions.push(Action::Start(reload()));
+            ui.close();
+        }
+        ui.separator();
+    }
+    if ui.button(say(cx.localize, &SHEET_REMOVE_ITEM)).clicked() {
+        cx.actions.push(Action::Intent(
+            Intent::new(commands::SHEET_REMOVE_ITEM).with("item", id.to_string()),
+        ));
+        ui.close();
+    }
 }
 
 /// The command that places an item of `kind` on `sheet` at its default position.
@@ -606,7 +971,7 @@ impl SheetsBranch {
         {
             let mut new = now.difference(before);
             if let (Some(made), None) = (new.next(), new.next()) {
-                self.shown = Some(Shown::new(*made));
+                self.shown = Some(SheetPage::new(*made));
             }
         }
         self.known = Some((project.id, now));
@@ -634,6 +999,7 @@ impl SheetsBranch {
         let forced = !filter.is_empty();
         if forced && sheets.is_empty() && sets.is_empty() {
             self.window(ui, snapshot, cx);
+            copy_question(ui, cx, snapshot);
             return;
         }
         let head = Row {
@@ -695,11 +1061,19 @@ impl SheetsBranch {
                     kit::branch(ui, &salt, row, forced)
                 };
                 if r.double_clicked() {
-                    self.shown = Some(Shown::new(object.id));
+                    self.shown = Some(SheetPage::new(object.id));
+                }
+                if r.dnd_hover_payload::<Dragged>().is_some() {
+                    let stroke = Stroke::new(2.0, cx.colors.accent);
+                    ui.painter()
+                        .rect_stroke(r.rect, 0.0, stroke, StrokeKind::Inside);
+                }
+                if let Some(dragged) = r.dnd_release_payload::<Dragged>() {
+                    drop_on_sheet(ui.ctx(), cx, snapshot, object.id, *dragged, None);
                 }
                 r.context_menu(|ui| {
                     if ui.button(say(cx.localize, &SHEET_SHOW)).clicked() {
-                        self.shown = Some(Shown::new(object.id));
+                        self.shown = Some(SheetPage::new(object.id));
                         ui.close();
                     }
                     if ui.button(say(cx.localize, &SHEET_PUBLISH)).clicked() {
@@ -714,6 +1088,11 @@ impl SheetsBranch {
                             Intent::new(archbuilder_io::publish::EXPORT_SVG)
                                 .with("sheet", object.id.to_string()),
                         ));
+                        ui.close();
+                    }
+                    if ui.button(say(cx.localize, &SHEET_INSERT)).clicked() {
+                        cx.actions
+                            .push(Action::Intent(import_intent(object.id, None)));
                         ui.close();
                     }
                     ui.menu_button(say(cx.localize, &SHEET_PLACE_SCHEDULE), |ui| {
@@ -897,6 +1276,17 @@ impl SheetsBranch {
                         ItemKind::Road => say(cx.localize, &SHEET_ROAD),
                         ItemKind::Payment => say(cx.localize, &SHEET_PAYMENT),
                         ItemKind::Programme => say(cx.localize, &SHEET_PROGRAMME),
+                        ItemKind::File => {
+                            let path = archbuilder_model::types::text(
+                                &record.values,
+                                archbuilder_model::types::sheet_item::PATH,
+                            );
+                            path.and_then(|p| std::path::Path::new(p).file_name())
+                                .map_or_else(
+                                    || say(cx.localize, &ITEM_FILE),
+                                    |n| n.to_string_lossy().into_owned(),
+                                )
+                        }
                     };
                     let icon = match item.kind {
                         ItemKind::Schedule => "schedule",
@@ -913,17 +1303,10 @@ impl SheetsBranch {
                         ItemKind::Hardware => "hardware",
                         ItemKind::Drains => "circuit",
                         ItemKind::Road => "road",
+                        ItemKind::File => "underlay",
                     };
                     let row = kit::row(ui, &part(&name, icon), |_| {});
-                    row.context_menu(|ui| {
-                        if ui.button(say(cx.localize, &SHEET_REMOVE_ITEM)).clicked() {
-                            cx.actions.push(Action::Intent(
-                                Intent::new(commands::SHEET_REMOVE_ITEM)
-                                    .with("item", record.id.to_string()),
-                            ));
-                            ui.close();
-                        }
-                    });
+                    row.context_menu(|ui| item_menu(ui, cx, &record, &item));
                 }
             }
             for name in sets {
@@ -966,18 +1349,46 @@ impl SheetsBranch {
             }
         }
         self.window(ui, snapshot, cx);
+        copy_question(ui, cx, snapshot);
+    }
+
+    /// Draws `sheet` over `area` of the viewport panel: the window's page without its frame.
+    pub(crate) fn in_area(
+        &mut self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        snapshot: &Snapshot,
+        sheet: ObjectId,
+        area: egui::Rect,
+    ) {
+        if self.shown.as_ref().is_none_or(|s| s.sheet != sheet) {
+            self.shown = Some(SheetPage::new(sheet));
+        }
+        self.area = Some(area);
+        self.window(ui, snapshot, cx);
+    }
+
+    /// A browser's sheet goes where sheets were last: into the drawing area, or into its window.
+    fn follow_sheets(&mut self, cx: &PanelContext<'_>) {
+        let Some(tab) = cx.tab.filter(|_| self.area.is_none()) else {
+            return;
+        };
+        if let Some(sheet) = crate::view_tabs::take_window(tab) {
+            self.shown = Some(SheetPage::new(sheet));
+        } else if crate::view_tabs::sheets_in_area(tab)
+            && let Some(shown) = self.shown.take()
+        {
+            crate::view_tabs::open_sheet(tab, shown.sheet);
+        }
     }
 
     /// The sheet window: the preview, drawn again when the document changed.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one pass over the layers of the preview"
-    )]
     fn window(&mut self, ui: &Ui, snapshot: &Snapshot, cx: &mut PanelContext<'_>) {
+        self.follow_sheets(cx);
         let Self {
             shown,
-            drag,
             blocks,
+            area,
             ..
         } = self;
         if let Some(editor) = blocks
@@ -985,239 +1396,333 @@ impl SheetsBranch {
         {
             *blocks = None;
         }
-        let Some(open_sheet) = shown.as_mut() else {
+        let Some(page) = shown.as_mut() else {
             return;
         };
-        let revision = snapshot.revision();
-        if open_sheet.data.is_none() || open_sheet.revision != revision {
-            open_sheet.revision = revision;
-            let language = archbuilder_model::spatial::language(snapshot).unwrap_or(cx.language);
-            open_sheet.data =
-                archbuilder_io::publish::preview(snapshot, open_sheet.sheet, language).ok();
-            open_sheet.logo = open_sheet
-                .data
-                .as_ref()
-                .and_then(|d| d.logo.as_ref())
-                .map(|(_, pixels)| logo_texture(ui, pixels));
-            open_sheet.pictures = open_sheet
-                .data
-                .iter()
-                .flat_map(|d| &d.pictures)
-                .map(|p| logo_texture(ui, &p.pixels))
-                .collect();
-        }
         let title = sheet::sheets(snapshot)
             .iter()
-            .find(|s| s.id == open_sheet.sheet)
+            .find(|s| s.id == page.sheet)
             .and_then(|s| sheet::Sheet::from_values(&s.values))
             .map(|s| s.label());
-        let Some((title, data)) = title.zip(open_sheet.data.as_ref()) else {
+        let drawn = page.refresh(ui, snapshot, cx.language);
+        let size = page.data.as_ref().map(|d| (d.width, d.height));
+        let Some((title, (width, height))) = title.filter(|_| drawn).zip(size) else {
             // The sheet is gone, or cannot be drawn.
             *shown = None;
             return;
         };
-        let selected: Vec<ObjectId> = cx
-            .view
-            .as_deref()
-            .map(|v| v.selection().to_vec())
-            .unwrap_or_default();
-        let mut open = true;
-        // The page opens as large as the window leaves room for, whole; the wheel magnifies it,
-        // a drag beside the viewports and items moves it and a double click fits it again.
-        let zoom = &mut open_sheet.zoom;
         #[expect(clippy::cast_possible_truncation, reason = "paper millimeters")]
-        let page = Vec2::new(data.width.max(1.0) as f32, data.height.max(1.0) as f32);
+        let ratio = (height.max(1.0) / width.max(1.0)) as f32;
+        let mut open = true;
+        let docked = *area;
+        let mut moved = false;
         egui::Window::new(title)
             .open(&mut open)
             .resizable(true)
-            .default_size(Vec2::new(
-                WINDOW_WIDTH,
-                WINDOW_WIDTH * page.y / page.x + 16.0,
-            ))
-            .min_size(Vec2::new(WINDOW_MIN, WINDOW_MIN * page.y / page.x))
+            .default_size(Vec2::new(WINDOW_WIDTH, WINDOW_WIDTH * ratio + 16.0))
+            .min_size(Vec2::new(WINDOW_MIN, WINDOW_MIN * ratio))
             // Opens beside the panel that lists the sheets, whose top is below the menu bar and the
             // ribbon, not at the top left of the screen.
             .default_pos(ui.max_rect().right_top() + Vec2::splat(12.0))
+            .docked(docked)
             .show(ui.ctx(), |ui| {
-                let room = ui.available_size();
-                let fit = (room.x / page.x).min(room.y / page.y).max(0.01);
-                let (rect, response) = ui.allocate_exact_size(room, Sense::click_and_drag());
-                if let Some(at) = response.hover_pos() {
-                    let by = ui.input(|i| (i.smooth_scroll_delta.y * 0.004).exp() * i.zoom_delta());
-                    zoom.by(by, at - rect.min);
-                }
-                if response.double_clicked() {
-                    *zoom = Zoom::default();
-                }
-                let k = f64::from(fit * zoom.factor);
-                let sheet =
-                    egui::Rect::from_min_size(rect.min + zoom.pan, page * fit * zoom.factor);
-                let painter = ui.painter_at(rect);
-                painter.rect_filled(rect, 0.0, cx.colors.viewport);
-                painter.rect_filled(sheet, 0.0, Color32::WHITE);
-                #[expect(clippy::cast_possible_truncation, reason = "screen points")]
-                let point = |p: &[f64; 2]| {
-                    Pos2::new(
-                        sheet.left() + (p[0] * k) as f32,
-                        sheet.bottom() - (p[1] * k) as f32,
-                    )
+                let label = if docked.is_some() {
+                    &SHEET_IN_WINDOW
+                } else {
+                    &SHEET_IN_AREA
                 };
-                let millimeters = |p: Pos2| {
-                    [
-                        f64::from(p.x - sheet.left()) / k,
-                        f64::from(sheet.bottom() - p.y) / k,
-                    ]
-                };
-                for (picture, texture) in data.pictures.iter().zip(&open_sheet.pictures) {
-                    let mut mesh = egui::epaint::Mesh::with_texture(texture.id());
-                    let ends = [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)];
-                    for (corner, (u, v)) in picture.corners.iter().zip(ends) {
-                        mesh.vertices.push(egui::epaint::Vertex {
-                            pos: point(corner),
-                            uv: Pos2::new(u, v),
-                            color: Color32::WHITE,
-                        });
-                    }
-                    mesh.add_triangle(0, 1, 2);
-                    mesh.add_triangle(0, 2, 3);
-                    painter.add(egui::Shape::mesh(mesh));
-                }
-                for (loops, tint) in &data.fills {
-                    // shortcut: a hole is painted in the paper color over what lies under the
-                    // region, not cut out of it; a fill under a hole of another fill is hidden.
-                    for (n, l) in loops.iter().enumerate() {
-                        let color = if n == 0 {
-                            tint_color(*tint)
-                        } else {
-                            Color32::WHITE
-                        };
-                        let points: Vec<Pos2> = l.iter().map(point).collect();
-                        fill(&painter, &points, color);
-                    }
-                }
-                for (points, gray, line_width) in &data.lines {
-                    #[expect(clippy::cast_possible_truncation, reason = "screen points")]
-                    let stroke = Stroke::new(((line_width * k) as f32).max(0.6), gray_color(*gray));
-                    let path: Vec<Pos2> = points.iter().map(point).collect();
-                    painter.add(egui::Shape::line(path, stroke));
-                }
-                if let Some(((area, _), texture)) = data.logo.as_ref().zip(open_sheet.logo.as_ref())
-                {
-                    let [x0, y0, x1, y1] = *area;
-                    painter.image(
-                        texture.id(),
-                        egui::Rect::from_two_pos(point(&[x0, y0]), point(&[x1, y1])),
-                        egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
-                }
-                for t in &data.texts {
-                    #[expect(clippy::cast_possible_truncation, reason = "screen points")]
-                    let em = (t.height_mm * k) as f32;
-                    // Text under about 2 px is a smear; zooming in shows it.
-                    if em >= 2.0 {
-                        // Half point steps, so zooming does not fill the glyph atlas.
-                        text(&painter, t, point(&t.at), (em * 2.0).round() / 2.0);
-                    }
-                }
-                let outline = |r: [f64; 4], color: Color32, width: f32| {
-                    let a = point(&[r[0], r[1]]);
-                    let b = point(&[r[2], r[3]]);
-                    painter.rect_stroke(
-                        egui::Rect::from_two_pos(a, b).expand(2.0),
-                        0.0,
-                        Stroke::new(width, color),
-                        StrokeKind::Outside,
-                    );
-                };
-                // The paper is light in every theme, so its marks take the color of the light one.
-                let paper = arc_ui::ThemeId::Light.theme();
-                let mark = paper.colors.viewport_selection;
-                for h in data.handles.iter().filter(|h| selected.contains(&h.id)) {
-                    outline(h.rect, mark, paper.metrics.stroke);
-                }
-                let pointer = response.interact_pointer_pos().map(millimeters);
-                let page = [data.width, data.height];
-                let tolerance = 3.0 / k;
-                if response.drag_started() {
-                    let grab = ui
-                        .input(|i| i.pointer.press_origin())
-                        .map(millimeters)
-                        .or(pointer);
-                    *drag = grab
-                        .and_then(|g| hit(&data.handles, g, tolerance).map(|i| (i, g)))
-                        .and_then(|(i, g)| data.handles.get(i).map(|h| Drag::begin(h, g, page)));
-                }
-                // A drag that took no viewport or item moves the page.
-                if response.dragged() && drag.is_none() && zoom.factor > 1.0 {
-                    zoom.pan += response.drag_delta();
-                }
-                if let Some((d, at)) = drag.as_ref().zip(pointer) {
-                    outline(d.outline(at), mark, paper.metrics.focus_stroke);
-                }
-                if response.drag_stopped()
-                    && let Some(d) = drag.take()
-                    && let Some(intent) = pointer.and_then(|at| d.intent(at))
-                {
-                    cx.actions.push(Action::Intent(intent));
-                }
-                // The menu of the viewport under the pointer, as in the list.
-                if response.secondary_clicked() {
-                    open_sheet.menu = pointer
-                        .and_then(|at| hit(&data.handles, at, tolerance))
-                        .and_then(|i| data.handles.get(i))
-                        .filter(|h| h.viewport)
-                        .map(|h| h.id);
-                    open_sheet.paper = pointer.filter(|_| open_sheet.menu.is_none());
-                }
-                if let Some(placed) = open_sheet.menu.and_then(|id| {
-                    sheet::viewports(snapshot, open_sheet.sheet)
-                        .into_iter()
-                        .find(|p| p.object.id == id)
-                }) {
-                    response.context_menu(|ui| view_menu(ui, cx, snapshot, &placed));
-                } else if let Some(at) = open_sheet.paper {
-                    let on = open_sheet.sheet;
-                    response.context_menu(|ui| free_paper_menu(ui, cx, snapshot, on, at));
-                }
-                // A view of the project browser dropped here goes where it is dropped.
-                if response.dnd_hover_payload::<DraggedView>().is_some() {
-                    painter.rect_stroke(
-                        sheet,
-                        0.0,
-                        Stroke::new(paper.metrics.focus_stroke, mark),
-                        StrokeKind::Inside,
-                    );
-                }
-                if let Some(view) = response.dnd_release_payload::<DraggedView>()
-                    && let Some(at) = ui.input(|i| i.pointer.latest_pos()).map(millimeters)
-                {
-                    cx.actions.push(place_view(open_sheet.sheet, view.0, at));
-                }
-                if data.handles.is_empty() {
-                    painter.text(
-                        sheet.center(),
-                        egui::Align2::CENTER_CENTER,
-                        say(cx.localize, &SHEET_BLANK),
-                        FontId::proportional(14.0),
-                        paper.colors.text_muted,
-                    );
-                }
-                if response.clicked()
-                    && let Some(at) = pointer
-                    && let Some(h) =
-                        hit(&data.handles, at, tolerance).and_then(|i| data.handles.get(i))
-                {
-                    cx.actions.push(Action::Intent(
-                        Intent::new(OBJECT_SELECT).with("objects", vec![h.id.to_string()]),
-                    ));
-                }
+                moved = ui.button(say(cx.localize, label)).clicked();
+                sheet_page(ui, cx, snapshot, page);
             });
+        if moved && let Some(tab) = cx.tab {
+            let sheet = page.sheet;
+            *shown = None;
+            if docked.is_none() {
+                crate::view_tabs::open_sheet(tab, sheet);
+            } else if let Some(next) = crate::view_tabs::to_window(tab, sheet) {
+                crate::view_tabs::show_item(cx, tab, next);
+            }
+            ui.ctx().request_repaint();
+        }
         if !open {
             *shown = None;
-            *drag = None;
         }
     }
+}
+
+/// The sheet window as the page of the drawing area: no frame, over `area`.
+trait Docked {
+    fn docked(self, area: Option<egui::Rect>) -> Self;
+}
+
+impl Docked for egui::Window<'_> {
+    fn docked(self, area: Option<egui::Rect>) -> Self {
+        let Some(area) = area else {
+            return self;
+        };
+        self.id(egui::Id::unique("ab-sheet-in-area"))
+            .title_bar(false)
+            .frame(egui::Frame::NONE)
+            .movable(false)
+            .fixed_pos(area.min)
+            .fixed_size(area.size())
+            .order(egui::Order::Background)
+    }
+}
+
+/// Draws the sheet of `page` in the room of `ui`, with its drags, drops and menus; `false` when
+/// the sheet cannot be shown. The page opens as large as the room allows, whole; the wheel
+/// magnifies it, a drag beside the viewports and items moves it and a double click fits it again.
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "one pass over the layers of the preview, then what the pointer does"
+)]
+pub(crate) fn sheet_page(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    snapshot: &Snapshot,
+    page: &mut SheetPage,
+) -> bool {
+    if !page.refresh(ui, snapshot, cx.language) {
+        return false;
+    }
+    copy_question(ui, cx, snapshot);
+    let Some(data) = page.data.take() else {
+        return false;
+    };
+    let selected: Vec<ObjectId> = cx
+        .view
+        .as_deref()
+        .map(|v| v.selection().to_vec())
+        .unwrap_or_default();
+    let mut zoom = page.zoom;
+    {
+        let zoom = &mut zoom;
+        #[expect(clippy::cast_possible_truncation, reason = "paper millimeters")]
+        let paper_size = Vec2::new(data.width.max(1.0) as f32, data.height.max(1.0) as f32);
+        let room = ui.available_size();
+        let fit = (room.x / paper_size.x).min(room.y / paper_size.y).max(0.01);
+        let (rect, response) = ui.allocate_exact_size(room, Sense::click_and_drag());
+        if let Some(at) = response.hover_pos() {
+            let by = ui.input(|i| (i.smooth_scroll_delta.y * 0.004).exp() * i.zoom_delta());
+            zoom.by(by, at - rect.min);
+        }
+        if response.double_clicked() {
+            *zoom = Zoom::default();
+        }
+        let k = f64::from(fit * zoom.factor);
+        let sheet = egui::Rect::from_min_size(rect.min + zoom.pan, paper_size * fit * zoom.factor);
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, cx.colors.viewport);
+        painter.rect_filled(sheet, 0.0, Color32::WHITE);
+        #[expect(clippy::cast_possible_truncation, reason = "screen points")]
+        let point = |p: &[f64; 2]| {
+            Pos2::new(
+                sheet.left() + (p[0] * k) as f32,
+                sheet.bottom() - (p[1] * k) as f32,
+            )
+        };
+        let millimeters = |p: Pos2| {
+            [
+                f64::from(p.x - sheet.left()) / k,
+                f64::from(sheet.bottom() - p.y) / k,
+            ]
+        };
+        let paint_pictures = |front: bool| {
+            for (picture, texture) in data.pictures.iter().zip(&page.pictures) {
+                if picture.front != front {
+                    continue;
+                }
+                let mut mesh = egui::epaint::Mesh::with_texture(texture.id());
+                for (corner, [u, v]) in picture.corners.iter().zip(picture.shares) {
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: point(corner),
+                        #[expect(clippy::cast_possible_truncation, reason = "0 to 1")]
+                        uv: Pos2::new(u as f32, 1.0 - v as f32),
+                        color: Color32::WHITE,
+                    });
+                }
+                mesh.add_triangle(0, 1, 2);
+                mesh.add_triangle(0, 2, 3);
+                painter.add(egui::Shape::mesh(mesh));
+            }
+        };
+        paint_pictures(false);
+        for (loops, tint) in &data.fills {
+            // shortcut: a hole is painted in the paper color over what lies under the
+            // region, not cut out of it; a fill under a hole of another fill is hidden.
+            for (n, l) in loops.iter().enumerate() {
+                let color = if n == 0 {
+                    tint_color(*tint)
+                } else {
+                    Color32::WHITE
+                };
+                let points: Vec<Pos2> = l.iter().map(point).collect();
+                fill(&painter, &points, color);
+            }
+        }
+        for (points, gray, line_width) in &data.lines {
+            #[expect(clippy::cast_possible_truncation, reason = "screen points")]
+            let stroke = Stroke::new(((line_width * k) as f32).max(0.6), gray_color(*gray));
+            let path: Vec<Pos2> = points.iter().map(point).collect();
+            painter.add(egui::Shape::line(path, stroke));
+        }
+        paint_pictures(true);
+        if let Some(((area, _), texture)) = data.logo.as_ref().zip(page.logo.as_ref()) {
+            let [x0, y0, x1, y1] = *area;
+            painter.image(
+                texture.id(),
+                egui::Rect::from_two_pos(point(&[x0, y0]), point(&[x1, y1])),
+                egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        for t in &data.texts {
+            #[expect(clippy::cast_possible_truncation, reason = "screen points")]
+            let em = (t.height_mm * k) as f32;
+            // Text under about 2 px is a smear; zooming in shows it.
+            if em >= 2.0 {
+                // Half point steps, so zooming does not fill the glyph atlas.
+                text(&painter, t, point(&t.at), (em * 2.0).round() / 2.0);
+            }
+        }
+        let outline = |r: [f64; 4], color: Color32, width: f32| {
+            let a = point(&[r[0], r[1]]);
+            let b = point(&[r[2], r[3]]);
+            painter.rect_stroke(
+                egui::Rect::from_two_pos(a, b).expand(2.0),
+                0.0,
+                Stroke::new(width, color),
+                StrokeKind::Outside,
+            );
+        };
+        // The paper is light in every theme, so its marks take the color of the light one.
+        let paper = arc_ui::ThemeId::Light.theme();
+        let mark = paper.colors.viewport_selection;
+        for h in data.handles.iter().filter(|h| selected.contains(&h.id)) {
+            outline(h.rect, mark, paper.metrics.stroke);
+        }
+        let files: Vec<(ObjectId, sheet::Item)> = sheet::items(snapshot, page.sheet)
+            .into_iter()
+            .filter(|(o, i)| i.file.is_some() && selected.contains(&o.id))
+            .map(|(o, i)| (o.id, i))
+            .collect();
+        for (_, item) in &files {
+            for (_, at) in grips(item) {
+                let square = egui::Rect::from_center_size(point(&at), Vec2::splat(7.0));
+                painter.rect_filled(square, 0.0, mark);
+            }
+        }
+        let pointer = response.interact_pointer_pos().map(millimeters);
+        let size = [data.width, data.height];
+        let tolerance = 3.0 / k;
+        if response.drag_started() {
+            let grab = ui
+                .input(|i| i.pointer.press_origin())
+                .map(millimeters)
+                .or(pointer);
+            page.drag = grab.and_then(|g| {
+                let near = |p: [f64; 2]| (p[0] - g[0]).hypot(p[1] - g[1]) <= 2.0 * tolerance;
+                let grip = files.iter().find_map(|(id, item)| {
+                    let found = grips(item).into_iter().find(|(_, at)| near(*at));
+                    found.map(|(grip, _)| Dragging::Grip(*id, item.clone(), grip))
+                });
+                grip.or_else(|| {
+                    let handle = data.handles.get(hit(&data.handles, g, tolerance)?)?;
+                    Some(Dragging::Move(Drag::begin(handle, g, size)))
+                })
+            });
+        }
+        // A drag that took no viewport or item moves the page.
+        if response.dragged() && page.drag.is_none() && zoom.factor > 1.0 {
+            zoom.pan += response.drag_delta();
+        }
+        if let Some((drag, at)) = page.drag.as_ref().zip(pointer) {
+            match drag {
+                Dragging::Move(d) => outline(d.outline(at), mark, paper.metrics.focus_stroke),
+                Dragging::Grip(_, item, grip) => {
+                    if let Some(corners) = dragged_file(item, *grip, at).corners() {
+                        let mut points: Vec<Pos2> = corners.iter().map(point).collect();
+                        points.extend(points.first().copied());
+                        let stroke = Stroke::new(paper.metrics.focus_stroke, mark);
+                        painter.add(egui::Shape::line(points, stroke));
+                    }
+                }
+            }
+        }
+        if response.drag_stopped()
+            && let Some(drag) = page.drag.take()
+            && let Some(at) = pointer
+        {
+            let intent = match drag {
+                Dragging::Move(d) => d.intent(at),
+                Dragging::Grip(id, item, grip) => file_intent(id, &item, grip, at),
+            };
+            cx.actions.extend(intent.map(Action::Intent));
+        }
+        // The menu of what is under the pointer, as in the list.
+        if response.secondary_clicked() {
+            page.menu = pointer
+                .and_then(|at| hit(&data.handles, at, tolerance))
+                .and_then(|i| data.handles.get(i))
+                .filter(|h| !h.legend)
+                .map(|h| h.id);
+            page.paper = pointer.filter(|_| page.menu.is_none());
+        }
+        let viewport = page.menu.and_then(|id| {
+            sheet::viewports(snapshot, page.sheet)
+                .into_iter()
+                .find(|p| p.object.id == id)
+        });
+        let item = page.menu.and_then(|id| {
+            sheet::items(snapshot, page.sheet)
+                .into_iter()
+                .find(|(o, _)| o.id == id)
+        });
+        if let Some(placed) = viewport {
+            response.context_menu(|ui| view_menu(ui, cx, snapshot, &placed));
+        } else if let Some((record, item)) = item {
+            response.context_menu(|ui| item_menu(ui, cx, &record, &item));
+        } else if let Some(at) = page.paper {
+            let on = page.sheet;
+            response.context_menu(|ui| free_paper_menu(ui, cx, snapshot, on, at));
+        }
+        // What the project browser drags here goes where it is dropped.
+        if response.dnd_hover_payload::<Dragged>().is_some() {
+            painter.rect_stroke(
+                sheet,
+                0.0,
+                Stroke::new(paper.metrics.focus_stroke, mark),
+                StrokeKind::Inside,
+            );
+        }
+        if let Some(dragged) = response.dnd_release_payload::<Dragged>()
+            && let Some(at) = ui.input(|i| i.pointer.latest_pos()).map(millimeters)
+        {
+            drop_on_sheet(ui.ctx(), cx, snapshot, page.sheet, *dragged, Some(at));
+        }
+        if data.handles.is_empty() {
+            painter.text(
+                sheet.center(),
+                egui::Align2::CENTER_CENTER,
+                say(cx.localize, &SHEET_BLANK),
+                FontId::proportional(14.0),
+                paper.colors.text_muted,
+            );
+        }
+        if response.clicked()
+            && let Some(at) = pointer
+            && let Some(h) = hit(&data.handles, at, tolerance).and_then(|i| data.handles.get(i))
+        {
+            cx.actions.push(Action::Intent(
+                Intent::new(OBJECT_SELECT).with("objects", vec![h.id.to_string()]),
+            ));
+        }
+    }
+    page.zoom = zoom;
+    page.data = Some(data);
+    true
 }
 
 /// The width the sheet window opens at, in points.

@@ -38,6 +38,8 @@ pub const SHEET_SET: &str = "archbuilder.sheet.set";
 pub const SHEET_DELETE: &str = "archbuilder.sheet.delete";
 /// The identifier of the place-view command.
 pub const SHEET_PLACE_VIEW: &str = "archbuilder.sheet.place_view";
+/// The identifier of the command that saves a 3D view and places it on a sheet.
+pub const SHEET_PLACE_3D_VIEW: &str = "archbuilder.sheet.place_3d_view";
 /// The identifier of the change-viewport command.
 pub const SHEET_SET_VIEW: &str = "archbuilder.sheet.set_view";
 /// The identifier of the remove-viewport command.
@@ -307,6 +309,41 @@ pub struct PlaceView {
     #[serde(default)]
     #[schemars(length(max = 256))]
     pub title: Option<String>,
+    /// For a view that is on a sheet already: place a copy of it, made in the same step.
+    #[serde(default)]
+    pub duplicate: bool,
+}
+
+/// Parameters of `archbuilder.sheet.place_3d_view`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Place3dView {
+    /// The sheet.
+    pub sheet: IdParam,
+    /// The x of the center of the drawing on the sheet, in millimeters.
+    #[serde(default)]
+    pub x: Option<f64>,
+    /// The y of the center of the drawing on the sheet, in millimeters.
+    #[serde(default)]
+    pub y: Option<f64>,
+    /// The 3D view to make, as `archbuilder.view.create_3d` takes it.
+    #[serde(default)]
+    pub view: crate::model_view::Create3d,
+}
+
+fn place_3d_view(ctx: &mut Context<'_>, p: Place3dView) -> Result<ViewPlaced> {
+    let view = crate::model_view::create_3d(ctx, p.view)?.view;
+    place_view(
+        ctx,
+        PlaceView {
+            sheet: p.sheet,
+            view,
+            x: p.x,
+            y: p.y,
+            title: None,
+            duplicate: false,
+        },
+    )
 }
 
 /// What `archbuilder.sheet.place_view` returns.
@@ -434,6 +471,17 @@ pub struct SetItem {
     /// The new size (see `archbuilder.sheet.place_item`).
     #[serde(default)]
     pub size: Option<f64>,
+    /// How far an imported file is turned, counterclockwise, in radians.
+    #[serde(default)]
+    #[schemars(range(min = -10.0, max = 10.0))]
+    pub rotation: Option<f64>,
+    /// The shares cut off an imported file at its left, bottom, right and top.
+    #[serde(default)]
+    pub crop: Option<[f64; 4]>,
+    /// Draw the item above (`true`) or below (`false`) the others; an imported file below them
+    /// lies under the views too.
+    #[serde(default)]
+    pub front: Option<bool>,
 }
 
 /// Parameters of `archbuilder.sheet.remove_item`.
@@ -535,13 +583,20 @@ pub(crate) fn place_view(ctx: &mut Context<'_>, p: PlaceView) -> Result<ViewPlac
     let object = expect(ctx.snapshot(), p.sheet.0, SHEET)?;
     let paper =
         Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-    let view =
-        spatial::get(ctx.snapshot(), p.view.0).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-    let is_view = spatial::type_of(ctx.snapshot(), view.id)
-        .is_some_and(|k| k == PLAN_VIEW || k == archbuilder_model::types::MODEL_VIEW);
-    if !is_view {
-        return Err(Error::new(codes::KIND_MISMATCH));
+    let mut shown = crate::view::real_view(ctx, p.view.0)?;
+    if p.duplicate && sheet::viewport_of_view(ctx.snapshot(), shown).is_some() {
+        shown = crate::view::duplicate(
+            ctx,
+            crate::view::DuplicateView {
+                view: IdParam(shown),
+                name: None,
+            },
+        )?
+        .view
+        .0;
     }
+    let view =
+        spatial::get(ctx.snapshot(), shown).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
     let (default_x, default_y) = match (p.x, p.y) {
         (Some(x), Some(y)) => (x, y),
         _ => sheet_layout::free_place(ctx.snapshot(), p.sheet.0, &paper, view.id),
@@ -645,7 +700,12 @@ pub(crate) fn place_item(ctx: &mut Context<'_>, p: PlaceItem) -> Result<ItemPlac
         }
         _ => (paper.width / 2.0, paper.height / 2.0),
     };
+    if kind == ItemKind::File {
+        // Made by `archbuilder.sheet.import`, which reads the file.
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
     let item = Item {
+        file: None,
         kind,
         x: p.x.unwrap_or(at.0),
         y: p.y.unwrap_or(at.1),
@@ -712,6 +772,47 @@ fn set_item(ctx: &mut Context<'_>, p: SetItem) -> Result<ItemSet> {
     {
         return Err(Error::new(codes::VALUE_INVALID));
     }
+    let mut extra: Vec<(&str, Option<Value>)> = Vec::new();
+    if p.rotation.is_some() || p.crop.is_some() {
+        let shape = value
+            .file
+            .as_mut()
+            .ok_or_else(|| Error::new(codes::VALUE_INVALID))?;
+        if let Some(turn) = p.rotation {
+            if !turn.is_finite() {
+                return Err(Error::new(codes::VALUE_INVALID));
+            }
+            let turn = turn.rem_euclid(std::f64::consts::TAU);
+            shape.rotation = turn;
+            extra.push(("rotation", Some(archbuilder_model::types::angle(turn))));
+        }
+        if let Some(crop) = p.crop {
+            let [l, b, r, t] = crop;
+            let fits =
+                |a: f64, b: f64| a >= 0.0 && b >= 0.0 && a + b <= 1.0 - sheet::LEAST_SHOWN + 1.0e-9;
+            if !(fits(l, r) && fits(b, t)) {
+                return Err(Error::new(codes::VALUE_INVALID));
+            }
+            shape.crop = crop;
+            for (name, v) in ["crop_left", "crop_bottom", "crop_right", "crop_top"]
+                .into_iter()
+                .zip(crop)
+            {
+                extra.push((name, (v > 0.0).then_some(Value::F64(v))));
+            }
+        }
+    }
+    if let Some(front) = p.front {
+        let owner = object.header.owner.unwrap_or(p.item.0);
+        let orders = sheet::items(ctx.snapshot(), owner);
+        let order = if front {
+            sheet::next_item_order(ctx.snapshot(), owner)
+        } else {
+            let lowest = orders.iter().map(|(_, i)| i.order).min().unwrap_or(0);
+            lowest.min(1).saturating_sub(1)
+        };
+        extra.push(("order", Some(Value::I64(order))));
+    }
     let sheet_object = spatial::get(ctx.snapshot(), object.header.owner.unwrap_or(p.item.0))
         .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
     let paper =
@@ -729,6 +830,9 @@ fn set_item(ctx: &mut Context<'_>, p: SetItem) -> Result<ItemSet> {
         FieldPath::new("size"),
         (value.size > 0.0).then_some(Value::F64(value.size)),
     )?;
+    for (name, v) in extra {
+        txn.modify(p.item.0, FieldPath::new(name), v)?;
+    }
     ensure_valid(ctx)?;
     Ok(ItemSet { fit })
 }
@@ -843,6 +947,18 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         }
         .message_id,
         delete_set,
+    ))?;
+    registry.register(CommandSpec::new(
+        SHEET_PLACE_3D_VIEW,
+        MessageId {
+            message_id: "ab-cmd-sheet-place-3d-view-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-place-3d-view-description",
+        }
+        .message_id,
+        place_3d_view,
     ))?;
     registry.register(CommandSpec::new(
         SHEET_PLACE_VIEW,

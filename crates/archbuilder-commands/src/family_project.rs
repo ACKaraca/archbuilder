@@ -1156,6 +1156,9 @@ pub(crate) fn commit(ctx: &mut Context<'_>, p: CommitFamily) -> Result<UpdateRep
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlaceComponent {
+    /// The work plane it stands on; its offset is then measured from the plane.
+    #[serde(default)]
+    pub work_plane: Option<IdParam>,
     /// The storey; else the storey of the selection, else the lowest storey.
     #[serde(default)]
     pub storey: Option<IdParam>,
@@ -1294,11 +1297,16 @@ pub(crate) fn place(ctx: &mut Context<'_>, p: PlaceComponent) -> Result<Componen
         rotation,
         mirror: p.mirror,
         values,
+        work_plane: p.work_plane.as_ref().map(|w| w.0),
     };
-    // An accessory placed on a run goes into it.
+    // An accessory placed on a run goes into it and takes its height, not that of a plane.
     let id = match crate::run_accessory::place(ctx, &def, c.clone())? {
         Some(id) => id,
-        None => create(ctx, COMPONENT, Some(storey.id), c.record())?,
+        None => {
+            let id = create(ctx, COMPONENT, Some(storey.id), c.record())?;
+            crate::datum::store_work_plane(ctx, id, p.work_plane)?;
+            id
+        }
     };
     ensure_valid(ctx)?;
     loaded::check_components(ctx.txn()?.snapshot(), Some(&[id]))?;
@@ -2014,10 +2022,19 @@ pub(crate) fn copy_components(
         let storey = target
             .or(object.header.owner)
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-        let moved = Component::of(&object)
+        let mut moved = Component::of(&object)
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?
             .moved(xf);
+        // A work plane does not follow to another storey: the copy keeps the height above its own.
+        let leaves = moved.work_plane.is_some() && object.header.owner != Some(storey);
+        if leaves {
+            moved.offset = loaded::height_above_storey(snapshot, &moved);
+            moved.work_plane = None;
+        }
         let mut values = moved_values(&object, &moved);
+        if leaves && let Some(plane) = values.get_mut(types::component::WORK_PLANE) {
+            *plane = None;
+        }
         // The copy is another device: it has no serial number and no services yet.
         if let Some(upkeep) = values.get_mut(types::component::UPKEEP) {
             *upkeep = None;

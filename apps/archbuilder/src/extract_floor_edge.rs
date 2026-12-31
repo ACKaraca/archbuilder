@@ -7,7 +7,7 @@ use arc_base::math::Point3;
 use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
-use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
+use arc_gpu::{Extraction, MeshItem, RenderItem};
 use arc_mesh::TriMesh;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{FLOOR, FLOOR_EDGE, LEVEL, SHAFT, STOREY, VERTICAL_OPENING, WALL};
@@ -48,7 +48,10 @@ pub fn extract_floor_edge(
     extraction.items.push(RenderItem::Mesh(MeshItem {
         geometry,
         origin,
-        instances: vec![MeshInstance::new(COLOR)],
+        instances: vec![crate::finish::instance(
+            COLOR,
+            archbuilder_model::material::Class::Concrete,
+        )],
     }));
     Ok(extraction)
 }

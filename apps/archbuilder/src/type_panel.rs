@@ -10,23 +10,25 @@
 //! change, and become one `archbuilder.type.set` on Apply, so every object of the type changes
 //! with it in one undo step.
 
+use arc_app::application::TabId;
 use arc_app::shell::{Action, Panel, PanelContext};
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
-use arc_ui::egui::{self, Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
-use arc_ui::theme::{Colors, tokens};
+use arc_ui::egui::{self, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use arc_ui::theme::tokens;
 use arc_ui::{Intent, Localize};
 use archbuilder_commands::element_type::{TYPE_DELETE, TYPE_DUPLICATE, TYPE_SET};
 use archbuilder_model::element_type::{
     self as et, Exposure, Function, InsertType, Layer, Layers, TypeKind, WallType, Wrap,
 };
 use archbuilder_model::insert::Operation;
+use archbuilder_model::material::Library;
 use archbuilder_model::roof::{EaveCut, RafterCut};
 use archbuilder_model::sash::Sashes;
 use archbuilder_model::{spatial, types};
 
 use crate::circ_types::{self, CircKind};
-use crate::properties::kit;
+use crate::properties::{kit, picture};
 use crate::sash_panel::Outer;
 
 /// A message of the application.
@@ -220,6 +222,9 @@ const NAME: Message = Message {
 const RENAME: Message = Message {
     message_id: "ab-types-rename",
 };
+const AT_ONCE: Message = Message {
+    message_id: "ab-types-at-once",
+};
 const DUPLICATE: Message = Message {
     message_id: "ab-types-duplicate",
 };
@@ -308,6 +313,9 @@ const EAVE_LABELS: [(RafterCut, Message); 4] = [
         },
     ),
 ];
+const LAYERS_BACK: Message = Message {
+    message_id: "ab-types-layers-back",
+};
 const LAYERS_HEADING: Message = Message {
     message_id: "ab-types-layers",
 };
@@ -353,6 +361,9 @@ const OPERATION: Message = Message {
 const SILL: Message = Message {
     message_id: "ab-types-sill-mm",
 };
+const DATA_INVALID: Message = Message {
+    message_id: "ab-types-data-invalid",
+};
 const NUMBER_INVALID: Message = Message {
     message_id: "ab-types-number-invalid",
 };
@@ -389,6 +400,262 @@ const LAYER_REMOVE: Message = Message {
 const EMPTY: Message = Message {
     message_id: "ab-types-empty",
 };
+
+const EDIT_TYPE: Message = Message {
+    message_id: "ab-types-edit",
+};
+const EDIT_LAYERS: Message = Message {
+    message_id: "ab-types-edit-layers",
+};
+const OK: Message = Message {
+    message_id: "ab-types-ok",
+};
+const CANCEL: Message = Message {
+    message_id: "ab-types-cancel",
+};
+const THERMAL: Message = Message {
+    message_id: "ab-types-thermal",
+};
+const THERMAL_UNKNOWN: Message = Message {
+    message_id: "ab-types-thermal-unknown",
+};
+
+/// The most keynotes listed at once.
+const MAX_LISTED: usize = 500;
+/// The groups of the type data, by the index a row names.
+const DATA_GROUPS: [Message; 4] = [
+    Message {
+        message_id: "ab-types-group-identity",
+    },
+    Message {
+        message_id: "ab-types-group-codes",
+    },
+    Message {
+        message_id: "ab-types-group-performance",
+    },
+    Message {
+        message_id: "ab-types-group-cost",
+    },
+];
+/// The type data: the field, its label and its group.
+const DATA_ROWS: [(&str, Message, usize); 10] = [
+    (
+        "type_mark",
+        Message {
+            message_id: "ab-type-data-type-mark",
+        },
+        0,
+    ),
+    (
+        "manufacturer",
+        Message {
+            message_id: "ab-type-data-manufacturer",
+        },
+        0,
+    ),
+    (
+        "product_model",
+        Message {
+            message_id: "ab-type-data-product-model",
+        },
+        0,
+    ),
+    (
+        "url",
+        Message {
+            message_id: "ab-type-data-url",
+        },
+        0,
+    ),
+    (
+        "description",
+        Message {
+            message_id: "ab-type-data-description",
+        },
+        0,
+    ),
+    (
+        "comments",
+        Message {
+            message_id: "ab-type-data-comments",
+        },
+        0,
+    ),
+    (
+        "keynote",
+        Message {
+            message_id: "ab-type-data-keynote",
+        },
+        1,
+    ),
+    (
+        "ifc_predefined_type",
+        Message {
+            message_id: "ab-type-data-ifc-predefined",
+        },
+        1,
+    ),
+    (
+        et::FIRE_RATING_FIELD,
+        Message {
+            message_id: "ab-type-data-fire-rating",
+        },
+        2,
+    ),
+    (
+        et::COST_FIELD,
+        Message {
+            message_id: "ab-type-data-cost",
+        },
+        3,
+    ),
+];
+const DATA: Message = Message {
+    message_id: "ab-types-data",
+};
+const DATA_SEARCH: Message = Message {
+    message_id: "ab-types-data-search",
+};
+const DATA_SORTED: Message = Message {
+    message_id: "ab-types-data-az",
+};
+const JOINS: Message = Message {
+    message_id: "ab-types-layer-joins",
+};
+const JOINS_ENDS: Message = Message {
+    message_id: "ab-types-layer-wraps-ends",
+};
+const JOINS_INSERTS: Message = Message {
+    message_id: "ab-types-layer-wraps-inserts",
+};
+const JOINS_BOTH: Message = Message {
+    message_id: "ab-types-layer-wraps-both",
+};
+
+/// What a wall layer does at joins and edges: its priority follows its function, and a layer
+/// outside the core wraps where the type wraps its side.
+fn layer_note(localize: &dyn Localize, draft: &Draft, k: usize) -> String {
+    let core: Vec<usize> = (0..draft.rows.len())
+        .filter(|i| draft.rows[*i].core)
+        .collect();
+    let exterior = core.first().is_some_and(|first| k < *first);
+    let interior = core.last().is_some_and(|last| k > *last);
+    let wraps = |wrap: Wrap| match wrap {
+        Wrap::None => false,
+        Wrap::Exterior => exterior,
+        Wrap::Interior => interior,
+        Wrap::Both => exterior || interior,
+    };
+    let row = draft.rows.get(k);
+    let thick = row.is_some_and(|r| r.function != Function::Membrane);
+    let message = match (
+        thick && wraps(draft.wrap_ends),
+        thick && wraps(draft.wrap_inserts),
+    ) {
+        (true, true) => &JOINS_BOTH,
+        (true, false) => &JOINS_ENDS,
+        (false, true) => &JOINS_INSERTS,
+        (false, false) => &JOINS,
+    };
+    let priority = row.map_or(0, |r| archbuilder_model::layered::rank(r.function));
+    say(
+        localize,
+        message,
+        &[("n", arc_base::error::Value::Int(i64::from(priority) + 1))],
+    )
+}
+
+const ASSEMBLY_CODE: Message = Message {
+    message_id: "ab-type-data-assembly-code",
+};
+
+/// The identity data of the type: searched by label, in foldable groups or from A to Z. The
+/// assembly code is the classification of the type, set by its own command.
+fn type_data(
+    ui: &mut Ui,
+    snapshot: &Snapshot,
+    localize: &dyn Localize,
+    id: ObjectId,
+    values: &mut [String],
+) {
+    let state = egui::Id::unique("archbuilder-types-data-view");
+    let (mut search, mut sorted): (String, bool) =
+        ui.data_mut(|d| d.get_temp(state)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        let label = ui.label(say(localize, &DATA_SEARCH, &[])).id;
+        let width = ui.spacing().interact_size.x * 3.0;
+        ui.add(kit::edit(&mut search).desired_width(width))
+            .labelled_by(label);
+        ui.checkbox(&mut sorted, say(localize, &DATA_SORTED, &[]));
+    });
+    ui.data_mut(|d| d.insert_temp(state, (search.clone(), sorted)));
+    let wanted = search.trim().to_lowercase();
+    let mut rows: Vec<(String, &str, usize, &mut String)> = DATA_ROWS
+        .iter()
+        .zip(values)
+        .map(|((field, label, group), value)| (say(localize, label, &[]), *field, *group, value))
+        .filter(|(label, ..)| label.to_lowercase().contains(&wanted))
+        .collect();
+    let codes = archbuilder_model::classification::all(snapshot);
+    let own = id.to_string();
+    let code = codes
+        .iter()
+        .filter(|c| c.of == own)
+        .map(|c| format!("{} {}", c.system, c.code))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let assembly = say(localize, &ASSEMBLY_CODE, &[]);
+    let coded = !code.is_empty() && assembly.to_lowercase().contains(&wanted);
+    let notes = archbuilder_model::keynote::all(snapshot);
+    let row = |ui: &mut Ui, label: &str, field: &str, value: &mut String| {
+        if field != "keynote" || notes.is_empty() {
+            text_field(ui, label, value);
+            return;
+        }
+        kit::field(ui, label, |ui, label| {
+            kit::combo("archbuilder-types-keynote")
+                .selected_text(value.clone())
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(value, String::new(), "");
+                    for note in notes.iter().take(MAX_LISTED) {
+                        let shown = format!("{} {}", note.key, note.text);
+                        ui.selectable_value(value, note.key.clone(), shown);
+                    }
+                })
+                .response
+                .labelled_by(label);
+        });
+    };
+    if sorted {
+        rows.sort_by_key(|(label, ..)| label.to_lowercase());
+        for (label, field, _, value) in rows {
+            row(ui, &label, field, value);
+        }
+        if coded {
+            kit::note(ui, &format!("{assembly}: {code}"));
+        }
+        return;
+    }
+    for (group, title) in DATA_GROUPS.iter().enumerate() {
+        let coded = coded && group == 1;
+        if !coded && rows.iter().all(|(_, _, g, _)| *g != group) {
+            continue;
+        }
+        egui::CollapsingHeader::new(say(localize, title, &[]))
+            .id_salt(("archbuilder-types-data", group))
+            .default_open(true)
+            .open((!wanted.is_empty()).then_some(true))
+            .show(ui, |ui| {
+                for (label, field, _, value) in rows.iter_mut().filter(|r| r.2 == group) {
+                    row(ui, label, field, value);
+                }
+                if coded {
+                    kit::note(ui, &format!("{assembly}: {code}"));
+                }
+            });
+    }
+}
 
 pub(crate) fn say(
     localize: &dyn Localize,
@@ -427,6 +694,10 @@ struct Draft {
     /// Roof types: how the eave ends are cut, and the fascia depth in millimeters as typed.
     rafter_cut: RafterCut,
     fascia: String,
+    /// The type data as typed, in the order of [`DATA_ROWS`].
+    data: Vec<String>,
+    /// Library materials chosen for layers, not yet in the project.
+    taken: Vec<crate::material_browser::Taken>,
 }
 
 fn mm(meters: f64) -> String {
@@ -465,6 +736,11 @@ impl Draft {
             sashes: None,
             rafter_cut: RafterCut::Plumb,
             fascia: mm(EaveCut::default().fascia_depth),
+            taken: Vec::new(),
+            data: DATA_ROWS
+                .iter()
+                .map(|(field, ..)| et::data(snapshot, &object, field))
+                .collect(),
         };
         if kind == TypeKind::Roof {
             let cut = EaveCut::from_values(&object.values);
@@ -552,8 +828,50 @@ impl Draft {
         };
         if kind == TypeKind::Family {
             // Only the name is edited here.
-        } else if kind.layered() {
+            return Ok(params);
+        }
+        // Refused here, so the window does not close on a command that would refuse it.
+        for ((field, message, _), text) in DATA_ROWS.iter().zip(&self.data) {
+            let text = text.trim();
+            let (min, max) = archbuilder_model::egress::RATING_RANGE;
+            let fine = text.is_empty()
+                || if *field == et::FIRE_RATING_FIELD {
+                    text.parse::<i64>().is_ok_and(|v| (min..=max).contains(&v))
+                } else if *field == et::COST_FIELD {
+                    let cost = text.replace(',', ".").parse::<f64>();
+                    cost.is_ok_and(|v| (0.0..=et::MAX_COST).contains(&v))
+                } else {
+                    true
+                };
+            if !fine {
+                let name = say(localize, message, &[]);
+                return Err(say(localize, &DATA_INVALID, &[("field", name.into())]));
+            }
+        }
+        map.insert(
+            "data".into(),
+            DATA_ROWS
+                .iter()
+                .zip(&self.data)
+                .map(|((field, ..), value)| ((*field).to_owned(), value.clone().into()))
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+        );
+        if kind.layered() {
             let layers = self.layers(localize)?;
+            // Only what a layer still names.
+            let used: Vec<_> = self
+                .taken
+                .iter()
+                .filter(|t| layers.layers.iter().any(|l| l.material == t.name))
+                .collect();
+            if let Some(first) = used.first() {
+                let keys: Vec<_> = used.iter().map(|t| t.key).collect();
+                map.insert(
+                    "from_library".into(),
+                    serde_json::json!({"keys": keys, "language": first.language}),
+                );
+            }
             map.insert(
                 "layers".into(),
                 layers
@@ -608,17 +926,6 @@ impl Draft {
     }
 }
 
-/// The color of a layer in the section strip and beside its row.
-fn color(function: Function, colors: &Colors) -> Color32 {
-    match function {
-        Function::Structure => colors.text_muted,
-        Function::Substrate => colors.text_disabled,
-        Function::Thermal => colors.warning,
-        Function::Membrane => colors.info,
-        Function::Finish => colors.control_hover,
-    }
-}
-
 /// The section strip: the layers to scale across the panel's width, the core boundary as two
 /// lines in the accent color, a membrane as a line.
 fn strip(ui: &mut Ui, rows: &[Row], localize: &dyn Localize, kind: TypeKind) {
@@ -659,13 +966,13 @@ fn strip(ui: &mut Ui, rows: &[Row], localize: &dyn Localize, kind: TypeKind) {
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
                 Stroke::new(
                     theme.metrics.indicator,
-                    color(Function::Membrane, &theme.colors),
+                    picture::layer_color(Function::Membrane, &theme.colors),
                 ),
             );
         } else {
             let cell =
                 Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(x + w, rect.bottom()));
-            painter.rect_filled(cell, 0.0, color(row.function, &theme.colors));
+            painter.rect_filled(cell, 0.0, picture::layer_color(row.function, &theme.colors));
             painter.rect_stroke(cell, 0.0, line, StrokeKind::Middle);
         }
         x += w;
@@ -708,6 +1015,86 @@ pub struct TypePanel {
     circ_draft: Option<(ObjectId, circ_types::Draft, circ_types::Draft)>,
     /// After Duplicate of a railing or ramp type: the types it had.
     circ_copying: Option<Vec<ObjectId>>,
+    /// Drawn in the type window: OK, Cancel and Apply, and the layers in their own window.
+    window: bool,
+    /// The window was closed by OK or Cancel.
+    close: bool,
+    layers_open: bool,
+    /// The frames in which it still has to come to the front.
+    layers_rise: u8,
+}
+
+thread_local! {
+    /// The type window asked for, and the tab whose document it edits. The viewport draws it, so
+    /// it stays while the Properties panel is closed.
+    static OPEN: std::cell::RefCell<Option<(TabId, TypeWindow)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Opens the type window of `tab` on the type `id`.
+pub(crate) fn open_window(tab: TabId, kind: TypeKind, id: ObjectId) {
+    OPEN.set(Some((tab, TypeWindow::new(kind, id))));
+}
+
+/// Draws the type window while it is open and its tab is shown.
+pub(crate) fn show_window(ui: &Ui, cx: &mut PanelContext<'_>) {
+    let Some((tab, mut window)) = OPEN.take() else {
+        return;
+    };
+    let open = cx.tab != Some(tab) || window.show(ui, cx);
+    // An opening asked for while it drew wins over the window just drawn.
+    OPEN.with_borrow_mut(|slot| {
+        if open && slot.is_none() {
+            *slot = Some((tab, window));
+        }
+    });
+}
+
+/// The window that edits a type: the type panel beside a large preview of the type as edited.
+struct TypeWindow {
+    panel: TypePanel,
+}
+
+impl TypeWindow {
+    fn new(kind: TypeKind, id: ObjectId) -> Self {
+        Self {
+            panel: TypePanel {
+                kind: Some(kind),
+                chosen: Some(id),
+                window: true,
+                ..TypePanel::default()
+            },
+        }
+    }
+
+    /// Draws the window; false once it was closed.
+    fn show(&mut self, ui: &Ui, cx: &mut PanelContext<'_>) -> bool {
+        let Some(tab) = cx.tab.and_then(|t| cx.app.tab(t).ok()) else {
+            return false;
+        };
+        let snapshot = tab.document().snapshot();
+        let mut open = true;
+        let title = say(cx.localize, &EDIT_TYPE, &[]);
+        egui::Window::new(title)
+            .id(egui::Id::unique("archbuilder-type-window"))
+            .open(&mut open)
+            .resizable(true)
+            .default_size([720.0, 520.0])
+            .default_pos(ui.ctx().content_rect().center() - egui::vec2(360.0, 260.0))
+            .show(ui.ctx(), |ui| {
+                kit::muted(ui, say(cx.localize, &AT_ONCE, &[]));
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(240.0);
+                        self.panel
+                            .preview(ui, &snapshot, cx.localize, Vec2::new(240.0, 260.0));
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| self.panel.body(ui, cx));
+                });
+            });
+        open && !self.panel.close
+    }
 }
 
 /// The family types of the project grouped by family: each family with its version and its own
@@ -840,6 +1227,29 @@ impl Panel for TypePanel {
 }
 
 impl TypePanel {
+    /// The type as edited, large: its layers, or its front.
+    fn preview(&self, ui: &mut Ui, snapshot: &Snapshot, localize: &dyn Localize, size: Vec2) {
+        let (Some(kind), Some((_, draft))) = (self.kind, &self.draft) else {
+            return;
+        };
+        if kind.layered() {
+            if let Ok(shown) = draft.layers(localize) {
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                let standing = kind == TypeKind::Wall;
+                let materials = archbuilder_model::material::Library::of(snapshot);
+                picture::layered(ui, rect, &shown, standing, &tokens(ui), &materials);
+            }
+        } else if let Some(mut insert) =
+            spatial::get(snapshot, draft.id).and_then(|o| InsertType::from_values(&o.values))
+        {
+            insert.width = meters(&draft.sizes[0]).unwrap_or(insert.width);
+            insert.height = meters(&draft.sizes[1]).unwrap_or(insert.height);
+            insert.operation = draft.operation;
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            picture::front(ui, rect, &insert, kind == TypeKind::Door, &tokens(ui));
+        }
+    }
+
     /// The header: which kind and which type is shown, and the copy or the removal of it that
     /// was asked for.
     fn header(
@@ -1083,7 +1493,7 @@ impl TypePanel {
         let snapshot = tab.document().snapshot();
         let localize = cx.localize;
         // A new selection shows the type of its first wall, floor, door or window.
-        if view.selection() != self.followed.as_slice() {
+        if !self.window && view.selection() != self.followed.as_slice() {
             self.followed = view.selection().to_vec();
             if let Some((kind, Some(id))) = crate::tool_type::shown(&snapshot, view.selection()) {
                 self.kind = Some(kind);
@@ -1150,18 +1560,38 @@ impl TypePanel {
         // Checked on the draft as edited so far; the decision stays in view under the details.
         let params = draft.params(kind, localize);
         problem(ui, params.as_ref().err().map(String::as_str));
-        if base != *draft {
-            match decide(ui, localize, params.is_ok()) {
-                Some(true) => {
-                    if let Ok(serde_json::Value::Object(map)) = &params {
-                        let mut intent = Intent::new(TYPE_SET);
-                        intent.params = map.clone();
-                        actions.push(intent);
-                    }
+        let apply = if self.window {
+            let dirty = base != *draft;
+            let mut apply = false;
+            ui.horizontal(|ui| {
+                let ok = egui::Button::new(say(localize, &OK, &[]));
+                if ui.add_enabled(params.is_ok(), ok).clicked() {
+                    apply = dirty;
+                    self.close = true;
                 }
-                Some(false) => *draft = base.clone(),
-                None => {}
+                if ui.button(say(localize, &CANCEL, &[])).clicked() {
+                    self.close = true;
+                }
+                let button = egui::Button::new(say(localize, &APPLY, &[]));
+                apply |= ui.add_enabled(dirty && params.is_ok(), button).clicked();
+            });
+            apply
+        } else if base != *draft {
+            match decide(ui, localize, params.is_ok()) {
+                Some(true) => true,
+                Some(false) => {
+                    *draft = base.clone();
+                    false
+                }
+                None => false,
             }
+        } else {
+            false
+        };
+        if let (true, Ok(serde_json::Value::Object(map))) = (apply, &params) {
+            let mut intent = Intent::new(TYPE_SET);
+            intent.params = map.clone();
+            actions.push(intent);
         }
         egui::ScrollArea::vertical()
             .id_salt("archbuilder-types-details")
@@ -1213,7 +1643,15 @@ impl TypePanel {
                 } else if kind.layered() {
                     let title = say(localize, &LAYERS_HEADING, &[]);
                     kit::section(ui, "types-layers", &title, |ui| {
-                        layers(ui, localize, draft, kind);
+                        thermal(ui, &snapshot, localize, draft, kind);
+                        if self.window {
+                            if ui.button(say(localize, &EDIT_LAYERS, &[])).clicked() {
+                                self.layers_open = true;
+                                self.layers_rise = 2;
+                            }
+                        } else {
+                            layers(ui, localize, &snapshot, draft, kind);
+                        }
                     });
                 } else {
                     let title = say(localize, &DIMENSIONS, &[]);
@@ -1247,7 +1685,62 @@ impl TypePanel {
                         crate::sash_panel::edit(ui, localize, &mut draft.sashes, outer, door);
                     });
                 }
+                if kind != TypeKind::Family {
+                    kit::section(ui, "types-data", &say(localize, &DATA, &[]), |ui| {
+                        type_data(ui, &snapshot, localize, id, &mut draft.data);
+                    });
+                }
             });
+        if self.layers_open && kind.layered() {
+            // The same draft as the type window's: closing returns to it.
+            let (mut open, mut back) = (true, false);
+            // Opened again, it would stand behind the window just clicked, which rises in the
+            // frame of the click: this one rises in the next.
+            if self.layers_rise > 0 {
+                self.layers_rise -= 1;
+                let layer = egui::LayerId::new(egui::Order::Middle, layers_window());
+                ui.ctx().move_to_top(layer);
+                ui.ctx().request_repaint();
+            }
+            egui::Window::new(say(localize, &LAYERS_HEADING, &[]))
+                .id(layers_window())
+                .open(&mut open)
+                .resizable(true)
+                .default_size([640.0, 460.0])
+                .default_pos(ui.ctx().content_rect().center() - egui::vec2(320.0, 230.0))
+                .show(ui.ctx(), |ui| {
+                    // It lies over the type window, whose buttons apply what is changed here.
+                    back = kit::primary(ui, &say(localize, &LAYERS_BACK, &[]), true).clicked();
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(220.0);
+                            if let Ok(shown) = draft.layers(localize) {
+                                let size = Vec2::new(220.0, 260.0);
+                                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                                let standing = kind == TypeKind::Wall;
+                                let materials = archbuilder_model::material::Library::of(&snapshot);
+                                picture::layered(
+                                    ui,
+                                    rect,
+                                    &shown,
+                                    standing,
+                                    &tokens(ui),
+                                    &materials,
+                                );
+                            }
+                            thermal(ui, &snapshot, localize, draft, kind);
+                            if kind == TypeKind::Wall {
+                                wraps(ui, localize, draft);
+                            }
+                        });
+                        ui.separator();
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            ui.vertical(|ui| layers(ui, localize, &snapshot, draft, kind));
+                        });
+                    });
+                });
+            self.layers_open = open && !back;
+        }
         match order {
             Some(Order::Duplicate) => {
                 actions.push(Intent::new(TYPE_DUPLICATE).with("type", id.to_string()));
@@ -1262,6 +1755,11 @@ impl TypePanel {
         }
         cx.actions.extend(actions.into_iter().map(Action::Intent));
     }
+}
+
+/// The identifier of the window of the layers.
+fn layers_window() -> egui::Id {
+    egui::Id::unique("archbuilder-layers-window")
 }
 
 /// The kind of types the panel shows.
@@ -1370,6 +1868,11 @@ fn behavior(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft) {
     });
     ui.checkbox(&mut draft.load_bearing, say(localize, &LOAD_BEARING, &[]));
     ui.checkbox(&mut draft.room_bounding, say(localize, &ROOM_BOUNDING, &[]));
+    wraps(ui, localize, draft);
+}
+
+/// How the layers outside the core wrap at free ends and at openings.
+fn wraps(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft) {
     choice(ui, localize, &WRAP_ENDS, &WRAP_LABELS, &mut draft.wrap_ends);
     choice(
         ui,
@@ -1380,15 +1883,58 @@ fn behavior(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft) {
     );
 }
 
+/// The U-value, resistance and stored heat of the layers as typed.
+fn thermal(
+    ui: &mut Ui,
+    snapshot: &Snapshot,
+    localize: &dyn Localize,
+    draft: &Draft,
+    kind: TypeKind,
+) {
+    let outside =
+        kind == TypeKind::Roof || (kind == TypeKind::Wall && draft.exposure == Exposure::Exterior);
+    let figures = draft.layers(localize).ok().and_then(|layers| {
+        archbuilder_model::envelope::thermal(&Library::of(snapshot), &layers, kind, outside)
+    });
+    let text = match figures {
+        Some([u, r, stored]) => say(
+            localize,
+            &THERMAL,
+            &[
+                ("u", format!("{u:.2}").into()),
+                ("r", format!("{r:.2}").into()),
+                ("mass", format!("{stored:.0}").into()),
+            ],
+        ),
+        None => say(localize, &THERMAL_UNKNOWN, &[]),
+    };
+    kit::muted(ui, text);
+}
+
 /// The layers from the outside in: the section to scale, then each layer on two lines, its
 /// material and thickness over its function and what moves and removes it.
-fn layers(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft, kind: TypeKind) {
+#[allow(
+    clippy::too_many_lines,
+    reason = "one row of the layers table after another"
+)]
+fn layers(
+    ui: &mut Ui,
+    localize: &dyn Localize,
+    snapshot: &Snapshot,
+    draft: &mut Draft,
+    kind: TypeKind,
+) {
     let t = tokens(ui);
     let m = &t.metrics;
     strip(ui, &draft.rows, localize, kind);
     let mut swap: Option<(usize, usize)> = None;
     let mut remove: Option<usize> = None;
     let count = draft.rows.len();
+    let notes: Vec<String> = if kind == TypeKind::Wall {
+        (0..count).map(|k| layer_note(localize, draft, k)).collect()
+    } else {
+        Vec::new()
+    };
     for (k, row) in draft.rows.iter_mut().enumerate() {
         ui.push_id(("archbuilder-types-layer", k), |ui| {
             let (thickness, material) = (&mut row.thickness, &mut row.material);
@@ -1403,8 +1949,15 @@ fn layers(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft, kind: TypeKin
                 |ui| {
                     let (mark, _) =
                         ui.allocate_exact_size(Vec2::splat(m.icon * 0.75), Sense::hover());
-                    let color = color(row.function, &t.colors);
+                    let color = picture::layer_color(row.function, &t.colors);
                     ui.painter().rect_filled(mark, m.radius_small, color);
+                    crate::material_browser::choice(
+                        ui,
+                        localize,
+                        snapshot,
+                        material,
+                        &mut draft.taken,
+                    );
                     let field = kit::edit(material).desired_width(ui.available_width());
                     ui.add(field).on_hover_text(say(localize, &MATERIAL, &[]));
                 },
@@ -1449,6 +2002,9 @@ fn layers(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft, kind: TypeKin
                 },
             );
             swap = swap.or(order);
+            if let Some(note) = notes.get(k) {
+                kit::muted(ui, note.as_str());
+            }
         });
         ui.add_space(m.spacing);
     }

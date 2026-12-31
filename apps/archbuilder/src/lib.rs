@@ -92,10 +92,12 @@ pub mod extract_structure;
 pub mod extract_topo;
 pub mod extract_view;
 pub mod extract_wall;
+mod face_tool;
 pub mod family_editor;
 mod film_window;
 mod filter_editor;
 pub mod find_window;
+mod finish;
 pub mod fire_water_window;
 pub mod floor_sketch;
 pub mod floor_tool;
@@ -111,6 +113,8 @@ mod hearth_window;
 mod heating_window;
 mod ifc_choice_window;
 mod ifc_data_window;
+pub mod in_place;
+mod in_place_window;
 pub mod insert_tool;
 pub mod interaction;
 pub mod issue_panel;
@@ -130,6 +134,7 @@ mod macro_window;
 mod maintenance_window;
 pub mod masonry_window;
 mod match_window;
+mod material_browser;
 mod material_panel;
 pub mod menu;
 pub mod modify_tool;
@@ -144,6 +149,7 @@ pub mod phase_panel;
 mod photo;
 pub mod picker;
 pub mod plan_state;
+mod plane_window;
 mod plant_room_window;
 mod precast_window;
 mod presentation_panel;
@@ -155,12 +161,14 @@ pub mod properties;
 mod publish_window;
 mod radiator_window;
 pub mod ramp_view;
+mod range_window;
 mod rebar_window;
 mod register_window;
 mod results_window;
 pub mod roof_view;
 pub mod room_tool;
 pub mod room_view;
+pub mod running;
 mod sash_panel;
 mod scan_window;
 pub mod schedule_panel;
@@ -192,6 +200,9 @@ mod typical_window;
 pub mod vehicle_window;
 mod ventilation_window;
 mod versions;
+pub mod view_bar;
+mod view_rows;
+pub mod view_tabs;
 pub mod view_tint;
 pub mod viewport_panel;
 pub mod visibility;
@@ -419,6 +430,18 @@ fn underlay_dialog() -> PathDialog {
     }
 }
 
+/// The open dialog of a file put on a sheet.
+fn sheet_file_dialog() -> PathDialog {
+    PathDialog {
+        title: Message {
+            message_id: "ab-sheet-import-title",
+        }
+        .message_id
+        .into(),
+        ..underlay_dialog()
+    }
+}
+
 const LOGO_TITLE: Message = Message {
     message_id: "ab-title-block-logo-title",
 };
@@ -441,6 +464,33 @@ fn picture_dialog() -> PathDialog {
             extensions: ["png", "jpg", "jpeg"].map(Into::into).into(),
         }],
         default_name: None,
+    }
+}
+
+/// The dialogs of the export and import of materials.
+fn materials_dialog(mode: PathMode) -> PathDialog {
+    let save = mode == PathMode::Save;
+    let title = if save {
+        Message {
+            message_id: "ab-materials-export-title",
+        }
+    } else {
+        Message {
+            message_id: "ab-materials-import-title",
+        }
+    };
+    PathDialog {
+        default_name: save.then(|| "materials.archbmat".into()),
+        mode,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: Message {
+                message_id: "ab-materials-file-filter",
+            }
+            .message_id
+            .into(),
+            extensions: vec!["archbmat".into()],
+        }],
     }
 }
 
@@ -1060,6 +1110,7 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(archbuilder_io::import::IFC_CONTENTS, import_ifc_dialog());
     add(archbuilder_io::link::LINK_ADD, link_dialog());
     add(archbuilder_io::underlay::UNDERLAY_ADD, underlay_dialog());
+    add(archbuilder_io::underlay::SHEET_IMPORT, sheet_file_dialog());
     add(
         archbuilder_commands::site::TERRAIN_IMPORT_POINTS,
         terrain_dialog(),
@@ -1081,6 +1132,14 @@ pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
     add(
         archbuilder_io::material::MATERIAL_SET_PICTURE,
         picture_dialog(),
+    );
+    add(
+        archbuilder_io::material::MATERIAL_EXPORT,
+        materials_dialog(PathMode::Save),
+    );
+    add(
+        archbuilder_io::material::MATERIAL_IMPORT,
+        materials_dialog(PathMode::Open),
     );
     add(
         archbuilder_io::title_block::TITLE_BLOCK_SET_LOGO,
@@ -2013,6 +2072,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                         view,
                         archbuilder_model::units::decimal_separator(language),
                     ));
+                    out.extend(crop_frame(&snapshot, view, level.unwrap_or(0.0)));
                 }
             }
             out
@@ -2033,6 +2093,28 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         status: chrome::status(),
         status_text: Some(chrome::status_text()),
         seed,
+    })
+}
+
+/// The dashed crop rectangle of the plan view `view`, when the view shows it.
+fn crop_frame(
+    snapshot: &arc_doc::Snapshot,
+    view: arc_base::ObjectId,
+    level: f64,
+) -> Option<arc_ui::ProductOverlay> {
+    let shown = archbuilder_model::view_settings::of_view(snapshot, view, view_bar::CROP_FRAME);
+    if shown.as_deref() != Some("true") {
+        return None;
+    }
+    let object = archbuilder_model::spatial::get(snapshot, view)?;
+    let mut corners = archbuilder_model::crop::of(&object.values)?.corners();
+    corners.extend(corners.first().copied());
+    Some(arc_ui::ProductOverlay::Path {
+        points: corners
+            .into_iter()
+            .map(|[x, y]| arc_base::math::Point3::new(x, y, level))
+            .collect(),
+        dashed: true,
     })
 }
 

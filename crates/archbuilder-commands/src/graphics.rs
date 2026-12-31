@@ -381,6 +381,8 @@ pub enum StyleParam {
     ShadedWithEdges,
     /// Unlit faces in their own colors.
     ConsistentColors,
+    /// Faces in the light of sun and sky as their materials take it.
+    Realistic,
 }
 
 impl StyleParam {
@@ -391,6 +393,7 @@ impl StyleParam {
             Self::Shaded => VisualStyle::Shaded,
             Self::ShadedWithEdges => VisualStyle::ShadedEdges,
             Self::ConsistentColors => VisualStyle::ConsistentColors,
+            Self::Realistic => VisualStyle::Realistic,
         }
     }
 }
@@ -487,6 +490,10 @@ pub struct SetDisplay {
     /// Whether people and trees stand in the pictures of the view, also on sheets.
     #[serde(default)]
     pub entourage: Option<bool>,
+    /// The exposure of the realistic style in percent, 10 to 400; 0 is automatic.
+    #[serde(default)]
+    #[schemars(range(max = 400))]
+    pub exposure: Option<u16>,
 }
 
 impl SetDisplay {
@@ -496,6 +503,20 @@ impl SetDisplay {
     /// `ab.cmd.value_invalid` with the field that is out of range.
     pub fn apply(&self, style: VisualStyle, mut look: Look) -> Result<(VisualStyle, Look)> {
         let bad = |what: &str| Error::new(codes::VALUE_INVALID).with_arg("field", what.to_owned());
+        let new_style = self.style.map_or(style, StyleParam::style);
+        // A view that turns realistic gets the light that style starts with.
+        if new_style == VisualStyle::Realistic && style != VisualStyle::Realistic {
+            look.shadows = true;
+            look.corners = true;
+        }
+        if let Some(exposure) = self.exposure {
+            let (min, max) = view_look::EXPOSURE_RANGE;
+            look.exposure = match exposure {
+                0 => None,
+                e if (min..=max).contains(&e) => Some(e),
+                _ => return Err(bad("exposure")),
+            };
+        }
         look.edges = self.edges.unwrap_or(look.edges);
         look.smooth = self.smooth.unwrap_or(look.smooth);
         if let Some(transparency) = self.transparency {
@@ -561,7 +582,7 @@ impl SetDisplay {
         if !explode.valid() {
             return Err(bad("explode_storeys"));
         }
-        Ok((self.style.map_or(style, StyleParam::style), look))
+        Ok((new_style, look))
     }
 }
 
@@ -586,7 +607,7 @@ fn set_display(ctx: &mut Context<'_>, p: SetDisplay) -> Result<Written> {
         write(ctx, id, "style", Some(Value::Enum(style.code())))?;
         let mut values = object.values.clone();
         let at = archbuilder_model::types::model_view::SETTINGS;
-        for (key, value) in look.changes() {
+        for (key, value) in look.changes_as(style) {
             let new = view_settings::with(&values, at, key, value.as_deref());
             if let Some(slot) = values.get_mut(at) {
                 *slot = new;
@@ -690,6 +711,7 @@ fn set_presentation(ctx: &mut Context<'_>, p: SetPresentation) -> Result<Written
         explode_storeys: None,
         explode_tops: None,
         entourage: None,
+        exposure: None,
     };
     let (_, look) = set.apply(VisualStyle::default(), old.look())?;
     let new = view_look::Drawn::of(&look);

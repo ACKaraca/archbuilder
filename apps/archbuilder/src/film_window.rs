@@ -15,6 +15,7 @@ use archbuilder_model::walk::SECONDS_RANGE;
 
 use crate::display_dialog::Shown;
 use crate::properties::kit;
+use archbuilder_model::model_view::VisualStyle;
 
 struct Message {
     message_id: &'static str,
@@ -97,6 +98,14 @@ const BACKGROUNDS: [(&str, Message); 3] = [
 const RENDERING: Message = Message {
     message_id: "ab-film-rendering",
 };
+const RENDER: Message = Message {
+    message_id: "ab-film-render",
+};
+const RENDER_HINT: Message = Message {
+    message_id: "ab-film-render-hint",
+};
+/// The place of "photo" in [`RENDERINGS`].
+const PHOTO: usize = 2;
 const PHOTO_HINT: Message = Message {
     message_id: "ab-film-photo-hint",
 };
@@ -204,10 +213,41 @@ pub fn toggle() {
     CHOICE.with_borrow_mut(|c| c.open = !c.open);
 }
 
+/// The button of the realistic view that opens the window on a photorealistic picture.
+fn render_button(ui: &Ui, cx: &PanelContext<'_>, shown: &Shown) {
+    if CHOICE.with_borrow(|c| c.open) {
+        return;
+    }
+    let say = |m: &Message| {
+        cx.localize
+            .message(m.message_id, &[])
+            .unwrap_or_else(|| m.message_id.to_owned())
+    };
+    let margin = arc_ui::theme::tokens(ui).metrics.margin;
+    egui::Area::new(egui::Id::unique(("ab-render", shown.tab)))
+        .pivot(egui::Align2::RIGHT_BOTTOM)
+        .fixed_pos(ui.max_rect().right_bottom() - Vec2::splat(margin))
+        .show(ui.ctx(), |ui| {
+            if ui
+                .button(say(&RENDER))
+                .on_hover_text(say(&RENDER_HINT))
+                .clicked()
+            {
+                CHOICE.with_borrow_mut(|c| {
+                    c.open = true;
+                    c.rendering = PHOTO;
+                });
+            }
+        });
+}
+
 type Say<'a> = &'a dyn Fn(&Message, &[(&str, arc_base::error::Value)]) -> String;
 
 /// Draws the window while it is open and the viewport shows a 3D view.
 pub fn show(ui: &Ui, cx: &mut PanelContext<'_>, shown: Option<&Shown>) {
+    if let Some(shown) = shown.filter(|s| s.style == VisualStyle::Realistic) {
+        render_button(ui, cx, shown);
+    }
     CHOICE.with_borrow_mut(|choice| {
         let Some(shown) = shown.filter(|_| choice.open) else {
             choice.open = false;

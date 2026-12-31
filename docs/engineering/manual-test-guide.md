@@ -726,7 +726,7 @@ numbers follow the placing order, the title block shows the project name, the sh
 name; **Show sheet** opens the sheet window, which shows the sheet as the PDF will, with its text
 and filled regions. Drag a viewport or a schedule, north arrow or scale bar in it: an outline follows
 the pointer and one command moves the part on release (undo restores it); a click selects it. A view can
-sit on one sheet only: placing it on a second is refused. A schedule goes on a sheet from the
+sit on one sheet only: placing it on a second asks for a copy. A schedule goes on a sheet from the
 sheet's context menu in the browser (**Place schedule**, then the schedule's name); it is drawn as a
 table at a free default position and can be moved or removed. Legends cannot be placed yet
 (section 8).
@@ -806,8 +806,9 @@ it once more and keep `start.log` and `start-previous.log` from `%APPDATA%\archb
 the middle button in quick strokes and zoom with the wheel. **Expect:** no lag behind the pointer,
 and walls, grid lines, dimensions and marks move as one picture.
 
-**T-5.30.2 Style button.** In a 3D view click the button at the lower left and choose each style.
-**Expect:** the view changes at once and the button shows the style. Plans have no such button.
+**T-5.30.2 Style button.** In a 3D view click the style button in the bar below the view and choose
+each style. **Expect:** the view changes at once and the button shows the style. Plans have no such
+button.
 
 **T-5.30.3 Full screen.** Press `F11`, work in a view, press `F11` again; then the same from **View >
 Full Screen**. Close the program in full screen and start it. **Expect:** the frame comes back where
@@ -1928,6 +1929,34 @@ what is missing**. **Expect:** signs over the exits, lights along the corridor, 
 4. Make a wall schedule. **Expect:** the demolished wall is not counted. Add the column **Status**.
    **Expect:** the demolished wall is listed as Demolished.
 
+### 5.135 Views, sheets, materials and tools of 0.2.38
+
+1. Open two plans, the 3D view and a section. **Expect:** four tabs over the drawing. Zoom in one, go to another and back. **Expect:** it is
+   as you left it. Close one. **Expect:** its neighbor shows.
+2. In the bar under the drawing choose 1:75, then **Custom** and type 30. **Expect:** 1:30 is in the list of every view, also after saving
+   and opening. In 3D switch sun and shadows off and on.
+3. Drag a plan onto a sheet, then onto a second sheet. **Expect:** a question; after **Duplicate and place** a copy lies on the second sheet, and one undo takes
+   both back. The square before the plan is filled. Drag a schedule onto the sheet.
+4. Put a PNG, a page of a PDF and a DXF onto the sheet; move, size, turn and crop them, and publish the PDF. **Expect:** the page as on screen.
+5. Open the sheet in the drawing area and drag a view onto it.
+6. Move a plan to a group of your own and rename the group. Duplicate the default 3D view.
+7. Set the range of a plan (cut 2.4 m, bottom at the level below). **Expect:** the drawing follows; one undo brings it back. Choose the next
+   storey as underlay. **Expect:** it is faint and cannot be picked.
+8. Set the work plane by a sloped roof face and show it. **Expect:** a tinted grid; the pointer snaps to it.
+9. Open **Materials**, take oak from the library, change its color, export it and import it into another project.
+10. Choose the style **Realistic**. **Expect:** metal, glass and wood look like themselves. Press **Render**.
+11. Start the wall tool. **Expect:** Properties says **New walls**; change the height there and draw. Choose the plan in the list at the top.
+    **Expect:** the settings of the plan. Try each shape of the tab.
+12. Press **Edit Type**, open the layers, add one, go **Back to the Type** and press **Apply**. **Expect:** all walls of the type change; one undo.
+
+### 5.136 An element made in place
+
+1. Press **In-Place Element**, type a name and choose **Walls**. **Expect:** the model is faded and a window offers the forms.
+2. Draw an extrusion, lean it with the taper, then cut an opening with a void. **Expect:** a preview while drawing; undo takes back one form.
+3. Press **Finish**. **Expect:** one wall that bounds the room; one undo removes it. Double-click it, change a height and press **Cancel**.
+   **Expect:** nothing changed.
+4. Make a bench from a start and turn it into a family. **Expect:** it can be placed again as a component.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
@@ -2124,7 +2153,7 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
 - **One building per project** for the tools; fixture A (two buildings, eight storeys) is not
   built.
 - **The acceptance `build` scenario is flaky** (T-4.2).
-- **Sheets and PDF:** a view goes on one sheet only and is clipped by its own crop, there is one PDF for all sheets or one sheet, no title block
+- **Sheets and PDF:** a view goes on one sheet only (a second one gets a copy) and is clipped by its own crop, there is one PDF for all sheets or one sheet, no title block
   types. Annotations are dimensions of walls and points, text notes and door and
   window tags: angular, radial and spot dimensions and rich text are not built.
 - Not built: space program comparison, writing DWG.

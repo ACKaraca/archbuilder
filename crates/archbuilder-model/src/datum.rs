@@ -946,6 +946,34 @@ pub fn resolve(snapshot: &Snapshot, object: &Object) -> Option<Plane> {
     }
 }
 
+/// The named setting of a view that holds its own work plane.
+pub const VIEW_SETTING: &str = "work_plane";
+
+/// The work plane the view `view` keeps, while it stands for a plane.
+#[must_use]
+pub fn of_view(snapshot: &Snapshot, view: ObjectId) -> Option<(std::sync::Arc<Object>, Plane)> {
+    let id = crate::view_settings::of_view(snapshot, view, VIEW_SETTING)?;
+    let object = spatial::get(snapshot, id.parse().ok()?)?;
+    let plane = resolve(snapshot, &object)?;
+    Some((object, plane))
+}
+
+/// The named setting of a view that shows its work plane.
+pub const SHOW_SETTING: &str = "work_plane.show";
+
+/// The plane the view `view` shows: its own, else its building's active one, when the view is
+/// set to show it.
+#[must_use]
+pub fn shown_in(snapshot: &Snapshot, view: ObjectId, building: ObjectId) -> Option<Plane> {
+    (crate::view_settings::of_view(snapshot, view, SHOW_SETTING)? == "true")
+        .then(|| {
+            of_view(snapshot, view)
+                .map(|(_, plane)| plane)
+                .or_else(|| active(snapshot, building).and_then(|(_, plane)| plane))
+        })
+        .flatten()
+}
+
 /// The active work plane of `building`: its record and the plane it stands for.
 #[must_use]
 pub fn active(

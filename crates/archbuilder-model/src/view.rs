@@ -15,7 +15,7 @@ use arc_doc::{Object, Snapshot, Value};
 
 use crate::error::codes;
 use crate::spatial;
-use crate::types::{PLAN_VIEW, STOREY, plan_view};
+use crate::types::{self, PLAN_VIEW, STOREY, plan_view};
 
 /// The cut height of a new view above its level, in meters.
 pub const DEFAULT_CUT: f64 = 1.2;
@@ -263,6 +263,33 @@ impl Category {
     }
 }
 
+/// The scale denominators every project offers.
+pub const SCALES: [f64; 15] = [
+    1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 75.0, 100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0,
+];
+/// The most scales of its own a project keeps, and the longest text they are stored as.
+pub const MAX_CUSTOM_SCALES: usize = 32;
+/// See [`MAX_CUSTOM_SCALES`].
+pub const CUSTOM_SCALES_BYTES: u64 = 512;
+
+/// The scales of its own the project keeps, smallest first, without duplicates.
+#[must_use]
+pub fn custom_scales(snapshot: &Snapshot) -> Vec<f64> {
+    let (lo, hi) = types::VIEW_SCALE_RANGE;
+    let mut out: Vec<f64> = spatial::objects(snapshot, types::PROJECT)
+        .first()
+        .and_then(|p| types::text(&p.values, types::project::VIEW_SCALES))
+        .unwrap_or_default()
+        .split(';')
+        .take(MAX_CUSTOM_SCALES)
+        .filter_map(|s| s.parse().ok())
+        .filter(|s| (lo..=hi).contains(s))
+        .collect();
+    out.sort_by(f64::total_cmp);
+    out.dedup();
+    out
+}
+
 /// The authored settings of a plan view, lengths in meters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanView {
@@ -451,7 +478,13 @@ impl PlanView {
             overhead: flag(plan_view::OVERHEAD, true),
             scale,
             detail: Detail::of_field(values, plan_view::DETAIL),
-            underlay: flag(plan_view::UNDERLAY, false),
+            // A base level, set or unset, replaces the older flag.
+            underlay: crate::view_settings::get(
+                values,
+                plan_view::SETTINGS,
+                crate::plan_range::UNDERLAY_BASE,
+            )
+            .map_or_else(|| flag(plan_view::UNDERLAY, false), |base| base != "none"),
             shown,
             hidden,
             bottom: crate::types::meters(values, plan_view::BOTTOM).unwrap_or(0.0),

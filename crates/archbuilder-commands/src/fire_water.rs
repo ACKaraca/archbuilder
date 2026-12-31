@@ -468,6 +468,7 @@ pub(crate) fn place(
 ) -> Result<ObjectId> {
     let (s, c) = turn.sin_cos();
     let component = Component {
+        work_plane: None,
         id: storey,
         storey: Some(storey),
         name: String::new(),

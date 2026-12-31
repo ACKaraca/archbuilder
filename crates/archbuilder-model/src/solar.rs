@@ -485,6 +485,7 @@ pub fn types(snapshot: &Snapshot) -> Vec<(ObjectId, P, f64)> {
         .filter(|t| records.contains(&t.family))
         .filter_map(|t| {
             let c = Component {
+                work_plane: None,
                 id: t.id,
                 storey: None,
                 name: String::new(),

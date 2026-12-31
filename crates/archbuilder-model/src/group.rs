@@ -706,6 +706,7 @@ pub fn placed_values(
         }
         types::COMPONENT => {
             let mut comp = Component {
+                work_plane: None,
                 id: ObjectId::from_u128(0),
                 storey: None,
                 name: String::new(),

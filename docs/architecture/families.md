@@ -98,6 +98,31 @@ Failure handling: an unsolvable sketch, a non-manifold or self-intersecting soli
 removes all material is an evaluation error reported with the recipe name. Test cases (AB-FAM-010)
 run the same evaluation for every stored parameter set before a version is published.
 
+## Elements modeled in place
+
+An in-place element (AB-FAM-003) is an ordinary component whose family has the flag `in_place`: one
+type, no hosting, no instance parameters, no nested uses. It is selected, moved, copied, scheduled, cut
+in plans and exported like every component, under the category it was given. A mass is a mass record
+whose `body` field holds the canonical text instead, so the tools that build on masses and lay panels
+work on it.
+
+- An editing session holds a definition of its own (`archbuilder_model::family::forming` has the steps:
+  add, turn a number, displace, copy, join, cut, redraw). Every step leaves a valid definition or the one
+  before. Nothing of it reaches the document before the session ends.
+- `archbuilder.in_place.finish` takes the text once, evaluates it and writes one element, or the changed
+  family of the element the session was opened on, in one transaction and one undo step. Copies share the
+  family and change together, or `alone` gives the one element a family of its own.
+- `archbuilder.in_place.extract` takes the flag off: the family is then placed and published like any
+  other, and the element stays its first instance.
+- A component of the category wall bounds rooms with the outline of its body at one meter above the
+  level. It has no baseline: doors, windows and wall joins need a wall record, and an opening in it is a
+  void of its own.
+- A category without an IFC entity of its own (parking, signs, structural connections, temporary works,
+  generic and specialty equipment) names `IfcBuildingElementProxy` with its own word as the object type
+  in its definition, so the export says so.
+- Ready starts (`family::starts`) make the forms of a wall, a tower, a shell or a piece of furniture from
+  a few numbers. The numbers are not kept.
+
 ## Nested and shared families
 
 - A nested use places a child definition at a position defined relative to the parent's reference
@@ -157,15 +182,27 @@ parameters, 5,000 types), refuses an unknown field, escape, function or a functi
 the build's, and text read and written again is byte-identical. The checksum is the BLAKE3 hash of
 the text.
 
-M1 definitions hold extrusions and prism voids between reference planes (or by a signed depth),
-profiles whose vertices are anchored to reference planes with optional formula offsets and bulges,
+Definitions hold forms, solid or void, and profiles whose vertices are anchored to reference planes with optional formula offsets and bulges,
 visibility by detail level, view orientation and a boolean formula, symbolic lines, regions and
 masks per view orientation, reporting parameters that read `solid_volume`, `size_x`, `size_y` and
 `size_z`, and test cases with expected volume, solid count or the form a failure must name. An
-evaluation gives the closed solids of each form (a void is subtracted from the solids it meets and
-must pass through two parallel faces), a role for every face (`family.form[<key>].start`, `end`,
+evaluation gives the closed solids of each form (a void is subtracted from the solids it meets,
+whether it goes through them or ends inside), a role for every face (`family.form[<key>].start`, `end`,
 `side.<loop>.<curve>.<facet>`, `void[<void>].<curve>.<facet>`), and the plan symbols; a failure
 names the form. The budget of one evaluation counts the bytes of the formulas it runs.
+
+A form is an extrusion between reference planes or by a signed depth from `start`, with a far end of
+another size (`taper`), turned about the middle of its profile (`twist`) or of another outline
+(`end_profile`); a profile turned about the vertical axis (`turned`), once around or from `angle_from`
+over `angle`; or a profile carried along a path (`path`), into an `end_profile` at its end and climbing
+by `rise` in even steps. `holes` names closed profiles that stay open all along the form. `frame` lays
+the form anywhere in the family, turned or mirrored: twelve numbers, its origin and its three axes, so
+that a profile can lie on a slanted plane. Solids with the same word in `joined` become one body, and a
+void leaves the solids in `spares` whole. Warped sides (a twist, a side that goes over into one of
+another direction) are flat triangles in steps of at most four degrees, and a turned form has 48
+sectors to a full turn, so their volumes are close to the curved ones and never exact. A path that
+turns back on itself, crosses itself at the same height or bends more sharply than its section allows,
+an outline that crosses itself and an axis through the outline are refused.
 
 Tables, arrays and nested uses: a `table` has typed columns (the first `keys` are keys) and
 `lookup("table", "column", key, ..., fallback)` returns the column of the first row whose keys

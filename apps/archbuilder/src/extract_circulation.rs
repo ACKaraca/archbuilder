@@ -9,7 +9,7 @@ use arc_base::math::Point3;
 use arc_base::{Cancel, Limits, ObjectId, Result, Tolerance};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
-use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
+use arc_gpu::{Extraction, MeshItem, RenderItem};
 use arc_mesh::TriMesh;
 use archbuilder_model::material::element_material;
 use archbuilder_model::spatial;
@@ -37,7 +37,10 @@ fn add(
         extraction.items.push(RenderItem::Mesh(MeshItem {
             geometry,
             origin,
-            instances: vec![MeshInstance::new(color)],
+            instances: vec![crate::finish::instance(
+                color,
+                archbuilder_model::material::Class::Metal,
+            )],
         }));
     }
     Ok(())

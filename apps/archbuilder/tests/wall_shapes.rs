@@ -31,23 +31,9 @@ fn nodes(ui: &mut Ui) -> Vec<egui::accesskit::Node> {
     ui.frame(Vec::new(), Vec::new())
 }
 
-/// Clicks the button of the options strip whose label starts with `label`.
+/// Clicks what the running tool offers under `label`.
 fn press(ui: &mut Ui, label: &str) {
-    let found = nodes(ui)
-        .iter()
-        .find(|n| {
-            n.role() == egui::accesskit::Role::Button
-                && n.label()
-                    .is_some_and(|l| l == label || l.starts_with(&format!("{label} (")))
-        })
-        .and_then(egui::accesskit::Node::bounds);
-    let b = found.unwrap_or_else(|| panic!("no button {label}"));
-    let at = egui::pos2(
-        f64::midpoint(b.x0, b.x1) as f32,
-        f64::midpoint(b.y0, b.y1) as f32,
-    );
-    ui.frame(click_at(at), Vec::new());
-    ui.frame(Vec::new(), Vec::new());
+    ui.choose(label);
 }
 
 fn click_model(ui: &mut Ui, x: f64, y: f64) {
@@ -96,13 +82,10 @@ fn says(ui: &mut Ui, part: &str) -> bool {
     texts(ui).iter().any(|t| t.contains(part))
 }
 
-/// Whether the strip names `way` as the one in use: a text of its own that is no button.
+/// Whether the shape named `way` is the one in use.
 fn way_is(ui: &mut Ui, way: &str) -> bool {
-    nodes(ui)
-        .iter()
-        .filter(|n| n.role() != egui::accesskit::Role::Button)
-        .filter_map(|n| n.label().or_else(|| n.value()))
-        .any(|t| t.replace(['\u{2068}', '\u{2069}'], "") == way)
+    ui.offered(way)
+        .is_some_and(|n| n.toggled() == Some(egui::accesskit::Toggled::True))
 }
 
 /// The lines painted on the drawing, in a fixed order.
@@ -147,10 +130,18 @@ fn span(walls: &[Wall]) -> [f64; 2] {
     [of(0), of(1)]
 }
 
-/// Sets a length of the wall tool through its button and the command line.
+/// Sets a value of the wall tool: in its field of the ribbon, or through its button and the
+/// command line.
 fn set(ui: &mut Ui, button: &str, value: &str) {
-    press(ui, button);
-    ui.line(value);
+    let field = if button == "Corner radius" {
+        "Radius"
+    } else {
+        button
+    };
+    if !ui.fill(field, value) {
+        press(ui, button);
+        ui.line(value);
+    }
 }
 
 #[test]
@@ -282,9 +273,9 @@ fn close_after_a_shape_and_one_line_is_not_offered() {
     click_model(&mut ui, -40.0, -20.0);
     click_model(&mut ui, -10.0, -20.0);
     assert_eq!(ui.walls(), 5);
-    assert!(!says(&mut ui, "Close ("));
+    assert!(ui.offered("Close shape").is_none());
     click_model(&mut ui, -10.0, -40.0);
-    assert!(says(&mut ui, "Close ("));
+    assert!(ui.offered("Close shape").is_some());
 }
 
 #[test]
@@ -384,18 +375,16 @@ fn the_buttons_of_the_strip_keep_their_places_and_say_what_they_do() {
     }
     assert!(says(&mut ui, "Four walls from two opposite corners."));
     let place = |ui: &mut Ui, label: &str| {
-        let all = nodes(ui);
-        let found = all
-            .iter()
-            .find(|n| {
-                n.role() == egui::accesskit::Role::Button
-                    && n.label()
-                        .is_some_and(|l| l.split(" (").next() == Some(label))
-            })
-            .and_then(egui::accesskit::Node::bounds);
-        found.unwrap_or_else(|| panic!("no button {label}")).x0
+        let found = ui.offered(label).and_then(|n| n.bounds());
+        found.unwrap_or_else(|| panic!("no control {label}")).x0
     };
-    let names = ["Line", "Rectangle", "Arc shapes", "Thickness", "Top level"];
+    let names = [
+        "Chained lines",
+        "Rectangle",
+        "Center arc",
+        "Thickness",
+        "Top level",
+    ];
     let at: Vec<f64> = names.iter().map(|n| place(&mut ui, n)).collect();
     press(&mut ui, "Rectangle");
     for _ in 0..2 {
@@ -408,7 +397,12 @@ fn the_buttons_of_the_strip_keep_their_places_and_say_what_they_do() {
     click_model(&mut ui, 20.0, -20.0);
     click_model(&mut ui, 20.0, 20.0);
     assert_eq!(names.map(|n| place(&mut ui, n)).to_vec(), at);
-    assert!(place(&mut ui, "Close") > place(&mut ui, "Join"));
+    let join = nodes(&mut ui)
+        .iter()
+        .find(|n| n.label() == Some("Join walls"))
+        .and_then(egui::accesskit::Node::bounds)
+        .unwrap();
+    assert!(place(&mut ui, "Close shape") > join.x0);
 }
 
 #[test]
@@ -647,14 +641,12 @@ fn the_strip_of_a_path_fits_the_window_in_both_languages() {
         click_model(&mut ui, -20.0, -20.0);
         click_model(&mut ui, 20.0, -20.0);
         click_model(&mut ui, 20.0, 20.0);
-        // The way in use is the last thing in the strip.
-        let right = nodes(&mut ui)
-            .iter()
-            .filter(|n| n.role() != egui::accesskit::Role::Button)
-            .filter(|n| n.label().or_else(|| n.value()) == Some(way))
-            .filter_map(egui::accesskit::Node::bounds)
-            .map(|b| b.x1)
-            .fold(0.0, f64::max);
+        // The end of the tool is the last thing of the tab.
+        let finish = if language == "tr" { "Bitir" } else { "Finish" };
+        let right = ui
+            .offered(finish)
+            .and_then(|n| n.bounds())
+            .map_or(0.0, |b| b.x1);
         assert!(right > 0.0 && right <= 1280.0, "{language}: {right}");
     }
 }
@@ -792,6 +784,8 @@ fn a_carried_flip_leaves_a_wall_against_a_face_outside_the_body() {
 #[test]
 fn a_pick_names_no_location_line_and_refuses_a_second_wall_on_the_first() {
     let (mut ui, _) = picking_faces("pick-twice");
+    ui.height = 852.0;
+    ui.frame(Vec::new(), Vec::new());
     assert!(!ui.prompt().contains(", line "), "{}", ui.prompt());
     click_model(&mut ui, 0.0, 0.0);
     assert!(says(&mut ui, "mass or column"), "{:?}", texts(&mut ui));

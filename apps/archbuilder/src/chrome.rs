@@ -3,7 +3,10 @@
 //! texts. Each button submits the identifier of a command (or a typed word of the command line)
 //! as if the user typed it; the shell draws the tabs and the status bar.
 
+mod draw_tab;
 mod ribbon;
+
+pub(crate) use draw_tab::WORDS as DRAW_WORDS;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -20,7 +23,7 @@ use arc_base::ObjectId;
 use arc_base::error::Value;
 use arc_ui::Intent;
 use archbuilder_commands::coordinates::{COORDINATES_QUERY, COORDINATES_RECENTER, COORDINATES_SET};
-use archbuilder_commands::datum::{GRID_CREATE, REFERENCE_PLANE_CREATE, WORK_PLANE_SET};
+use archbuilder_commands::datum::{GRID_CREATE, REFERENCE_PLANE_CREATE};
 use archbuilder_commands::edit;
 use archbuilder_commands::floor::{FLOOR_CREATE, FLOOR_EDIT_BOUNDARY};
 use archbuilder_commands::insert::{
@@ -34,8 +37,8 @@ use archbuilder_commands::structure::{STOREY_ADD, STOREY_ADD_BASEMENT, STOREY_DE
 use archbuilder_commands::wall::{OBJECT_DELETE, WALL_CREATE};
 
 /// A message of the application.
-struct Message {
-    message_id: &'static str,
+pub(crate) struct Message {
+    pub(crate) message_id: &'static str,
 }
 
 /// The ids of the prompts of the angle tool (first and second wall) and of the arc tools.
@@ -73,6 +76,10 @@ pub(crate) fn running_prompt() -> &'static str {
 /// The words of the command line that the buttons of the application start besides registered
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
+    "materialbrowser",
+    "pickface",
+    "pickelement",
+    "showplane",
     "stairframe",
     "roomsurvey",
     "floorheating",
@@ -99,6 +106,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "permit",
     "renumber",
     "typical",
+    "workplane",
     "programme",
     "tiling",
     "hardware",
@@ -128,6 +136,29 @@ pub const TYPED_WORDS: &[&str] = &[
     "bridges",
     "solar",
     "freeform",
+    "inplace",
+    "editinplace",
+    // The buttons of the tab of an open session.
+    "inplace finish",
+    "inplace cancel",
+    "inplace extrude",
+    "inplace blend",
+    "inplace revolve",
+    "inplace sweep",
+    "inplace sweepblend",
+    "inplace plane",
+    "inplace workplane",
+    "inplace level",
+    "inplace void",
+    "inplace solid",
+    "inplace cut",
+    "inplace join",
+    "inplace separate",
+    "inplace outline",
+    "inplace move",
+    "inplace rotate",
+    "inplace mirror",
+    "inplace delete",
     "lateral",
     "keys",
     "details",
@@ -164,6 +195,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "style shaded",
     "style shaded_with_edges",
     "style consistent_colors",
+    "style realistic",
     "view3d",
     "savecamera",
     "addcamera",
@@ -504,6 +536,67 @@ fn group(label: Message, items: Vec<ToolItem>) -> CommandGroup {
 }
 
 /// Copying between storeys and documents, on the Modify tab.
+fn work_plane_group() -> CommandGroup {
+    group(
+        Message {
+            message_id: "ab-group-work-plane",
+        },
+        vec![
+            icon_button(
+                Message {
+                    message_id: "ab-tool-work-plane",
+                },
+                Some(Message {
+                    message_id: "ab-tool-work-plane-hint",
+                }),
+                "workplane",
+                "work-plane",
+                ButtonSize::Large,
+            ),
+            icon_button(
+                Message {
+                    message_id: "ab-tool-work-plane-show",
+                },
+                None,
+                "showplane",
+                "work-plane",
+                ButtonSize::Small,
+            ),
+            icon_button(
+                Message {
+                    message_id: "ab-tool-pick-face",
+                },
+                Some(Message {
+                    message_id: "ab-tool-pick-face-hint",
+                }),
+                "pickface",
+                "work-plane",
+                ButtonSize::Small,
+            ),
+            icon_button(
+                Message {
+                    message_id: "ab-tool-pick-element",
+                },
+                None,
+                "pickelement",
+                "work-plane",
+                ButtonSize::Small,
+            ),
+            icon_button(
+                Message {
+                    message_id: "ab-tool-reference-plane",
+                },
+                Some(Message {
+                    message_id: "ab-tool-reference-plane-hint",
+                }),
+                REFERENCE_PLANE_CREATE,
+                "reference-plane",
+                ButtonSize::Small,
+            ),
+        ],
+    )
+}
+
 fn clipboard_group() -> CommandGroup {
     let button = |label: Message, hint: Option<Message>, word, icon| {
         icon_button(label, hint, word, icon, ButtonSize::Small)
@@ -824,8 +917,14 @@ fn services_tab() -> CommandTab {
 /// The command tabs: Architecture, Modify, View, Manage and Exchange, and the Selection tab that
 /// shows while the active document has a selection.
 #[must_use]
-#[allow(clippy::too_many_lines, reason = "one entry per button")]
 pub fn command_tabs() -> Vec<CommandTab> {
+    let mut all = built_tabs();
+    all.extend(draw_tab::tabs());
+    all
+}
+
+#[allow(clippy::too_many_lines, reason = "one entry per button")]
+fn built_tabs() -> Vec<CommandTab> {
     let mut tabs = vec![
         CommandTab {
             label: Message {
@@ -1257,19 +1356,9 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "reference-plane",
                             ButtonSize::Small,
                         ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-work-plane",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-work-plane-hint",
-                            }),
-                            WORK_PLANE_SET,
-                            "work-plane",
-                            ButtonSize::Small,
-                        ),
                     ],
                 ),
+                work_plane_group(),
                 group(
                     Message {
                         message_id: "ab-group-openings",
@@ -1352,6 +1441,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
             .message_id
             .to_owned(),
             groups: vec![
+                work_plane_group(),
                 group(
                     Message {
                         message_id: "ab-group-columns",
@@ -2503,6 +2593,15 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "style-consistent",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-style-realistic",
+                            },
+                            None,
+                            "style realistic",
+                            "style-realistic",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -3064,6 +3163,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "materials",
                             "materials",
                             ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-materials-browser",
+                            },
+                            Some(Message {
+                                message_id: "ab-materials-browser-hint",
+                            }),
+                            "materialbrowser",
+                            "materials",
+                            ButtonSize::Small,
                         ),
                         icon_button(
                             Message {
@@ -3730,6 +3840,8 @@ pub fn command_tabs() -> Vec<CommandTab> {
         },
     ];
     tabs.extend(selection_tabs(selection_tab()).map(|(_, tab)| tab));
+    // The last contextual tab comes to the front: a session goes before a selection.
+    tabs.push(ribbon::in_place_tab());
     tabs
 }
 
@@ -4127,7 +4239,26 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "session-finish",
+        "session-cancel",
+        "soft-corners",
+        "silhouettes",
+        "crop-frame",
+        "level-lines",
         "ifc-choice",
+        "draw-line",
+        "draw-single",
+        "draw-run",
+        "draw-rectangle",
+        "draw-polygon",
+        "draw-polygon-outside",
+        "draw-circle",
+        "draw-arc-center",
+        "draw-arc-ends",
+        "draw-arc-tangent",
+        "draw-fillet",
+        "draw-pick-line",
+        "draw-pick-face",
         "cabinets",
         "arcade",
         "switches",
@@ -4263,6 +4394,10 @@ pub fn icons() -> Vec<(String, String)> {
         "mass-build",
         "mass-push",
         "mass-free",
+        "in-place",
+        "form-blend",
+        "form-sweep-blend",
+        "form-plane",
         "mass-wall",
         "mass-curtain",
         "body-draw",
@@ -4374,6 +4509,7 @@ pub fn icons() -> Vec<(String, String)> {
         "style-shaded",
         "style-shaded-edges",
         "style-consistent",
+        "style-realistic",
         "hide",
         "isolate",
         "reveal",

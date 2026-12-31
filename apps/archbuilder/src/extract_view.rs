@@ -132,8 +132,16 @@ pub fn is_regenerating(snapshot: &Snapshot, view: ObjectId) -> bool {
 
 /// Adds the primitives of `result` to `into`, and the color tints of rooms to `tints`.
 fn collect(into: &mut Vec<Primitive>, tints: &mut Vec<Primitive>, result: &ViewResult, scale: f64) {
+    let faded = crate::view_tint::faded();
     for (p, link) in result.list.primitives.iter().zip(&result.links) {
         let mut p = dashed(p, link.class == VisibilityClass::Overhead, scale);
+        if let Some(color) = p.color.as_mut().filter(|_| faded) {
+            // The model steps back behind the element being modeled in place.
+            let c = color.value.rgba;
+            let [r, g, b] = BACKGROUND;
+            let back = |v: f32, b: f32| v * 0.3 + b * 0.7;
+            color.value.rgba = arc_base::Color::new(back(c.r, r), back(c.g, g), back(c.b, b), c.a);
+        }
         let mut tint = false;
         if !matches!(p.shape, Shape::Stroke { .. })
             && let Some(color) = &mut p.color

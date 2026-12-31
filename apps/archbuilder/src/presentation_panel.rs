@@ -61,7 +61,7 @@ pub struct PresentationPanel {
 }
 
 /// The command that presents `view` as `look`.
-fn intent(view: ObjectId, look: &Drawn) -> Intent {
+pub(crate) fn intent(view: ObjectId, look: &Drawn) -> Intent {
     let fade = look.fade.unwrap_or_default();
     let set = Intent::new(SET_PRESENTATION)
         .with("view", view.to_string())

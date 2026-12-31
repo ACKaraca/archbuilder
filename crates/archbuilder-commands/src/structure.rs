@@ -1022,9 +1022,29 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
             Some(change) => changed(ctx, id, &p.field, change)?,
             None => p.value.clone(),
         };
+        // A range plane stored by name wins over the number of the view: a number written by hand
+        // takes it away.
+        let plane = match p.field.as_str() {
+            "top" => Some(archbuilder_model::plan_range::TOP),
+            "bottom" => Some(archbuilder_model::plan_range::BOTTOM),
+            "depth" => Some(archbuilder_model::plan_range::DEPTH),
+            _ => None,
+        };
+        if let Some(plane) = plane
+            && spatial::type_of(ctx.snapshot(), id).as_deref() == Some(types::PLAN_VIEW)
+        {
+            crate::view::set_setting(ctx, id, plane, None)?;
+        }
         if crate::structural::set_property(ctx, id, &p.field, &value)? {
             ensure_valid(ctx)?;
             continue;
+        }
+        // A stored underlay base wins over the flag: setting the flag takes it away.
+        if p.field == "underlay"
+            && spatial::type_of(ctx.snapshot(), id).as_deref() == Some(types::PLAN_VIEW)
+        {
+            let base = archbuilder_model::plan_range::UNDERLAY_BASE;
+            crate::view::set_setting(ctx, id, base, None)?;
         }
         let snapshot = ctx.snapshot();
         let key = spatial::type_of(snapshot, id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;

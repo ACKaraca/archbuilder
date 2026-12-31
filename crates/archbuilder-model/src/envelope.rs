@@ -162,7 +162,15 @@ pub fn vapor_factor(material: &Material) -> f64 {
         Class::Insulation => 1.0,
         Class::Earth => 50.0,
         Class::Finish if material.cut_pattern == Pattern::Tile => 200.0,
-        Class::Finish => 15.0,
+        Class::Finish | Class::Plaster => 15.0,
+        Class::Membrane => 50_000.0,
+        Class::Tile | Class::Ceramic => 200.0,
+        Class::Stone => 100.0,
+        Class::Paint => 1000.0,
+        Class::Plastic => 100_000.0,
+        Class::Textile | Class::Gas | Class::Ceiling => 1.0,
+        Class::Flooring => 1000.0,
+        Class::Liquid | Class::Misc => 50.0,
     }
 }
 
@@ -481,8 +489,20 @@ const fn stiffness(class: Class) -> f64 {
         Class::Metal => 5100.0,
         Class::Glass => 5200.0,
         Class::Wood => 2700.0,
-        Class::Gypsum | Class::Finish => 1700.0,
-        Class::Generic | Class::Insulation | Class::Earth => 1000.0,
+        Class::Gypsum | Class::Finish | Class::Plaster | Class::Ceiling => 1700.0,
+        Class::Stone => 3500.0,
+        Class::Ceramic | Class::Tile => 3000.0,
+        Class::Plastic => 2200.0,
+        Class::Generic
+        | Class::Insulation
+        | Class::Earth
+        | Class::Textile
+        | Class::Flooring
+        | Class::Gas
+        | Class::Liquid
+        | Class::Misc
+        | Class::Paint
+        | Class::Membrane => 1000.0,
     }
 }
 
@@ -677,6 +697,36 @@ fn steps(library: &Library, layers: &Layers) -> Option<f64> {
 }
 
 /// The figures of the type `object` of `kind`.
+/// The U-value (W/m²K, with the surfaces), the resistance of the layers (m²K/W) and the heat
+/// they store (kJ/m²K); `None` when a material or its thermal values are unknown.
+#[must_use]
+pub fn thermal(
+    library: &Library,
+    layers: &Layers,
+    kind: TypeKind,
+    outside: bool,
+) -> Option<[f64; 3]> {
+    let surface = match kind {
+        TypeKind::Roof => INSIDE[1],
+        TypeKind::Floor => INSIDE[2],
+        _ => INSIDE[0],
+    };
+    let (mut heat, mut stored) = (0.0, 0.0);
+    for layer in &layers.layers {
+        let m = library.get(&layer.material)?;
+        if layer.thickness <= 0.0 {
+            continue;
+        }
+        if m.conductivity <= 0.0 {
+            return None;
+        }
+        heat += layer.thickness / m.conductivity;
+        stored += layer.thickness * m.density * m.heat_capacity / 1000.0;
+    }
+    let beyond = if outside { OUTSIDE } else { surface };
+    (heat > 0.0).then(|| [1.0 / (surface + heat + beyond), heat, stored])
+}
+
 fn figures(
     kind: TypeKind,
     object: &Object,

@@ -1102,3 +1102,41 @@ fn an_update_reaches_the_components_of_a_group_definition() {
         .unwrap();
     place(20.0);
 }
+
+#[test]
+fn a_component_on_a_work_plane_keeps_its_height_in_a_copy_on_another_storey() {
+    let env = Env::new("plane-height", true);
+    env.load(
+        &env.package("t.archbfam", &[(&table(), "1.0.0")]),
+        json!({}),
+    )
+    .unwrap();
+    let plane = env
+        .run("archbuilder.work_plane.set", json!({"target": "Floor 1"}))
+        .unwrap()
+        .value["work_plane"]
+        .clone();
+    env.run(
+        "archbuilder.component.place",
+        json!({"type": "1800x900", "point": [1.0, 2.0], "work_plane": plane, "offset": 0.5}),
+    )
+    .unwrap();
+    let s = env.snapshot();
+    let c = loaded::components(&s).remove(0);
+    assert!((loaded::height_above_storey(&s, &c) - 3.5).abs() < 1e-9);
+    let upper = spatial::storeys(&s, spatial::buildings(&s)[0].id)[1]
+        .storey
+        .id;
+    env.run(
+        "archbuilder.clipboard.paste",
+        json!({"objects": [c.id.to_string()], "displacement": [3.0, 0.0], "storey": upper}),
+    )
+    .unwrap();
+    let s = env.snapshot();
+    let copy = loaded::components(&s)
+        .into_iter()
+        .find(|o| o.id != c.id)
+        .unwrap();
+    assert_eq!(copy.work_plane, None);
+    assert!((loaded::height_above_storey(&s, &copy) - 3.5).abs() < 1e-9);
+}
