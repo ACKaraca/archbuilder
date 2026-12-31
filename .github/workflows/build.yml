@@ -17,6 +17,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Where the usage data goes that a person allows; without the variable the build has none.
+  ARCHBUILDER_USAGE_RECEIVER: ${{ vars.ARCHBUILDER_USAGE_RECEIVER }}
 
 jobs:
   windows:

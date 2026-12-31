@@ -1296,6 +1296,10 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
 /// command line that could not be opened. The first document tab takes them.
 pub type Notices = Arc<std::sync::Mutex<Vec<String>>>;
 
+/// Where this build sends usage data to, if a person allows it: the address that was in the
+/// environment when it was built. Builds from the source have none, so they neither ask nor send.
+pub const USAGE_RECEIVER: Option<&str> = option_env!("ARCHBUILDER_USAGE_RECEIVER");
+
 /// [`product`] whose first tab shows `notices`.
 ///
 /// # Errors
@@ -1342,6 +1346,10 @@ pub fn product_with(clock: Arc<dyn Clock>, owner: LockOwner, notices: Notices) -
     });
     shell::prefs::register_settings(&mut builder)?;
     register_settings(&mut builder)?;
+    // Only a build that knows a receiver has something to allow.
+    if arc_app::telemetry::is_available() {
+        arc_app::telemetry::register_settings(&mut builder)?;
+    }
     for (command, dialog) in path_dialogs() {
         builder.path_dialog(command, dialog);
     }
