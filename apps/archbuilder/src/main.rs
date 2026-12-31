@@ -92,6 +92,15 @@ fn start() -> Result<(), String> {
         )
     })?;
     let start_log = StartLog::begin(&dir.join("logs"), env!("CARGO_PKG_VERSION"));
+    // Before the product, which has settings for it only then.
+    if let Some(address) = archbuilder::USAGE_RECEIVER.filter(|a| !a.is_empty()) {
+        arc_app::telemetry::begin(arc_app::telemetry::Receiver {
+            address: address.trim_end_matches('/').to_owned(),
+            app: "archbuilder".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            dir: dir.clone(),
+        });
+    }
     let notices = archbuilder::Notices::default();
     let product =
         archbuilder::product_with(Arc::new(SystemClock), owner, notices.clone()).map_err(with)?;

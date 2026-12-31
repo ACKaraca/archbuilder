@@ -38,6 +38,7 @@ use arc_app::shell::{
     ContextEntry, Interaction, InteractionContext, InteractionOutput, KeyInput, KeyReply,
     ViewRequest,
 };
+use arc_app::telemetry;
 use arc_base::math::{Point3, Vector3};
 use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{Accept, Prompt};
@@ -1492,7 +1493,7 @@ impl WallInteraction {
         let (Some(registry), document) = (self.registry.as_ref(), cx.document()?) else {
             return Ok(());
         };
-        Invoker::new(registry).invoke(document, &session, invocation)?;
+        telemetry::invoke(registry, document, &session, invocation)?;
         if let Some(localizer) = self.localizer(cx.language()) {
             let line = localizer
                 .format(
@@ -2097,7 +2098,7 @@ fn invoke_in_folder(
         params.insert("path".to_owned(), target.display().to_string().into());
     }
     invocation.selection = cx.selection().to_vec();
-    Invoker::new(registry).invoke(cx.document()?, &session, invocation)
+    telemetry::invoke(registry, cx.document()?, &session, invocation)
 }
 
 /// How a point is typed where the comma is the decimal mark.
@@ -5910,7 +5911,7 @@ impl WallInteraction {
             serde_json::json!({ "path": target.display().to_string() }),
         );
         invocation.seed = seed;
-        let outcome = Invoker::new(registry).invoke(document, &session, invocation)?;
+        let outcome = telemetry::invoke(registry, document, &session, invocation)?;
         let number = |key: &str| outcome.value.get(key).and_then(serde_json::Value::as_i64);
         // The full path, so a relative name still says where the file went.
         let name = target.display().to_string();
@@ -5959,7 +5960,7 @@ impl WallInteraction {
         let (Some(registry), document) = (self.registry.as_ref(), cx.document()?) else {
             return Ok(());
         };
-        Invoker::new(registry).invoke(document, &session, invocation)?;
+        telemetry::invoke(registry, document, &session, invocation)?;
         if let Some(localizer) = self.localizer(cx.language()) {
             let line = localizer
                 .format(
@@ -6060,7 +6061,7 @@ impl WallInteraction {
         );
         invocation.seed = seed;
         invocation.selection = cx.selection().to_vec();
-        let outcome = Invoker::new(registry).invoke(document, &session, invocation)?;
+        let outcome = telemetry::invoke(registry, document, &session, invocation)?;
         let number = |key: &str| outcome.value.get(key).and_then(serde_json::Value::as_i64);
         let name = target.display().to_string();
         let (count, loss) = (

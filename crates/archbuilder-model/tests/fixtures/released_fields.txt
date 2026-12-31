@@ -372,3 +372,15 @@ archbuilder.door 11 hardware
 archbuilder.window 11 hardware
 archbuilder.issue 2 assignee due remarks
 archbuilder.project 19 clash_rules hardware
+archbuilder.ceiling_type 2 keynote manufacturer product_model type_mark description comments url ifc_predefined_type fire_rating cost
+archbuilder.door_type 3 keynote manufacturer product_model type_mark description comments url ifc_predefined_type fire_rating cost
+archbuilder.floor_type 2 keynote manufacturer product_model type_mark description comments url ifc_predefined_type fire_rating cost
+archbuilder.roof_type 3 keynote manufacturer product_model type_mark description comments url ifc_predefined_type fire_rating cost
+archbuilder.wall_type 8 keynote manufacturer product_model type_mark description comments url ifc_predefined_type fire_rating cost
+archbuilder.window_type 3 keynote manufacturer product_model type_mark description comments url ifc_predefined_type fire_rating cost
+archbuilder.component 8 work_plane
+archbuilder.material 3 shading_color surface_pattern surface_color metallic manufacturer product_model url mark comments keywords source library_key bump emission emissivity porosity elastic_modulus strength thermal_expansion
+archbuilder.project 20 view_scales
+archbuilder.sheet_item 1 path page drawing rotation crop_left crop_bottom crop_right crop_top
+archbuilder.wall 14 room_bounding
+archbuilder.mass 4 body

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use arc_app::settings::{Scope, SettingType, SettingValue, SettingsStore};
 use arc_app::settings_editor;
 use arc_app::shell::{Action, Panel, PanelContext};
+use arc_app::telemetry;
 use arc_ui::{Localize, egui::Ui};
 
 use crate::properties::kit;
@@ -15,7 +16,19 @@ struct Message {
 }
 
 /// The name of each setting.
-const LABELS: [(&str, Message); 19] = [
+const LABELS: [(&str, Message); 21] = [
+    (
+        telemetry::BASIC,
+        Message {
+            message_id: "ab-settings-usage-basic",
+        },
+    ),
+    (
+        telemetry::ADVANCED,
+        Message {
+            message_id: "ab-settings-usage-advanced",
+        },
+    ),
     (
         "ui.language",
         Message {
@@ -265,8 +278,11 @@ const CHOICES: [(&str, Message); 21] = [
 /// The languages offered for the text setting that names one.
 const LANGUAGES: [&str; 3] = ["system", "en-US", "tr-TR"];
 
+/// The settings of the usage data.
+const USAGE: &str = "telemetry.";
+
 /// The sections of the panel; the last holds what no other names.
-const SECTIONS: [(&str, Message); 4] = [
+const SECTIONS: [(&str, Message); 5] = [
     (
         "ui.",
         Message {
@@ -283,6 +299,12 @@ const SECTIONS: [(&str, Message); 4] = [
         "archbuilder.assist.",
         Message {
             message_id: "ab-settings-section-assist",
+        },
+    ),
+    (
+        USAGE,
+        Message {
+            message_id: "ab-settings-section-usage",
         },
     ),
     (
@@ -378,10 +400,14 @@ impl Panel for SettingsPanel {
             .id_salt("ab-settings-rows")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let columns: [&[usize]; 3] = [&[0], &[1, 3], &[2]];
+                let columns: [&[usize]; 3] = [&[0], &[1, 4], &[2, 3]];
                 kit::spread(ui, columns.len(), kit::FORM, |ui, column| {
                     for at in columns[column].iter().copied() {
                         let (salt, title) = &SECTIONS[at];
+                        // A build without a receiver has nothing to show here.
+                        if *salt == USAGE && !telemetry::is_available() {
+                            continue;
+                        }
                         kit::section(ui, salt, &say(localize, title.message_id), |ui| {
                             for row in rows.iter().filter(|r| section_of(r.key) == at) {
                                 if let Some(value) = self.row(ui, store, row, localize) {
@@ -390,6 +416,11 @@ impl Panel for SettingsPanel {
                                         value,
                                     });
                                 }
+                            }
+                            if *salt == USAGE {
+                                kit::padded(ui, |ui| {
+                                    arc_app::shell::usage::settings(ui, cx);
+                                });
                             }
                         });
                     }
@@ -409,7 +440,13 @@ impl SettingsPanel {
     ) -> Option<Option<SettingValue>> {
         let setting = store.registry().get(row.key)?;
         let description = arc_ui::resolve(localize, row.message_id, &[]);
-        let editable = row.scope >= Scope::User && !row.locked;
+        let basic = matches!(
+            store.get(telemetry::BASIC).map(|e| e.value),
+            Ok(SettingValue::Bool(true))
+        );
+        // The advanced part counts only together with the basic one.
+        let idle = row.key == telemetry::ADVANCED && !basic;
+        let editable = row.scope >= Scope::User && !row.locked && !idle;
         let changed = row.source == Scope::User;
         let mut set = None;
         kit::field(ui, &named(localize, &LABELS, row.key), |ui, label| {

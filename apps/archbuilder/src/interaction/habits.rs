@@ -10,7 +10,7 @@ use arc_app::shell::{
     ContextEntry, Interaction, InteractionContext, KeyInput, KeyReply, ViewRequest,
 };
 use arc_base::{Error, ObjectId, Result};
-use arc_command::{Invocation, Invoker};
+use arc_command::Invocation;
 use arc_ui::egui::Key;
 use arc_ui::{DynamicEvent, DynamicField, Intent, LineAction, PointerEvent, PointerKind};
 use archbuilder_commands::coordinates::COORDINATES_SET;
@@ -483,6 +483,17 @@ pub(super) const OPENS_PROPERTIES: [&str; 3] =
 /// The name of the wall the point `at` is on (see [`crate::snap::wall_named`]).
 fn wall_at(cx: &InteractionContext<'_>, at: [f64; 2], elevation: Option<f64>) -> Option<String> {
     crate::snap::wall_named(&cx.document().ok()?.snapshot(), at, elevation)
+}
+
+/// The kind of the view `id` as the usage data names it.
+fn kind_of(snapshot: &arc_doc::Snapshot, id: ObjectId) -> &'static str {
+    use archbuilder_model::model_view::ViewKind;
+    match archbuilder_model::model_view::settings(snapshot, id).map(|v| v.kind) {
+        None => "plan",
+        Some(ViewKind::ThreeD) => "three_d",
+        Some(ViewKind::Section) => "section",
+        Some(ViewKind::Elevation) => "elevation",
+    }
 }
 
 impl WallInteraction {
@@ -1422,6 +1433,7 @@ impl WallInteraction {
         self.pick_hover.clear();
         match view {
             Some(id) => {
+                arc_app::telemetry::count("views", kind_of(&document.snapshot(), id));
                 if was.is_none() {
                     self.habits.camera_3d = Some(*cx.camera());
                 }
@@ -1441,6 +1453,7 @@ impl WallInteraction {
                 cx.ask_extraction(&[id]);
             }
             None => {
+                arc_app::telemetry::count("views", "three_d");
                 self.habits.model = None;
                 self.habits.view = Some(
                     self.habits
@@ -2097,6 +2110,9 @@ impl WallInteraction {
             IMPORT_SHORTCUTS => self.import_shortcuts(cx, intent),
             _ => return None,
         };
+        if result.is_ok() {
+            arc_app::telemetry::used(command);
+        }
         Some(result)
     }
 
@@ -2159,7 +2175,7 @@ impl WallInteraction {
         let (Some(registry), document) = (self.registry.as_ref(), cx.document()?) else {
             return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
         };
-        let outcome = Invoker::new(registry).invoke(document, &session, invocation)?;
+        let outcome = arc_app::telemetry::invoke(registry, document, &session, invocation)?;
         Ok((target.display().to_string(), outcome))
     }
 

@@ -1957,6 +1957,17 @@ what is missing**. **Expect:** signs over the exits, lights along the corridor, 
    **Expect:** nothing changed.
 4. Make a bench from a start and turn it into a family. **Expect:** it can be placed again as a component.
 
+### 5.137 Usage data
+
+Needs a build with `ARCHBUILDER_USAGE_RECEIVER`; without it no question comes and the settings have no section for it.
+
+1. Start with an empty data folder. **Expect:** a question with two empty boxes; the second one can be ticked only with the first. Close it
+   with Escape and start again. **Expect:** no question, both parts off in **Settings > Usage data**.
+2. Turn both on, draw a wall, close and start again on the next day. **Expect:** **Show What Was Sent** lists the day with
+   `archbuilder.wall.create` and no name of your project.
+3. End the program in the task manager and start it again. **Expect:** the next summary has `unclean` 1.
+4. Press **Delete My Data**. **Expect:** both parts are off and nothing is listed.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
